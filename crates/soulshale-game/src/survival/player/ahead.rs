@@ -17,7 +17,7 @@ use soulshale_base::{Aabb, Vec3};
 use soulshale_world::entity::{Dimensions, EntityFlags, EntityRef};
 
 use super::blocks::{self, BlockAccess, BlockFacts, FluidContact};
-use super::client_travel::{StepQuestion, edge_fall, server_collide, server_step_delta, step_way};
+use super::client_travel::{StepQuestion, client_motion, edge_fall, server_collide, step_way};
 use crate::state::PlayerData;
 
 /// The bits of a box: answers are kept for exactly the same box.
@@ -79,7 +79,7 @@ impl PlayerAhead {
         let (pos, aabb, flags) = (entity.pos(), entity.aabb(), entity.flags());
         let stuck = player.connection.movement.stuck;
         let stuck = (stuck.length_sqr() > 1.0e-7).then_some(stuck);
-        let asked = server_step_delta(entity.velocity(), stuck);
+        let asked = client_motion(entity, player, false, stuck).delta;
         let on_ground = flags.contains(EntityFlags::ON_GROUND);
         let edge_fall = edge_fall(flags, player);
         let fast_fall = player.survival.fall_distance > 2.5;

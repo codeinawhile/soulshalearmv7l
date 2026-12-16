@@ -374,17 +374,19 @@ pub fn do_tick_ai(
             // A cobweb slows the move (unless a move packet took the multiplier first) and
             // stops the motion: the travel after it starts from none.
             let stuck = player.connection.movement.take_stuck();
+            let motion =
+                super::client_travel::client_motion(&entity.as_ref(), player, climbing, stuck);
             let edge_fall = super::client_travel::edge_fall(entity.as_ref().flags(), player);
             let (step, vertical) = server_step(
                 entity,
                 env,
                 solid,
-                stuck,
+                motion.delta,
                 edge_fall,
                 player.survival.fall_distance > 2.5,
             );
-            if stuck.is_some() {
-                entity.set_velocity(Vec3::ZERO);
+            if stuck.is_some() || motion.gliding {
+                entity.set_velocity(motion.velocity);
             }
             player.survival.server_step = step;
             player.survival.at_server_step = true;
@@ -411,7 +413,7 @@ pub fn do_tick_ai(
                     Some(vertical.collided),
                 );
             }
-            travel_motion(entity, player, env, vertical, climbing, support_before);
+            travel_motion(entity, player, env, vertical, motion, support_before);
             if vertical.moved && !spectator {
                 entity.set_flags(EntityFlags::ON_GROUND, vertical.below);
             }
