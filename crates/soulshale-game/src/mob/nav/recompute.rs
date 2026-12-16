@@ -118,7 +118,7 @@ impl PathBatch {
 impl Level {
     /// Block changes can trigger `Mob.getMaxFallDistance` while players are lent out.
     pub fn begin_path_target_loan(&mut self) {
-        self.lent_path_exclusions = Some(Default::default());
+        self.lent_path_exclusions = Some(soulshale_base::hash::FxHashSet::default());
     }
 
     /// Keep target eligibility for the existing player rows until packet handling ends.
