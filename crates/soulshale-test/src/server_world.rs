@@ -42,7 +42,7 @@ mod stores;
 mod tests;
 
 use folder::{install_datapack, install_level, install_snapshot_data, server_dir};
-use stores::{MemoryStores, PackDimensions, ScenarioGenerators};
+use stores::{MemoryStores, PackDimensions, PendingNether, ScenarioGenerators};
 
 const NETHER: &str = "minecraft:the_nether";
 const END: &str = "minecraft:the_end";
@@ -101,7 +101,7 @@ pub struct ServerWorld {
     /// The world block ops and observations work in.
     selected: WorldId,
     /// A new Nether starts ticking its views on the first visit.
-    pending_nether: Option<(WorldId, Vec<ChunkPos>)>,
+    pending_nether: Option<PendingNether>,
     /// Scenario names by UUID: an entity that changes worlds is a new entity there.
     names: Vec<(u128, String)>,
     /// The packet queues of the scenario players.
@@ -346,27 +346,21 @@ impl ServerWorld {
         spec: &WorldSpec,
         nether: Option<&std::path::Path>,
     ) -> Result<Vec<(WorldId, Vec<ChunkPos>)>, String> {
-        let fresh_nether = if let Some(dir) = nether {
-            let mut fresh = true;
-            for entry in std::fs::read_dir(dir.join("region")).map_err(|e| e.to_string())? {
-                let path = entry.map_err(|e| e.to_string())?.path();
-                if path.extension().is_some_and(|ext| ext == "mca") {
-                    fresh = false;
-                    break;
-                }
-            }
-            fresh
-        } else {
-            false
-        };
+        let fresh_nether = stores::fresh_nether(nether)?;
         let mut areas = vec![(self.selected, spec.forced.clone())];
         for view in &spec.views {
             let id = world_id(&self.server, &view.dimension)?;
             if fresh_nether && view.dimension == NETHER {
-                self.pending_nether
-                    .get_or_insert_with(|| (id, Vec::new()))
-                    .1
-                    .extend(&view.forced);
+                let pending = self.pending_nether.get_or_insert_with(|| PendingNether {
+                    id,
+                    chunks: Vec::new(),
+                    tickets: Vec::new(),
+                });
+                pending.tickets.extend(crate::snapshot::predecorate(
+                    self.server.world(id).level_mut(),
+                    &view.forced,
+                )?);
+                pending.chunks.extend(&view.forced);
             } else {
                 areas.push((id, view.forced.clone()));
             }
@@ -520,16 +514,20 @@ impl ServerWorld {
     /// became visible since the last tick have their entities before the next one (Soulshale
     /// would load them at the end of that tick).
     fn settle_chunks(&mut self) {
-        if let Some((id, chunks)) = &self.pending_nether
-            && self.server.world_ref(*id).level().entities.player_count() > 0
-        {
-            Self::force_chunks(self.server.world(*id).level_mut(), chunks);
-            self.pending_nether = None;
-        }
         let ordered = self.spec.snapshot.is_some();
         let worlds: Vec<WorldId> = self.server.global().world.dimensions.worlds().collect();
         for id in worlds {
             let level = self.server.world(id).level_mut();
+            if let Some(pending) = &mut self.pending_nether
+                && pending.id == id
+                && !level.entities.no_players()
+            {
+                Self::force_chunks(level, &pending.chunks);
+                for ticket in pending.tickets.drain(..) {
+                    level.chunks.remove_ticket(ticket);
+                }
+                self.pending_nether = None;
+            }
             level.set_defer_ticking(ordered);
             for _ in 0..SETTLE_LIMIT {
                 level.tick_chunk_runtime();

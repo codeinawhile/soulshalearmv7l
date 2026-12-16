@@ -14,6 +14,24 @@ use soulshale_data::block::BlockId;
 use super::{END, NETHER};
 use crate::scenario::{OVERWORLD, WorldSpec};
 
+/// Keep the decorated chunks until the first visit replaces the features tickets with forced ones.
+pub(super) struct PendingNether {
+    pub(super) id: super::WorldId,
+    pub(super) chunks: Vec<ChunkPos>,
+    pub(super) tickets: Vec<soulshale_world::chunks::TicketId>,
+}
+
+pub(super) fn fresh_nether(dir: Option<&std::path::Path>) -> Result<bool, String> {
+    let Some(dir) = dir else { return Ok(false) };
+    for entry in std::fs::read_dir(dir.join("region")).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|ext| ext == "mca") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Dimension keys with their flat layers (block, height), bottom first.
 pub(super) type PackDimensions = Vec<(String, Vec<(String, u32)>)>;
 

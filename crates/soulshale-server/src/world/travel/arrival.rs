@@ -765,6 +765,16 @@ impl ServerWorld {
                 frame,
                 &self.dimension,
             );
+            self.players.touch_after_portal(
+                &mut self.level,
+                global,
+                frame,
+                self.id,
+                &crate::players::WorldBlocks {
+                    tracker: &*self.survival.tracker,
+                },
+                id,
+            );
         }
     }
 

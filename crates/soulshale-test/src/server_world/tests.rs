@@ -29,12 +29,14 @@ fn recorded_nether_generates_on_first_visit() {
     let roof = BlockPos::new(0, 127, 0);
     world.select_dimension(super::NETHER).unwrap();
     assert!(!world.level().forced.contains(roof.chunk()));
+    assert_ne!(world.pending_nether.as_ref().unwrap().tickets, []);
     world.select_dimension(super::OVERWORLD).unwrap();
     world
         .add_entities(&scenario.entities, scenario.entity_seed)
         .unwrap();
     world.step();
     world.select_dimension(super::NETHER).unwrap();
+    assert!(world.pending_nether.is_none());
     assert!(world.level().forced.contains(roof.chunk()));
     assert!(world.is_loaded(roof));
     assert_eq!(
