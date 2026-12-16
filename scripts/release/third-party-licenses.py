@@ -56,9 +56,9 @@ BINARIES = {
     "soulshale-embed": ("crates/soulshale-embed/Cargo.toml", [], "embedded server"),
     "soulshale-proxy": ("crates/soulshale-proxy/Cargo.toml", [], "proxy"),
     "soulshale-web": ("crates/soulshale-web/Cargo.toml", [], "browser server (WebAssembly)"),
-    "soulshale-trim": ("plugins/soulshale-trim/Cargo.toml", [], "trim plugin"),
-    "soulshale-voice": ("plugins/soulshale-voice/Cargo.toml", [], "voice chat plugin"),
-    "soulshale-tablist": ("plugins/soulshale-tablist/Cargo.toml", [], "tab-list numbers plugin"),
+    "soulshale-trim": (None, [], "trim plugin"),
+    "soulshale-voice": (None, [], "voice chat plugin"),
+    "soulshale-tablist": (None, [], "tab-list numbers plugin"),
     "soulshale-distant": ("plugins/soulshale-distant/Cargo.toml", [], "distant terrain plugin"),
 }
 
@@ -121,6 +121,13 @@ def main():
     parser.add_argument("--target", action="append", dest="targets")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    manifest, features, title = BINARIES[args.binary]
+    if manifest is None:
+        source = subprocess.check_output(
+            [sys.executable, ROOT / "scripts/plugin-source.py", args.binary.removeprefix("soulshale-")],
+            text=True,
+        ).strip()
+        BINARIES[args.binary] = (Path(source) / "Cargo.toml", features, title)
     targets = args.targets or RELEASE_TARGETS
     about = cargo_about(targets, args.binary)
 

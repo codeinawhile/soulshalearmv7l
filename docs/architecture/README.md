@@ -13,10 +13,11 @@ blurring the structure. The pages next to it go into detail:
 - [Plugin development](../plugins.md) and [plugin concepts](../plugins-concepts.md)
 
 Soulshale is one Cargo workspace. Crates live in `crates/`, developer tools in `tools/` and
-`xtask/`, example plugins in `examples/`, and first-party plugins that ship as packages of their
-own (not part of the server, loaded only when placed in `plugins/`) in `plugins/`, such as the
-[voice chat](../voice.md) (`plugins/soulshale-voice`), the [tab-list numbers](../tablist.md)
-(`plugins/soulshale-tablist`) and [distant terrain](../distant.md) (`plugins/soulshale-distant`).
+`xtask/`, example plugins in `examples/`, and [distant terrain](../distant.md) in `plugins/soulshale-distant`.
+`plugins.lock` pins the repositories and commits of [voice chat](../voice.md),
+[tab-list numbers](../tablist.md) and [chunk trimming](../worlds.md#trimming-barely-visited-chunks).
+Host tests and packaging resolve those sources through `scripts/plugin-source.py`.
+All four plugins ship separately and load only when installed in `plugins/`.
 
 ## Principles
 

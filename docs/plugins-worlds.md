@@ -119,7 +119,7 @@ colours of its own for that map, and the plugin sends its pixels and cursors wit
 ## Trimming chunks
 
 `raw::trim` (`soulshale.trim` 1.0) is the world storage side of removing barely visited
-chunks; the trim plugin (`plugins/soulshale-trim`) is its user. A plugin never writes region
+chunks; the trim plugin (`soulshale-trim`) is its user. A plugin never writes region
 files: `scan_region` judges the stored chunks of a region (time players spent near them, block
 entities and entities of players, unknown or unreadable data) and gives each a fingerprint of
 its records; `places` and `poi_places` name the chunks that stay around places of players, the

@@ -18,8 +18,8 @@ only passes each player's voice on to the players who should hear it.
    in Docker publish it as UDP (`-p 24454:24454/udp`). Players need the mod; players without it
    play as usual.
 
-To build it yourself: `cargo build --release -p soulshale-voice`, then put
-`plugins/soulshale-voice/plugin.toml` and the library (`libsoulshale_voice.so`,
+Run `cargo build --locked --release` in the [plugin repository](https://github.com/hthoene/soulshale-voice), then put
+`plugin.toml` and the library (`libsoulshale_voice.so`,
 `soulshale_voice.dll` or `libsoulshale_voice.dylib`) into `plugins/soulshale-voice/` of the server
 folder.
 

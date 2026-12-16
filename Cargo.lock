@@ -2333,13 +2333,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "soulshale-tablist"
-version = "0.1.0-beta.34"
-dependencies = [
- "soulshale-plugin",
-]
-
-[[package]]
 name = "soulshale-test"
 version = "0.1.0-beta.34"
 dependencies = [
@@ -2368,22 +2361,6 @@ dependencies = [
  "tokio",
  "toml",
  "zstd",
-]
-
-[[package]]
-name = "soulshale-trim"
-version = "0.1.0-beta.34"
-dependencies = [
- "serde_json",
- "soulshale-plugin",
-]
-
-[[package]]
-name = "soulshale-voice"
-version = "0.1.0-beta.34"
-dependencies = [
- "ring",
- "soulshale-plugin",
 ]
 
 [[package]]

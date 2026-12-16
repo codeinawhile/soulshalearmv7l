@@ -692,7 +692,11 @@ jobs:
                 nice -n 19 cargo build --locked --profile release-fast -p soulshale-proxy
                 nice -n 19 cargo build --locked --profile release-fast \
                   -p soulshale-example-hello -p soulshale-example-packets \
-                  -p soulshale-tablist -p soulshale-voice -p soulshale-distant
+                  -p soulshale-distant
+                for name in tablist voice; do
+                  src=$(python3 scripts/plugin-source.py "$name")
+                  nice -n 19 cargo build --locked --profile release-fast --manifest-path "$src/Cargo.toml"
+                done
               fi
             )
             echo $? > "$side/status"
@@ -735,9 +739,11 @@ jobs:
           for name in tablist voice distant; do
             pkg="$RUNNER_TEMP/soul-$name"
             mkdir -p "$pkg/native/$target"
-            cp "plugins/soulshale-$name/plugin.toml" LICENSE NOTICE "$pkg/"
+            src=$(python3 scripts/plugin-source.py "$name")
+            cp "$src/plugin.toml" LICENSE NOTICE "$pkg/"
             cp "$SIDE_TARGET/release-fast/libsoulshale_$name.so" "$pkg/native/$target/"
             (cd "$pkg" && zip -X -q -r -9 "$GITHUB_WORKSPACE/$out/plugins/soulshale-$name.soul" .)
+            test -s "$out/plugins/soulshale-$name.soul"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
