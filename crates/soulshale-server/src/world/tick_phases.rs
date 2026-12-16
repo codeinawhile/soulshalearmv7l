@@ -153,6 +153,8 @@ impl ServerWorld {
     pub(crate) fn handle_packets_between_ticks(&mut self, ctx: &mut TickContext<'_>) {
         self.handle_player_packets(ctx, false);
         self.apply_player_actions(ctx);
+        // A respawn creates a new player after the movement packets moved existing tickets.
+        self.update_player_tickets(tickets::spectators_generate_chunks(ctx.global));
     }
 
     /// `MinecraftServer.forceGameTimeSynchronization` (every 20 ticks): Vanilla handles the

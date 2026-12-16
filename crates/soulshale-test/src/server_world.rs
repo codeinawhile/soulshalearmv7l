@@ -1076,6 +1076,11 @@ impl ScenarioWorld for ServerWorld {
                 self.push(name, ServerboundPlay::ClientTickEnd(ClientTickEnd))?;
             }
         }
+        // The recorder settles the chunks of the new player positions before scheduled
+        // ticks. A snapshot can have overdue ticks in the strip that just started ticking.
+        if self.spec.snapshot.is_some() {
+            self.handle_pending_packets()?;
+        }
         Ok(())
     }
 

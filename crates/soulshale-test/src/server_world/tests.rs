@@ -55,3 +55,50 @@ fn generated_entities_give_their_ids_back() {
     assert_eq!(level.network_ids().next(), NetworkId(1));
     std::fs::remove_dir_all(&snapshot).unwrap();
 }
+
+#[test]
+fn respawn_settles_snapshot_chunks_before_scheduled_ticks() {
+    use crate::world::ScenarioWorld;
+    use soulshale_base::BlockPos;
+    use soulshale_data::block::{BlockState, ids};
+    use soulshale_protocol::packets::play::serverbound::{ClientCommand, ClientCommandAction};
+    use soulshale_protocol::sets::ServerboundPlay;
+
+    let snapshot = std::env::temp_dir().join(format!("soulshale-respawn-{}", std::process::id()));
+    std::fs::create_dir_all(snapshot.join("region")).unwrap();
+    let json = serde_json::json!({
+        "world": {"seed": 1, "snapshot": snapshot},
+        "region": [[0, 60, 0], [15, 70, 15]], "dimensions": true, "ticks": 3,
+        "rules": {"respawn_radius": "0"},
+        "entities": [{"name": "player", "type": "minecraft:player", "client": true,
+                      "pos": [8.5, 120.0, 8.5], "rot": [0, 0]}]
+    });
+    let scenario = Scenario::parse("respawn_ticks", &json.to_string()).unwrap();
+    let mut world = ServerWorld::new(&scenario.world).unwrap();
+    world.add_entities(&scenario.entities, 1).unwrap();
+    world.client_begin().unwrap();
+    world.client_end().unwrap();
+    world.step();
+
+    // Chunk (4, 0) is loaded but starts ticking only when the player respawns in (1, 0).
+    let pos = BlockPos::new(64, 200, 8);
+    world.server.command("setworldspawn 24 120 8");
+    world.server.command("setblock 64 200 8 sand");
+    world.server.command("kill player");
+    world.step();
+    assert!(!world.level().is_block_ticking(pos.chunk()));
+    assert!(world.level().chunks.has_block_tick(pos, ids::SAND.0));
+
+    world
+        .send_packet(
+            "player",
+            ServerboundPlay::ClientCommand(ClientCommand {
+                action: ClientCommandAction::PerformRespawn,
+            }),
+        )
+        .unwrap();
+    world.client_end().unwrap();
+    world.step();
+    assert_eq!(world.level().block(pos), BlockState::AIR);
+    std::fs::remove_dir_all(&snapshot).unwrap();
+}
