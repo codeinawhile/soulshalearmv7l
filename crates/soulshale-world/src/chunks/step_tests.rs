@@ -388,7 +388,7 @@ fn stored_ticks_survive_light_updates_before_promotion() {
     use super::system::{Adopted, LivePort};
     use soulshale_chunk::slots::SavedTick;
 
-    let (mut chunks, _pool) = world();
+    let (mut chunks, pool) = world();
     let pos = ChunkPos::new(0, -1);
     let fluid = SavedTick {
         pos: BlockPos::new(7, 3, -7),
@@ -439,6 +439,12 @@ fn stored_ticks_survive_light_updates_before_promotion() {
             saved: super::system::SaveState::default(),
         },
     );
+    chunks.relight.entry(pos).or_default().push(block.pos);
+    chunks.end_tick();
+    pool.run(usize::MAX);
+    assert_eq!(chunks.relights().computed, 0);
+    chunks.finish_updates();
+    assert_eq!(chunks.relights().computed, 1);
     assert_eq!(chunks.scheduled_ticks(), (1, 1));
     check(&chunks.checkpoint(pos).unwrap().into_chunk());
 }

@@ -152,16 +152,9 @@ impl Chunks {
         self.save.when_saved(then);
     }
 
-    /// Saves every changed chunk. With `flush` everything is captured now, written and
-    /// committed before this returns (shutdown, `save-all flush`); otherwise a save round
-    /// starts and runs from the remaining time of the next ticks.
-    pub fn save_all(&mut self, flush: bool) {
-        self.start_save_round(None);
-        if !flush {
-            return;
-        }
-        // Jobs that write chunks finish first, so no changed chunk is busy; so do the light
-        // updates still queued, so the light saved is the light of the blocks saved.
+    /// Blocks until in-flight chunk jobs and runnable light updates have been applied.
+    /// Call once before taking a series of checkpoints. This does not flush storage.
+    pub fn finish_updates(&mut self) {
         loop {
             self.wait_until(|_, system| system.in_flight == 0 && system.relighting.is_empty());
             if self.relight.is_empty() {
@@ -175,6 +168,17 @@ impl Chunks {
                 break;
             }
         }
+    }
+
+    /// Saves every changed chunk. With `flush` everything is captured now, written and
+    /// committed before this returns (shutdown, `save-all flush`); otherwise a save round
+    /// starts and runs from the remaining time of the next ticks.
+    pub fn save_all(&mut self, flush: bool) {
+        self.start_save_round(None);
+        if !flush {
+            return;
+        }
+        self.finish_updates();
         // Relights applied while waiting changed chunks too.
         self.start_save_round(None);
         let pending = self.save.take_round();
@@ -191,7 +195,7 @@ impl Chunks {
         self.wait_until(|chunks, _| chunks.save.finished >= round);
     }
 
-    /// Applies results until `done` holds (blocking; flush and shutdown only).
+    /// Applies results until `done` holds, blocking the caller.
     pub(super) fn wait_until(&mut self, mut done: impl FnMut(&Self, &system::ChunkSystem) -> bool) {
         self.slots.executor.blocked(true);
         self.with_system(|system, world| {
