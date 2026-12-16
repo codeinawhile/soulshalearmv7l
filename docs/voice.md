@@ -9,8 +9,10 @@ only passes each player's voice on to the players who should hear it.
 
 ## Install it
 
-1. Download `soulshale-<version>-mc<minecraft>-voice.soul` from the release of your server's
-   version (it holds the plugin for every system) and put it into the server's `plugins/`
+1. Download `soulshale-<version>-mc<minecraft>-voice.soul` from the
+   [plugin release](https://github.com/hthoene/soulshale-voice/releases) matching your server's
+   version (through Beta.34, use the [server release](https://github.com/hthoene/soulshale/releases)).
+   Put the package for all supported systems into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
    `soulshale-gnu` for them, which the release archive holds.
 2. Restart the server. The log says `Voice chat (Simple Voice Chat 2.6 clients) on UDP ...`.

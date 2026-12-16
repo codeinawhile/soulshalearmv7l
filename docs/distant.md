@@ -11,8 +11,10 @@ when they join).
 
 ## Install it
 
-1. Download `soulshale-<version>-mc<minecraft>-distant.soul` from the release of your server's
-   version (it holds the plugin for every system) and put it into the server's `plugins/`
+1. Download `soulshale-<version>-mc<minecraft>-distant.soul` from the
+   [plugin release](https://github.com/hthoene/soulshale-distant/releases) matching your server's
+   version (through Beta.34, use the [server release](https://github.com/hthoene/soulshale/releases)).
+   Put the package for all supported systems into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
    `soulshale-gnu` for them, which the release archive holds.
 2. Restart the server. Players with the mod see "Server has full DH support" in its debug
