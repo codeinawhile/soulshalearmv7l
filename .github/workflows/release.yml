@@ -296,7 +296,7 @@ jobs:
           name: ${{ matrix.package == 'soulshale-embed' && format('embed-{0}-{1}', matrix.os, matrix.arch) || matrix.package && format('proxy-{0}-{1}', matrix.os, matrix.arch) || format('bin-{0}-{1}-{2}', matrix.os, matrix.arch, matrix.file) }}
           path: bin/*
           if-no-files-found: error
-      # The first-party plugins (plugins/<name>) for this target, as their packages want them:
+      # The first-party plugins for this target, as their packages want them:
       # <name>/native/<target>/<library>.
       - name: First-party plugins
         if: matrix.plugins
@@ -306,8 +306,11 @@ jobs:
           build=build
           [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
           [[ -n "$EXTRA_RUSTFLAGS" ]] && export RUSTFLAGS="$EXTRA_RUSTFLAGS"
+          python=python3
+          [[ "${{ runner.os }}" == Windows ]] && python=python
           for name in trim voice tablist distant; do
-            cargo "$build" --release --locked -p "soulshale-$name" \
+            src=$("$python" scripts/plugin-source.py "$name")
+            cargo "$build" --release --locked --manifest-path "$src/Cargo.toml" --target-dir target \
                 --target "${{ matrix.target }}${{ matrix.glibc }}"
             case "${{ matrix.os }}" in
               windows) lib="soulshale_$name.dll" ;;
@@ -358,7 +361,8 @@ jobs:
                 aarch64-apple-darwin x86_64-apple-darwin; do
               ls "$out/native/$target/"* > /dev/null
             done
-            cp "plugins/soulshale-$name/plugin.toml" LICENSE NOTICE "$out/"
+            src=$(python3 scripts/plugin-source.py "$name")
+            cp "$src/plugin.toml" LICENSE NOTICE "$out/"
             scripts/release/third-party-licenses.py --crate "soulshale-$name" \
                 --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
                 --target x86_64-pc-windows-msvc --target aarch64-apple-darwin \

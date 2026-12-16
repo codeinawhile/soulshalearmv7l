@@ -77,6 +77,35 @@ fn build(packages: &[String]) {
     );
 }
 
+fn build_external(name: &str) -> PathBuf {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let source = Command::new(python)
+        .current_dir(root())
+        .args(["scripts/plugin-source.py", name])
+        .output()
+        .expect("resolve plugin source");
+    assert!(
+        source.status.success(),
+        "{}",
+        String::from_utf8_lossy(&source.stderr)
+    );
+    let folder = PathBuf::from(String::from_utf8(source.stdout).unwrap().trim());
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    assert!(
+        Command::new(cargo)
+            .current_dir(root())
+            .args(["build", "-q", "--locked", "--manifest-path"])
+            .arg(folder.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(target())
+            .status()
+            .expect("run cargo")
+            .success(),
+        "building {name} failed"
+    );
+    folder
+}
+
 /// Copies a built library with its `plugin.toml` (and `config.toml`) into `plugins/<id>/`.
 fn install(plugins: &Path, folder: &Path, library: &Path) -> String {
     let manifest = std::fs::read_to_string(folder.join("plugin.toml")).unwrap();
@@ -273,16 +302,15 @@ fn examples_and_conformance_load_through_the_abi() {
     host.disable_all(&mut NoWorlds);
 }
 
-/// The voice chat plugin (`plugins/soulshale-voice`) loads through the ABI, starts its voice
+/// The voice chat plugin (`soulshale-voice`) loads through the ABI, starts its voice
 /// chat and handles voice plugin messages without a single plugin intervention: servers whose
 /// sessions are recorded for replays run it.
 #[test]
 fn voice_plugin_runs_without_interventions() {
-    build(&["soulshale-voice".to_owned()]);
+    let folder = build_external("voice");
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-voice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = root().join("plugins/soulshale-voice");
     let library = target()
         .join("debug")
         .join(loader::library_file(&library_name(&folder)));
@@ -314,16 +342,15 @@ fn voice_plugin_runs_without_interventions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The tab-list numbers plugin (`plugins/soulshale-tablist`) loads through the ABI, starts its
+/// The tab-list numbers plugin (`soulshale-tablist`) loads through the ABI, starts its
 /// timer and stops it again without a single plugin intervention: the public server records
 /// its sessions for replays while it runs.
 #[test]
 fn tablist_plugin_runs_without_interventions() {
-    build(&["soulshale-tablist".to_owned()]);
+    let folder = build_external("tablist");
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-tablist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = root().join("plugins/soulshale-tablist");
     let library = target()
         .join("debug")
         .join(loader::library_file(&library_name(&folder)));
