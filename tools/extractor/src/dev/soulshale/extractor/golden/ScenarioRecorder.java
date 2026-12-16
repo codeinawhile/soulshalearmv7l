@@ -1401,6 +1401,19 @@ public final class ScenarioRecorder {
     net.minecraft.server.level.ThrottlingChunkTaskDispatcher dispatcher =
         (net.minecraft.server.level.ThrottlingChunkTaskDispatcher)
             f.get(source.chunkMap.getDistanceManager());
+    // hasWork() requires the executor to be running AND its queue to be nonempty. Between
+    // tasks it sleeps briefly even with tickets queued, and the last task can still be
+    // handing a ticket change to the main thread after it has left the queue.
+    Field executor =
+        net.minecraft.server.level.ChunkTaskDispatcher.class.getDeclaredField("dispatcher");
+    executor.setAccessible(true);
+    var worker = (net.minecraft.util.thread.PriorityConsecutiveExecutor) executor.get(dispatcher);
+    Method active =
+        net.minecraft.util.thread.AbstractConsecutiveExecutor.class.getDeclaredMethod("isRunning");
+    active.setAccessible(true);
+    if (worker.size() != 0 || (boolean) active.invoke(worker) || source.getPendingTasksCount() != 0) {
+      return true;
+    }
     Field running =
         net.minecraft.server.level.ThrottlingChunkTaskDispatcher.class.getDeclaredField(
             "chunkPositionsInExecution");
