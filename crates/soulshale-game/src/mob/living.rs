@@ -1305,7 +1305,9 @@ fn remove_despawned(ents: &mut crate::state::Entities, id: EntityId) {
 /// `Mob.getMaxFallDistance`.
 pub fn max_fall_distance(t: &Tick<'_, '_>) -> i32 {
     let m = t.mob_ref();
-    if t.target().is_none() {
+    if !m.target.is_some_and(|id| {
+        goals::can_attack_with_players(t, id, t.level.lent_path_exclusions.as_ref())
+    }) {
         return 3;
     }
     if m.kind == super::Kind::Creeper {

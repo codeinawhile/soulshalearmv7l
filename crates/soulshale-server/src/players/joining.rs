@@ -425,11 +425,14 @@ impl WorldPlayers {
         // The holders of leads (`FenceBlock.useWithoutItem` ties their mobs to fences).
         let lead_holders: FxHashSet<EntityId> =
             level.entities.all_leashes().map(|(_, h)| h).collect();
-        let spectators: FxHashSet<EntityId> = players
-            .iter()
-            .filter(|(_, p)| p.unseen())
-            .map(|(id, _)| id)
-            .collect();
+        level.begin_path_target_loan();
+        let mut spectators = FxHashSet::default();
+        for (id, player) in players.iter() {
+            level.update_lent_path_target(id, player);
+            if player.unseen() {
+                spectators.insert(id);
+            }
+        }
         let mut tick = PacketTick {
             frame,
             rules,
@@ -462,6 +465,7 @@ impl WorldPlayers {
             with_packet_player(level, &mut players, index, id, peers, |player, level| {
                 if !resume || player.connection.waiting() {
                     self.handle_player(&mut tick, level, row, id, player);
+                    level.update_lent_path_target(id, player);
                     self.waiting |= player.connection.waiting();
                 }
             });
@@ -469,6 +473,7 @@ impl WorldPlayers {
         level.output().live.end();
         let swings = tick.swings;
         level.entities.restore_players(players);
+        level.end_path_target_loan();
         soulshale_game::block::push_up_deferred(level);
         // The bed and anchor clicks, then `STOP_SLEEPING`.
         {

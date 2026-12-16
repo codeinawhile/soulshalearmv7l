@@ -116,6 +116,27 @@ impl PathBatch {
 }
 
 impl Level {
+    /// Block changes can trigger `Mob.getMaxFallDistance` while players are lent out.
+    pub fn begin_path_target_loan(&mut self) {
+        self.lent_path_exclusions = Some(Default::default());
+    }
+
+    /// Keep target eligibility for the existing player rows until packet handling ends.
+    pub fn update_lent_path_target(&mut self, id: EntityId, player: &crate::state::PlayerData) {
+        if let Some(excluded) = &mut self.lent_path_exclusions {
+            if crate::mob::goals::player_targetable(player) {
+                excluded.remove(&id);
+            } else {
+                excluded.insert(id);
+            }
+        }
+    }
+
+    /// Player data is back in the level.
+    pub fn end_path_target_loan(&mut self) {
+        self.lent_path_exclusions = None;
+    }
+
     /// Runs `f`, whose block changes form one batch: nothing in it moves an entity or ticks a
     /// mob (one `fill`, `clone` or `place`, the blocks of one explosion). The navigating mobs
     /// are then read once for all its shape changes ([`block_shape_changed`]), with the same
