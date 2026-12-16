@@ -804,8 +804,8 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
         let ramp_complete = session.wait_online(n)?;
         let ramp_end = session.now();
         std::thread::sleep(o.settle);
-        let hold_start = session.now();
         let work_start = chunk_work::now(&session.host, session.target);
+        let hold_start = session.now();
         std::thread::sleep(o.hold);
         let hold_end = session.now();
         let work_end = chunk_work::now(&session.host, session.target);

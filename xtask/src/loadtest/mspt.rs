@@ -92,8 +92,8 @@ pub(super) fn mspt(d: &Collected, target: Target, from: f64, to: f64) -> Value {
     }
 }
 
-/// Diagnostics for the same inclusive hold window as the MSPT summary. Tick log writes
-/// are batched, so offsets are receipt times relative to the hold, not tick start times.
+/// Diagnostics for the same inclusive hold window as the MSPT summary. Offsets measure
+/// when the monitor received each tick relative to the start of the hold.
 pub(super) fn phase(d: &Collected, from: f64, to: f64, movement: &str, mspt: &Value) -> Value {
     let received_ms = |t: f64| round(Some((t - from) * 1000.0));
     let mut ticks = Vec::new();

@@ -1125,6 +1125,21 @@ fn rcon_sees_commands_in_other_dimensions() {
     }
 }
 
+#[test]
+fn load_test_can_read_each_tick_before_the_next_one() {
+    let (dir, mut server) = start("tick-log", "");
+    let path = dir.join("tick.log");
+    server.tick_log = Some(io::BufWriter::new(File::create(&path).unwrap()));
+    for count in 1..=2 {
+        server.tick_server();
+        let log = fs::read_to_string(&path).unwrap();
+        assert_eq!(log.lines().count(), count);
+        assert!(log.lines().all(|line| line.parse::<u64>().is_ok()));
+    }
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// #517: a console command that came in while the server started runs in the first tick, like
 /// Vanilla's console input in its first tick: `tick freeze` typed at once stops the game from the
 /// second tick on (the first already runs; it decided so when it began).

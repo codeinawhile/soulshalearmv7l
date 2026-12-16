@@ -625,7 +625,7 @@ impl Server {
         self.average_tick_nanos = self.average_tick_nanos * 0.8 + elapsed * 0.2;
         if let Some(log) = &mut self.tick_log {
             let written = writeln!(log, "{}", clock.now().saturating_sub(started));
-            if written.is_err() || (self.tick_count.is_multiple_of(20) && log.flush().is_err()) {
+            if written.is_err() || log.flush().is_err() {
                 log::warn!("Cannot write the tick log, disabling it");
                 self.tick_log = None;
             }
