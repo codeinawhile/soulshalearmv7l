@@ -9,7 +9,7 @@
 //! traffic, and how fast chunks reach the bots and the disk is read. Every step can move the
 //! bots differently (random walk or straight flight, see `tools/loadbot`). Output: one JSON file per server, a Markdown table and an SVG chart. Results are
 //! kept on the test server; the regression gate compares with the median of the last 5 runs
-//! on the same hardware and limits.
+//! with the same start mode, hardware and limits.
 //!
 //! Every server under test runs under a fixed hardware profile (`soulshale-bench limit`: pinned
 //! CPUs, CPU quota and memory limit), and every result records the test server's hardware
@@ -1411,6 +1411,32 @@ mod tests {
 
     fn step(target: u64, players: u64) -> Value {
         json!({"target": target, "players": players, "peak_players": players, "movement": "random"})
+    }
+
+    #[test]
+    fn gate_settings_distinguish_world_and_player_resets() {
+        let settings = |target, args: &[&str]| {
+            let mut run = json!({"settings": {}});
+            let options = parse(args).unwrap();
+            run_settings(&mut run, &options, target, &Ok(Value::Null), &[], false);
+            run["settings"].take()
+        };
+        let reuse = settings(Target::Soulshale, &[]);
+        let players = settings(Target::Soulshale, &["--fresh-players"]);
+        let world = settings(Target::Soulshale, &["--fresh-world"]);
+        assert_eq!(reuse["start_state"], "reuse");
+        assert_ne!(
+            world,
+            settings(Target::Soulshale, &["--fresh-world", "--settle", "20"])
+        );
+        assert_ne!(reuse, players);
+        assert_ne!(reuse, world);
+        assert_ne!(players, world);
+        assert_eq!(settings(Target::Paper, &["--fresh-players"]), reuse);
+        assert_eq!(
+            settings(Target::Soulshale, &["--fresh-world", "--fresh-players"]),
+            world
+        );
     }
 
     #[test]
