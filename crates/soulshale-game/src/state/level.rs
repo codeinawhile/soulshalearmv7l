@@ -249,6 +249,8 @@ pub struct Level {
     pub(crate) explosion_scratch: explosion::Scratch,
     /// The navigating mobs' path checks while a [`Level::block_batch`] runs.
     pub(crate) path_batch: Option<crate::state::mob::nav::recompute::PathBatch>,
+    /// Players excluded from path targets while packet handling borrows player data.
+    pub(crate) lent_path_exclusions: Option<FxHashSet<EntityId>>,
     /// The immune blocks and look of the enchantment explosion in progress
     /// ([`Level::explode_custom`]).
     pub(crate) custom_explosion: Option<soulshale_gamedata::explosion::CustomExplosion>,

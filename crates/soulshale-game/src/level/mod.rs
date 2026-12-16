@@ -311,6 +311,7 @@ impl Level {
             pending_blast: None,
             explosion_scratch: explosion::Scratch::default(),
             path_batch: None,
+            lent_path_exclusions: None,
             custom_explosion: None,
             menu_requests: Vec::new(),
             sign_editors: Vec::new(),
