@@ -26,7 +26,7 @@ use soulshale_chunk::slots::{
     ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, FeatureSteps, Neighbours, ProtoChunk,
     TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
 };
-use soulshale_chunk::{Biomes, PalettedContainer};
+use soulshale_chunk::{Biomes, PalettedContainer, Section};
 use soulshale_data::block::BlockState;
 use soulshale_nbt::{Compound, List, Tag};
 use soulshale_plugin_host::{
@@ -953,6 +953,32 @@ impl Area {
         chunk.noise_biomes = Some(noise.into());
     }
 
+    /// Visits the contiguous X rows of a section in the wider population buffer.
+    /// Unpack a mixed palette once, and reuse one row for a uniform section.
+    fn block_rows(
+        &self,
+        ox: usize,
+        oz: usize,
+        s: usize,
+        section: &Section,
+        mut visit: impl FnMut(usize, [u32; 16]) -> bool,
+    ) -> bool {
+        let start = self.block_index(ox, oz, s, 0, 0, 0);
+        let offset = |row: usize| start + ((row >> 4) * self.w + (row & 15)) * self.w;
+        if let Some(state) = section.blocks().single() {
+            let row = [u32::from(state); 16];
+            return (0..256).all(|i| visit(offset(i), row));
+        }
+        let mut states = [0; 4096];
+        section.blocks().copy_to(&mut states);
+        states
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .enumerate()
+            .all(|(i, row)| visit(offset(i), row.map(u32::from)))
+    }
+
     /// Copies the chunk at offset `ox`, `oz` into the arrays.
     fn read(
         &self,
@@ -965,14 +991,10 @@ impl Area {
         let sections = &chunk.sections()[..chunk.sections().len().min(self.height / 16)];
         if let Some(blocks) = blocks {
             for (s, section) in sections.iter().enumerate() {
-                for y in 0..16 {
-                    for z in 0..16 {
-                        for x in 0..16 {
-                            blocks[self.block_index(ox, oz, s, x, y, z)] =
-                                u32::from(section.block(x as u32, y as u32, z as u32));
-                        }
-                    }
-                }
+                self.block_rows(ox, oz, s, section, |start, row| {
+                    blocks[start..start + 16].copy_from_slice(&row);
+                    true
+                });
             }
         }
         for (s, section) in sections.iter().enumerate() {
@@ -1003,17 +1025,15 @@ impl Area {
     ) -> bool {
         let sections = &chunk.sections()[..chunk.sections().len().min(self.height / 16)];
         for (s, section) in sections.iter().enumerate() {
-            for y in 0..16 {
-                for z in 0..16 {
-                    for x in 0..16 {
-                        let state = blocks[self.block_index(ox, oz, s, x, y, z)];
-                        if valid_state(state)
-                            .is_some_and(|id| id != section.block(x as u32, y as u32, z as u32))
-                        {
-                            return true;
-                        }
-                    }
-                }
+            if !self.block_rows(ox, oz, s, section, |start, row| {
+                let new = &blocks[start..start + 16];
+                new == row
+                    || new
+                        .iter()
+                        .zip(row)
+                        .all(|(&state, old)| state == old || valid_state(state).is_none())
+            }) {
+                return true;
             }
             for y in 0..4 {
                 for z in 0..4 {
@@ -1071,6 +1091,14 @@ impl Area {
         // A section at a time, the heightmaps once: as `set_block` on each block in this order.
         let mut any = false;
         for s in 0..count {
+            if let Some(skip) = skip
+                && self.radius == 0
+                && blocks[s * 4096..(s + 1) * 4096]
+                    .iter()
+                    .all(|&state| state == skip)
+            {
+                continue;
+            }
             any |= chunk.write_section_blocks(s, |entry| {
                 let (x, z, y) = (entry & 15, (entry >> 4) & 15, entry >> 8);
                 let state = blocks[self.block_index(ox, oz, s, x, y, z)];
@@ -1103,6 +1131,41 @@ fn valid_biome(biome: u32, count: usize) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn population_rows_preserve_neighbours_and_ignore_invalid_states() {
+        use soulshale_data::block::ids;
+        soulshale_chunk::facts::install_vanilla(&[], &[], 1);
+        let area = Area {
+            radius: 1,
+            w: 48,
+            min_y: -16,
+            height: 32,
+            default_biome: 0,
+        };
+        let air = ids::AIR.default_state().0;
+        let chest = ids::CHEST.default_state().0;
+        let mut chunk = Chunk::new(-16, 32, 0, air);
+        chunk.set_block(15, 2, 7, chest);
+        let mut blocks = vec![u32::MAX; area.blocks_len()];
+        let mut biomes = vec![u32::MAX; area.biomes_len()];
+        area.read(&chunk, 2, 1, Some(&mut blocks), &mut biomes);
+        let at = (18 * 48 + 23) * 48 + 47;
+        assert_eq!(blocks[at], u32::from(chest));
+        assert_eq!(blocks[at + 1], u32::MAX);
+        assert_eq!(blocks[16 * 48 + 32], u32::from(air));
+        assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        blocks[at] = u32::MAX;
+        assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        blocks[at - 1] = u32::from(chest);
+        assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+        assert_eq!(chunk.block(15, 2, 7), Some(chest));
+        assert_eq!(chunk.block(14, 2, 7), Some(chest));
+        assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        biomes[4 * 12 + 8] = 1;
+        assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+    }
 
     #[test]
     fn population_reads_only_matching_owned_block_entities() {
