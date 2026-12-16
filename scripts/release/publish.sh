@@ -15,7 +15,7 @@
 # themselves. scripts/release-guard.sh keeps release scripts to these two pushes.
 #
 # Works only on origin refs: the local checkout is never touched, so a dirty or switched clone
-# does not matter. Needs git and an authenticated gh.
+# does not matter. Needs git, cosign, unzip and an authenticated gh.
 set -euo pipefail
 
 : "${VERSION:?set VERSION, e.g. 0.1.0-beta.8}"
@@ -74,6 +74,9 @@ else
     else
         echo "CI green on dev"
     fi
+
+    step "Verify plugin releases for $dev"
+    "$root/scripts/release/verify-plugins.sh" "$TAG" "soulshale-${VERSION}-mc${MC}" "$dev"
 
     step "2. Promote dev to main and tag"
     if [[ "$(git -C "$root" rev-parse origin/main)" != "$dev" ]]; then

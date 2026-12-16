@@ -500,7 +500,26 @@ release list in GitHub's format (`tag_name`, `html_url`, `assets[].name`,
 `assets[].browser_download_url`); the list and its files may then be served over plain HTTP.
 
 To release: set the workspace version (and the `version` of every internal crate in
-`[workspace.dependencies]`), land it on dev, promote dev to main and push the tag
+`[workspace.dependencies]`) and land it on dev. From Beta.35, first release the four
+plugins for the same verified dev commit. Keep dev at that commit until the server is tagged.
+Run each plugin's `release.yml` on its main branch with `server` set to the full dev commit
+and `publish` set to true. Leaving out `publish` builds an artifact only. For example, after
+checking the release commit and obtaining approval for publication:
+
+```sh
+server=$(git rev-parse origin/dev)
+for plugin in trim voice tablist distant; do
+    gh workflow run release.yml --repo "hthoene/soulshale-$plugin" --ref main -f server="$server" -f publish=true
+done
+```
+
+The workflows build from `plugins.lock` and the server's Distant sources. Each repository
+publishes the matching server tag, one package, signed checksums and build attestations.
+Wait for all four releases. If one fails, retry only the missing release for the same commit.
+`scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
+server commit before promotion. The server workflow repeats this check before publishing.
+
+Promote dev to main and push the tag
 `v<version>+mc<minecraft>` on that commit. The tag starts `.github/workflows/release.yml`:
 
 - It builds the release profile for Linux (static musl, x86_64 and aarch64, cargo-zigbuild on a
