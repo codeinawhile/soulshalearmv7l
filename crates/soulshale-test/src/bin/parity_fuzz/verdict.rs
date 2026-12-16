@@ -10,14 +10,58 @@ pub(super) const UNREGISTERED: &str = "(unregistered)";
 /// The summary line with the number of unregistered divergences.
 pub(super) const UNREGISTERED_LINE: &str = "Unregistered divergences:";
 
-/// Separate generated block failures before keeping only the smallest case per signature.
+/// Separate scoped exceptions before keeping only the smallest case per signature.
 pub(super) fn finding_key(name: &str, outcome: &super::Outcome) -> Option<String> {
     match outcome {
         super::Outcome::Diverges(tick, sig, _) if sig == "block" && name.starts_with("gen_") => {
             Some(format!("block_{tick}_{name}"))
         }
+        super::Outcome::Diverges(3716, sig, diff)
+            if name == "session_30100_2026_12_05_12_07_08_s2"
+                && sig == "entities missing: [EntityObs"
+                && silverfish_rng_only(diff) =>
+        {
+            Some("silverfish_rng_s2_3716".into())
+        }
         _ => outcome.signature(),
     }
+}
+
+fn silverfish_rng_only(diff: &[String]) -> bool {
+    fn fish(obs: &str) -> Option<(&str, u64, &str)> {
+        let detail = obs.strip_prefix("kind: \"minecraft:silverfish\"")?;
+        let (before, tail) = detail.split_once("\"rng\": Number(")?;
+        let (rng, after) = tail.split_once(')')?;
+        Some((before, rng.parse().ok()?, after))
+    }
+    fn pair(line: &str) -> Option<(&str, &str)> {
+        let (first, second) = line
+            .strip_prefix("EntityObs { ")?
+            .split_once(", EntityObs { ")?;
+        (!second.contains("EntityObs { ")).then_some((first, second))
+    }
+
+    let [missing, unexpected, rest @ ..] = diff else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (
+        missing.strip_prefix("tick 3716 entities missing: ["),
+        unexpected.strip_prefix("tick 3716 entities unexpected: ["),
+    ) else {
+        return false;
+    };
+    if rest
+        .first()
+        .is_some_and(|line| line.starts_with("tick 3716 "))
+    {
+        return false;
+    }
+    let (Some((a1, a2)), Some((b1, b2))) = (pair(a), pair(b)) else {
+        return false;
+    };
+    [(a1, b1), (a2, b2)].into_iter().all(|(x, y)| {
+        matches!((fish(x), fish(y)), (Some((p, r, s)), Some((q, t, u))) if p == q && s == u && r != t)
+    })
 }
 
 /// Whether the found divergence `name` is registered with its cause and owner
@@ -232,6 +276,45 @@ mod tests {
                 known
             );
         }
+    }
+
+    #[test]
+    fn silverfish_registration_excludes_other_replay_differences() {
+        let name = "session_30100_2026_12_05_12_07_08_s2";
+        let fish = r#"EntityObs { kind: "minecraft:silverfish", "rng": Number(1) }"#;
+        let missing = format!("tick 3716 entities missing: [{fish}, {fish}]");
+        let unexpected = missing
+            .replace("missing", "unexpected")
+            .replace("(1)", "(2)");
+        let known = |scenario, tick, a, b| {
+            let outcome = super::super::Outcome::Diverges(
+                tick,
+                "entities missing: [EntityObs".into(),
+                vec![a, b],
+            );
+            let key = finding_key(scenario, &outcome).expect("session divergence");
+            registered(&super::super::found_name(scenario, &key))
+        };
+        assert!(known(name, 3716, missing.clone(), unexpected.clone()));
+        assert!(!known(
+            "session_other_s2",
+            3716,
+            missing.clone(),
+            unexpected.clone()
+        ));
+        assert!(!known(name, 3717, missing.clone(), unexpected.clone()));
+        assert!(!known(
+            name,
+            3716,
+            missing.replace("silverfish", "item"),
+            unexpected.replace("silverfish", "item")
+        ));
+        assert!(!known(
+            name,
+            3716,
+            missing,
+            unexpected.replace("kind", "motion")
+        ));
     }
 
     #[test]
