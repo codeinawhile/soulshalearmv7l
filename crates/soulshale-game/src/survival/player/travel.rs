@@ -100,13 +100,23 @@ const GRAVITY: f64 = 0.08;
 
 /// `getEffectiveGravity` of a player.
 pub(super) fn player_gravity(entity: &EntityMut<'_>, player: &PlayerData) -> f64 {
-    let gravity = if entity.as_ref().flags().contains(EntityFlags::NO_GRAVITY) {
+    gravity_for_motion(
+        entity.as_ref().flags(),
+        player,
+        entity.as_ref().velocity().y,
+    )
+}
+
+pub(super) fn gravity_for_motion(flags: EntityFlags, player: &PlayerData, dy: f64) -> f64 {
+    let gravity = if flags.contains(EntityFlags::NO_GRAVITY) {
         0.0
     } else {
         GRAVITY
     };
-    let falling = entity.as_ref().velocity().y <= 0.0;
-    player.survival.effects.effective_gravity(gravity, falling)
+    player
+        .survival
+        .effects
+        .effective_gravity(gravity, dy <= 0.0)
 }
 
 /// `getOnPos(offset)` of the player at `pos`, from its supporting block.
