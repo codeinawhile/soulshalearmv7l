@@ -93,7 +93,7 @@ import net.minecraft.world.ticks.ScheduledTick;
  * the seed. The action {@code bonemeal} uses bone meal on a block ({@code
  * BoneMealItem.growCrop}).
  *
- * <p>The Nether and the End are flat in every scenario. Scenarios with {@code "dimensions":
+ * <p>The Nether and the End default to flat terrain. Scenarios with {@code "dimensions":
  * true} run with all three dimensions and players that load chunks; their region lies in {@code
  * dimension}, the entities of their {@code views} (regions of other dimensions) join the frames
  * with their {@code dim}, and block operations work in their {@code dimension}. Before every
@@ -144,6 +144,7 @@ public final class ScenarioRecorder {
   /** The server's view distance of the scenario ({@code "view_distance"}, default 2). */
   private static int viewDistance = VIEW_DISTANCE;
 
+  private static final String NETHER = "minecraft:the_nether";
   private static final String OVERWORLD = "minecraft:overworld";
 
   private ScenarioRecorder() {}
@@ -470,7 +471,7 @@ public final class ScenarioRecorder {
 
     ParityHooks.reset();
     Path dir = Files.createTempDirectory("soulshale-parity");
-    // Across dimensions: the Nether and the End are flat too, and players load chunks.
+    // Across dimensions, players load chunks.
     boolean dimensions = scenario.has("dimensions") && scenario.get("dimensions").getAsBoolean();
     // `world.dimensions` (#1124): the snapshots of other dimensions, by dimension key.
     Map<String, Path> snapshots = new java.util.LinkedHashMap<>();
@@ -520,10 +521,13 @@ public final class ScenarioRecorder {
     if (normalEnd && !dimensions) {
       throw new IllegalArgumentException("\"end\" needs \"dimensions\"");
     }
-    // The Nether and the End are flat in every scenario: without "dimensions" an entity that
-    // goes through a portal still reaches Vanilla's other level, and generated terrain there
-    // (lava flowing into mushrooms, falling gravel) would create entities whose ids and seeds
-    // depend on when the worker threads finish its chunks.
+    boolean normalNether = snapshots.containsKey(NETHER);
+    boolean freshNether = false;
+    if (normalNether) {
+      try (Stream<Path> regions = Files.list(snapshots.get(NETHER).resolve("region"))) {
+        freshNether = regions.noneMatch(path -> path.toString().endsWith(".mca"));
+      }
+    }
     // `features`: experimental feature flags of the world (not with "dimensions").
     List<String> features = new ArrayList<>();
     if (scenario.has("features") && !scenario.getAsJsonArray("features").isEmpty()) {
@@ -546,7 +550,7 @@ public final class ScenarioRecorder {
             : null);
     ParityServer server =
         ParityServer.start(
-            dir, seed, layers, biome, true, datapack, normalEnd, features, hardcore);
+            dir, seed, layers, biome, !normalNether, datapack, normalEnd, features, hardcore);
     ScenarioEntities entities = null;
     // The checkpoint (#392), written once the server has stopped and saved its world.
     Path checkpointTo = null;
@@ -593,16 +597,11 @@ public final class ScenarioRecorder {
         ParityHooks.deferEntityLoads(true);
         deferTicking(level);
         // Missing chunks of the overworld come from the normal generator (Soulshale's scenario
-        // world decorates them in this order too); the Nether and the End are flat.
+        // world decorates them in this order too).
         if (level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
           predecorate(level, loading);
         }
-        for (int cx = loading.minX; cx <= loading.maxX; cx++) {
-          for (int cz = loading.minZ; cz <= loading.maxZ; cz++) {
-            level.setChunkForced(cx, cz, true);
-          }
-        }
-        settle(server, level, loading);
+        forceAndSettle(server, level, loading);
       } else {
         loadRegion(server, level, min, max, warmUp);
       }
@@ -622,6 +621,7 @@ public final class ScenarioRecorder {
         server.drainEveryTask();
       }
       List<View> views = new ArrayList<>();
+      List<Area> pendingNether = new ArrayList<>();
       if (scenario.has("views")) {
         if (!dimensions) {
           throw new IllegalArgumentException("views need \"dimensions\"");
@@ -634,14 +634,16 @@ public final class ScenarioRecorder {
           if (snapshot != null) {
             // Like the region of a snapshot: without game ticks.
             Area loading = new Area(w.min, w.max);
+            // Before the first visit, ticking generated lava can spawn drops that consume
+            // entity seeds in the overworld. Keep observing the view from frame zero.
+            if (freshNether && w.dimension.equals(NETHER)) {
+              pendingNether.add(loading);
+              views.add(w);
+              continue;
+            }
             ParityHooks.deferEntityLoads(true);
             deferTicking(viewLevel);
-            for (int cx = loading.minX; cx <= loading.maxX; cx++) {
-              for (int cz = loading.minZ; cz <= loading.maxZ; cz++) {
-                viewLevel.setChunkForced(cx, cz, true);
-              }
-            }
-            settle(server, viewLevel, loading);
+            forceAndSettle(server, viewLevel, loading);
           } else {
             loadRegion(server, viewLevel, w.min, w.max, warmUp);
           }
@@ -900,6 +902,15 @@ public final class ScenarioRecorder {
         }
         entities.clientEnd();
         if (dimensions) {
+          if (!pendingNether.isEmpty() && !server.level(NETHER).players().isEmpty()) {
+            ServerLevel nether = server.level(NETHER);
+            for (Area loading : pendingNether) {
+              ParityHooks.deferEntityLoads(true);
+              deferTicking(nether);
+              forceAndSettle(server, nether, loading);
+            }
+            pendingNether.clear();
+          }
           settlePlayers(server, playerAreas);
         }
         server.step();
@@ -1122,6 +1133,16 @@ public final class ScenarioRecorder {
     Field managerField = ServerLevel.class.getDeclaredField("entityManager");
     managerField.setAccessible(true);
     return (PersistentEntitySectionManager<?>) managerField.get(level);
+  }
+
+  private static void forceAndSettle(ParityServer server, ServerLevel level, Area loading)
+      throws Exception {
+    for (int cx = loading.minX; cx <= loading.maxX; cx++) {
+      for (int cz = loading.minZ; cz <= loading.maxZ; cz++) {
+        level.setChunkForced(cx, cz, true);
+      }
+    }
+    settle(server, level, loading);
   }
 
   /** The chunks a settle checks: around every chunk a scenario forced or unforced. */

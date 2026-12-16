@@ -3,8 +3,8 @@
 //! profile).
 //!
 //! The server runs without network, its compute jobs inline, its chunks in memory and its
-//! chunk tickets blocking ([`soulshale_server::ServerBuilder::harness`]); every dimension is
-//! flat like the recorder's (`ParityServer` with `flatOthers`). A step is one iteration of the
+//! chunk tickets blocking ([`soulshale_server::ServerBuilder::harness`]); the generators
+//! match the recorder (`ParityServer`). A step is one iteration of the
 //! server's tick loop without its clock; players join through the server's join code on a
 //! connection nobody reads, and a `use_item` action is their `use_item` packet. Everything
 //! between the worlds (portals, ender pearls, `execute in`, `/tp`) is the server's own code.
@@ -100,6 +100,8 @@ pub struct ServerWorld {
     dir: PathBuf,
     /// The world block ops and observations work in.
     selected: WorldId,
+    /// A new Nether starts ticking its views on the first visit.
+    pending_nether: Option<(WorldId, Vec<ChunkPos>)>,
     /// Scenario names by UUID: an entity that changes worlds is a new entity there.
     names: Vec<(u128, String)>,
     /// The packet queues of the scenario players.
@@ -219,6 +221,11 @@ impl ServerWorld {
             .map_err(|e| e.to_string())?;
         let overworld = spec.layers.clone();
         let (normal_end, normal_overworld) = (spec.normal_end, spec.snapshot.is_some());
+        let nether = spec
+            .snapshot_dimensions
+            .iter()
+            .find(|(key, _)| key == NETHER);
+        let normal_nether = nether.is_some();
         if normal_end || normal_overworld {
             // The built-in generators fill the slot; the scenario's serve the other dimensions.
             builder.wrap_chunk_generator(move |built_in| {
@@ -227,6 +234,7 @@ impl ServerWorld {
                     pack_dimensions,
                     built_in: Some(built_in),
                     normal_end,
+                    normal_nether,
                     normal_overworld,
                 })
             });
@@ -237,15 +245,17 @@ impl ServerWorld {
                     pack_dimensions,
                     built_in: None,
                     normal_end: false,
+                    normal_nether: false,
                     normal_overworld: false,
                 }))
                 .map_err(|e| e.to_string())?;
         }
         let mut server = builder.start().map_err(|e| e.to_string())?;
         // The recorder's flat world (`isFlatWorld`) and the sea levels of its generators: flat
-        // ones -63, the normal overworld of a snapshot 63, the normal End 0.
+        // ones -63, the normal overworld 63, the normal Nether 32, the normal End 0.
         server.set_generator_info(!normal_overworld, |dimension| match dimension {
             OVERWORLD if normal_overworld => 63,
+            NETHER if normal_nether => 32,
             END if normal_end => 0,
             _ => -63,
         });
@@ -264,6 +274,7 @@ impl ServerWorld {
             spec: spec.clone(),
             dir,
             selected,
+            pending_nether: None,
             names: Vec::new(),
             players: Vec::new(),
             selected_player: WorldId(0),
@@ -295,24 +306,7 @@ impl ServerWorld {
             Vec::new()
         };
         // The regions' chunks, forced like `/forceload`, until they tick with their entities.
-        let mut areas = vec![(world.selected, spec.forced.clone())];
-        for view in &spec.views {
-            areas.push((
-                world_id(&world.server, &view.dimension)?,
-                view.forced.clone(),
-            ));
-        }
-        for (id, chunks) in &areas {
-            let level = world.server.world(*id).level_mut();
-            for &pos in chunks {
-                let Level {
-                    chunks: runtime,
-                    forced,
-                    ..
-                } = level;
-                forced.set(runtime, pos, true);
-            }
-        }
+        let areas = world.force_regions(spec, nether.map(|(_, dir)| dir.as_path()))?;
         // Vanilla's tickets of the decoration expire with the settle's first purge.
         let level = world.server.world(overworld).level_mut();
         for ticket in predecorated {
@@ -345,6 +339,48 @@ impl ServerWorld {
         }
         world.level_mut().set_entity_seed(!spec.seed);
         Ok(world)
+    }
+
+    fn force_regions(
+        &mut self,
+        spec: &WorldSpec,
+        nether: Option<&std::path::Path>,
+    ) -> Result<Vec<(WorldId, Vec<ChunkPos>)>, String> {
+        let fresh_nether = if let Some(dir) = nether {
+            let mut fresh = true;
+            for entry in std::fs::read_dir(dir.join("region")).map_err(|e| e.to_string())? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.extension().is_some_and(|ext| ext == "mca") {
+                    fresh = false;
+                    break;
+                }
+            }
+            fresh
+        } else {
+            false
+        };
+        let mut areas = vec![(self.selected, spec.forced.clone())];
+        for view in &spec.views {
+            let id = world_id(&self.server, &view.dimension)?;
+            if fresh_nether && view.dimension == NETHER {
+                self.pending_nether
+                    .get_or_insert_with(|| (id, Vec::new()))
+                    .1
+                    .extend(&view.forced);
+            } else {
+                areas.push((id, view.forced.clone()));
+            }
+        }
+        for (id, chunks) in &areas {
+            Self::force_chunks(self.server.world(*id).level_mut(), chunks);
+        }
+        Ok(areas)
+    }
+
+    fn force_chunks(level: &mut Level, chunks: &[ChunkPos]) {
+        for &pos in chunks {
+            level.forced.set(&mut level.chunks, pos, true);
+        }
     }
 
     /// Like the recorder after its settle: a snapshot's world without its entities drops what
@@ -484,6 +520,12 @@ impl ServerWorld {
     /// became visible since the last tick have their entities before the next one (Soulshale
     /// would load them at the end of that tick).
     fn settle_chunks(&mut self) {
+        if let Some((id, chunks)) = &self.pending_nether
+            && self.server.world_ref(*id).level().entities.player_count() > 0
+        {
+            Self::force_chunks(self.server.world(*id).level_mut(), chunks);
+            self.pending_nether = None;
+        }
         let ordered = self.spec.snapshot.is_some();
         let worlds: Vec<WorldId> = self.server.global().world.dimensions.worlds().collect();
         for id in worlds {

@@ -51,7 +51,7 @@
 //! - `setup`: applied without updates before frame 0 (`set`, `fill`; `place` with updates).
 //! - `dimensions`: `true` runs the scenario with all three dimensions on the server, ticked
 //!   one after another in Vanilla's order (`performance.tick.parallel-dimensions = false`): the
-//!   Nether and the End are flat too (bedrock, then netherrack or end stone up to y 3), players
+//!   Nether and the End default to flat terrain (bedrock, then netherrack or end stone up to y 3), players
 //!   load chunks like on a normal server (view and simulation distance 2), and every chunk
 //!   ticket loads its chunks at once, like Vanilla's synchronous loads of a teleport. Then
 //!   `dimension` is the dimension of the region (default the overworld), `views` are more
@@ -237,7 +237,9 @@
 //!   `world.entities: true` (the parity world corpus, #244) the snapshot's `entities/` load
 //!   with its chunks (their randoms from their UUIDs, see `entity_seed`) and nothing is
 //!   removed. The saved data of each recorded dimension (`data/`: the dragon fight, the
-//!   border, ...) loads on both servers.
+//!   border, ...) loads on both servers. A Nether in `world.dimensions` generates missing
+//!   chunks from the seed. If it has no saved regions, its views are forced on first visit
+//!   so that early fluid ticks and drops cannot change the recorded overworld.
 //! - `world.generated: true`: the region's chunks are not in the snapshot; both servers
 //!   generate them during the run. Vanilla post-processes such chunks in the order its worker
 //!   threads finish them, which varies from run to run (#388, #396: the same leaf ticks in up
