@@ -5,7 +5,7 @@ use crate::actions::{Game, LocationEffects, MobActions, Spawn};
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
-/// The survival effects of one accepted client move, in Vanilla's order: the jump's exhaustion,
+/// The survival effects of one client move, in Vanilla's order: the jump's exhaustion,
 /// `doCheckFallDamage`, the fall reset after moving up and `checkMovementStatistics`.
 pub fn on_move(
     entity: &mut EntityMut<'_>,
@@ -93,26 +93,19 @@ pub fn on_move(
         let support = player.survival.supporting;
         movement_emission(entity, player, env, moving, movement, support);
     }
-    if mv.accepted {
-        check_supporting(
-            entity,
-            player,
-            env,
-            mv.on_ground,
-            mv.to,
-            Some(mv.to - mv.from),
-        );
-    }
+    // A rejected move checks the fall after teleporting back. The collision's supporting
+    // block can differ from the block under the restored position.
+    let displacement = mv.to - mv.from;
+    check_supporting(entity, player, env, mv.on_ground, mv.to, Some(displacement));
     check_fall_damage(
         entity,
         player,
         env,
-        mv.to - mv.from,
+        displacement,
         (mv.on_ground, crouching),
         mv.known_movement,
     );
     if !mv.accepted {
-        // The rejected move only checks the fall damage before the player goes back.
         return;
     }
     if mv.moved_upwards {
@@ -171,7 +164,7 @@ fn jump_from_ground(
     entity.set_flags(EntityFlags::HAS_IMPULSE, true);
 }
 
-/// [`on_move`] of the tick's accepted client moves of a player, in order. An attack of the
+/// [`on_move`] of the tick's client moves of a player, in order. An attack of the
 /// tick learns the fall distance of the moves before its packet
 /// ([`crate::player::AttackPose::fall_distance`]: a falling hit stays critical when the
 /// client lands in the same batch).
