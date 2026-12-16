@@ -17,7 +17,8 @@ def source(name):
     repo, rev = pin["repo"], pin["rev"]
     if repo != f"https://github.com/hthoene/soulshale-{name}" or not re.fullmatch("[0-9a-f]{40}", rev):
         sys.exit(f"Invalid source pin for {name}")
-    cache = ROOT / "target/plugin-sources"
+    # The Rust build cache prunes files inside target before saving it.
+    cache = ROOT / ".plugin-sources"
     path = cache / rev
     if not path.exists():
         cache.mkdir(parents=True, exist_ok=True)
