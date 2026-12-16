@@ -11516,7 +11516,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 19
+#define SOUL_PLAYERS_MINOR 20
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -11841,6 +11841,11 @@ struct SoulPlayers {
      * viewer-specific overrides. Collected in one call without world access.
      */
     SoulStatus (*hidden_by_default)(SoulPluginId plugin, const SoulListSink_Uuid *out);
+    /**
+     * Since 1.20. The online player's current item use hand (one of `hand`, -1 if
+     * idle). Available in packet callbacks without borrowing the player's world.
+     */
+    SoulStatus (*item_use_hand)(SoulPluginId plugin, SoulUuid player, int32_t *out);
 };
 
 /**

@@ -816,7 +816,7 @@ fn apply_item_blocking(
             let sink = std::sync::Arc::clone(&player.connection.sink);
             player.survival.cooldowns.add(&stack, ticks, sink.as_ref());
             // `stopUsingItem`: the item (still in hand) vibrates.
-            player.survival.using_item = None;
+            player.set_using_item(None);
             player.survival.stabbed = Vec::new();
             if soulshale_item::consumable::use_vibrations(&stack) {
                 crate::output::game_event(

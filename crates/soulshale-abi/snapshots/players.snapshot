@@ -1,4 +1,4 @@
-abi 1.19
+abi 1.20
 const sound_source::MASTER: u32 = 0
 const sound_source::MUSIC: u32 = 1
 const sound_source::RECORD: u32 = 2
@@ -146,7 +146,7 @@ struct KnownPlayer size=40 align=8
   size: u32 @0
   player: Uuid @8
   name: Str @24
-struct Players size=456 align=8
+struct Players size=464 align=8
   online(plugin:PluginId)->Each<Uuid> [global] @8
   find(plugin:PluginId,name:Str)->Uuid [global] @16
   name(plugin:PluginId,player:Uuid)->Str [global] @24
@@ -203,3 +203,4 @@ struct Players size=456 align=8
   spectator_target(ctx:Ctx,player:Uuid)->Uuid [read(player)] @432
   move_now(ctx:Ctx,player:Uuid,to:In<Location>) [host] @440
   hidden_by_default(plugin:PluginId)->Each<Uuid> [global] @448
+  item_use_hand(plugin:PluginId,player:Uuid)->i32 [global] @456

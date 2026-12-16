@@ -133,6 +133,16 @@ impl PlayerData {
         self.game_mode == GameMode::Creative || self.unseen()
     }
 
+    /// Publish hand changes for concurrent packet callbacks at the same time as the
+    /// owner changes item use, including forced stops.
+    pub(crate) fn set_using_item(&mut self, item: Option<using::UsingItem>) {
+        self.survival.using_item = item;
+        self.connection.presence.item_use.store(
+            using::living_flags(item),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
     /// `restoreFrom` after a death, with `keep_rule` the `keepInventory` game rule (a plugin's
     /// choice at death wins, spectators always keep). Without keeping, the new player starts
     /// empty (no `transferInventoryXpAndScore`), also of what reached the inventory on the
@@ -149,6 +159,7 @@ impl PlayerData {
             inventory.saddle = crate::item::ItemStack::EMPTY;
         }
         self.survival = self.survival.respawned(keep);
+        self.set_using_item(None);
     }
 
     /// The data of no player, to hold a player's row while its own data is out (see

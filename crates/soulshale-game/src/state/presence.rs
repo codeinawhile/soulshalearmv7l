@@ -23,6 +23,7 @@ pub struct RemotePlayer {
 pub struct Presence {
     pub(crate) positions: Mutex<Slots>,
     pub(crate) hidden: std::sync::atomic::AtomicBool,
+    pub(crate) item_use: std::sync::atomic::AtomicU8,
 }
 
 #[derive(Debug, Default)]
