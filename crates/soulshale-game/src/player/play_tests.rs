@@ -483,6 +483,40 @@ fn use_on(pos: BlockPos, cursor_y: f32) -> UseItemOn {
     }
 }
 
+#[test]
+fn replacing_water_after_a_turn_uses_head_yaw_for_wall_torches() {
+    use soulshale_base::Direction;
+    use soulshale_data::block::property::FACING;
+    use soulshale_data::item::ids::TORCH;
+
+    let mut world = crate::level::tests::flat_level();
+    let pos = BlockPos::new(2, 0, 2);
+    for side in [Direction::North, Direction::South] {
+        world.set_block_and_update(pos.relative(side), blocks::STONE.default_state());
+    }
+    world.set_block_and_update(pos, blocks::WATER.default_state());
+    let mode = GameMode::Survival;
+    let player =
+        crate::block::spawner_tests::add_player(&mut world, Vec3::new(0.5, 0.0, 0.5), mode);
+    let mut level = TestLevel {
+        world: Some(Box::new(world)),
+        ..TestLevel::default()
+    };
+    let inventory = with_ctx(None, &mut level, mode, ItemStack::new(TORCH.0, 2), |ctx| {
+        ctx.actor.entity = Some(player);
+        ctx.actor.y_rot = -168.609_38;
+        ctx.actor.x_rot = 34.5;
+        let mut packet = use_on(pos, 0.5);
+        packet.face = 3;
+        packet.cursor_z = 1.0;
+        Digging::new().use_item_on(ctx, &packet, &Sink::default());
+    });
+    let torch = level.block(pos);
+    assert!(torch.is(blocks::WALL_TORCH));
+    assert_eq!(torch.get(FACING), Some(Direction::North));
+    assert_eq!(inventory.items[0].count, 1);
+}
+
 /// Placing through walls with a forged hit location: a hit far outside the clicked block (or
 /// a NaN one) is rejected; a real hit places the block and survival players lose the item.
 #[test]

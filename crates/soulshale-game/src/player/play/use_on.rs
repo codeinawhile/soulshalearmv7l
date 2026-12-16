@@ -252,7 +252,7 @@ impl Digging {
         if ctx.actor.game_mode == GameMode::Adventure && !item_use::can_place_on(ctx, &stack, pos) {
             return false;
         }
-        let place_ctx = PlaceContext::new(
+        let mut place_ctx = PlaceContext::new(
             pos,
             face,
             hit,
@@ -263,6 +263,11 @@ impl Digging {
             item::item_id(&stack),
             &LevelReader(&*ctx.level),
         );
+        if let Some(id) = ctx.actor.entity
+            && let Some(player) = ctx.level.level().and_then(|l| l.entities.store.get(id))
+        {
+            place_ctx.y_head_rot = player.rot().y_head_rot;
+        }
         let (place_ctx, too_high) =
             place::update_placement_context_checked(&place_ctx, &LevelReader(&*ctx.level));
         let Some(place_ctx) = place_ctx else {
