@@ -23,10 +23,10 @@ pub(super) struct ScenarioGenerators {
     pub(super) overworld: Vec<(String, u32)>,
     /// The flat layers of the scenario data pack's dimensions, by dimension key.
     pub(super) pack_dimensions: PackDimensions,
-    /// The server's own generators, for the End of `"end": "normal"` and the overworld of a
-    /// snapshot.
+    /// The server's own generators, for the End of `"end": "normal"` and recorded dimensions.
     pub(super) built_in: Option<Box<dyn ChunkGeneratorProvider>>,
     pub(super) normal_end: bool,
+    pub(super) normal_nether: bool,
     /// A snapshot world: its missing chunks come from the normal overworld generator, like the
     /// recorder's (`world.snapshot`).
     pub(super) normal_overworld: bool,
@@ -45,6 +45,7 @@ impl ChunkGeneratorProvider for ScenarioGenerators {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
         if let Some(normal) = &self.built_in
             && ((self.normal_end && world.dimension == END)
+                || (self.normal_nether && world.dimension == NETHER)
                 || (self.normal_overworld && world.dimension == OVERWORLD))
         {
             return normal.create(world);
