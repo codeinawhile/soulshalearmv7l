@@ -580,7 +580,6 @@ impl WorldPlayers {
             &player.survival,
             &player.inventory,
             t.global,
-            &level.chunks,
         );
         actor.respawn_here = player
             .survival

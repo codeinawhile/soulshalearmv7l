@@ -88,7 +88,6 @@ impl WorldPlayers {
                 &player.survival,
                 &player.inventory,
                 global,
-                &level.chunks,
             );
             let aabb = entity.aabb();
             let network_id = entity.network_id().0;
@@ -772,7 +771,6 @@ impl PlayerWalk<'_> {
                 &player.survival,
                 &player.inventory,
                 self.global,
-                &level.chunks,
             );
             let me = Ticking {
                 id,

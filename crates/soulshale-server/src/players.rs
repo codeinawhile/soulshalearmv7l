@@ -853,7 +853,6 @@ fn actor_of(
     survival: &Survival,
     inventory: &soulshale_game::inventory::PlayerInventory,
     global: &Global,
-    chunks: &Chunks,
 ) -> Actor {
     let permission_level = crate::commands::permission_level(&global.parts(), entity.uuid());
     player_actor(
@@ -863,7 +862,6 @@ fn actor_of(
         survival,
         inventory,
         permission_level,
-        chunks,
     )
 }
 
