@@ -284,6 +284,10 @@ pub(super) fn publish_results(root: &Path, run: &Value) -> Result<()> {
     let stamp = run["date"].as_str().ok_or("the run has no date")?;
     let latest_path = dir.join("latest.json");
     let mut latest = crate::read_json(&latest_path).unwrap_or_else(|_| json!({ "scenarios": {} }));
+    let series = &run["environment"]["series"];
+    if latest["date"].is_string() && latest["environment"]["series"] != *series {
+        return Err("cannot combine benchmark series with different Java heap settings".into());
+    }
     if latest["date"].as_str().is_some_and(|d| d > stamp) {
         return Err(format!(
             "results of a newer run ({}) are already published",
@@ -358,6 +362,9 @@ pub(super) fn publish_results(root: &Path, run: &Value) -> Result<()> {
         "headline": headlines,
         "metrics": metrics,
     });
+    if series.is_string() {
+        entry["series"] = series.clone();
+    }
     if let Some(b) = run["hardware"]["baseline"].as_str() {
         entry["baseline"] = json!(b);
     }

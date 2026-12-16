@@ -55,6 +55,22 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     if scenario.name == "join-storm" {
         result["bot_cpus"] = ctx.hardware["bots"]["cpus"].clone();
     }
+    // A vanished JVM is a measurement error, even if a capacity ramp returned earlier steps.
+    if let Ok((target, _)) = target_of(server) {
+        if !matches!(scenario.kind, Kind::Pregen) && small_java(ctx, target) {
+            if let Err(e) = stop(ctx, target)
+                && result["status"] != "error"
+            {
+                result["status"] = json!("error");
+                result["note"] = json!(first_line(&e));
+            }
+        } else {
+            let _ = bench_cmd(&ctx.host, &["stop", target.name()]);
+        }
+        if matches!(target, Target::Velocity | Target::SoulshaleProxy) {
+            let _ = bench_cmd(&ctx.host, &["stop", "soulshale"]);
+        }
+    }
     result["headline"] = headline(scenario, &result);
     println!(
         "   {}: {} {} ({})",
@@ -63,13 +79,6 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
         scenario.headline.1,
         result["status"].as_str().unwrap_or("?"),
     );
-    // Never leave a benchmark instance running.
-    if let Ok((target, _)) = target_of(server) {
-        let _ = bench_cmd(&ctx.host, &["stop", target.name()]);
-        if matches!(target, Target::Velocity | Target::SoulshaleProxy) {
-            let _ = bench_cmd(&ctx.host, &["stop", "soulshale"]);
-        }
-    }
     result
 }
 
@@ -94,6 +103,10 @@ pub(super) fn measure(ctx: &mut Ctx, scenario: &Scenario, server: &str, repeat: 
     let mut runs: Vec<Value> = Vec::new();
     loop {
         let r = measure_once(ctx, scenario, server);
+        if ctx.profile == "1c1g" && matches!(server, "paper" | "vanilla") && r["status"] == "error"
+        {
+            return r;
+        }
         let failed = r["status"] != "ok";
         runs.push(r);
         let quiet_runs = runs
@@ -300,7 +313,7 @@ fn weak(
     reset(ctx, target.name(), limits)?;
     let (_, profile) = target_of(server)?;
     let result = (|| {
-        let started = start(&ctx.host, target, profile)?;
+        let started = start(ctx, target, profile)?;
         if let Some(v) = started["version"].as_str() {
             ctx.versions.insert(server.to_owned(), v.to_owned());
         }
@@ -360,8 +373,32 @@ pub(super) fn reset(ctx: &mut Ctx, name: &str, limits: &str) -> Result<()> {
 /// `soulshale-bench start`; for Soulshale also checks that the server runs the rule profile
 /// asked for: a run in another profile measures another configuration under this one's name
 /// (#656: `soulshale-paper` rows that ran the `vanilla` profile).
-fn start(host: &str, target: Target, profile: Option<&str>) -> Result<Value> {
-    start_with(host, target, profile, &[])
+pub(super) fn start(ctx: &mut Ctx, target: Target, profile: Option<&str>) -> Result<Value> {
+    let started = start_with(&ctx.host, target, profile, &[])?;
+    if matches!(target, Target::Paper | Target::Vanilla) {
+        check_java(&mut ctx.limits, &started, &ctx.profile)?;
+    }
+    Ok(started)
+}
+
+fn check_java(limits: &mut Value, started: &Value, profile: &str) -> Result<()> {
+    let heap = &started["java_heap"];
+    // Older helpers do not report the command line. Never accept one for the new series.
+    if heap.is_null() && profile != "1c1g" {
+        return Ok(());
+    }
+    if profile == "1c1g" {
+        limits["java_heap"] = heap.clone();
+    }
+    if heap != super::java_heap(profile) {
+        return Err(format!("unexpected Java heap for {profile}: {heap}"));
+    }
+    if profile == "1c1g"
+        && (limits["profile"] != profile || started["memory_max_bytes"] != "1073741824")
+    {
+        return Err("expected the 1c1g profile with a 1 GiB memory limit".into());
+    }
+    Ok(())
 }
 
 /// [`start`] with environment variables for this start of Soulshale (`NAME=value`).
@@ -429,7 +466,7 @@ pub(super) fn fresh_start(
     }
     let limits = ctx.profile.clone();
     reset(ctx, target.name(), &limits)?;
-    let started = start(&ctx.host, target, profile)?;
+    let started = start(ctx, target, profile)?;
     if let Some(v) = started["version"].as_str() {
         ctx.versions.insert(server.to_owned(), v.to_owned());
     }
@@ -498,11 +535,23 @@ pub(super) fn check_references(ctx: &mut Ctx, servers: &[&str]) -> Result<()> {
     ))
 }
 
+fn small_java(ctx: &Ctx, target: Target) -> bool {
+    ctx.profile == "1c1g" && matches!(target, Target::Paper | Target::Vanilla)
+}
+
+fn stop(ctx: &Ctx, target: Target) -> Result<String> {
+    if small_java(ctx, target) {
+        bench_cmd(&ctx.host, &["stop", target.name(), "require-active"])
+    } else {
+        bench_cmd(&ctx.host, &["stop", target.name()])
+    }
+}
+
 fn startup(ctx: &mut Ctx, server: &str, target: Target, profile: Option<&str>) -> Result<Value> {
     let cold = fresh_start(ctx, server, target, profile)?;
     std::thread::sleep(Duration::from_secs(20));
-    bench_cmd(&ctx.host, &["stop", target.name()])?;
-    let warm = start(&ctx.host, target, profile)?;
+    stop(ctx, target)?;
+    let warm = start(ctx, target, profile)?;
     std::thread::sleep(Duration::from_secs(30));
     let idle = bench_json(&ctx.host, &["idle", target.name(), "30"])?;
     Ok(json!({
@@ -717,6 +766,23 @@ fn compact_step(step: &Value, bot_cpus: Option<f64>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn java_heap_follows_the_profile_on_every_start() {
+        let mut limits = json!({"profile": "1c1g"});
+        let mut started =
+            json!({"java_heap": "-Xms256M -Xmx640M", "memory_max_bytes": "1073741824"});
+        assert!(check_java(&mut limits, &Value::Null, "1c1g").is_err());
+        assert!(check_java(&mut limits, &started, "1c1g").is_ok());
+        assert_eq!(limits["java_heap"], started["java_heap"]);
+        started["memory_max_bytes"] = json!("8589934592");
+        assert!(check_java(&mut limits, &started, "1c1g").is_err());
+        limits["profile"] = json!("4c8g");
+        assert!(check_java(&mut limits, &started, "4c8g").is_err());
+        started["java_heap"] = json!("-Xms1G -Xmx6G");
+        assert!(check_java(&mut limits, &started, "4c8g").is_ok());
+        assert!(check_java(&mut limits, &started, "1c1g").is_err());
+    }
 
     #[test]
     fn weak_preserves_spikes_outside_the_median_run() {
