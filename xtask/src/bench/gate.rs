@@ -604,7 +604,7 @@ fn incomplete_small_comparisons_block_publication() {
     };
     let mut r = json!({"limits": {"profile": "1c1g"}, "status": "error"});
     for name in ["farm", "redstone"] {
-        assert!(!check_result(name, &r).is_empty());
+        assert_eq!(check_result(name, &r).len(), 1);
     }
     r["status"] = json!("ok");
     r["headline"] = json!(1.0);
@@ -613,11 +613,11 @@ fn incomplete_small_comparisons_block_publication() {
         {"target": 50, "players": 50, "movement": "straight:elytra"},
         {"target": 100, "players": 100, "movement": "straight:boat"}
     ]);
-    assert!(check_result("flight", &r).is_empty());
+    assert_eq!(check_result("flight", &r), Vec::<String>::new());
     r["steps"][1]["players"] = json!(0);
-    assert!(!check_result("flight", &r).is_empty());
+    assert_eq!(check_result("flight", &r).len(), 1);
     r["steps"].as_array_mut().unwrap().remove(1);
-    assert!(!check_result("flight", &r).is_empty());
+    assert_eq!(check_result("flight", &r).len(), 1);
 }
 
 #[test]
