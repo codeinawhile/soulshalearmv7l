@@ -637,6 +637,9 @@ public final class ScenarioRecorder {
             // Before the first visit, ticking generated lava can spawn drops that consume
             // entity seeds in the overworld. Keep observing the view from frame zero.
             if (freshNether && w.dimension.equals(NETHER)) {
+              // Decorate before the first portal loads its exit. Neighbouring features
+              // change which plants lava breaks, hence the ids of later item entities.
+              predecorate(viewLevel, loading);
               pendingNether.add(loading);
               views.add(w);
               continue;
