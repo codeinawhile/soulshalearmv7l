@@ -28,6 +28,19 @@ pub(super) fn finding_key(name: &str, outcome: &super::Outcome) -> Option<String
 }
 
 fn silverfish_rng_only(diff: &[String]) -> bool {
+    fn fish(obs: &str) -> Option<(&str, u64, &str)> {
+        let detail = obs.strip_prefix("kind: \"minecraft:silverfish\"")?;
+        let (before, tail) = detail.split_once("\"rng\": Number(")?;
+        let (rng, after) = tail.split_once(')')?;
+        Some((before, rng.parse().ok()?, after))
+    }
+    fn pair(line: &str) -> Option<(&str, &str)> {
+        let (first, second) = line
+            .strip_prefix("EntityObs { ")?
+            .split_once(", EntityObs { ")?;
+        (!second.contains("EntityObs { ")).then_some((first, second))
+    }
+
     let [missing, unexpected, rest @ ..] = diff else {
         return false;
     };
@@ -42,18 +55,6 @@ fn silverfish_rng_only(diff: &[String]) -> bool {
         .is_some_and(|line| line.starts_with("tick 3716 "))
     {
         return false;
-    }
-    fn fish(obs: &str) -> Option<(&str, u64, &str)> {
-        let detail = obs.strip_prefix("kind: \"minecraft:silverfish\"")?;
-        let (before, tail) = detail.split_once("\"rng\": Number(")?;
-        let (rng, after) = tail.split_once(')')?;
-        Some((before, rng.parse().ok()?, after))
-    }
-    fn pair(line: &str) -> Option<(&str, &str)> {
-        let (first, second) = line
-            .strip_prefix("EntityObs { ")?
-            .split_once(", EntityObs { ")?;
-        (!second.contains("EntityObs { ")).then_some((first, second))
     }
     let (Some((a1, a2)), Some((b1, b2))) = (pair(a), pair(b)) else {
         return false;
