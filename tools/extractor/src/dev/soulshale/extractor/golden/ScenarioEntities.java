@@ -207,17 +207,11 @@ final class ScenarioEntities {
     this.level = level;
     // Entity ids count from 1 in every scenario, like a fresh Soulshale world: mobs choose
     // goals on ticks of the parity of tickCount + id.
-    try {
-      Field f = ServerLevel.class.getDeclaredField("ENTITY_COUNTER");
-      f.setAccessible(true);
-      ((java.util.concurrent.atomic.AtomicInteger) f.get(null)).set(0);
-    } catch (ReflectiveOperationException ex) {
-      throw new IllegalStateException(ex);
-    }
+    continueIds(0);
   }
 
   /** New entities take the ids after {@code highest} (a snapshot's loaded entities). */
-  void continueIds(int highest) {
+  static void continueIds(int highest) {
     try {
       Field f = ServerLevel.class.getDeclaredField("ENTITY_COUNTER");
       f.setAccessible(true);

@@ -579,6 +579,9 @@ public final class ScenarioRecorder {
         server.getWorldData().overworldData().setGameTime(gameTime);
         Area loading = new Area(min, max);
         if (snapshotEntities) {
+          // Snapshot items already use their ids in the first tick. Start their ids at 1
+          // even when a previous scenario ran in this JVM.
+          ScenarioEntities.continueIds(0);
           ParityHooks.seedLoads();
         }
         // `setChunkForced` loads the chunk at once (`getChunk`), which already promotes chunks
@@ -667,7 +670,7 @@ public final class ScenarioRecorder {
             highest = Math.max(highest, e.getId());
           }
         }
-        entities.continueIds(highest);
+        ScenarioEntities.continueIds(highest);
       }
       // Drops from block updates during setup need their own stream, disjoint from tick UUIDs.
       ParityHooks.startStream(~seed);
