@@ -54,14 +54,7 @@ impl WorldPlayers {
             .filter(|(_, p)| p.unseen())
             .map(|(id, _)| id)
             .collect();
-        let mut lists = TickLists {
-            taken: Vec::new(),
-            equipment: Vec::new(),
-            attributes: Vec::new(),
-            taken_orbs: Vec::new(),
-            thrown: Vec::new(),
-            taken_projectiles: Vec::new(),
-        };
+        let mut lists = TickLists::default();
         let ctx = TickShared {
             global,
             dimension_name,
@@ -119,32 +112,66 @@ impl WorldPlayers {
             {
                 lists.attributes.push((id, update));
             }
-            // `Player.aiStep` → `touch`: item entities in the box grown by (1, 0.5, 1), where
-            // the player's server-side travel took it (as its push and the cubes' touch,
-            // `player_ai_step_end`).
-            // A passenger touches the box spanning it and its vehicle, grown by (1, 0, 1); a
-            // dead player touches nothing.
-            let own = player.survival.touch_box(aabb);
-            let reach = soulshale_game::mob::player_touch_area(&level.entities, id, own);
-            if !player.unseen() && player.survival.health > 0.0 {
-                pick_up_items(&ctx, level, player, &me, &reach, &mut lists);
-            }
-            // The rest of `touch`: one random experience orb of those the box touches.
-            if !player.unseen() && player.survival.health > 0.0 {
-                touch_orb(
-                    level,
-                    id,
-                    &mut player.survival,
-                    &mut player.inventory,
-                    &reach,
-                    global,
-                    &mut lists.taken_orbs,
-                );
-            }
+            touch(
+                level,
+                player,
+                (id, uuid, aabb),
+                (global, dimension_name),
+                ctx.gear_hooks,
+                &mut lists,
+            );
             tick_inventory(&ctx, level, player, &me);
         }
         level.entities.restore_players(players);
         self.deliver_tick_lists(level, (global, world), frame, dimension_name, blocks, lists);
+    }
+
+    /// The portal removed this player before the source world's connection tick.
+    /// Finish its pickups in the destination without ticking the other players again.
+    pub(crate) fn touch_after_portal(
+        &mut self,
+        level: &mut Level,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        world: crate::world::WorldId,
+        blocks: &WorldBlocks<'_>,
+        id: EntityId,
+    ) {
+        let Some(row) = level.entities.player_row(id) else {
+            return;
+        };
+        let Some(entity) = level.entities.store.get(id) else {
+            return;
+        };
+        let picker = (id, entity.uuid(), entity.aabb());
+        let dimension = self.level.dimension.clone();
+        let hooks = level.hooks().cloned();
+        let mut lists = TickLists::default();
+        let mut players = level.entities.lend_players();
+        if let Some(player) = players.get_mut(row) {
+            touch(
+                level,
+                player,
+                picker,
+                (global, dimension.as_str()),
+                hooks.as_deref(),
+                &mut lists,
+            );
+        }
+        level.entities.restore_players(players);
+        if !lists.taken.is_empty()
+            || !lists.taken_orbs.is_empty()
+            || !lists.taken_projectiles.is_empty()
+        {
+            self.deliver_tick_lists(
+                level,
+                (global, world),
+                frame,
+                dimension.as_str(),
+                blocks,
+                lists,
+            );
+        }
     }
 
     /// What `ServerPlayer.tick` of this tick's entity walk needs from the players
@@ -702,6 +729,7 @@ pub(crate) enum Leave {
 }
 
 /// What [`WorldPlayers::tick_players`] collects in the players' loop for after it.
+#[derive(Default)]
 struct TickLists {
     /// The picked up items: the item, the picker and the count.
     taken: Vec<(EntityId, EntityId, i32)>,
@@ -912,19 +940,45 @@ fn equipment_updates(
     }
 }
 
+/// `Player.aiStep` touches items, projectiles and one random orb after travel.
+#[inline]
+fn touch(
+    level: &mut Level,
+    player: &mut PlayerData,
+    (id, uuid, aabb): (EntityId, u128, Aabb),
+    world: (&Global, &str),
+    gear_hooks: Option<&(dyn GameHooks + Send)>,
+    lists: &mut TickLists,
+) {
+    if player.unseen() || player.survival.is_dead_or_dying() {
+        return;
+    }
+    let own = player.survival.touch_box(aabb);
+    let reach = soulshale_game::mob::player_touch_area(&level.entities, id, own);
+    pick_up_items(world, gear_hooks, level, player, (id, uuid), &reach, lists);
+    touch_orb(
+        level,
+        id,
+        &mut player.survival,
+        &mut player.inventory,
+        &reach,
+        world.0,
+        &mut lists.taken_orbs,
+    );
+}
+
 /// The item entities part of `Player.touch` (and `AbstractArrow.playerTouch`) for a living,
 /// seen player.
 #[inline]
 fn pick_up_items(
-    ctx: &TickShared<'_>,
+    (global, dimension_name): (&Global, &str),
+    gear_hooks: Option<&(dyn GameHooks + Send)>,
     level: &mut Level,
     player: &mut PlayerData,
-    me: &Ticking,
+    (id, uuid): (EntityId, u128),
     reach: &Aabb,
     lists: &mut TickLists,
 ) {
-    let Ticking { id, uuid, .. } = *me;
-    let (global, dimension_name) = (ctx.global, ctx.dimension_name);
     let store = &level.entities.store;
     let mut near = Vec::new();
     store.for_each_non_player_in(reach, |e| {
@@ -933,8 +987,7 @@ fn pick_up_items(
         }
     });
     let infinite = player.game_mode == GameMode::Creative;
-    let slot_hooks = ctx
-        .gear_hooks
+    let slot_hooks = gear_hooks
         .map(|h| h as &dyn GameHooks)
         .filter(|h| h.wants(soulshale_game::hooks::EventKind::InventorySlotChange));
     // `AbstractArrow.playerTouch`: arrows and tridents in the ground.
