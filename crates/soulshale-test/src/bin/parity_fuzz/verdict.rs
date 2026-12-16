@@ -235,6 +235,19 @@ mod tests {
     }
 
     #[test]
+    fn late_session_random_divergence_fails_even_when_only_reporting() {
+        let name = "session_example_p1";
+        let outcome = super::super::Outcome::Diverges(242, "level random state".into(), Vec::new());
+        let key = finding_key(name, &outcome).expect("session divergence");
+        let finding = super::super::found_name(name, &key);
+        let replay = Tally {
+            unregistered: u64::from(!registered(&finding)),
+            ..tally(0, 1, 0, 0)
+        };
+        assert_eq!(verdict(&replay, 0, 0, true).0, 1, "{finding}");
+    }
+
+    #[test]
     fn divergences_gate_unless_reported_only() {
         assert_eq!(verdict(&tally(5, 0, 2, 0), 0, 0, false).0, 0);
         assert_eq!(verdict(&tally(5, 1, 0, 0), 0, 0, false).0, 1);
