@@ -187,7 +187,6 @@ impl GameWorld {
                 &player.survival,
                 &player.inventory,
                 0,
-                &self.level.chunks,
             );
             let (aabb, uuid, dims) = (entity.aabb(), entity.uuid(), entity.dims());
             let mut drops = Vec::new();
@@ -388,7 +387,6 @@ impl GameWorld {
                 &player.survival,
                 &player.inventory,
                 0,
-                &self.level.chunks,
             );
             let aabb = entity.aabb();
             {

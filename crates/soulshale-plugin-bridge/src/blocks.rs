@@ -387,7 +387,6 @@ fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f
         &p.survival,
         &p.inventory,
         0,
-        &level.chunks,
     );
     Ok(soulshale_game::player::destroy_progress(
         &actor,
