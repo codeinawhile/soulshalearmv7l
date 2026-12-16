@@ -27,8 +27,6 @@ struct Limits {
     /// Per scenario and metric (`headline` or a key of [`metrics_of`]): a regression limit of
     /// its own; such metrics are gated whatever their unit.
     metric_regression: toml::Table,
-    /// Errors that are normal: `<scenario>/<server>@<hardware profile>`.
-    known_errors: Vec<String>,
     /// Chunk delivery of Soulshale's servers in [`CHUNK_SCENARIOS`]: per step metric (a path
     /// into the step, dots between the keys), how far it may rise beyond the band.
     chunk_slack: Vec<(String, f64)>,
@@ -72,13 +70,6 @@ fn limits(root: &Path) -> Result<Limits> {
         regression_percent: num("regression_percent")?,
         scenario_regression: by_scenario("regression_percent_by_scenario"),
         metric_regression: by_scenario("regression_percent_by_metric"),
-        known_errors: table
-            .get("known_errors")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
         chunk_slack: table
             .get("chunk_delivery_slack")
             .and_then(toml::Value::as_table)
@@ -266,7 +257,7 @@ fn check(
             continue;
         }
         let Some(results) = run["scenarios"][name]["results"].as_object() else {
-            if !present_only {
+            if !present_only || run["scenarios"].get(name).is_some() {
                 findings.push(format!("{name}: not in the run"));
             }
             continue;
@@ -278,7 +269,7 @@ fn check(
         for server in scenario.servers {
             let old = &baseline["scenarios"][name]["results"][*server];
             match results.get(*server) {
-                Some(r) => result(limits, name, server, (r, old), bots, &mut findings),
+                Some(r) => result(limits, scenario, server, (r, old), bots, &mut findings),
                 None => findings.push(format!("{name}/{server}: not measured")),
             }
         }
@@ -307,26 +298,23 @@ fn unchecked_profile(server: &str, old: &Value) -> bool {
 /// `bots`: the load bots' CPUs of both runs).
 fn result(
     limits: &Limits,
-    name: &str,
+    scenario: &super::Scenario,
     server: &str,
     (r, old): (&Value, &Value),
     bots: (Option<f64>, Option<f64>),
     findings: &mut Vec<String>,
 ) {
+    let name = scenario.name;
     let at = format!("{name}/{server}");
+    let small = r["limits"]["profile"] == "1c1g";
     let note = r["note"].as_str().unwrap_or("");
     let status = r["status"].as_str().unwrap_or("?");
     let old_status = old["status"].as_str();
     match status {
         "ok" => {}
         // A capacity scenario's limit (`failed at N players`) or an unsupported command is
-        // normal when the published run had the same.
-        "failed" | "unsupported" if old_status == Some(status) => {}
-        "error"
-            if limits.known_errors.contains(&format!(
-                "{at}@{}",
-                r["limits"]["profile"].as_str().unwrap_or("?")
-            )) => {}
+        // normal outside 1c1g when the published run had the same.
+        "failed" | "unsupported" if !small && old_status == Some(status) => {}
         "error" => findings.push(format!("{at}: crashed or timed out ({note})")),
         _ => findings.push(format!(
             "{at}: {status} ({note}), the published run had {}",
@@ -358,15 +346,29 @@ fn result(
     if CHUNK_SCENARIOS.contains(&name) && server.starts_with("soulshale") {
         chunk_steps(limits, &at, r, old, findings);
     }
-    // Steps that measured the load bots are never compared; said loudly so that a missing
-    // comparison cannot pass unnoticed.
-    for step in r["steps"].as_array().into_iter().flatten() {
+    let measured = r["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    if small
+        && let super::Kind::Players { steps, .. } | super::Kind::Weak { steps, .. } = &scenario.kind
+        && (measured.len() != steps.len()
+            || measured
+                .iter()
+                .zip(*steps)
+                .any(|(s, &(n, movement, _))| s["target"] != n || s["movement"] != movement))
+    {
+        findings.push(format!("{at}: incomplete or unexpected 1c1g ramp"));
+    }
+    for step in measured {
         if let Some(why) = loadtest::step_invalid(step, bots.0) {
-            println!(
-                "gate: WARNING {at}: step {} players is no measurement of the server and not \
+            let message = format!(
+                "{at}: step {} players is no measurement of the server and not \
                  compared: {why}",
                 step["target"]
             );
+            if small {
+                findings.push(message);
+            } else {
+                println!("gate: WARNING {message}");
+            }
         }
     }
     if name == "join-storm" {
@@ -395,6 +397,9 @@ fn result(
     match (new, base) {
         (None, Some(old)) if status == "ok" => {
             findings.push(format!("{at}: no value (published: {old})"));
+        }
+        (None, None) if small && status == "ok" => {
+            findings.push(format!("{at}: no 1c1g value"));
         }
         // A ramp's capacity (`most players with ...`) is one of its steps (100, 500, 1 000, ...):
         // a small change of the MSPT at the step next to the limit moves it by a whole step
@@ -577,6 +582,42 @@ fn regressions(
             }
         }
     }
+}
+
+#[test]
+fn incomplete_small_comparisons_block_publication() {
+    use serde_json::json;
+
+    let limits = limits(&crate::repo_root()).unwrap();
+    let check_result = |name: &str, r: &Value| {
+        let scenario = SCENARIOS.iter().find(|s| s.name == name).unwrap();
+        let mut findings = Vec::new();
+        result(
+            &limits,
+            scenario,
+            "paper",
+            (r, r),
+            (None, None),
+            &mut findings,
+        );
+        findings
+    };
+    let mut r = json!({"limits": {"profile": "1c1g"}, "status": "error"});
+    for name in ["farm", "redstone"] {
+        assert_eq!(check_result(name, &r).len(), 1);
+    }
+    r["status"] = json!("ok");
+    r["headline"] = json!(1.0);
+    r["steps"] = json!([
+        {"target": 50, "players": 50, "movement": "straight:21.6"},
+        {"target": 50, "players": 50, "movement": "straight:elytra"},
+        {"target": 100, "players": 100, "movement": "straight:boat"}
+    ]);
+    assert_eq!(check_result("flight", &r), Vec::<String>::new());
+    r["steps"][1]["players"] = json!(0);
+    assert_eq!(check_result("flight", &r).len(), 1);
+    r["steps"].as_array_mut().unwrap().remove(1);
+    assert_eq!(check_result("flight", &r).len(), 1);
 }
 
 #[test]
