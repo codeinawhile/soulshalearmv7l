@@ -98,7 +98,15 @@ pub(super) fn run_settings(
     plugins: &[StagedPlugin],
     with_plugins: bool,
 ) -> bool {
-    // Runs that only walk randomly keep the settings of the runs before movement modes.
+    // A previous scenario can leave both terrain and saved bot positions behind.
+    run["settings"]["start_state"] = json!(if o.fresh_world {
+        "fresh_world"
+    } else if target == Target::Soulshale && o.fresh_players {
+        "fresh_players"
+    } else {
+        "reuse"
+    });
+    run["settings"]["settle_s"] = json!(o.settle.as_secs_f64());
     if o.movements.iter().any(|m| m != "random") {
         run["settings"]["movement"] = json!(o.movements);
     }
