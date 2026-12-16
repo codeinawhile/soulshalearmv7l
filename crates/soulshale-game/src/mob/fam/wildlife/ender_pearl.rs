@@ -13,7 +13,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{Game, PlayerActions, RidingActions};
+use crate::actions::{Game, PlayerActions, RidingActions, SpearActions};
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{ChunkPos, Vec3};
@@ -63,7 +63,7 @@ pub fn throw(
         return false;
     }
     let creative = p.game_mode == GameMode::Creative;
-    let known = p.connection.movement.known_movement;
+    let known = Game::known_movement(ents, player);
     let Some(e) = ents.store.get(player) else {
         return false;
     };

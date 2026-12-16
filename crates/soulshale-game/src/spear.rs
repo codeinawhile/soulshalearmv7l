@@ -387,13 +387,12 @@ impl Attacker {
     }
 }
 
-/// The first passenger of `id` if it is a player (`getControllingPassenger() instanceof
-/// Player`).
+/// The player steering `id` (`getControllingPassenger() instanceof Player`).
 fn controlling_player(ents: &Entities, id: EntityId) -> Option<EntityId> {
     ents.passengers_of(id)
         .first()
         .copied()
-        .filter(|&p| ents.player(p).is_some())
+        .filter(|&p| ents.player(p).is_some() && crate::riding::controls(ents, p, id))
 }
 
 /// `lastKnownClientMovement`: the player's last movement packet, kept until a client tick ends
@@ -403,16 +402,31 @@ fn player_movement(ents: &Entities, id: EntityId) -> Vec3 {
         .map_or(Vec3::ZERO, |p| p.connection.movement.known_movement)
 }
 
-/// `getKnownMovement`: a player's own movement, a mob's velocity (or the movement of the
-/// player controlling it).
+/// `getKnownMovement`: passengers inherit their vehicle's movement unless they steer it.
 pub fn known_movement(ents: &Entities, id: EntityId) -> Vec3 {
-    if ents.player(id).is_some() {
-        return player_movement(ents, id);
-    }
-    if let Some(p) = controlling_player(ents, id) {
+    let source = if ents.player(id).is_some() {
+        let Some(vehicle) = ents.vehicle_of(id) else {
+            return player_movement(ents, id);
+        };
+        vehicle
+    } else {
+        id
+    };
+    if let Some(p) = controlling_player(ents, source) {
         return player_movement(ents, p);
     }
-    ents.store.get(id).map_or(Vec3::ZERO, |e| e.velocity())
+    let Some(e) = ents.store.get(source) else {
+        return Vec3::ZERO;
+    };
+    let v = e.velocity();
+    if !ents.minecart_improvements && crate::state::minecart::MinecartKind::of(e.kind()).is_some() {
+        // OldMinecartBehavior.getKnownMovement
+        if v.x.is_nan() || v.y.is_nan() || v.z.is_nan() {
+            return Vec3::ZERO;
+        }
+        return Vec3::new(v.x.clamp(-0.4, 0.4), v.y, v.z.clamp(-0.4, 0.4));
+    }
+    v
 }
 
 /// `getKnownSpeed`: a mob's movement between its last two ticks, a player's movement.
