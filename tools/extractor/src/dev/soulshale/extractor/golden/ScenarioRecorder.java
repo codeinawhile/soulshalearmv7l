@@ -1109,11 +1109,16 @@ public final class ScenarioRecorder {
    * manager and every queued task, without a game tick.
    */
   private static void runChunkSystem(ParityServer server, ServerLevel level) throws Exception {
+    level.getChunkSource().tick(() -> true, false);
+    entityManager(level).tick();
+    server.drainEveryTask();
+  }
+
+  private static PersistentEntitySectionManager<?> entityManager(ServerLevel level)
+      throws ReflectiveOperationException {
     Field managerField = ServerLevel.class.getDeclaredField("entityManager");
     managerField.setAccessible(true);
-    level.getChunkSource().tick(() -> true, false);
-    ((PersistentEntitySectionManager<?>) managerField.get(level)).tick();
-    server.drainEveryTask();
+    return (PersistentEntitySectionManager<?>) managerField.get(level);
   }
 
   /** The chunks a settle checks: around every chunk a scenario forced or unforced. */
@@ -1195,6 +1200,7 @@ public final class ScenarioRecorder {
     Method holder = ChunkMap.class.getDeclaredMethod("getVisibleChunkIfPresent", long.class);
     holder.setAccessible(true);
     ServerChunkCache source = level.getChunkSource();
+    PersistentEntitySectionManager<?> manager = entityManager(level);
     long deadline = System.nanoTime() + 20_000_000_000L;
     // Chunk entity loads wait until every chunk is loaded or unloaded, then run in chunk order:
     // the entities take their ids (which `ItemEntity.tick` reads) in the same order every run.
@@ -1215,7 +1221,7 @@ public final class ScenarioRecorder {
           ParityHooks.flushTicking();
           continue;
         }
-        String reason = unsettled(level, source, holder, area);
+        String reason = unsettled(level, source, holder, area, manager);
         if (reason == null && ticketsPending(source)) {
           reason = "player tickets pending";
         }
@@ -1404,7 +1410,8 @@ public final class ScenarioRecorder {
 
   /** Why the area is not settled yet, {@code null} once it is. */
   private static String unsettled(
-      ServerLevel level, ServerChunkCache source, Method holder, Area area) throws Exception {
+      ServerLevel level, ServerChunkCache source, Method holder, Area area,
+      PersistentEntitySectionManager<?> manager) throws Exception {
     int margin = SETTLE_MARGIN;
     for (int x = area.minX - margin; x <= area.maxX + margin; x++) {
       for (int z = area.minZ - margin; z <= area.maxZ + margin; z++) {
@@ -1416,7 +1423,7 @@ public final class ScenarioRecorder {
         Object h = holder.invoke(source.chunkMap, key);
         boolean dropped = ticketLevel <= ChunkLevel.MAX_LEVEL || h == null;
         boolean promoted =
-            h == null || promoted(level, (net.minecraft.server.level.ChunkHolder) h, ticketLevel);
+            h == null || promoted(manager, (net.minecraft.server.level.ChunkHolder) h, ticketLevel);
         if (accessible != full || entities != full || !dropped || !promoted) {
           return String.format(
               "chunk %d, %d: level %d, accessible %b, entities %b, dropped %b, promoted %b",
@@ -1436,7 +1443,9 @@ public final class ScenarioRecorder {
    * take effect at once.
    */
   private static boolean promoted(
-      ServerLevel level, net.minecraft.server.level.ChunkHolder holder, int ticketLevel) {
+      PersistentEntitySectionManager<?> manager,
+      net.minecraft.server.level.ChunkHolder holder,
+      int ticketLevel) {
     FullChunkStatus status = ChunkLevel.fullStatus(ticketLevel);
     boolean ticking = holder.getTickingChunk() != null;
     boolean entityTicking =
@@ -1444,9 +1453,9 @@ public final class ScenarioRecorder {
                 net.minecraft.server.level.ChunkResult<?> r
             && r.isSuccess();
     // The status change (`ChunkMap.onFullChunkStatusChange`) runs on the main thread after the
-    // future: only then do the chunk's entities tick.
-    boolean entitiesTick =
-        level.isPositionEntityTicking(holder.getPos().getWorldPosition());
+    // future. Check its effect directly: ServerLevel.isPositionEntityTicking also requires
+    // simulation range, which can be smaller than the view covered by loading tickets.
+    boolean entitiesTick = manager.canPositionTick(holder.getPos().getWorldPosition());
     boolean wantEntities = status.isOrAfter(FullChunkStatus.ENTITY_TICKING);
     return ticking == status.isOrAfter(FullChunkStatus.BLOCK_TICKING)
         && entityTicking == wantEntities
