@@ -10,10 +10,20 @@ use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use soulshale_base::Vec3;
+use soulshale_protocol::packets::play::serverbound::Hand;
 
 pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer};
 
 impl Presence {
+    /// The connection's live item use hand, independent of tick-end positions.
+    pub fn item_use_hand(&self) -> Option<Hand> {
+        match self.item_use.load(Ordering::Acquire) {
+            1 => Some(Hand::MainHand),
+            3 => Some(Hand::OffHand),
+            _ => None,
+        }
+    }
+
     /// The connection's default visibility, also while the player changes worlds.
     pub fn hidden_by_default(&self) -> bool {
         self.hidden.load(Ordering::Acquire)

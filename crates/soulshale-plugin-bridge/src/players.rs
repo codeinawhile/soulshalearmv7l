@@ -191,6 +191,16 @@ impl PlayersGlobal for Services {
         Ok(())
     }
 
+    fn item_use_hand(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<i32> {
+        use soulshale_abi::hand;
+        use soulshale_protocol::packets::play::serverbound::Hand;
+        self.with_entry(player, |p| match p.presence.item_use_hand() {
+            Some(Hand::MainHand) => hand::MAIN.cast_signed(),
+            Some(Hand::OffHand) => hand::OFF.cast_signed(),
+            None => -1,
+        })
+    }
+
     fn hidden_by_default(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&AbiUuid)) -> Result<()> {
         for uuid in self.live()?.parts().roster.players.hidden_by_default() {
             out(&AbiUuid::from_u128(uuid.0));

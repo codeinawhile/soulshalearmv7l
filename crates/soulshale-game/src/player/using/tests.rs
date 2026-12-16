@@ -51,4 +51,17 @@ fn living_flags_of_hands() {
     };
     assert_eq!(living_flags(Some(u)), 3);
     assert_eq!(living_flags(None), 0);
+
+    let mut player = crate::player::PlayerData::placeholder();
+    let session = player.connection.presence.clone();
+    assert_eq!(session.item_use_hand(), None);
+    for hand in [Hand::MainHand, Hand::OffHand] {
+        player.set_using_item(Some(UsingItem { hand, ..u }));
+        assert_eq!(session.item_use_hand(), Some(hand));
+        player.set_using_item(None);
+        assert_eq!(session.item_use_hand(), None);
+    }
+    player.set_using_item(Some(u));
+    player.restore_after_death(true);
+    assert_eq!(session.item_use_hand(), None);
 }

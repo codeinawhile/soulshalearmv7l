@@ -65,6 +65,11 @@ impl Player {
         raw::players::info(self.0)
     }
 
+    /// The hand currently using an item (one of `hand`), or none while idle.
+    pub fn item_use_hand(&self) -> Result<Option<u32>> {
+        raw::players::item_use_hand(self.0).map(|hand| u32::try_from(hand).ok())
+    }
+
     /// Its client: edition, protocol, version, brand, address (copied out).
     pub fn client(&self, f: impl FnOnce(&ClientInfo)) -> Result<()> {
         let mut f = Some(f);

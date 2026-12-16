@@ -202,14 +202,14 @@ pub fn start_using(
         return;
     }
     if let Some(p) = ents.player_mut(player) {
-        p.survival.using_item = Some(UsingItem {
+        p.set_using_item(Some(UsingItem {
             hand,
             item: stack.item,
             ticks: 0,
             duration,
             crossbow: crate::crossbow::UseFlags::default(),
             emptied: false,
-        });
+        }));
         p.survival.stabbed.clear();
     }
     mark(ents, player);
@@ -287,7 +287,9 @@ pub fn complete(
 fn stop_quietly(ents: &mut Entities, player: EntityId) -> bool {
     let was = ents.player_mut(player).and_then(|p| {
         p.survival.stabbed = Vec::new();
-        p.survival.using_item.take()
+        let item = p.survival.using_item?;
+        p.set_using_item(None);
+        Some(item)
     });
     if was.is_some() {
         mark(ents, player);
