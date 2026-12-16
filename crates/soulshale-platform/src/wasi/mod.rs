@@ -290,6 +290,10 @@ impl Files for Wasi {
 
     /// WASI has no file locks: the host gives the server folder to one server (the browser's
     /// host holds each open file's exclusive access handle).
+    fn lock(_file: &File) -> io::Result<()> {
+        Ok(())
+    }
+
     fn try_lock(_file: &File) -> Result<(), TryLockError> {
         Ok(())
     }

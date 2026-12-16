@@ -18,15 +18,13 @@ use soulshale_data::version::{
     SERVER_INNER_JAR_SHA256, SERVER_JAR_SHA1, SERVER_JAR_URL, VERSION_ID,
 };
 
-use crate::{Error, io_err};
+use crate::{COMPLETE, Error, begin_extraction, io_err};
 
 mod partial;
 mod sink;
 
 use sink::Sink;
 
-/// Marks a completely extracted pack.
-const COMPLETE: &str = ".complete";
 /// The fewest threads that extract the pack, also on one core: they mostly wait for the file
 /// system.
 const EXTRACT_THREADS: usize = 4;
@@ -38,25 +36,21 @@ pub const LANGUAGE_FILE: &str = "assets/minecraft/lang/en_us.json";
 ///
 /// `local_jar` is used instead of a download when given; it must be the pinned jar too.
 ///
-/// Safe to call from several processes and threads at once (e.g. tests run in parallel): each
-/// call works in its own temporary files, and the first complete pack to be renamed into place
-/// wins.
+/// Parallel callers share one extraction per jar and cache directory.
 pub fn ensure_vanilla_pack(cache_dir: &Path, local_jar: Option<&Path>) -> Result<PathBuf, Error> {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let root = cache_dir.join("vanilla");
     let pack = root.join(SERVER_JAR_SHA1);
-    if pack.join(COMPLETE).exists() {
+    let Some(_lock) = begin_extraction(&root, SERVER_JAR_SHA1, &pack)? else {
         crate::files::mount_pack(&pack, false);
         return Ok(pack);
-    }
+    };
     // Unique per process and call, so parallel callers never share a temporary file.
     let unique = format!(
         "{}-{}",
         soulshale_platform::process::id(),
         CALLS.fetch_add(1, Ordering::Relaxed)
     );
-    soulshale_platform::fs::create_dir_all(&root).map_err(io_err(&root))?;
-
     let tmp = root.join(format!("{SERVER_JAR_SHA1}.{unique}.tmp"));
     let started = soulshale_platform::time::now();
     log::info!(
