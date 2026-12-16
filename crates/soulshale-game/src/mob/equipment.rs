@@ -600,8 +600,8 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         let me = t.id;
         super::animal::item_picked_up(t.level.game_data(), t.ents, me, thrower, &stack);
     }
-    let (Some(item_net), Some(me)) = (
-        t.ents.store.get(item).map(|e| e.network_id().0),
+    let (Some((item_net, pos)), Some(me)) = (
+        t.ents.store.get(item).map(|e| (e.network_id().0, e.pos())),
         t.ents.store.get(t.id).map(|e| e.network_id().0),
     ) else {
         return;
@@ -623,6 +623,9 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         None => return,
     };
     if empty {
+        if let Some(brain) = t.mob().brain.as_deref_mut() {
+            brain.item_picked_up(item, pos);
+        }
         t.cx.discarded.push(item);
     } else if let Some(mut e) = t.ents.store.get_mut(item) {
         e.mark_data_dirty();
