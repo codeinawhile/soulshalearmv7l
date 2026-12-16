@@ -1130,10 +1130,10 @@ fn session_line(name: &str, segment: &Segment, outcome: &Outcome, result: &str) 
         // A replay that strays did not run as the session did: readers count it as failed.
         Outcome::VanillaError(_) | Outcome::Strays(_) => ("vanilla-error", None, None, &[][..]),
         Outcome::RecorderError(_) => ("recorder-error", None, None, &[][..]),
-        Outcome::Diverges(t, sig, diff) => (
+        Outcome::Diverges(t, _, diff) => (
             "diverges",
             Some(offset + u64::from(*t)),
-            Some(sig.clone()),
+            verdict::finding_key(name, outcome),
             &diff[..diff.len().min(SESSION_DIFF_LINES)],
         ),
         Outcome::SoulshaleError(_) => ("soulshale-error", None, outcome.signature(), &[][..]),
