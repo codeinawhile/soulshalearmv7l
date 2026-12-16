@@ -679,9 +679,10 @@ jobs:
           DEV_BINARIES: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
         run: |
           side="$RUNNER_TEMP/side"
-          mkdir -p "$side"
-          echo "SIDE_TARGET=$GITHUB_WORKSPACE/target/side" >> "$GITHUB_ENV"
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/side" SCCACHE_SERVER_PORT=4227
+          # Create both target directories before the two Cargo processes start on a cold cache.
+          mkdir -p "$side" "$CARGO_TARGET_DIR"
+          echo "SIDE_TARGET=$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
           nice -n 19 sccache --start-server
           (
             set +e
