@@ -10,6 +10,16 @@ pub(super) const UNREGISTERED: &str = "(unregistered)";
 /// The summary line with the number of unregistered divergences.
 pub(super) const UNREGISTERED_LINE: &str = "Unregistered divergences:";
 
+/// Separate generated block failures before keeping only the smallest case per signature.
+pub(super) fn finding_key(name: &str, outcome: &super::Outcome) -> Option<String> {
+    match outcome {
+        super::Outcome::Diverges(tick, sig, _) if sig == "block" && name.starts_with("gen_") => {
+            Some(format!("block_{tick}_{name}"))
+        }
+        _ => outcome.signature(),
+    }
+}
+
 /// Whether the found divergence `name` is registered with its cause and owner
 /// (`scenarios/divergences/<name>.toml`).
 pub(super) fn registered(name: &str) -> bool {
@@ -200,6 +210,28 @@ mod tests {
             ..tally(5, 0, 0, 0)
         };
         assert_eq!(verdict(&strays, 0, 0, true).0, 3, "a replay strays");
+    }
+
+    #[test]
+    fn minecart_registration_does_not_hide_other_block_failures() {
+        let key = |name, tick| {
+            let outcome = super::super::Outcome::Diverges(tick, "block".to_owned(), Vec::new());
+            finding_key(name, &outcome).expect("block divergence")
+        };
+        let cart = "gen_vehicles_stack_tnt_minecart";
+        let torch = "fuzz_20803126";
+        assert_ne!(key(cart, 2), key(torch, 63));
+        for (name, tick, known) in [
+            (cart, 2, true),
+            (cart, 3, false),
+            ("gen_vehicles_other", 2, false),
+            (torch, 63, false),
+        ] {
+            assert_eq!(
+                registered(&super::super::found_name(name, &key(name, tick))),
+                known
+            );
+        }
     }
 
     #[test]
