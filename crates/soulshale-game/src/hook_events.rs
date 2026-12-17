@@ -215,8 +215,8 @@ pub fn wants_shoot_bow(hooks: &dyn GameHooks) -> bool {
     hooks.wants(EventKind::EntityShootBow)
 }
 
-/// `EntityShootBowEvent`: whether the shot goes on (`false`: no projectile, the ammunition
-/// stays).
+/// `EntityShootBowEvent`: cancellation stops this projectile and the rest of the volley.
+/// A crossbow keeps its charge only if no projectile has fired.
 pub fn shoot_bow(hooks: &dyn GameHooks, world: HookWorld<'_>, shot: &BowShot<'_>) -> bool {
     if !wants_shoot_bow(hooks) {
         return true;
