@@ -661,7 +661,7 @@ fn hashed_click_predictions_and_inventory() {
             let sink = Sink::default();
             inv.broadcast_changes(&sink);
             let sent = sink.0.into_inner().unwrap();
-            assert!(drops.is_empty());
+            assert!(drops.is_empty(), "{dir} dropped {drops:?}");
             assert_eq!(inv.items.iter().filter(|s| !s.is_empty()).count(), 1);
             if split {
                 assert_eq!(inv.items[33], stack.with_count(32));
