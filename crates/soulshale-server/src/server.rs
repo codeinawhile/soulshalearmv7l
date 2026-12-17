@@ -702,19 +702,11 @@ impl Server {
             .store(sync, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Builds ahead, in the background, what a join needs and an empty server released: the
-    /// advancements and the spawn world's generator; with `performance.chunks.warm-spawn` the
-    /// spawn area is kept loaded from now on. After the start and when a client asks for the
-    /// status (the server list pings before a join), so a join waits for none of it.
+    /// Prefetches advancements and the spawn world's generator after startup and on a
+    /// status request. Only an admitted login starts preparing its destination chunks.
     fn warm_up(&mut self) {
         crate::progress::prefetch_advancements(&self.global, &self.compute);
-        self.run_in_world(
-            WorldId(0),
-            Box::new(|w: &mut ServerWorld| {
-                w.prepare_generator();
-                w.warm_spawn();
-            }),
-        );
+        self.run_in_world(WorldId(0), Box::new(ServerWorld::prepare_generator));
     }
 
     /// Decides the waiting logins, then takes joined connections into the game, at most

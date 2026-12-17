@@ -1053,16 +1053,6 @@
       "field_type": "text"
     },
     {
-      "name": "Performance: Chunks › Warm Spawn",
-      "description": "Keeps the chunks around the world spawn loaded, below full (they do not tick and hold no live entities), and loads or generates them from the start, so the first players appear at once. Costs the memory of 81 chunks. `false` (the `vanilla` profile): the spawn area loads when a player joins, like Vanilla, so new terrain there is generated in Vanilla's order. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.chunks.warm-spawn.",
-      "env_variable": "SOULSHALE_PERFORMANCE__CHUNKS__WARM_SPAWN",
-      "default_value": "default",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string|in:default,true,false",
-      "field_type": "text"
-    },
-    {
       "name": "Performance: Chunks › Dragon Arena In Background",
       "description": "The dragon fight waits for its arena (the chunk row 8 chunks south of the exit portal) to be generated in the background. `false` (the `vanilla` profile) loads or generates the missing arena chunks while the End's tick waits, like Vanilla, which holds up the End for seconds when the first player enters a new End. Deviation: the fight (state scan, dragon, crystal count) starts a few ticks later. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.chunks.dragon-arena-in-background.",
       "env_variable": "SOULSHALE_PERFORMANCE__CHUNKS__DRAGON_ARENA_IN_BACKGROUND",

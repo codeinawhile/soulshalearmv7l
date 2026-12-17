@@ -182,42 +182,6 @@ impl ServerWorld {
         self.level.chunks.set_urgent(&areas);
     }
 
-    /// `performance.chunks.warm-spawn`: from now on the chunks around the world spawn stay
-    /// loaded below full (no ticks, no live entities; generated first in new terrain), so a
-    /// joining player there only waits for them to become full. Called by the server after
-    /// the start; the area follows the world spawn.
-    pub(crate) fn warm_spawn(&mut self) {
-        self.warm_spawn.0 = true;
-        self.update_warm_spawn();
-    }
-
-    /// Places, moves or removes the tickets of [`ServerWorld::warm_spawn`].
-    pub(super) fn update_warm_spawn(&mut self) {
-        let wanted =
-            (self.warm_spawn.0 && self.rules.chunks.warm_spawn).then(|| self.spawn_chunk(None));
-        let current = self.warm_spawn.1.as_ref().map(|(center, _)| *center);
-        if wanted == current {
-            return;
-        }
-        let chunks = &mut self.level.chunks;
-        if let Some((_, tickets)) = self.warm_spawn.1.take() {
-            for ticket in tickets {
-                chunks.remove_ticket(ticket);
-            }
-        }
-        self.warm_spawn.1 = wanted.map(|center| {
-            let r = WARM_SPAWN_RADIUS;
-            let tickets = (-r..=r)
-                .flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)))
-                .map(|(dx, dz)| {
-                    let pos = ChunkPos::new(center.x.wrapping_add(dx), center.z.wrapping_add(dz));
-                    chunks.add_ticket_deferred(pos, MAX_TICKET_LEVEL)
-                })
-                .collect();
-            (center, tickets)
-        });
-    }
-
     /// Drops the prepared spawn tickets whose connection ended [`PREPARED_SPAWN_TIMEOUT`]
     /// ticks ago.
     pub(super) fn expire_prepared_spawns(&mut self, now: u64) {

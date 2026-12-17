@@ -212,6 +212,10 @@ const RETIRED_KEYS: &[(&str, &str)] = &[
         "maintenance",
         "maintenance mode was removed: a plugin can provide one",
     ),
+    (
+        "performance.chunks.warm-spawn",
+        "the spawn area now loads on demand in every profile",
+    ),
     ("backup.skip-forks", "forks of worlds were removed"),
 ];
 

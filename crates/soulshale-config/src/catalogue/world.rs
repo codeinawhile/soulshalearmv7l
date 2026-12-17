@@ -293,13 +293,6 @@ rules! {
             /// a chunk's neighbours are ready.
             vanilla_feature_order: bool = "vanilla-feature-order", Performance, vanilla = true,
                 balanced = false, spigot = false, performance = false;
-            /// Keeps the chunks around the world spawn loaded, below full (they do not tick
-            /// and hold no live entities), and loads or generates them from the start, so the
-            /// first players appear at once. Costs the memory of 81 chunks. `false` (the
-            /// `vanilla` profile): the spawn area loads when a player joins,
-            /// like Vanilla, so new terrain there is generated in Vanilla's order.
-            warm_spawn: bool = "warm-spawn", Performance, vanilla = false, balanced = true,
-                spigot = true, performance = true;
             /// The dragon fight waits for its arena (the chunk row 8 chunks south of the exit
             /// portal) to be generated in the background. `false` (the `vanilla` profile)
             /// loads or generates the missing arena chunks while the End's tick waits, like

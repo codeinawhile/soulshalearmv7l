@@ -9,9 +9,7 @@ use soulshale_base::hash::FxHashMap;
 use soulshale_config::WorldRules;
 use soulshale_game::entities::Entities;
 use soulshale_game::level::Level;
-use soulshale_world::chunks::{
-    Chunks, FULL_LEVEL, MAX_FOCUS, MAX_TICKET_LEVEL, PlayerArea, TicketId,
-};
+use soulshale_world::chunks::{Chunks, FULL_LEVEL, MAX_FOCUS, PlayerArea, TicketId};
 use soulshale_world::entity::EntityId;
 use soulshale_world::tracking::{TrackerOutput, Viewer};
 
@@ -26,10 +24,6 @@ use tickets::{place_player_tickets, release_center};
 /// `PrepareSpawnTask.PREPARE_CHUNK_RADIUS`: chunks around the spawn that are full before a
 /// joining player is placed.
 const PREPARE_CHUNK_RADIUS: u8 = 3;
-
-/// Radius of the chunks [`ServerWorld::warm_spawn`] keeps loaded around the world spawn: the
-/// prepared spawn area and the ring around it its light reads.
-const WARM_SPAWN_RADIUS: i32 = PREPARE_CHUNK_RADIUS as i32 + 1;
 
 /// `TicketType.PLAYER_SPAWN`'s timeout: a prepared spawn ticket goes this many ticks after
 /// its connection ended.
@@ -167,9 +161,6 @@ pub struct ServerWorld {
     spawn_waiting: Vec<(TicketId, ChunkPos, crate::players::Arrival)>,
     /// Spawn tickets of logins still configuring.
     spawn_prepared: Vec<PreparedSpawn>,
-    /// `performance.chunks.warm-spawn`: whether the server asked to keep the spawn area warm
-    /// ([`ServerWorld::warm_spawn`]), and the centre and tickets that hold it.
-    warm_spawn: (bool, Option<(ChunkPos, Vec<TicketId>)>),
     /// The players' chunk ticket and simulation ticket at each centre chunk with the number
     /// of players there: equal tickets at one chunk give the same levels as one, so dense
     /// players crossing chunks do not recompute the levels of their whole view.
@@ -398,7 +389,6 @@ impl ServerWorld {
             player_tickets: FxHashMap::default(),
             spawn_waiting: Vec::new(),
             spawn_prepared: Vec::new(),
-            warm_spawn: (false, None),
             focus: tickets::Focus::default(),
             load_rates,
             leads: lead::Leads::default(),
