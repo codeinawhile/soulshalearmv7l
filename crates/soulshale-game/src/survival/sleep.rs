@@ -26,7 +26,7 @@ use soulshale_data::block::{BlockState, ids};
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::{Animate, SystemChat};
 use soulshale_protocol::text::Component;
-use soulshale_world::entity::{EntityId, Pose};
+use soulshale_world::entity::{EntityFlags, EntityId, Pose};
 
 use crate::advancements::trigger::{Event, TriggerKind};
 use crate::block::bed::{self, BedRule, PlayerBlockUse};
@@ -446,6 +446,7 @@ fn start_sleeping(level: &mut Level, player: EntityId, pos: BlockPos) -> bool {
         e.set_pose(Pose::Sleeping);
         e.set_dims(crate::player_size::dimensions(Pose::Sleeping));
         e.set_velocity(Vec3::ZERO);
+        e.set_flags(EntityFlags::HAS_IMPULSE, true);
         e.mark_data_dirty();
     }
     if let Some(p) = level.entities.player_mut(player) {
@@ -467,9 +468,9 @@ fn sync_position(level: &mut Level, player: EntityId) {
         velocity: e.velocity(),
         y_rot: e.rot().y_rot,
         x_rot: e.rot().x_rot,
-        on_ground: flags.contains(soulshale_world::entity::EntityFlags::ON_GROUND),
+        on_ground: flags.contains(EntityFlags::ON_GROUND),
         horizontal_collision: false,
-        fall_flying: flags.contains(soulshale_world::entity::EntityFlags::FALL_FLYING),
+        fall_flying: flags.contains(EntityFlags::FALL_FLYING),
     };
     let (pos, y_rot, x_rot) = (body.pos, body.y_rot, body.x_rot);
     let Some(p) = level.entities.player_mut(player) else {

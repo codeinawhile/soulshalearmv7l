@@ -14,7 +14,7 @@ use soulshale_data::block::BlockState;
 use soulshale_data::block::property::OCCUPIED;
 use soulshale_data::item::ids as items;
 use soulshale_nbt::Compound;
-use soulshale_world::entity::{EntityId, Pose};
+use soulshale_world::entity::{EntityFlags, EntityId, Pose};
 
 use super::super::{FamilyHooks, Hurt, Interact, SpawnContext, SpawnReason};
 use super::gossip::{GossipType, Gossips};
@@ -882,6 +882,7 @@ pub fn start_sleeping(t: &mut Tick<'_, '_>, bed: BlockPos) -> bool {
     e.set_pose(Pose::Sleeping);
     e.set_dims(dims);
     e.set_velocity(Vec3::ZERO);
+    e.set_flags(EntityFlags::HAS_IMPULSE, true);
     e.mark_data_dirty();
     true
 }
