@@ -484,6 +484,123 @@ fn use_on(pos: BlockPos, cursor_y: f32) -> UseItemOn {
 }
 
 #[test]
+fn bed_entry_syncs_the_head_immediately_for_both_players() {
+    use soulshale_base::{ChunkPos, Direction};
+    use soulshale_config::{RuleSet, WorldRules};
+    use soulshale_data::block::property::{FACING, PART};
+    use soulshale_data::block::values::BedPart;
+    use soulshale_world::entity::{NetworkId, NewEntity};
+    use soulshale_world::tracking::{
+        ChunkTracker, EntityTracker, EntityUpdate, PathStep, TrackerInput, TrackerOutput,
+        TrackerSettings, Viewer, inline_fork,
+    };
+
+    let mut world = crate::level::tests::flat_level();
+    world.spawner_env.env.sky_darken = 11;
+    let foot = BlockPos::new(1, -60, 1);
+    let head = foot.relative(Direction::East);
+    let bed = blocks::RED_BED.default_state().set(FACING, Direction::East);
+    world.set_block(
+        foot,
+        bed.set(PART, BedPart::Foot),
+        crate::level::update::NONE,
+    );
+    world.set_block(
+        head,
+        bed.set(PART, BedPart::Head),
+        crate::level::update::NONE,
+    );
+    let start = Vec3::new(0.5, -60.0, 0.5);
+    let mode = GameMode::Survival;
+    let player = crate::block::spawner_tests::add_player(&mut world, start, mode);
+    let other = NewEntity::new(
+        soulshale_data::entity::ids::PLAYER,
+        NetworkId(99),
+        99,
+        Vec3::new(3.5, -60.0, 3.5),
+    );
+    let observer = world.entities.store.spawn(other, |_| 1);
+    let viewers = [player, observer].map(|entity| Viewer {
+        entity,
+        view_center: ChunkPos::new(0, 0),
+        view_distance: 4,
+        sent_radius: 4,
+    });
+    let rules = WorldRules::for_profile(Profile::Balanced);
+    let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
+    let mut track = |world: &Level| {
+        let input = TrackerInput {
+            entities: &world.entities.store,
+            viewers: &viewers,
+            chunk_pending: &|_, _| false,
+            moved_viewers: &[],
+            shown: &|_, _| None,
+            update_scale: 1,
+            threads: 1,
+            fork: &inline_fork,
+        };
+        let mut out = TrackerOutput::default();
+        tracker.update(&input, &mut out);
+        tracker.send_changes(&input, &mut out);
+        out
+    };
+    track(&world);
+    let mut sync = crate::player::DataSync::default();
+    sync.packed(&world.entities, player);
+    let mut level = TestLevel {
+        world: Some(Box::new(world)),
+        ..TestLevel::default()
+    };
+    with_ctx(None, &mut level, mode, ItemStack::EMPTY, |ctx| {
+        ctx.actor.pos = start;
+        ctx.actor.entity = Some(player);
+        Digging::new().use_item_on(ctx, &use_on(foot, 0.5625), &Sink::default());
+    });
+    let world = level.level_mut().expect("world");
+    crate::survival::run_block_uses(world, &crate::hooks::NoHooks);
+    let p = world.entities.player(player).expect("player");
+    let target = Vec3::new(2.5, -59.3125, 1.5);
+    assert_eq!(
+        p.connection.movement.pending_teleport().map(|(_, pos)| pos),
+        Some(target)
+    );
+    let entity = world.entities.store.get(player).expect("sleeper");
+    assert_eq!(entity.pos(), target);
+    let out = track(world);
+    let mut sent = out.messages().iter().filter(|m| m.entity == player);
+    let movement = sent
+        .find(|m| matches!(m.update, EntityUpdate::Pos { .. }))
+        .expect("move");
+    assert_eq!(out.viewers_of(movement), &[observer]);
+    assert!(matches!(
+        movement.update,
+        EntityUpdate::Pos {
+            dx: 8192,
+            dy: 2816,
+            dz: 4096,
+            step: Some(PathStep {
+                start_immediately: true,
+                ..
+            }),
+            ..
+        }
+    ));
+    let data = sent
+        .find(|m| m.update == EntityUpdate::Data)
+        .expect("sleep data");
+    for id in [player, observer] {
+        assert!(out.viewers_of(data).contains(&id));
+    }
+    let packet = sync
+        .changes(&world.entities, player, entity.network_id().0)
+        .expect("pose and bed");
+    let mut items = vec![6, 20, 2, 14, 11, 1];
+    items.extend_from_slice(&head.as_long().to_be_bytes());
+    items.push(0xff);
+    assert!(packet.body().ends_with(&items));
+}
+
+#[test]
 fn replacing_water_after_a_turn_uses_head_yaw_for_wall_torches() {
     use soulshale_base::Direction;
     use soulshale_data::block::property::FACING;
