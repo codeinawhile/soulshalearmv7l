@@ -1012,6 +1012,9 @@ impl Serverbound {
                 out.push(0);
                 out.extend_from_slice(r.take_rest());
             }
+            Sb::ContainerClick if self.old() >= V1_21_5 => {
+                common::hashed_click(t, r, out, |id| t.newer("minecraft:data_component_type", id))?;
+            }
             Sb::ContainerClick => self.container_click(r, out)?,
             Sb::PlaceRecipe if self.at(V1_21_2) => {
                 // Container byte, recipe name, shift → container, display id, shift.
@@ -1105,7 +1108,7 @@ impl Serverbound {
     }
 
     /// `container_click`: container id (a byte before 1.21.2), state, slot, button, click type,
-    /// changed slots and carried item (full stacks before 1.21.5, hashed stacks from then on).
+    /// changed slots and carried item (full stacks before 1.21.5).
     fn container_click(&mut self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
         let container = r.clone().u8().map(i32::from)?;
         if self.at(V1_21_2) {
@@ -1125,13 +1128,6 @@ impl Serverbound {
             clientbound: false,
             depth: 0,
         };
-        let stack = |r: &mut Reader<'_>, out: &mut Vec<u8>| -> Result<()> {
-            if self.old() >= V1_21_5 {
-                items.hashed_stack(r, out)
-            } else {
-                items.click_stack(r, out)
-            }
-        };
         let n = io::len(r, 128, 3)?;
         io::write_len(out, n);
         let mut input = None;
@@ -1145,9 +1141,9 @@ impl Serverbound {
                     _ => None,
                 });
             }
-            stack(r, out)?;
+            items.click_stack(r, out)?;
         }
-        stack(r, out)?;
+        items.click_stack(r, out)?;
         drop(regs);
         if let Some(item) = input
             && self.at(V1_21_2)
