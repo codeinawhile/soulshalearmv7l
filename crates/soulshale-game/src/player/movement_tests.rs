@@ -72,7 +72,7 @@ fn rules() -> MovementRules {
     .movement
 }
 
-fn ctx<'a>(rules: &'a MovementRules, blocks: &'a World) -> MoveContext<'a> {
+fn ctx<'a>(rules: &'a MovementRules, blocks: &'a dyn Blocks) -> MoveContext<'a> {
     MoveContext {
         runs_normally: true,
         rules,
@@ -368,6 +368,59 @@ fn only_moves_that_do_not_fall_float() {
             .handle_move(request, &mut body, ctx, &sink)
             .unwrap();
         assert_eq!(movement.floating.player, floating, "y {y}");
+    }
+}
+
+#[test]
+fn floating_waits_for_the_teleport_destination_without_another_move() {
+    use crate::player::float_tick;
+    use soulshale_config::GameMode;
+
+    let rules = rules();
+    let sink = Sink::default();
+    for (x, y, grounded) in [(1101.5, -60.0, true), (1104.1, -58.0, false)] {
+        let mut level = crate::level::tests::flat_level();
+        let pos = Vec3::new(x, y, -1.5);
+        let id = crate::block::spawner_tests::add_player(&mut level, pos, GameMode::Survival);
+        let (mut movement, mut body) = start();
+        movement.teleport(&mut body, pos, 0.0, 0.0, &sink);
+        movement.reset_position(pos);
+        let ack = AcceptTeleportation {
+            id: movement.pending_teleport().unwrap().0,
+            x,
+            y,
+            z: pos.z,
+            y_rot: 0.0,
+            x_rot: 0.0,
+        };
+        let ctx = MoveContext {
+            allow_flight: false,
+            ..ctx(&rules, &level)
+        };
+        movement
+            .accept_teleport(&ack, &mut body, ctx, &sink)
+            .unwrap();
+        let f = &mut movement.floating;
+        assert!(f.active());
+        let target = BlockPos::containing(x, y, pos.z).chunk();
+        if !grounded {
+            // The box still reaches into the missing neighbour.
+            level.load_chunk(target);
+        }
+        for _ in 0..100 {
+            assert!(f.tick(&float_tick(&level, id).unwrap()).is_none());
+        }
+        assert!(f.active());
+        assert_eq!(f.above_ground_ticks, 0);
+        level.load_chunk(BlockPos::new(1101, -60, -2).chunk());
+        for _ in 0..80 {
+            assert!(f.tick(&float_tick(&level, id).unwrap()).is_none());
+        }
+        assert_eq!(f.active(), !grounded);
+        assert_eq!(
+            f.tick(&float_tick(&level, id).unwrap()).is_some(),
+            !grounded
+        );
     }
 }
 
