@@ -1,9 +1,10 @@
 //! What a player's surroundings do to it: fluids, portals, honey, block effects, fire and lightning.
 
-use crate::actions::{EffectActions, Game, MobActions, MobLiving, PlayerUse, PortalActions};
+use crate::actions::{EffectActions, Game, MobActions, MobLiving, PlayerUse, PortalActions, Spawn};
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use soulshale_data::tags::block::FALL_DAMAGE_RESETTING;
 
 /// `updateFluidInteraction`: the fluids around the player (the trackers start over, so the
 /// water a move passed no longer counts), and entering water splashes. 26.4 no longer resets
@@ -527,7 +528,11 @@ pub(super) fn apply_block_effects(
     let enter_block = crate::state::advancements::trigger::TriggerKind::ENTER_BLOCK;
     let listens = player.advancements.listens(enter_block);
     let mut entered = Vec::new();
+    let (access, facts, data) = (env.blocks, env.facts, env.data);
+    let mut reset_fall = false;
     let each = |cell: &crate::survival::inside::Cell| {
+        reset_fall |=
+            cell.clips_block && Game::in_block_tag(data, cell.state, FALL_DAMAGE_RESETTING);
         if listens && cell.in_block {
             entered.push(cell.state);
         }
@@ -541,7 +546,6 @@ pub(super) fn apply_block_effects(
         }
     };
     let fast_fall = player.survival.fall_distance > 2.5;
-    let (access, facts) = (env.blocks, env.facts);
     let ahead = env
         .ahead
         .get(row)
@@ -575,9 +579,12 @@ pub(super) fn apply_block_effects(
                     crate::state::mob::world_action::WorldAction::BubbleColumnParticles(column),
                 );
             } else {
-                crate::advancements::tracking::reset_fall_distance(player);
+                reset_fall = true;
             }
         }
+    }
+    if reset_fall {
+        reset_fall_distance(player);
     }
     for state in entered {
         player
@@ -595,7 +602,9 @@ pub(super) fn apply_block_effects(
     if let Some(stuck) = stuck
         && !player.survival.flying
     {
-        crate::advancements::tracking::reset_fall_distance(player);
+        if !reset_fall {
+            reset_fall_distance(player);
+        }
         player.connection.movement.stuck = stuck;
     }
     if inside.powder_snow.is_some() && stuck_in.feet_in_snow {

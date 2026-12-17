@@ -612,7 +612,9 @@ fn fall_damage_resetting_hack(
     env: &Env<'_>,
     movement: Vec3,
 ) {
-    use crate::survival::inside::{collided_along_vector, for_each_block_intersected_between};
+    use crate::survival::inside::{
+        clips_block, collided_along_vector, for_each_block_intersected_between,
+    };
     let e = entity.as_ref();
     let to = e.pos();
     let from = to - movement;
@@ -653,22 +655,6 @@ fn fall_damage_resetting_hack(
     if water {
         player.survival.water_touched_while_moving = true;
     }
-}
-
-/// `Shapes.block().clip(from, to, pos) != null`: the way from `from` to `to` starts in or
-/// passes through the block at `pos`.
-fn clips_block(pos: BlockPos, from: Vec3, to: Vec3) -> bool {
-    let diff = to - from;
-    if diff.length_sqr() < 1.0e-7 {
-        return false;
-    }
-    let (x, y, z) = (f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
-    let b = soulshale_base::Aabb::new(x, y, z, x + 1.0, y + 1.0, z + 1.0);
-    let test = from + diff * 0.001;
-    let inside = (x..x + 1.0).contains(&test.x)
-        && (y..y + 1.0).contains(&test.y)
-        && (z..z + 1.0).contains(&test.z);
-    inside || crate::clipping::aabb_clip(&b, from, to).is_some()
 }
 
 /// `ShelfMushroomBlock.bounceOn`: the bounce sound at the block below that affects the
