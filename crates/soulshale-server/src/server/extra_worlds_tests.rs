@@ -1242,6 +1242,36 @@ fn a_new_player_placed_elsewhere_waits_for_its_own_chunks() {
     );
     assert!(loaded(&server), "placed only above its own loaded chunk");
     server.shutdown();
+
+    // A restart and a server list ping must not pin the spawn, even with old settings.
+    let mut server = start_in(
+        &dir,
+        r#"
+[performance.chunks]
+warm-spawn = true
+[worlds."minecraft:overworld".performance.chunks]
+warm-spawn = true
+"#,
+    );
+    let config = fs::read_to_string(dir.join(SOULSHALE_FILE)).unwrap();
+    assert!(!config.contains("warm-spawn"));
+    server.warm_up();
+    server.step_once();
+    server.warm_up();
+    server.run_in_world(
+        WorldId(0),
+        Box::new(|world| {
+            let at = world.players.level.spawn.0;
+            let spawn = soulshale_base::BlockPos::containing(at.x, at.y, at.z).chunk();
+            for dx in -4..=4 {
+                for dz in -4..=4 {
+                    let pos = soulshale_base::ChunkPos::new(spawn.x + dx, spawn.z + dz);
+                    assert!(world.chunks().level(pos) > soulshale_world::chunks::MAX_TICKET_LEVEL);
+                }
+            }
+        }),
+    );
+    server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
 

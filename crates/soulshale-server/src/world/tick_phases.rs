@@ -19,7 +19,6 @@ impl ServerWorld {
             self.survival.compute = Some(ctx.compute.clone());
         }
         self.level.entities.elsewhere.set_tick(ctx.tick);
-        self.update_warm_spawn();
         self.place_ready_spawns(ctx.global, ctx.frame);
         if self.memory_released && self.level.entities.all_players().next().is_some() {
             // Players are back: the generator is built ahead, off the tick.
