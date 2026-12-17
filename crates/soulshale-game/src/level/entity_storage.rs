@@ -900,21 +900,18 @@ impl Level {
 
     /// Loads the POI of a chunk that became live and checks them against its blocks
     /// (`PoiManager.checkConsistencyWithBlocks` of every section).
-    pub(super) fn load_poi(&mut self, chunk: ChunkPos) {
+    pub(crate) fn load_poi(&mut self, chunk: ChunkPos) {
         self.flush_poi_changes();
+        if self.entities.poi.is_loaded(chunk) {
+            return;
+        }
         let Some(c) = self.chunks.chunk(chunk) else {
             return;
         };
-        let stored = c.poi.as_deref().and_then(|bytes| {
-            if let Ok(Some(Tag::Compound(root))) =
-                soulshale_nbt::read::read_network(&mut &bytes[..], &mut Budget::record(bytes.len()))
-            {
-                Some(root)
-            } else {
-                log::warn!("Unreadable POI of chunk {}, {}", chunk.x, chunk.z);
-                None
-            }
-        });
+        let stored = c
+            .poi
+            .as_deref()
+            .and_then(|bytes| crate::poi::decode(chunk, bytes));
         let min = c.chunk.min_section();
         let blocks: Vec<SectionBlocks<'_>> = c
             .chunk

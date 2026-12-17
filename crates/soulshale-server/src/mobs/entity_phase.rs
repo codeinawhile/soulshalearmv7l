@@ -226,6 +226,10 @@ impl WorldMobs {
         {
             return;
         }
+        if kind == ids::VILLAGER && !think {
+            let now = survival.tick_time.unwrap_or_else(|| level.game_time());
+            mob::prepare_villager_beds(level, ents, id, now);
+        }
         let mut random = level.lend_random();
         {
             let blocks = WorldBlocks(&level.chunks);

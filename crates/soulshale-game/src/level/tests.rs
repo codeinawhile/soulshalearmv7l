@@ -849,6 +849,56 @@ fn slime_size_round_trips() {
     }
 }
 
+#[test]
+fn villager_checks_a_stored_bed_only_when_the_search_is_due() {
+    use crate::mob::brain::behavior::{Behavior, FamBehavior};
+    use crate::mob::fam::village::ai::{Acquire, Behavior as Village};
+    use soulshale_data::block::{property::PART, values::BedPart};
+
+    let mut level = flat_level();
+    let bed = BlockPos::new(96, -60, 4);
+    level.load_chunk(bed.chunk());
+    level.tick_chunk_runtime();
+    let head = ids::YELLOW_BED.default_state().set(PART, BedPart::Head);
+    level.set_block(bed, head, 2);
+    for _ in 0..2 {
+        level.chunks.purge_stale_tickets();
+        level.tick_chunk_runtime();
+    }
+    assert!(!level.is_loaded(bed));
+    assert!(level.chunks.stored_poi(bed.chunk()).is_some());
+
+    let villager = r#"{id:"minecraft:villager",Pos:[50.5d,-60.0d,4.5d]}"#;
+    assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(villager).expect("villager")));
+    let mut ents = std::mem::take(&mut level.entities);
+    let id = ents.all_mobs().next().expect("villager").0;
+    let brain = ents
+        .mob_mut(id)
+        .expect("mob")
+        .brain
+        .as_mut()
+        .expect("brain");
+    for node in &mut brain.nodes {
+        if let Behavior::Fam(FamBehavior::Village(Village::AcquirePoi {
+            which: Acquire::Home,
+            next_start,
+        })) = &mut node.behavior
+        {
+            *next_start = 20;
+        }
+    }
+    let before = level.random().state();
+    crate::mob::prepare_villager_beds(&mut level, &mut ents, id, 19);
+    assert!(!level.is_loaded(bed));
+    crate::mob::prepare_villager_beds(&mut level, &mut ents, id, 20);
+    assert!(level.is_loaded(bed));
+    assert_eq!(level.random().state(), before);
+    assert!(ents.poi.acquire(bed));
+    level.entities = ents;
+    level.tick_chunk_runtime();
+    assert!(!level.entities.poi.acquire(bed));
+}
+
 /// An entity whose UUID is in the world already is not added again
 /// (`addEntityUuid`), so an entity stored twice cannot come back twice (#536).
 #[test]
