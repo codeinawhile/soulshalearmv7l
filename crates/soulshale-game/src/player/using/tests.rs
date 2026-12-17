@@ -65,3 +65,51 @@ fn living_flags_of_hands() {
     player.restore_after_death(true);
     assert_eq!(session.item_use_hand(), None);
 }
+
+#[test]
+fn cancelled_crossbow_keeps_only_an_unfired_charge() {
+    use crate::hooks::{Event, GameHooks, HookWorld};
+    use crate::stats::{Stat, StatType};
+    use soulshale_data::item::ids;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CancelAt(AtomicUsize);
+    impl GameHooks for CancelAt {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityShootBow
+        }
+
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            event.cancelled = self.0.fetch_sub(1, Ordering::Relaxed) == 1;
+        }
+    }
+
+    for cancel_at in [1, 2] {
+        let mut level = crate::level::tests::flat_level();
+        let id =
+            crate::block::spawner_tests::add_player(&mut level, Vec3::ZERO, GameMode::Survival);
+        let mut bow = ItemStack::new(ids::CROSSBOW.0, 1);
+        crate::crossbow::set_charged(&mut bow, &vec![ItemStack::new(ids::ARROW.0, 1); 3]);
+        level
+            .entities
+            .player_mut(id)
+            .expect("player")
+            .inventory
+            .set(0, bow.clone());
+        let listener = std::sync::Arc::new(CancelAt(AtomicUsize::new(cancel_at)));
+        level.set_hooks(listener.clone());
+        crate::mob::brain::tests::with_tick(&mut level, id, 0, |t| {
+            start(t.ents, t.env, t.level.network_ids(), id, Hand::MainHand);
+        });
+        assert_eq!(listener.0.load(Ordering::Relaxed), 0);
+        let p = level.entities.player(id).expect("player");
+        let used = Stat::of(StatType::Used, bow.item);
+        assert_eq!(p.stats.get(used), i32::from(cancel_at == 2));
+        if cancel_at == 1 {
+            assert_eq!(p.inventory.get(0), &bow);
+        } else {
+            assert!(!crate::crossbow::is_charged(p.inventory.get(0)));
+            assert_eq!(item::damage(p.inventory.get(0)), 1);
+        }
+    }
+}

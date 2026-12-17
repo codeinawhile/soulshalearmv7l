@@ -135,7 +135,7 @@ pub fn start(
     }
     if crate::crossbow::is_crossbow(&stack) {
         if crate::crossbow::is_charged(&stack) {
-            crossbow_shoot(ents, env, network_ids, player, hand);
+            crossbow_shoot(ents, env, network_ids, player, hand, stack);
             return;
         }
         if crossbow_projectile(env.data, ents, player).is_none() {
@@ -1091,9 +1091,10 @@ fn crossbow_shoot(
     network_ids: &soulshale_world::entity::NetworkIds,
     player: EntityId,
     hand: Hand,
+    loaded: ItemStack,
 ) {
     let i = hand_index(ents, player, hand);
-    let mut weapon = held(ents, player, hand);
+    let mut weapon = loaded.clone();
     let projectiles = crate::crossbow::charged(&weapon);
     crate::crossbow::set_charged(&mut weapon, &[]);
     if let Some(p) = ents.player_mut(player) {
@@ -1127,7 +1128,8 @@ fn crossbow_shoot(
     let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
     let random = &mut *env.random;
     let mut broke = false;
-    crate::crossbow::shoot(
+    let mut expected = weapon.clone();
+    let fired = crate::crossbow::shoot(
         env.seeds,
         env.data,
         ents,
@@ -1142,7 +1144,16 @@ fn crossbow_shoot(
         1.0,
         None,
         |ents, amount| {
+            if ents
+                .player(player)
+                .is_none_or(|p| p.inventory.get(i) != &expected)
+            {
+                return true;
+            }
             let b = !creative && hurt_held(env.data, ents, random, owner, player, i, amount);
+            if let Some(p) = ents.player(player) {
+                expected = p.inventory.get(i).clone();
+            }
             broke |= b;
             b
         },
@@ -1154,13 +1165,17 @@ fn crossbow_shoot(
     }
     if let Some(p) = ents.player_mut(player) {
         p.survival.random = own;
-    }
-    // `performShooting`: `SHOT_CROSSBOW` and the use statistic with the (maybe broken) weapon.
-    if let Some(p) = ents.player_mut(player) {
-        let weapon = p.inventory.get(i).clone();
+        if !fired {
+            // Multishot pays once for the whole volley. Never restore over a plugin edit.
+            if p.inventory.get(i) == &weapon {
+                p.inventory.set(i, loaded);
+            }
+            p.inventory.broadcast_full_state(p.connection.sink.as_ref());
+            return;
+        }
         p.advancements.trigger_item(
             crate::state::advancements::trigger::TriggerKind::SHOT_CROSSBOW,
-            &weapon,
+            &expected,
         );
         p.stats.award(
             crate::stats::Stat::of(crate::stats::StatType::Used, weapon.item),
