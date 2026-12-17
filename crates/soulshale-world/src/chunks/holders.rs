@@ -265,11 +265,7 @@ impl Holders {
             self.lookup::<TRACK>(chunk, section_y)?
         };
         Some((
-            section.block(
-                (pos.x & 15).cast_unsigned(),
-                (pos.y & 15).cast_unsigned(),
-                (pos.z & 15).cast_unsigned(),
-            ),
+            level_block(soulshale_chunk::SectionBlocks::Paletted(section), pos),
             loaded_now,
         ))
     }
@@ -395,4 +391,26 @@ impl super::Chunks {
             f(pos);
         }
     }
+}
+
+/// LevelChunk.getBlockState hides stored air variants until the section has a non-air block.
+#[inline]
+pub(super) fn level_block(
+    section: soulshale_chunk::SectionBlocks<'_>,
+    pos: BlockPos,
+) -> BlockStateId {
+    if section.is_empty() {
+        return soulshale_data::block::BlockState::AIR.0;
+    }
+    section.block(
+        (pos.x & 15).cast_unsigned(),
+        (pos.y & 15).cast_unsigned(),
+        (pos.z & 15).cast_unsigned(),
+    )
+}
+
+#[inline]
+pub(super) fn chunk_block(chunk: &soulshale_chunk::Chunk, pos: BlockPos) -> Option<BlockStateId> {
+    let index = usize::try_from((pos.y >> 4) - chunk.min_section()).ok()?;
+    (index < chunk.section_count()).then(|| level_block(chunk.section_blocks(index), pos))
 }

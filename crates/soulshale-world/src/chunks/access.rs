@@ -119,11 +119,7 @@ impl Chunks {
             self.holders.stamp(holder);
             self.note_read(chunk_pos);
         }
-        chunk.chunk.block(
-            (pos.x & 15).cast_unsigned(),
-            pos.y,
-            (pos.z & 15).cast_unsigned(),
-        )
+        holders::chunk_block(&chunk.chunk, pos)
     }
 
     /// [`Chunks::accessible_block`] of all 4096 blocks of a section, in section index order
@@ -154,7 +150,12 @@ impl Chunks {
             self.holders.stamp(holder);
             self.note_read(chunk_pos);
         }
-        chunk.chunk.section_blocks(index).copy_to(out);
+        let section = chunk.chunk.section_blocks(index);
+        if section.is_empty() {
+            out.fill(soulshale_data::block::BlockState::AIR.0);
+        } else {
+            section.copy_to(out);
+        }
         true
     }
 
