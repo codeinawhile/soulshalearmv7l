@@ -4,6 +4,7 @@ use crate::actions::{
     EffectActions, ElytraActions, Game, LocationEffects, MobLiving, PortalActions, TridentActions,
 };
 
+use super::client_travel::client_motion;
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
@@ -374,8 +375,8 @@ pub fn do_tick_ai(
             // A cobweb slows the move (unless a move packet took the multiplier first) and
             // stops the motion: the travel after it starts from none.
             let stuck = player.connection.movement.take_stuck();
-            let motion =
-                super::client_travel::client_motion(&entity.as_ref(), player, climbing, stuck);
+            let velocity = super::travel::travel_velocity(&entity.as_ref(), player, env.blocks);
+            let motion = client_motion(&entity.as_ref(), player, climbing, stuck, velocity);
             let edge_fall = super::client_travel::edge_fall(entity.as_ref().flags(), player);
             let (step, vertical) = server_step(
                 entity,
@@ -385,7 +386,10 @@ pub fn do_tick_ai(
                 edge_fall,
                 player.survival.fall_distance > 2.5,
             );
-            if stuck.is_some() || motion.gliding {
+            if stuck.is_some()
+                || motion.gliding
+                || entity.as_ref().flags().contains(EntityFlags::SWIMMING)
+            {
                 entity.set_velocity(motion.velocity);
             }
             player.survival.server_step = step;

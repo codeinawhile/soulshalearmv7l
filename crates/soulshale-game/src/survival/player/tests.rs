@@ -155,6 +155,40 @@ fn sprinting_player_slows_down_less_in_water() {
     assert_eq!(slow(EntityFlags::SPRINTING | EntityFlags::ON_GROUND), 0.9);
 }
 
+#[test]
+fn swimming_up_lifts_the_player_off_the_bottom_before_the_next_dig_tick() {
+    let mut level = crate::level::tests::flat_level();
+    let at = Vec3::new(0.5, -60.0, 0.5);
+    let id = crate::block::spawner_tests::add_player(&mut level, at, GameMode::Survival);
+    let water = soulshale_data::block::ids::WATER.default_state();
+    assert!(level.set_block(block_pos(at), water, crate::level::update::KNOWN_SHAPE));
+    let velocity = crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, _| {
+        lend::lend_player(
+            Some(level),
+            ents,
+            env,
+            &mut None,
+            id,
+            |entity, data, env| {
+                data.survival.simulate_movement = false;
+                data.survival.fluids.water_height = 1.0;
+                entity.set_flags(
+                    EntityFlags::ON_GROUND | EntityFlags::SPRINTING | EntityFlags::SWIMMING,
+                    true,
+                );
+                let mut rot = entity.as_ref().rot();
+                rot.x_rot = -12.359_375;
+                entity.set_rot(rot);
+                entity.set_velocity(Vec3::new(0.0, -0.005, 0.0));
+                do_tick_ai(entity, data, env, TickResult::Alive, &[]);
+                assert!(!entity.as_ref().flags().contains(EntityFlags::ON_GROUND));
+                entity.as_ref().velocity().y
+            },
+        )
+    });
+    assert_eq!(velocity, Some(0.006_514_253_227_029_041));
+}
+
 /// CraftBukkit's `getPlayerTime`: a fixed time counts from the start of the day with Java's
 /// remainder, so a negative clock rounds toward zero.
 #[test]
