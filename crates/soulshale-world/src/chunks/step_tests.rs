@@ -448,3 +448,37 @@ fn stored_ticks_survive_light_updates_before_promotion() {
     assert_eq!(chunks.scheduled_ticks(), (1, 1));
     check(&chunks.checkpoint(pos).unwrap().into_chunk());
 }
+
+#[test]
+fn empty_section_hides_stored_cave_air_until_filled_again() {
+    use soulshale_data::block::{BlockId, BlockState};
+
+    let (mut chunks, pool) = world();
+    let pos = BlockPos::new(0, 0, 0);
+    let other = BlockPos::new(1, 0, 0);
+    chunks.add_ticket(pos.chunk(), 31);
+    settle(&mut chunks, &pool, 0..=0, 0..=0);
+    let stone = BlockId::by_name("minecraft:stone")
+        .unwrap()
+        .default_state()
+        .0;
+    let cave = BlockId::by_name("minecraft:cave_air")
+        .unwrap()
+        .default_state()
+        .0;
+    let air = BlockState::AIR.0;
+    chunks.set_block(other, stone);
+    chunks.set_block(pos, cave);
+    for (state, expected) in [(air, air), (stone, cave)] {
+        chunks.set_block(other, state);
+        assert_eq!(chunks.block(pos), Some(expected));
+        assert_eq!(chunks.view().block(pos), Some(expected));
+        assert_eq!(chunks.accessible_block(pos), Some(expected));
+        let mut section = [0; 4096];
+        assert!(chunks.accessible_section(pos.chunk(), 0, &mut section));
+        assert_eq!(section[0], expected);
+        let mut reads = Vec::new();
+        chunks.view().blocks_in(pos, pos, |block| reads.push(block));
+        assert_eq!(reads, [Some(expected)]);
+    }
+}
