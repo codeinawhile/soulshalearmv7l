@@ -320,6 +320,7 @@ fn bucket(ix: &mut Interact<'_, '_>, pos: Vec3) -> Interaction {
     play(ix, pos, "minecraft:item.bucket.fill_sulfur_cube");
     crate::mob::animal::filled_bucket(ix.ents, ix.player, &stack);
     crate::mob::animal::fill_held_unlimited(ix.ents, ix.env, ix.player, ix.hand, stack);
+    crate::mob::tame::drop_leash(ix.ents, ix.env, ix.target, true);
     if let Some(m) = ix.ents.mob_mut(ix.target) {
         m.removed = true;
     }
