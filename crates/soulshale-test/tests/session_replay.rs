@@ -360,3 +360,41 @@ fn spigot_layout_session_replays() {
     assert!(trace.frames.len() > 1, "{} frames", trace.frames.len());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn checkpoint_preserves_a_dig_until_the_matching_stop() {
+    use soulshale_test::session::{Start, scenario_from};
+    let dir = std::env::temp_dir().join(format!("soulshale-dig-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+    std::fs::write(dir.join("state.json"), r#"{"players":[{"name":"p0","pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20,"inventory":[[0,"minecraft:wooden_pickaxe",1]]}]}"#).unwrap();
+    std::fs::write(
+        dir.join("packets.jsonl"),
+        r#"{"tick":1,"player":"p0","packet":"player_action","data":"000000020000008fc40101"}
+{"tick":20,"player":"p0","packet":"move_player_status_only","data":"01"}
+{"tick":24,"player":"p0","packet":"player_action","data":"030000020000008fc40102"}
+"#,
+    )
+    .unwrap();
+    let start = Start::checkpoint(24, &dir).unwrap();
+    let mut json = scenario_from(&dir, &start, Some(25), None, None).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(json["entities"][0]["dig"]["elapsed"], 23);
+    json["world"] = serde_json::json!({"seed":1});
+    json["setup"] = serde_json::json!([{"op":"set","pos":[8,-60,8],"block":"minecraft:stone"}]);
+    let scenario = Scenario::parse("checkpoint_dig", &json.to_string()).unwrap();
+    let trace = soulshale_test::runner::record(
+        &scenario,
+        soulshale_test::server_world::factory,
+        Execution::Serial,
+    )
+    .unwrap();
+    let index = trace
+        .index_of(soulshale_base::BlockPos::new(8, -60, 8))
+        .unwrap();
+    let block = |tick: usize| {
+        &trace.palette[usize::try_from(trace.frames[tick].blocks.get(index).unwrap()).unwrap()]
+    };
+    assert_eq!(block(0), "minecraft:stone");
+    assert_eq!(block(1), "minecraft:air");
+}

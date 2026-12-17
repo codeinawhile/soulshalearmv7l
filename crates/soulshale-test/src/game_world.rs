@@ -675,6 +675,7 @@ impl GameWorld {
             ),
             recipe_book: soulshale_game::recipe::book::PlayerRecipeBook::default(),
         };
+        spec.resume_dig(&mut data);
         let rot = Rotation {
             y_rot: spec.rot[0],
             x_rot: spec.rot[1],
