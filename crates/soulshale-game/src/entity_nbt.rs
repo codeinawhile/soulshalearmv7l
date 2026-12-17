@@ -27,15 +27,8 @@ use soulshale_item::effect::MobEffect;
 
 /// `NumericTag.doubleValue()`; `None` for other tags.
 pub fn number(tag: &Tag) -> Option<f64> {
-    match *tag {
-        Tag::Byte(v) => Some(f64::from(v)),
-        Tag::Short(v) => Some(f64::from(v)),
-        Tag::Int(v) => Some(f64::from(v)),
-        Tag::Long(v) => Some(v as f64),
-        Tag::Float(v) => Some(f64::from(v)),
-        Tag::Double(v) => Some(v),
-        _ => None,
-    }
+    // FloatTag.valueOf and DoubleTag.valueOf reuse positive zero for either sign.
+    tag.as_f64().map(|v| if v == 0.0 { 0.0 } else { v })
 }
 
 /// `NumericTag.longValue()`: floating point values are floored.

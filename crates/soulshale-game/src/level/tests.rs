@@ -808,6 +808,23 @@ fn dispenser_triggers_and_fails_empty_and_hopper_locks() {
     assert_eq!((events[0].event, events[0].pos), (1001, dispenser));
 }
 
+#[test]
+fn chest_minecart_loads_positive_zero_motion_before_its_first_tick() {
+    let mut level = flat_level();
+    let nbt = soulshale_nbt::snbt::parse_compound(
+        r#"{id:"minecraft:chest_minecart",UUID:[I;0,0,0,1],Pos:[4.5d,-60.0d,4.5d],
+            Motion:[-0.125d,-0.0d,0.0d],Rotation:[-0.0f,0.0f]}"#,
+    )
+    .expect("snbt");
+    assert!(level.load_entity(nbt));
+    let store = &level.entities.store;
+    let cart = store.get(store.by_uuid(1).expect("cart id")).expect("cart");
+    let v = cart.velocity();
+    assert_eq!(v.x.to_bits(), (-0.125_f64).to_bits());
+    assert_eq!(v.y.to_bits(), 0);
+    assert_eq!(cart.rot().y_rot.to_bits(), 0);
+}
+
 /// `Entity.customData` (`data`) of a mob survives loading and saving (#242).
 #[test]
 fn entity_custom_data_round_trips() {
