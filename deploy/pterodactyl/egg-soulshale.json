@@ -1473,6 +1473,16 @@
       "field_type": "text"
     },
     {
+      "name": "Performance: Items › Report Partial Pickups",
+      "description": "When only part of a ground stack fits, show the remainder to nearby players and count the collected items in the pickup statistic. Vanilla reports a pickup only when the player takes the entire stack. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.items.report-partial-pickups.",
+      "env_variable": "SOULSHALE_PERFORMANCE__ITEMS__REPORT_PARTIAL_PICKUPS",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Performance: Items › Despawn Ticks",
       "description": "Ticks an item lies on the ground before it despawns. Lower values keep fewer item entities around on busy servers. Applies to every world. Range: 20 to 32766. Empty: soulshale.toml decides, else the profile (balanced profile: 6000). soulshale.toml: performance.items.despawn-ticks.",
       "env_variable": "SOULSHALE_PERFORMANCE__ITEMS__DESPAWN_TICKS",

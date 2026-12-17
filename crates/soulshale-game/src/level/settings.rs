@@ -145,6 +145,7 @@ impl Default for LevelSettings {
             hopper_transfer_cooldown: 8,
             hopper_check_cooldown: 1,
             hopper_sleep: true,
+            report_partial_pickups: false,
             xp_merge_radius: 0.5,
             dragon_arena_in_background: false,
             peaceful: false,

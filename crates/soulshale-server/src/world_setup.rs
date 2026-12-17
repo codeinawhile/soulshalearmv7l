@@ -851,6 +851,7 @@ pub fn apply_simulation_rules(
     settings.hopper_transfer_cooldown = i32::from(rules.hoppers.transfer_cooldown);
     settings.hopper_check_cooldown = i32::from(rules.hoppers.check_cooldown);
     settings.hopper_sleep = rules.hoppers.sleep;
+    settings.report_partial_pickups = rules.items.report_partial_pickups;
     settings.xp_merge_radius = rules.items.xp_merge_radius;
     settings.dragon_arena_in_background = rules.chunks.dragon_arena_in_background;
     settings.structure_searches = crate::server::structure_searches(rules);

@@ -555,6 +555,11 @@ rules! {
         }
         /// Item entities (dropped items).
         items: ItemRules = "performance.items" {
+            /// When only part of a ground stack fits, show the remainder to nearby players
+            /// and count the collected items in the pickup statistic. Vanilla reports a
+            /// pickup only when the player takes the entire stack.
+            report_partial_pickups: bool = "report-partial-pickups", Fix,
+                vanilla = false, balanced = true, crowd = false;
             /// Ticks an item lies on the ground before it despawns. Lower values keep fewer
             /// item entities around on busy servers.
             despawn_ticks: u16 = "despawn-ticks", Performance, range = [20, 32766],

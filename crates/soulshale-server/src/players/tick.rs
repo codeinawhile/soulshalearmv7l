@@ -1043,7 +1043,11 @@ fn pick_up_items(
         let Some(item) = level.entities.item_mut(item_id) else {
             continue;
         };
-        if let Some(pickup) = item.pick_up(player, slot_hooks.map(|h| (h, uuid))) {
+        if let Some(pickup) = item.pick_up(
+            player,
+            level.settings.report_partial_pickups,
+            slot_hooks.map(|h| (h, uuid)),
+        ) {
             lists.taken.push(TakenItem {
                 item: item_id,
                 picker: id,
