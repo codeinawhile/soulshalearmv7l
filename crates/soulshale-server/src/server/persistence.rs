@@ -169,7 +169,7 @@ impl LentWorlds<'_> {
         unloading: bool,
     ) -> Result<(), Status> {
         let id = self.current(handle)?;
-        if flush {
+        if flush && !unloading {
             self.check_independent(id)?;
         }
         self.world(id.index()).ok_or(status::NOT_FOUND)?.fire_save();
@@ -180,7 +180,7 @@ impl LentWorlds<'_> {
         }
         let global = Arc::clone(&self.global);
         let level = &global.world.level;
-        if flush {
+        if flush && !unloading {
             self.check_independent(id)?;
         }
         let world = self.world(id.index()).ok_or(status::NOT_FOUND)?;
@@ -203,18 +203,28 @@ impl LentWorlds<'_> {
         let name = world.dimension().to_owned();
         if ok && level.writer().journal().is_some() {
             if flush {
-                ok = self.check_independent(id).is_ok()
+                // Unloading can follow a player transfer while both worlds are still linked.
+                let captured = if unloading {
+                    self.capture_group()
+                } else {
+                    self.check_independent(id).is_ok()
+                        && self
+                            .world(id.index())
+                            .is_some_and(|world| world.capture_group(&global))
+                };
+                ok = captured
                     && self.world(id.index()).is_some_and(|world| {
-                        if !world.capture_group(&global) {
-                            return false;
-                        }
                         world.level_mut().chunks.wait_for_commit();
                         world.level().chunks.unconfirmed_commit().is_none()
-                            && level
-                                .writer()
-                                .publish_world(id.0, name.clone(), true)
-                                .is_ok()
-                    });
+                    })
+                    && if unloading {
+                        level.writer().publish_now()
+                    } else {
+                        level
+                            .writer()
+                            .publish_world(id.0, name.clone(), true)
+                            .is_ok()
+                    };
                 if ok {
                     self.server.pending_world_saves.remove(&id);
                 }
