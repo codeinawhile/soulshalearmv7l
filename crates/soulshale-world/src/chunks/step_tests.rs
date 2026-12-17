@@ -425,7 +425,8 @@ fn stored_ticks_survive_light_updates_before_promotion() {
         .with_system(|system, world| {
             check(&world.capture(pos, system).unwrap().chunk);
             world.merge_light(&chunk);
-            world.unload(system);
+            let (save_allowed, ready) = world.ready_to_unload(system).unwrap();
+            world.unload(system, save_allowed, ready);
         })
         .unwrap();
     let saved = chunks.encoding(pos).unwrap();
