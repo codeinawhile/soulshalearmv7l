@@ -697,6 +697,9 @@ pub fn load(m: &mut MobData, tag: &Compound) {
     if let Some(Tag::Compound(l)) = tag.get("listener") {
         a.vibration = VibrationData::load(l, |_| None);
         a.vibration_uuids = sculk_vibration::LoadedUuids::of(l);
+    } else {
+        a.vibration = VibrationData::default();
+        a.vibration_uuids = None;
     }
     a.inventory = inv.unwrap_or_default();
     a.duplication_cooldown = cooldown;
@@ -731,6 +734,15 @@ mod tests {
         save(&m, &mut out);
         let mut n = MobData::new(Kind::Allay, 2);
         load(&mut n, &out);
+        assert_eq!(allay(&n).inventory, allay(&m).inventory);
+        assert_eq!(allay(&n).duplication_cooldown, 55);
+
+        allay_mut(&mut n).vibration.travel_time = 5;
+        allay_mut(&mut n).vibration_uuids = Some(Box::default());
+        out.remove("listener");
+        load(&mut n, &out);
+        assert_eq!(allay(&n).vibration, VibrationData::default());
+        assert!(allay(&n).vibration_uuids.is_none());
         assert_eq!(allay(&n).inventory, allay(&m).inventory);
         assert_eq!(allay(&n).duplication_cooldown, 55);
     }

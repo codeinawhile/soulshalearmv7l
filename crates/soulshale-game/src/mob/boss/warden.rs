@@ -868,10 +868,15 @@ pub fn save(s: &State, out: &mut Compound) {
 pub fn load(s: &mut State, tag: &Compound) {
     if let Some(Tag::Compound(a)) = tag.get("anger") {
         s.anger.load(a);
+    } else {
+        s.anger = Default::default();
     }
     if let Some(Tag::Compound(l)) = tag.get("listener") {
         s.vibration = VibrationData::load(l, |_| None);
         s.vibration_uuids = crate::block::sculk_vibration::LoadedUuids::of(l);
+    } else {
+        s.vibration = VibrationData::default();
+        s.vibration_uuids = None;
     }
 }
 
