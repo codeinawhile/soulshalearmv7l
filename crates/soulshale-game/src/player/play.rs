@@ -616,8 +616,29 @@ pub enum Swing {
     /// A use whose result swings on the server only (`SUCCESS_SERVER`): the player sees it
     /// too (`sendToTrackingPlayersAndSelf`).
     UseServer,
+    /// Dropping an item swings the main hand without resetting attack strength.
+    Drop,
     /// A punch with the main hand's `attack_animation`.
     Attack,
+}
+
+impl Swing {
+    /// Start a packet swing and return the animation to send if it started.
+    pub fn start(self, player: &mut super::PlayerData) -> Option<(i32, i32)> {
+        let animation = if self == Self::Attack {
+            item::attack_animation(player.inventory.selected_item())
+        } else {
+            (1, 6)
+        };
+        if !crate::survival::start_swing(&mut player.survival, animation.1) {
+            return None;
+        }
+        // ServerPlayer.swingAndResetAttackStrength only resets for a swing that starts.
+        if matches!(self, Self::Use | Self::UseServer) {
+            player.survival.attack_ticker = 0;
+        }
+        Some(animation)
+    }
 }
 
 pub use crate::state::player::play::Digging;

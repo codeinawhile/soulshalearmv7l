@@ -876,7 +876,7 @@ fn handle_drops(play: &mut PlayContext<'_>, connection: &Connection) {
         if !drop.stack.is_empty() {
             play.swings.push((
                 soulshale_protocol::packets::play::serverbound::Hand::MainHand,
-                Swing::Use,
+                Swing::Drop,
             ));
         }
         // Bukkit's `PlayerDropItemEvent` with the item entity before it joins the
@@ -975,15 +975,7 @@ fn send_swings(
         let Some(network_id) = entities.store.get(id).map(|e| e.network_id().0) else {
             continue;
         };
-        // `LivingEntity.swing(hand, animation, false)`: only when `startIfAble` lets it.
-        let Some((kind, duration)) = entities.player_mut(id).and_then(|p| {
-            let animation = if swing == Swing::Attack {
-                soulshale_game::item::attack_animation(p.inventory.selected_item())
-            } else {
-                (1, 6)
-            };
-            soulshale_game::survival::start_swing(&mut p.survival, animation.1).then_some(animation)
-        }) else {
+        let Some((kind, duration)) = entities.player_mut(id).and_then(|p| swing.start(p)) else {
             continue;
         };
         let packet = SharedPacket::of(&SwingAnimation {
