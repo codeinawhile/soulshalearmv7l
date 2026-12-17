@@ -506,7 +506,9 @@ fn replace_component(
         _ => contents.len() < 256,
     };
     while items.has_next() && can_insert(&contents) && sel.try_select(env, &ItemStack::EMPTY) {
-        if component == ids::CHARGED_PROJECTILES && !items.find_next_non_empty() {
+        if matches!(component, ids::CHARGED_PROJECTILES | ids::BUNDLE_CONTENTS)
+            && !items.find_next_non_empty()
+        {
             break;
         }
         contents.push(items.next());
