@@ -249,20 +249,48 @@ impl FileWriter {
 
     /// Publish an independent world before a synchronous plugin operation returns.
     pub fn publish_local(&self, world: u16, dimension: String) -> io::Result<()> {
+        self.publish_dimension(world, dimension, false, true)
+    }
+
+    /// Save a single world. Unlike a player commit, a clean world needs no records.
+    pub fn publish_world(&self, world: u16, dimension: String, flush: bool) -> io::Result<()> {
+        self.publish_dimension(world, dimension, true, flush)
+    }
+
+    fn publish_dimension(
+        &self,
+        world: u16,
+        dimension: String,
+        allow_empty: bool,
+        flush: bool,
+    ) -> io::Result<()> {
         let Some(j) = self.journal().cloned() else {
             return Ok(());
         };
         let writer = self.clone();
         let (send, wait) = mpsc::channel();
-        self.submit(move || {
+        let queued = self.enqueue(move || {
             let result = if writer.kept.lock().by_key.is_empty() {
-                attempt(|| j.publish_local(world, &dimension))
+                attempt(|| j.publish_local(world, &dimension, allow_empty))
             } else {
                 Err(io::Error::other("unsaved records"))
             };
-            let _ = send.send(result);
+            if flush {
+                let _ = send.send(result);
+            } else if let Err(e) = result {
+                if e.kind() != io::ErrorKind::WouldBlock {
+                    log::error!("Failed to save {dimension}, requesting a joint save: {e}");
+                }
+                j.request_explicit();
+            }
         });
-        wait.recv().map_err(io::Error::other)?
+        if flush {
+            wait.recv().map_err(io::Error::other)?
+        } else if queued {
+            Ok(())
+        } else {
+            Err(io::Error::other("storage writer stopped"))
+        }
     }
 
     /// Wait for a complete group, including region commits and player renames.

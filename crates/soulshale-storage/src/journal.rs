@@ -222,6 +222,7 @@ pub struct Journal {
     sealed: Mutex<Option<Group>>,
     players: Mutex<FxHashMap<u128, Blob>>,
     requested: AtomicBool,
+    explicit: AtomicBool,
     staged: AtomicBool,
     publishing: Mutex<()>,
     failed: AtomicBool,
@@ -240,6 +241,7 @@ impl Journal {
             players: Mutex::default(),
             staged: false.into(),
             requested: false.into(),
+            explicit: false.into(),
             publishing: Mutex::default(),
             failed: false.into(),
             travel: 0.into(),
@@ -254,6 +256,16 @@ impl Journal {
     /// Coalesce logout, unload and explicit retry requests.
     pub fn take_request(&self) -> bool {
         self.requested.swap(false, Ordering::AcqRel)
+    }
+
+    /// An accepted plugin save needs a joint cut even with automatic saving disabled.
+    pub fn request_explicit(&self) {
+        self.explicit.store(true, Ordering::Release);
+    }
+
+    /// Take the outstanding explicit request. Requeue it if publication fails.
+    pub fn take_explicit(&self) -> bool {
+        self.explicit.swap(false, Ordering::AcqRel)
     }
 
     /// Unloaded chunks are due at the normal storage commit interval.

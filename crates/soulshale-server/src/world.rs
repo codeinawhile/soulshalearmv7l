@@ -1228,13 +1228,9 @@ impl ServerWorld {
     /// All world-save callbacks ran before the cut. Only refresh persistence state here.
     pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
         for (id, _) in self.level.entities.all_players() {
-            let Some(e) = self.level.entities.store.get(id) else {
-                return false;
-            };
-            if !self.players.store.writable(e.uuid()) {
+            if !self.players.checkpoint(&self.level, global, id) {
                 return false;
             }
-            self.players.save_data(&self.level, Some(global), id);
         }
         self.level.save(false);
         // Pending chunks keep their disk entities. Wait for the normal load before

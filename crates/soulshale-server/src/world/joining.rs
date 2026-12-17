@@ -17,6 +17,7 @@ impl ServerWorld {
         match self.players.save_data_now(&self.level, global, id) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 self.commit_local(global)?;
+                self.players.store.player_saved(uuid);
                 Ok(true)
             }
             result => result,

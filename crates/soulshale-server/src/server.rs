@@ -240,6 +240,7 @@ pub struct Server {
     /// [`Server::warm_up`] ran after the start.
     warmed_up: bool,
     ticks_until_autosave: i64,
+    pending_world_saves: soulshale_base::hash::FxHashMap<WorldId, u32>,
     average_tick_nanos: f64,
     /// `lastTickNanos`: when the last full tick (tick and wait) ended.
     last_tick_nanos: u64,

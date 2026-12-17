@@ -688,6 +688,9 @@ fn save_all_reports_level_dat_failure_and_recovery() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[path = "extra_worlds_tests/world_save.rs"]
+mod world_save;
+
 #[test]
 fn failed_save_keeps_a_lent_world_and_its_generation() {
     use soulshale_plugin_host::GlobalWorlds;

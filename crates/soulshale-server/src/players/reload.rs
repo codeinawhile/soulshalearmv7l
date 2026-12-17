@@ -28,7 +28,7 @@ impl WorldPlayers {
         let Some(uuid) = entities.store.get(id).map(|e| e.uuid()) else {
             return Ok(None);
         };
-        let Some(saved) = self.store.load(uuid)? else {
+        let Some(saved) = self.store.load_for_reload(uuid)? else {
             return Ok(None);
         };
         let data = &saved.other;
