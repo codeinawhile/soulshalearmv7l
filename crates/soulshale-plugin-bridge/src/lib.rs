@@ -856,6 +856,10 @@ impl GameHooks for WorldHooks {
         GameHooks::event_level(&self.hooks(), lent, event);
     }
 
+    fn shared_inventory_changed(&self) {
+        self.stacks.link_inventory(self.world);
+    }
+
     fn queue_menu_click(&self, player: u128) -> bool {
         self.stacks
             .containers
@@ -1171,6 +1175,10 @@ impl GameHooks for Hooks<'_> {
         }
         let mut view = self.lent_view(lent);
         self.event_in(Some(&mut view), event);
+    }
+
+    fn shared_inventory_changed(&self) {
+        self.stacks.link_inventory(self.world);
     }
 
     fn queue_menu_click(&self, player: u128) -> bool {

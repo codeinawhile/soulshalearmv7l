@@ -940,6 +940,7 @@ fn new_global(
         .map(|w| w.name.as_str())
         .collect();
     let operator = crate::operator::OperatorState::load(dir, &extra_worlds);
+    let journal = level.writer().journal().cloned();
     let global = Arc::new_cyclic(|this| Global {
         roster: crate::global::Roster {
             players: PlayerList::new(max_players),
@@ -1001,6 +1002,7 @@ fn new_global(
             config.server.proxy.bungeecord || !config.server.proxy.velocity_secret.is_empty(),
             parts.plugins,
             parts.packet_tap,
+            journal,
         ),
         edge: crate::global::Edge {
             bedrock: std::sync::OnceLock::new(),
