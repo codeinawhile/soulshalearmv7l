@@ -202,7 +202,7 @@ pub struct BowShot<'a> {
     pub bow: &'a ItemStack,
     /// The ammunition.
     pub consumable: &'a ItemStack,
-    /// The projectile (not in the world yet) and its type.
+    /// The arrow or firework rocket and its type before spawning.
     pub projectile: (u128, &'a str),
     /// `crate::hooks::codes::hand`.
     pub hand: u32,

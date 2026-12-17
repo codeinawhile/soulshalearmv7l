@@ -437,17 +437,20 @@ pub fn shoot(
         let start = Vec3::new(shooter.pos.x, start_y, shooter.pos.z);
         if rocket {
             // `new FireworkRocketEntity(level, projectile, shooter, x, eyeY - 0.15, z, true)`.
-            let id = Game::crossbow_rocket(
+            let Some(id) = Game::crossbow_rocket(
                 seeds,
                 ents,
                 network_ids,
                 shooter.id,
                 start,
+                weapon,
                 projectile,
                 to_vec3(dir),
                 power,
                 uncertainty,
-            );
+            ) else {
+                break;
+            };
             ents.launched(level, id, Some(shooter.id));
         } else {
             // `Arrow(owner)`: players' arrows can be picked up, free ones in creative only.
