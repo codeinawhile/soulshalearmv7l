@@ -4,6 +4,7 @@
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_world::entity::EntityId;
 
+use crate::mob::brain::{MemValue, MemoryType};
 use crate::state::Entities;
 use crate::state::Level;
 
@@ -19,8 +20,16 @@ pub(super) fn recompute_path(t: &mut Tick<'_, '_>) {
     let Some(target) = t.mob_ref().nav.target_pos else {
         return;
     };
-    let reach = t.mob_ref().nav.reach_range;
-    t.mob().nav.path = None;
+    // Navigation runs before the brain. InteractWithDoor still sees the remembered path
+    // even if the replacement advances to its first node in this tick.
+    let mob = t.mob();
+    let reach = mob.nav.reach_range;
+    let old = mob.nav.path.take();
+    if let Some(brain) = mob.brain.as_deref_mut()
+        && let Some(value @ MemValue::Unit) = brain.get_mut(MemoryType::Path)
+    {
+        *value = MemValue::ReplacedPath(old.as_ref().and_then(Path::previous_and_next));
+    }
     let path = create_path_to_here(t, target, reach, Want::Inline).path();
     set_path(t, path);
     let nav = &mut t.mob().nav;

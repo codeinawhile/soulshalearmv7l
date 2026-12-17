@@ -541,14 +541,9 @@ pub(crate) fn door(
     last_node: &mut Option<BlockPos>,
     cooldown: &mut i32,
 ) -> bool {
-    let me = t.id;
-    let Some((prev, next)) = path_nodes(t, me) else {
+    let Some((prev, next)) = path_nodes(t, t.id) else {
         return false;
     };
-    let started = t.nav_ref().path.as_ref().is_some_and(|p| p.next > 0);
-    if !started {
-        return false;
-    }
     if *last_node == Some(next) {
         *cooldown = 20;
     } else {
@@ -558,14 +553,12 @@ pub(crate) fn door(
         }
     }
     *last_node = Some(next);
-    if let Some(from) = prev {
-        let state = t.level.block(from);
-        if is_mob_door(t.level.game_data(), state) {
-            if !is_open(state) {
-                set_door(t, from, true);
-            }
-            remember_door(t, from);
+    let state = t.level.block(prev);
+    if is_mob_door(t.level.game_data(), state) {
+        if !is_open(state) {
+            set_door(t, prev, true);
         }
+        remember_door(t, prev);
     }
     let state = t.level.block(next);
     if is_mob_door(t.level.game_data(), state) && !is_open(state) {
@@ -573,7 +566,7 @@ pub(crate) fn door(
         remember_door(t, next);
     }
     if brain_ref(t).has(M::DoorsToClose) {
-        close_doors(t, prev, Some(next));
+        close_doors(t, Some(prev), Some(next));
     }
     true
 }
