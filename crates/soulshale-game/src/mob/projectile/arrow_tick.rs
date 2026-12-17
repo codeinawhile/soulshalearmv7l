@@ -387,8 +387,7 @@ fn hit_entities(
                 discard = true;
                 break;
             }
-            HitEnd::Deflected { discard: dropped } => {
-                discard |= dropped;
+            HitEnd::Deflected => {
                 deflected = true;
                 break;
             }
@@ -552,12 +551,12 @@ fn lose_potion(env: &mut Env<'_>, a: &mut ArrowData, id: EntityId, network_id: i
 
 /// How the hit on one entity ended (`AbstractArrow.onHitEntity`).
 enum HitEnd {
-    /// The arrow flies on to the next entity on its way (a piercing hit).
+    /// Process the next entity already found on this step.
     Next,
     /// The arrow is gone.
     Discard,
-    /// The arrow turned back (`deflect`); `discard` when it then dropped.
-    Deflected { discard: bool },
+    /// The target's own deflection stops this step.
+    Deflected,
 }
 
 /// The arrow while it hits an entity: its data and the motion it changes.
@@ -603,9 +602,7 @@ pub(crate) fn forced_arrow_hit(
     };
     let end = hit_entity(level, ents, env, cx, &mut h, (target, at, None));
     a.random_state = random.state();
-    if matches!(end, HitEnd::Discard | HitEnd::Deflected { discard: true })
-        || !ents.store.contains(id)
-    {
+    if matches!(end, HitEnd::Discard) || !ents.store.contains(id) {
         cx.discarded.push(id);
         return true;
     }
@@ -647,7 +644,7 @@ fn hit_entity(
             );
             h.a.last_deflected = Some(target);
         }
-        return HitEnd::Deflected { discard: false };
+        return HitEnd::Deflected;
     }
     // `Projectile.onHit`: a `#redirectable_projectile` it hits flies off along the owner's
     // look (`onRedirectProjectile`).
@@ -732,7 +729,6 @@ fn hit_entity(
     let turn = 170.0 + h.random.next_float() * 20.0;
     *h.velocity = velocity * -0.1;
     h.rot.y_rot += turn;
-    let mut dropped = false;
     if h.velocity.length_sqr() < 1.0e-7 {
         // Stopped: it drops as an item if it may be picked up
         // (`spawnAtLocation(pickupItem, 0.1F)`).
@@ -744,9 +740,10 @@ fn hit_entity(
                 None,
             );
         }
-        dropped = true;
+        return HitEnd::Discard;
     }
-    HitEnd::Deflected { discard: dropped }
+    // A bounce inside onHitEntity still returns NONE from hitTargetOrDeflectSelf.
+    HitEnd::Next
 }
 
 /// The arrow's hit sound where it is.
