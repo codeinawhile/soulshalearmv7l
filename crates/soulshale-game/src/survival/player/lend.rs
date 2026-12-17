@@ -320,7 +320,7 @@ pub(super) fn apply_item_damage(
         damage,
     );
     if broke && let Some(before) = before {
-        crate::effect::living::remove_broken_modifiers(env.data, player, &before, slot);
+        remove_broken_modifiers(env.data, player, &before, slot);
         if !listen {
             return true;
         }
@@ -331,6 +331,32 @@ pub(super) fn apply_item_damage(
         });
     }
     broke
+}
+
+/// `LivingEntity.onEquippedItemBroken` removes the broken item's modifiers before
+/// `getDamageAfterArmorAbsorb` reads armour and toughness for this hit.
+fn remove_broken_modifiers(
+    data: Option<&soulshale_gamedata::GameData>,
+    player: &mut PlayerData,
+    stack: &crate::item::ItemStack,
+    slot: crate::item::EquipmentSlot,
+) {
+    let active = &mut player.survival.equipment_modifiers;
+    let mut list = Vec::new();
+    for (i, a) in soulshale_data::entity::ATTRIBUTES.iter().enumerate() {
+        let Ok(id) = u8::try_from(i) else {
+            break;
+        };
+        let attribute = crate::status::attribute::Attribute(id);
+        if active.of(attribute).next().is_none() {
+            continue;
+        }
+        crate::item::attribute_modifier_ids(data, stack, slot, a.name, &mut list);
+        for (key, _, _) in list.drain(..) {
+            active.remove(attribute, &key);
+        }
+    }
+    player.survival.equipment_dirty |= active.is_dirty();
 }
 
 /// Bukkit's `PlayerStatisticIncrementEvent` of a ticking player's increases so far, at once

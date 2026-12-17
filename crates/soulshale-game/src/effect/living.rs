@@ -47,7 +47,6 @@ pub use add::add_to_entity;
 pub use add::add_to_entity_by;
 pub use add::add_to_player;
 pub use add::remove_queued;
-pub(crate) use equipment::remove_broken_modifiers;
 pub use equipment::{player_equipment_modifiers, player_equipment_update};
 
 /// The damage source of an effect's damage.

@@ -61,23 +61,6 @@ fn item_modifiers(
     }
 }
 
-/// `LivingEntity.onEquippedItemBroken` removes the broken item's modifiers before
-/// `getDamageAfterArmorAbsorb` reads armour and toughness for this hit.
-pub(crate) fn remove_broken_modifiers(
-    data: Option<&soulshale_gamedata::GameData>,
-    player: &mut PlayerData,
-    stack: &crate::item::ItemStack,
-    slot: crate::item::EquipmentSlot,
-) {
-    let mut broken = attribute::Modifiers::default();
-    item_modifiers(data, stack, slot, &mut broken, &mut Vec::new());
-    let active = &mut player.survival.equipment_modifiers;
-    for m in broken.iter() {
-        active.remove(m.attribute, &m.id);
-    }
-    player.survival.equipment_dirty |= active.is_dirty();
-}
-
 /// `fresh` (the equipment's modifiers) in the order of Vanilla's `AttributeInstance`
 /// (`Object2ObjectArrayMap`, insertion order): `collectEquipmentChanges` removes the
 /// modifiers of the items of changed `slots` and adds them again at the end, those of the other
