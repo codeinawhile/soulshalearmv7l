@@ -452,7 +452,7 @@ pub(crate) fn joined_message(
 /// The players' side of a world.
 pub(crate) struct WorldPlayers {
     pub(crate) level: LevelInfo,
-    store: PlayerDataStore,
+    pub(crate) store: PlayerDataStore,
     view_distance: i32,
     leaving: Vec<(EntityId, Option<Box<Component>>)>,
     /// Players that left this tick; their tab list entries go after the entity removal.
@@ -785,7 +785,8 @@ impl WorldPlayers {
 
 /// The keys of a player data file that only exist for some live states: dropped before the
 /// live state is written, so a stale value never stays.
-const LIVE_KEYS: [&str; 17] = [
+const LIVE_KEYS: [&str; 18] = [
+    "soulshale:menu_items",
     "Tags",
     "equipment",
     PERSISTENT_DATA,

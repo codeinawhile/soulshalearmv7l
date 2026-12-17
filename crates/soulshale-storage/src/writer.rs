@@ -133,6 +133,7 @@ impl Kept {
 /// handle is dropped, after the queued jobs ran.
 #[derive(Clone)]
 pub struct FileWriter {
+    journal: Option<Arc<crate::journal::Journal>>,
     jobs: Sender<Job>,
     kept: Arc<Kept>,
 }
@@ -200,7 +201,77 @@ impl FileWriter {
                 }
             }
         })?;
-        Ok(FileWriter { jobs, kept })
+        Ok(FileWriter {
+            jobs,
+            kept,
+            journal: None,
+        })
+    }
+
+    /// Enable joint commits when both storage slots belong to this server.
+    pub fn enable_journal(&mut self, base: &std::path::Path, level: &std::path::Path) {
+        self.journal = Some(Arc::new(crate::journal::Journal::new(base, level)));
+    }
+
+    /// Joint commit state for the built-in stores.
+    pub fn journal(&self) -> Option<&Arc<crate::journal::Journal>> {
+        self.journal.as_ref()
+    }
+
+    /// Close the current group behind its writes. A later write always belongs to the next group.
+    pub fn publish(&self, done: impl FnOnce(bool) + Send + 'static) {
+        let sequence = self.journal().map_or(0, |j| j.sequence());
+        let writer = self.clone();
+        self.submit(move || {
+            if writer.kept.lock().due.is_some() {
+                writer.kept.retry();
+            }
+            let ok = writer.kept.lock().by_key.is_empty()
+                && writer
+                    .journal()
+                    .is_none_or(|j| match attempt(|| j.publish()) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            log::error!("Failed to publish world recovery journal: {e}");
+                            false
+                        }
+                    });
+            if let Some(j) = writer.journal() {
+                if ok {
+                    j.committed(sequence);
+                } else {
+                    log::error!("Incomplete world save, keeping the previous recovery point");
+                }
+            }
+            done(ok);
+        });
+    }
+
+    /// Publish an independent world before a synchronous plugin operation returns.
+    pub fn publish_local(&self, world: u16, dimension: String) -> io::Result<()> {
+        let Some(j) = self.journal().cloned() else {
+            return Ok(());
+        };
+        let writer = self.clone();
+        let (send, wait) = mpsc::channel();
+        self.submit(move || {
+            let result = if writer.kept.lock().by_key.is_empty() {
+                attempt(|| j.publish_local(world, &dimension))
+            } else {
+                Err(io::Error::other("unsaved records"))
+            };
+            let _ = send.send(result);
+        });
+        wait.recv().map_err(io::Error::other)?
+    }
+
+    /// Wait for a complete group, including region commits and player renames.
+    pub fn publish_now(&self) -> bool {
+        let (send, wait) = mpsc::channel();
+        self.publish(move |ok| {
+            let _ = send.send(ok);
+        });
+        wait.recv().unwrap_or(false)
     }
 
     /// The write state the writer reports to.

@@ -1063,6 +1063,9 @@ impl PlayersWrite for PluginWorld<'_> {
             Ok(true) => Ok(()),
             Ok(false) => Err(Error::not_found("no such player in this world")),
             Err(e) => {
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return Err(Error::new(status::DENIED, "retry after a joint world save"));
+                }
                 log::warn!("Cannot save player data: {e}");
                 Err(Error::new(status::ERROR, "cannot save player data"))
             }

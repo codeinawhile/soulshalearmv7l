@@ -167,7 +167,9 @@ impl ServerWorld {
         if !target.area_loaded(center, radius) {
             return Err(status::NOT_LOADED);
         }
-        let mut traveller = self.take_player(id, route).ok_or(status::NOT_FOUND)?;
+        let mut traveller = self
+            .take_player(id, route, target.id)
+            .ok_or(status::NOT_FOUND)?;
         traveller.data.connection.movement.floating.reset_ticks();
         traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
         global.roster.players.set_world(Uuid(uuid), target.id);

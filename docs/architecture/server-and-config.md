@@ -123,6 +123,17 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
 
 - Autosave every `max(100, tick rate × 300)` ticks like Vanilla, or
   `performance.autosave.interval`; worlds save between their ticks.
+- With the built-in stores, the file writer stages the latest compressed records and
+  deletions in a shared redo log. Reads see staged versions. After world save callbacks,
+  the global owner captures remaining changes between ticks, including transfers since
+  the first snapshot. A writer queue marker closes the group. The writer syncs and
+  publishes the checksummed log before applying targets and retires it after all commits.
+  Startup repeats interrupted installs before opening storage. Backups exclude staging
+  files and share the publication lock.
+- Synchronous plugin saves can commit an independent world. While a transfer links owners,
+  `save_player_data` and `restore_saved` return `DENIED` and request a joint save. Keep
+  the source and receipt. After a successful global player save or world flush, retry the
+  call with the same receipt. The server never executes a rejected request later.
 - Shutdown (Ctrl-C, SIGTERM, `stop`): stops ticking, saves every world with flush on its
   owner thread, joins the world threads, drains the compute pool, releases `session.lock`
   (held with an OS file lock so a second server cannot open the same world).

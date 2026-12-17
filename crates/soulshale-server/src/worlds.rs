@@ -339,24 +339,24 @@ impl WorldFactory {
         let tracker = self.tracker.create(&tracker_settings);
         let info = crate::world_setup::world_info(packs, place.dir.clone(), dimension, kind, seed)?;
         global.world.dimensions.set_dir(id, &place.dir);
-        let index = id.0;
         let (store, codec) = if let Some((pool, settings)) = &self.built_in_storage {
             RegionStoreProvider {
                 format: place.format,
                 pool: pool.clone(),
                 settings: *settings,
             }
-            .paired(
+            .paired_with_writer(
                 &info,
                 self.compression,
                 self.own_level,
                 Arc::clone(&place.upgrades),
+                Some(global.world.level.writer()),
             )
             .map_err(|e| StartError::io(&info.dir, &e))?
         } else {
             let store = self
                 .storage
-                .create(&info, DimensionId(index))
+                .create(&info, DimensionId(id.0))
                 .map_err(|e| StartError::io(&info.dir, &e))?;
             let codec: Arc<dyn soulshale_chunk::store::ChunkCodec> = match place.format {
                 WorldFormat::Anvil => Arc::new(KeepUnreadable::new(
@@ -384,7 +384,7 @@ impl WorldFactory {
         .map_err(|e| StartError::Io(format!("chunk generator of {dimension}: {e}")))?;
         // Plugins' structure events (`STRUCTURE_GENERATE`) of this world.
         generator.set_structure_hook(Arc::new(crate::plugins::structure_hook::Hook(
-            global.plugin.plugins.structure_hook(u32::from(index)),
+            global.plugin.plugins.structure_hook(u32::from(id.0)),
         )));
         let slots = ChunkSlots {
             store,
@@ -397,7 +397,7 @@ impl WorldFactory {
             generator,
             light: self.light.create(&info),
         };
-        let settings = self.chunk_settings(config, &rules, view_distance, index);
+        let settings = self.chunk_settings(config, &rules, view_distance, id.0);
         let level_settings =
             crate::world_setup::level_settings(packs, &info, kind, &rules, &config.properties);
         let climate =

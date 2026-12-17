@@ -80,6 +80,7 @@ const PORTAL_TRAVEL_SOUND: i32 = 1032;
 
 /// A player on its way into a world.
 pub(crate) struct Traveller {
+    _transit: Option<soulshale_storage::journal::Transit>,
     uuid: u128,
     network_id: NetworkId,
     data: PlayerData,
@@ -154,6 +155,7 @@ enum Route {
 /// An entity besides players on its way into a world through a portal
 /// (`teleportCrossDimension` without passengers).
 pub(crate) struct EntityTraveller {
+    _transit: Option<soulshale_storage::journal::Transit>,
     /// Its stored data (`restoreFrom`), without passengers.
     nbt: soulshale_nbt::Compound,
     /// Its box size when it left.
@@ -425,7 +427,7 @@ impl ServerWorld {
                 arrival.pos = place.vec();
             }
         }
-        let Some(traveller) = self.take_player(id, Route::Pearl(arrival)) else {
+        let Some(traveller) = self.take_player(id, Route::Pearl(arrival), target) else {
             return;
         };
         if target == self.id {

@@ -498,6 +498,12 @@ impl WorldPlayers {
             .ok_or_else(|| std::io::Error::other("missing inventory"))?
             .inventory
             .clone();
+        let mut before = soulshale_nbt::Compound::new();
+        inventory.save(&mut before);
+        soulshale_game::menu::save_menu_items(&inventory, &mut before);
+        if let Some(vehicle) = level.save_root_vehicle(id) {
+            before.insert("RootVehicle", Tag::Compound(vehicle));
+        }
         let fits = inventory.restore_deposit(stack);
         let change = if fits {
             Some(
@@ -508,7 +514,7 @@ impl WorldPlayers {
         } else {
             None
         };
-        match self.store.commit_menu_return(player, receipt, change)? {
+        match self.store.return_to_live(player, receipt, change, before)? {
             MenuReturn::AlreadyCommitted => Ok(true),
             MenuReturn::NoRoom => Ok(false),
             MenuReturn::Committed => {
@@ -559,7 +565,9 @@ impl WorldPlayers {
         if let Some(data) = entities.persistent_data(id) {
             live.insert(PERSISTENT_DATA, data.clone());
         }
-        inventory.unwrap_or(&player.inventory).save(&mut live);
+        let inventory = inventory.unwrap_or(&player.inventory);
+        inventory.save(&mut live);
+        soulshale_game::menu::save_menu_items(inventory, &mut live);
         player.survival.save(&mut live);
         live.insert(
             "post_effects",

@@ -1221,6 +1221,41 @@ impl ServerWorld {
         self.level.save(flush);
     }
 
+    pub(crate) fn in_transit(&self) -> bool {
+        !self.arrivals.is_empty() || !self.entity_arrivals.is_empty()
+    }
+
+    /// All world-save callbacks ran before the cut. Only refresh persistence state here.
+    pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
+        for (id, _) in self.level.entities.all_players() {
+            let Some(e) = self.level.entities.store.get(id) else {
+                return false;
+            };
+            if !self.players.store.writable(e.uuid()) {
+                return false;
+            }
+            self.players.save_data(&self.level, Some(global), id);
+        }
+        self.level.save(false);
+        // Pending chunks keep their disk entities. Wait for the normal load before
+        // committing, or a stack moved into such a chunk would be missing.
+        let store = &self.level.entities.store;
+        let sections = store.sections();
+        if sections.chunks().any(|(x, z)| {
+            !self
+                .level
+                .entities_loaded(soulshale_base::ChunkPos::new(x, z))
+                && sections.in_chunk(x, z).any(|id| {
+                    store
+                        .get(id)
+                        .is_some_and(|e| e.kind() != soulshale_data::entity::ids::PLAYER)
+                })
+        }) {
+            return false;
+        }
+        self.level.chunks.capture_group()
+    }
+
     pub(crate) fn occupied(&self) -> bool {
         self.level.entities.all_players().next().is_some()
             || !self.plugin_tickets.requests.is_empty()

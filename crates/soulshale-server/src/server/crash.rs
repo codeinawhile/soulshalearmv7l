@@ -130,14 +130,20 @@ pub(super) fn emergency_save(
                 Some(Route::Server) | None => None,
             })
             .collect();
+        let owners = global.world.dimensions.worlds().count();
         for (index, sender) in senders {
             let Ok(id) = u16::try_from(index).map(WorldId) else {
                 continue;
             };
             let done = done.clone();
+            let state = Arc::clone(&global);
             let task = Box::new(move |world: &mut crate::world::ServerWorld| {
                 world.save(true, skip_chunks);
-                let _ = done.send(id);
+                if state.world.level.writer().journal().is_none()
+                    || (!world.in_transit() && !world.level().chunks.outstanding_writes())
+                {
+                    let _ = done.send(id);
+                }
             });
             if sender.send(WorldMsg::Task(task)).is_ok() {
                 pending.push(id);
@@ -157,7 +163,17 @@ pub(super) fn emergency_save(
         global.systems.game.save(&global.world.level.data);
         global.world.level.save();
         global.world.level.writer().flush();
-        if asked == 0 {
+        let writer = global.world.level.writer();
+        if let Some(j) = writer.journal()
+            && (skip_chunks
+                || asked == 0
+                || asked != owners
+                || !unsaved.is_empty()
+                || j.in_transit()
+                || !writer.publish_now())
+        {
+            log::error!("Incomplete emergency save, keeping the previous common recovery point");
+        } else if asked == 0 {
             log::error!("The worlds tick on the hanging server thread and were not saved");
         } else if unsaved.is_empty() {
             log::error!("Saved all worlds");

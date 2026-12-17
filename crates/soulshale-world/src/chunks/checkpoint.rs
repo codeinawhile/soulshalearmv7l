@@ -170,6 +170,24 @@ impl Chunks {
         }
     }
 
+    /// Capture the last changes of a joint save while the owners hold the same tick.
+    /// Wait for encoding (including earlier unloads) to submit, never for the disk.
+    pub fn capture_group(&mut self) -> bool {
+        let pending = self.save.take_round();
+        let mut captured = Vec::with_capacity(pending.len());
+        self.with_system(|system, world| {
+            for pos in pending {
+                captured.extend(world.capture(pos, system));
+            }
+        });
+        self.save.submit(&captured, true);
+        self.wait_until(|chunks, _| chunks.save.is_idle());
+        // Busy generation jobs requeue proto chunks. They have no live inventory.
+        let ready = self.save.group_ready();
+        self.save.finish_round(self.tick);
+        ready
+    }
+
     /// Saves every changed chunk. With `flush` everything is captured now, written and
     /// committed before this returns (shutdown, `save-all flush`); otherwise a save round
     /// starts and runs from the remaining time of the next ticks.
@@ -193,6 +211,13 @@ impl Chunks {
         self.wait_until(|chunks, _| chunks.save.is_idle());
         let round = self.save.finish_round(self.tick);
         self.wait_until(|chunks, _| chunks.save.finished >= round);
+    }
+
+    /// Consume the completion after a synchronous save before unloading this owner.
+    pub fn wait_for_commit(&mut self) {
+        if let Some(round) = self.save.unconfirmed() {
+            self.wait_until(|chunks, _| chunks.save.finished >= round);
+        }
     }
 
     /// Applies results until `done` holds, blocking the caller.

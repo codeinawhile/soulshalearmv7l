@@ -1065,6 +1065,7 @@ impl Server {
             crate::tunnel::hand_off(tunnel, &self.global.roster.players);
         }
         // Player list maintenance (latency updates, idle kicks) comes with players.
+        self.commit_transfers(true);
         self.ticks_until_autosave -= 1;
         if self.ticks_until_autosave <= 0 {
             self.autosave();
@@ -1405,6 +1406,13 @@ use settings::{changed_rules, chat_settings, command_limits};
 #[path = "server/startup.rs"]
 mod startup;
 pub(crate) use startup::lock_world;
+
+pub(crate) fn recover_world(
+    dir: &std::path::Path,
+    level: &std::path::Path,
+) -> Result<(), StartError> {
+    soulshale_storage::journal::recover(dir, level).map_err(|e| StartError::io(level, &e))
+}
 use startup::{open_tick_log, prepare_levels};
 
 #[path = "server/plugin_reload.rs"]

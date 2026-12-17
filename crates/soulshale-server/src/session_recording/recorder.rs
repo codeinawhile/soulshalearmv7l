@@ -311,10 +311,16 @@ impl Recorder {
 
     /// Copies the saved chunk files of the world `info` (of `dimension`) into `target`; the
     /// overworld also gives the session's metadata (`start`). A failure turns recording off.
-    pub(crate) fn snapshot(&self, info: &WorldInfo, target: &Path, start: Option<&SessionStart>) {
+    pub(crate) fn snapshot(
+        &self,
+        info: &WorldInfo,
+        target: &Path,
+        start: Option<&SessionStart>,
+        journal: Option<&soulshale_storage::journal::Journal>,
+    ) {
         let started = soulshale_platform::time::now();
         // Copied without the lock: the worlds copy their dimensions at the same time.
-        let copied = snapshot_dimension(info, target);
+        let copied = snapshot_dimension(info, target, journal);
         let mut state = self.state();
         let state = &mut *state;
         let converting = match copied {
@@ -484,24 +490,29 @@ impl State {
 /// border, the chunk tickets...) of the saved world `info` into `target`; a world in
 /// the own format goes into `<target>-own` first and is converted to Anvil into `target` by
 /// the returned thread.
-fn snapshot_dimension(info: &WorldInfo, target: &Path) -> Result<Option<JoinHandle<()>>, String> {
+fn snapshot_dimension(
+    info: &WorldInfo,
+    target: &Path,
+    journal: Option<&soulshale_storage::journal::Journal>,
+) -> Result<Option<JoinHandle<()>>, String> {
     let world_dir = &info.dir;
     // The tick waits for the copy only; a world in the own format is converted afterwards.
-    let own_format = is_own_format(world_dir);
-    let copy = if own_format {
-        let mut name = target.as_os_str().to_owned();
-        name.push("-own");
-        PathBuf::from(name)
-    } else {
-        target.to_path_buf()
+    let mut name = target.as_os_str().to_owned();
+    name.push("-own");
+    let copy = PathBuf::from(name);
+    let files = || {
+        for folder in ["region", "entities", "poi"] {
+            copy_dir(&world_dir.join(folder), &copy.join(folder))?;
+        }
+        copy_tree_all(&world_dir.join("data"), &copy.join("data"))
     };
-    for folder in ["region", "entities", "poi"] {
-        copy_dir(&world_dir.join(folder), &copy.join(folder))
-            .map_err(|e| format!("copying the world into {}: {e}", copy.display()))?;
+    match journal {
+        Some(j) => j.snapshot_dimension(world_dir, &copy, files),
+        None => files(),
     }
-    copy_tree_all(&world_dir.join("data"), &copy.join("data"))
-        .map_err(|e| format!("copying the saved data into {}: {e}", copy.display()))?;
-    if !own_format {
+    .map_err(|e| format!("copying the world into {}: {e}", copy.display()))?;
+    if !is_own_format(&copy) {
+        soulshale_platform::fs::rename(&copy, target).map_err(|e| e.to_string())?;
         return Ok(None);
     }
     let upgrades = match world_dir

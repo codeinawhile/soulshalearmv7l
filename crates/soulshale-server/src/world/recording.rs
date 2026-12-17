@@ -24,10 +24,12 @@ impl ServerWorld {
             // The saved data is written in the background: the copy needs it on disk.
             self.data.flush();
             let start = overworld.then(|| self.session_start(global));
-            global
-                .diagnostics
-                .session
-                .snapshot(self.level.chunks.info(), &target, start.as_ref());
+            global.diagnostics.session.snapshot(
+                self.level.chunks.info(),
+                &target,
+                start.as_ref(),
+                global.world.level.writer().journal().map(AsRef::as_ref),
+            );
         }
         let Some(part) = duties.checkpoint else {
             return;

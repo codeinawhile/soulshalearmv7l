@@ -304,8 +304,8 @@ impl ServerBuilder {
         let session_lock = backup::lock_and_restore(&dir, &level_dir, &config)?;
         crate::worlds::upgrade_old_world(&dir, &level_name, &config)?;
         let layout = crate::world_format::layout(&config);
-        let writer = start_writer(&events, &level_dir)?;
-        let player_store = player_data(self.player_data, &plugins, &config, &level_dir, &writer)?;
+        let data = (self.player_data, &plugins, self.chunk_storage.empty());
+        let (writer, player_store) = setup::player_data(data, &config, &dir, &events)?;
         phases.lap("lock");
         let env = StartEnv {
             config: &config,
@@ -456,42 +456,6 @@ fn entity_tracker(slot: Slot<dyn EntityTrackerProvider>) -> Box<dyn EntityTracke
         .unwrap_or_else(|| (Box::new(ChunkTrackerProvider), Origin::BuiltIn));
     log_slot("entity-tracker", &origin);
     tracker_provider
-}
-
-/// Fills the `player-data` slot (embedded, a plugin's or the built-in files) and opens the
-/// store of the server's players.
-fn player_data(
-    slot: Slot<dyn PlayerDataStoreProvider>,
-    plugins: &soulshale_plugin_host::PluginHost,
-    config: &Config,
-    level_dir: &std::path::Path,
-    writer: &FileWriter,
-) -> Result<PlayerDataStore, StartError> {
-    let plugin = crate::plugins::player_data::take(plugins);
-    let (provider, origin): (Box<dyn PlayerDataStoreProvider>, Origin) = match (slot.take(), plugin)
-    {
-        (Some((_, existing)), Some((id, _))) => {
-            return Err(StartError::Slot(SlotError {
-                slot: "player-data",
-                existing,
-                rejected: Origin::Plugin(id),
-            }));
-        }
-        (Some(embedded), None) => embedded,
-        (None, Some((id, provider))) => (provider, Origin::Plugin(id)),
-        (None, None) => (Box::new(PlayerFilesProvider), Origin::BuiltIn),
-    };
-    log_slot("player-data", &origin);
-    let world = PlayerDataWorld {
-        level_name: &config.properties.level_name,
-        level_dir,
-    };
-    let records = provider
-        .open(&world)
-        .map_err(|e| StartError::Io(format!("cannot open the player data ({origin}): {e}")))?;
-    Ok(PlayerDataStore::new(records)
-        .with_writer(writer.clone())
-        .with_play_time_keys(crate::world_format::play_time_keys(config)))
 }
 
 /// Mojang's profile key signers (fetched while the data packs load).
@@ -672,7 +636,7 @@ fn storage(
     .map_err(|e| StartError::Io(format!("cannot start the storage IO threads: {e}")))?;
     crate::budget::hook_storage_threads(budget, &io, env.writer);
     let store_settings = StoreSettings {
-        sync: config.properties.sync_chunk_writes,
+        sync: config.properties.sync_chunk_writes || env.writer.journal().is_some(),
         read_ahead: storage_rules.read_ahead,
         // Under a memory limit at most 1/32 of it per dimension (32 MiB at 1 GiB).
         read_cache: budget.cache_bytes(1.0 / 32.0, 0, (storage_rules.read_cache as usize) << 20),
@@ -832,7 +796,6 @@ struct BuilderSlots {
     light: Slot<dyn LightEngineProvider>,
     wrap: Option<GeneratorWrap>,
 }
-
 /// The filled world slots and the shared parts of the worlds' generators.
 struct Slots {
     storage: StorageSlot,
