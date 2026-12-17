@@ -24,7 +24,7 @@ use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_config::GameMode;
 use soulshale_data::block::{BlockState, ids};
 use soulshale_protocol::SharedPacket;
-use soulshale_protocol::packets::play::clientbound::{Animate, SystemChat};
+use soulshale_protocol::packets::play::clientbound::{Animate, BlockUpdate, SystemChat};
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::{EntityFlags, EntityId, Pose};
 
@@ -138,6 +138,16 @@ pub fn run_block_uses(level: &mut Level, hooks: &dyn GameHooks) {
         match kind {
             PlayerBlockUse::Bed => use_bed(level, player, pos, hooks),
             PlayerBlockUse::AnchorSpawn => anchor_spawn(level, player, pos, hooks),
+            PlayerBlockUse::BlockUpdates(face) => {
+                if let Some(p) = level.entities.player(player) {
+                    for pos in [pos, pos.relative(face)] {
+                        p.connection.sink.send(&BlockUpdate {
+                            pos,
+                            state: i32::from(level.block(pos).0),
+                        });
+                    }
+                }
+            }
         }
     }
 }
