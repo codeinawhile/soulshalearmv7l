@@ -61,6 +61,23 @@ fn item_modifiers(
     }
 }
 
+/// `LivingEntity.onEquippedItemBroken` removes the broken item's modifiers before
+/// `getDamageAfterArmorAbsorb` reads armour and toughness for this hit.
+pub(crate) fn remove_broken_modifiers(
+    data: Option<&soulshale_gamedata::GameData>,
+    player: &mut PlayerData,
+    stack: &crate::item::ItemStack,
+    slot: crate::item::EquipmentSlot,
+) {
+    let mut broken = attribute::Modifiers::default();
+    item_modifiers(data, stack, slot, &mut broken, &mut Vec::new());
+    let active = &mut player.survival.equipment_modifiers;
+    for m in broken.iter() {
+        active.remove(m.attribute, &m.id);
+    }
+    player.survival.equipment_dirty |= active.is_dirty();
+}
+
 /// `fresh` (the equipment's modifiers) in the order of Vanilla's `AttributeInstance`
 /// (`Object2ObjectArrayMap`, insertion order): `collectEquipmentChanges` removes the
 /// modifiers of the items of changed `slots` and adds them again at the end, those of the other
@@ -121,11 +138,16 @@ pub fn player_equipment_update(
         player,
         slots,
     );
+    // A broken item's modifiers are already absent from both sets.
+    let mut changed = player.survival.equipment_modifiers.take_dirty();
     let old = &player.survival.equipment_modifiers;
-    let mut changed: Vec<Attribute> = Vec::new();
     if full {
         // The base values a command or plugin set (`getSyncableAttributes`).
-        changed.extend(player.survival.effects.modifiers.bases().map(|(a, _)| a));
+        for (a, _) in player.survival.effects.modifiers.bases() {
+            if !changed.contains(&a) {
+                changed.push(a);
+            }
+        }
     }
     slots::touched_attributes(data, player, slots, &mut changed);
     for m in old.iter().chain(new.iter()) {

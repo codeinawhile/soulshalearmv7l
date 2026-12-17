@@ -305,13 +305,14 @@ pub(super) fn apply_item_damage(
     player: &mut PlayerData,
     env: &mut Env<'_>,
     index: usize,
+    slot: crate::item::EquipmentSlot,
     damage: i32,
 ) -> bool {
     let listen = env.hooks.wants(EventKind::ItemBreak);
     let Some(stack) = player.inventory.get_mut(index) else {
         return false;
     };
-    let before = listen.then(|| stack.clone());
+    let before = (damage >= crate::item::max_damage(stack)).then(|| stack.clone());
     let broke = crate::advancements::view::apply_damage(
         Some(&mut player.advancements),
         Some(&mut player.stats),
@@ -319,6 +320,10 @@ pub(super) fn apply_item_damage(
         damage,
     );
     if broke && let Some(before) = before {
+        crate::effect::living::remove_broken_modifiers(env.data, player, &before, slot);
+        if !listen {
+            return true;
+        }
         let uuid = entity.as_ref().uuid();
         event_world(env, entity, player, |hooks, world| {
             let owner = crate::gameplay_events::ItemOwner::player(hooks, world, uuid);

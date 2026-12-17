@@ -37,14 +37,13 @@ pub(super) fn hurt_armor(
         };
         if n != 0 {
             let d = crate::item::damage(player.inventory.get(index)) + n;
-            let broke = apply_item_damage(entity, player, env, index, d);
             let slot = match index {
                 36 => EquipmentSlot::Feet,
                 37 => EquipmentSlot::Legs,
                 38 => EquipmentSlot::Chest,
                 _ => EquipmentSlot::Head,
             };
-            if broke {
+            if apply_item_damage(entity, player, env, index, slot, d) {
                 let e = entity.as_ref();
                 env.out.push(Effect::Tracking {
                     entity: e.id(),
