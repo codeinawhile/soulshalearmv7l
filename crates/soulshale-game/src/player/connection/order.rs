@@ -185,22 +185,23 @@ impl Connection {
         self.waiting
     }
 
-    /// Whether `packet` has to wait until the world ran the queued entity actions: it changes
-    /// the inventory at once (drops, menus, picks, item uses), while a queued action still
-    /// acts on the stacks as they were when its packet came.
+    /// Whether `packet` needs the result of a queued action or would change its inputs.
     pub(super) fn waits_for_actions(&self, packet: &ServerboundPlay) -> bool {
         if self.entity_actions.is_empty() {
             return false;
         }
-        // A later position must not change the reach of an earlier interaction.
+        // A hit can stop sprinting before the move charges exhaustion. A later position
+        // must also not change the reach of an earlier interaction.
         if matches!(
             packet,
             ServerboundPlay::MovePlayerPos(_) | ServerboundPlay::MovePlayerPosRot(_)
         ) {
-            return self
-                .entity_actions
-                .iter()
-                .any(|a| matches!(a, EntityAction::Interact { .. }));
+            return self.entity_actions.iter().any(|a| {
+                matches!(
+                    a,
+                    EntityAction::Attack { .. } | EntityAction::Interact { .. }
+                )
+            });
         }
         changes_inventory(packet) && self.entity_actions.iter().any(EntityAction::uses_inventory)
     }
