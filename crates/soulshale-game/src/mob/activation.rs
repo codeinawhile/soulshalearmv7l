@@ -198,7 +198,13 @@ impl Activation {
             || !m.is_alive()
             || m.hurt_time > 0
             || m.fire_ticks > 0
-            || leashed;
+            || leashed
+            // Path timeouts count world ticks. Pollination pauses navigation and steers
+            // directly, even after the bee has stopped its path at the flower.
+            || m.kind == Kind::Bee
+                && (m.nav.is_in_progress()
+                    || m.nav.move_queued
+                    || super::fam::wildlife::bee::is_pollinating(m));
         if range == 0 {
             if busy {
                 return Decision::Active;
@@ -445,6 +451,49 @@ mod tests {
         assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [2, 1]);
         assert_eq!(ents.mob(far).unwrap().active_until, 2418 + 99);
         assert_eq!(ents.mob(pig).unwrap().active_until, 0);
+    }
+
+    #[test]
+    fn distant_bee_reaches_flower_and_returns_to_nest_with_nectar() {
+        use crate::mob::{self, fam::SpawnReason, fam::wildlife};
+        use soulshale_base::BlockPos;
+        use soulshale_data::block::ids;
+
+        let mut level = crate::level::tests::flat_level();
+        let nest = BlockPos::new(1, -58, 2);
+        let flower = BlockPos::new(6, -60, 2);
+        level.set_block_and_update(nest, ids::BEE_NEST.default_state());
+        level.set_block_and_update(flower, ids::POPPY.default_state());
+        let mut bee = MobData::new(Kind::Bee, 11);
+        bee.tick_count = FRESH_TICKS - 5;
+        wildlife::st_mut(&mut bee).cooldown_flower = 0;
+        wildlife::bee::set_hive_pos(&mut bee, Some(nest));
+        let at = Vec3::new(2.4, -57.8, 2.5);
+        let id = mob::spawn::add_mob(&mut level, bee, at, 0.0, SpawnReason::Natural);
+        let mut activation = Activation::default();
+        let mut rules = settings();
+        rules.goal_throttle = Some(10);
+        let player = [(id, at + Vec3::new(0.0, 0.0, 40.0))];
+        crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+            cx.path_budget = u64::MAX;
+            for now in 1..=600 {
+                env.game_time += 1;
+                activation.begin_tick(rules, now, &player);
+                match activation.check(ents, id) {
+                    Decision::Active => mob::tick(level, ents, env, cx, id),
+                    Decision::Think => mob::think(level, ents, env, cx, id),
+                    Decision::Inactive => age(ents.mob_mut(id).unwrap()),
+                    Decision::Throttled => unreachable!(),
+                }
+                if ents.mob(id).unwrap().removed {
+                    break;
+                }
+            }
+        });
+        let hive = crate::block::beehive::hive(&level, nest).unwrap();
+        assert_eq!(hive.flower_pos, Some(flower));
+        assert_eq!(hive.stored.len(), 1);
+        assert!(hive.stored[0].entity_data.get_bool_or("HasNectar", false));
     }
 
     /// The performance values: every tick within 16 blocks, every 2nd at 24, every 4th at 32,
