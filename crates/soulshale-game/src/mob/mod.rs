@@ -124,6 +124,7 @@ pub use fam::undead::cubes::{
 pub use fam::undead::phantom::{PhantomSpawner, phantom_spawner_tick};
 pub use fam::undead::set_baby;
 pub use fam::undead::skeletons::powder_snow_ticks;
+pub use fam::village::ai::prepare_villager_beds;
 pub use fam::village::conversions::zombify as conversions_zombify;
 pub use fam::village::merchant::{
     OpenTradeError, offers_of, open_for_plugin, open_named_trade, restock as merchant_restock,
