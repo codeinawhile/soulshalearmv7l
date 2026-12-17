@@ -586,18 +586,12 @@ impl GameWorld {
                             if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
                                 continue;
                             }
-                            let infinite = data.game_mode == soulshale_config::GameMode::Creative;
-                            let before = item.thrower.map(|t| (t, item.stack.clone()));
-                            if data.inventory.add(None, &mut item.stack, infinite) {
-                                let rest = item.stack.clone();
-                                if let Some((thrower, stack)) = before {
-                                    thrown.push((
-                                        thrower,
-                                        if rest.is_empty() { stack } else { rest.clone() },
-                                    ));
-                                }
-                                if rest.is_empty() {
+                            if let Some(pickup) = item.pick_up(data, None) {
+                                thrown.extend(pickup.thrown);
+                                if item.stack.is_empty() {
                                     ents.despawn(p);
+                                } else if let Some(mut e) = ents.store.get_mut(p) {
+                                    e.mark_data_dirty();
                                 }
                             }
                             continue;

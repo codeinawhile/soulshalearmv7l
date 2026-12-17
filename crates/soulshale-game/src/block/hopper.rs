@@ -450,6 +450,7 @@ pub fn add_item_entity(
     if stack.is_empty() || !pickup_allowed(level, into, id, &stack) {
         return false;
     }
+    let count = stack.count;
     let rest = add_item(level, None, into, stack, None);
     if rest.is_empty() {
         if let Some(data) = level.entities.item_mut(id) {
@@ -458,8 +459,13 @@ pub fn add_item_entity(
         level.entities.despawn(id);
         return true;
     }
-    if let Some(data) = level.entities.item_mut(id) {
+    if rest.count < count
+        && let Some(data) = level.entities.item_mut(id)
+    {
         data.stack = rest;
+        if let Some(mut entity) = level.entities.store.get_mut(id) {
+            entity.mark_data_dirty();
+        }
     }
     false
 }

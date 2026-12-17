@@ -24,6 +24,13 @@ pub const UNLIMITED_LIFETIME: i16 = -32768;
 
 pub use crate::state::item_entity::ItemData;
 
+/// One successful player pickup, including the stack for the thrower's advancement.
+#[derive(Debug)]
+pub struct Pickup {
+    pub amount: i32,
+    pub thrown: Option<(u128, ItemStack)>,
+}
+
 impl ItemData {
     /// A new item entity's data.
     /// `random` is the state of its own random ([`crate::seeds::new_item_entity`],
@@ -54,6 +61,42 @@ impl ItemData {
             ground_no_blocks: false,
             custom_name: None,
         }
+    }
+
+    /// Transfer an eligible stack after the pickup event. Inventory addition can leave
+    /// a remainder even when some items moved, so count the change to the ground stack.
+    pub fn pick_up(
+        &mut self,
+        player: &mut crate::state::PlayerData,
+        slot_hooks: Option<crate::inventory_events::PlayerHooks<'_>>,
+    ) -> Option<Pickup> {
+        use crate::stats::{Stat, StatType};
+
+        let infinite = player.game_mode == soulshale_config::GameMode::Creative;
+        let count = self.stack.count;
+        let kind = self.stack.item;
+        let before = self.thrower.map(|t| (t, self.stack.clone()));
+        player.inventory.add(None, &mut self.stack, infinite);
+        let amount = count - self.stack.count;
+        if amount == 0 {
+            return None;
+        }
+        if slot_hooks.is_some() {
+            player
+                .advancements
+                .check_inventory(&player.inventory, slot_hooks);
+        }
+        player
+            .stats
+            .award(Stat::of(StatType::PickedUp, kind), amount);
+        // `onItemPickup` sees the remainder, or the original stack after removal.
+        let thrown = before.map(|(thrower, mut stack)| {
+            if !self.stack.is_empty() {
+                stack.count = self.stack.count;
+            }
+            (thrower, stack)
+        });
+        Some(Pickup { amount, thrown })
     }
 
     /// Draws from the item's own random.
