@@ -601,7 +601,7 @@ fn hurt_tail(
     !blocked || damage > 0.0
 }
 
-/// `Player.actuallyHurt` without armour items (the formula runs with zero armour).
+/// `Player.actuallyHurt`: apply reductions before recording damage and awarding statistics.
 fn actually_hurt(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
@@ -691,7 +691,7 @@ fn actually_hurt(
 
 /// The armour and armour toughness of a player (`getArmorValue`, `ARMOR_TOUGHNESS`): the
 /// attribute values with the modifiers its equipment had at the last `detectEquipmentUpdates`,
-/// so armour put on or taken off this tick counts from the player's next tick on.
+/// except that broken items lose their modifiers immediately.
 pub fn armor_values(player: &PlayerData) -> (f32, f32) {
     (
         Game::player_data_attribute(player, "minecraft:armor", 0.0, 0.0, 30.0).floor() as f32,
@@ -761,14 +761,13 @@ fn apply_item_blocking(
         let points = item_damage(entity, player, env, &stack, points, creative);
         if points != 0 {
             let d = crate::item::damage(player.inventory.get(index)) + points;
-            let broke = apply_item_damage(entity, player, env, index, d);
-            if broke {
+            let slot = if index == crate::inventory::OFFHAND {
+                EquipmentSlot::OffHand
+            } else {
+                EquipmentSlot::MainHand
+            };
+            if apply_item_damage(entity, player, env, index, slot, d) {
                 // `onEquippedItemBroken`: the shield's break event (sound and particles).
-                let slot = if index == crate::inventory::OFFHAND {
-                    EquipmentSlot::OffHand
-                } else {
-                    EquipmentSlot::MainHand
-                };
                 let e = entity.as_ref();
                 env.out.push(Effect::Tracking {
                     entity: e.id(),

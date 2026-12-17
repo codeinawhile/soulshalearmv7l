@@ -151,14 +151,13 @@ pub struct Survival {
     pub world_actions: Vec<crate::state::mob::world_action::WorldAction>,
     /// Frost Walker and Soul Speed (`lastPos`, active location-based effects).
     pub location: crate::state::enchant::location::LocationState,
-    /// The equipment's and the location-based enchantments' attribute modifiers as last sent
-    /// to the client (`collectEquipmentChanges`).
+    /// Equipment and location modifiers from `collectEquipmentChanges`, minus broken items.
     pub equipment_modifiers: soulshale_item::effect::attribute::Modifiers,
     /// The attribute instances a command or plugin changed (`AttributeMap`): their base
     /// values and permanent modifiers, saved as `attributes`; the values live in the effects'
     /// modifiers.
     pub attributes: crate::state::mob::entity_nbt::NbtAttributes,
-    /// The location-based modifiers changed: the attributes are synced again.
+    /// Equipment or location modifiers changed before the next attribute sync.
     pub equipment_dirty: bool,
     /// Whether the interaction ranges carry the creative mode modifiers as last sent; `None`
     /// before the player's first tick created their instances.
