@@ -67,7 +67,7 @@ impl ItemData {
     /// a remainder even when some items moved, so count the change to the ground stack.
     pub fn pick_up(
         &mut self,
-        player: &mut crate::player::PlayerData,
+        player: &mut crate::state::PlayerData,
         slot_hooks: Option<crate::inventory_events::PlayerHooks<'_>>,
     ) -> Option<Pickup> {
         use crate::stats::{Stat, StatType};
