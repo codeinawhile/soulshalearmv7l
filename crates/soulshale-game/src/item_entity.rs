@@ -63,11 +63,12 @@ impl ItemData {
         }
     }
 
-    /// Transfer an eligible stack after the pickup event. Inventory addition can leave
-    /// a remainder even when some items moved, so count the change to the ground stack.
+    /// Transfer an eligible stack after the pickup event. Vanilla only reports a pickup
+    /// when `Inventory.add` consumed the stack, even if it filled some slots on the way.
     pub fn pick_up(
         &mut self,
         player: &mut crate::state::PlayerData,
+        report_partial: bool,
         slot_hooks: Option<crate::inventory_events::PlayerHooks<'_>>,
     ) -> Option<Pickup> {
         use crate::stats::{Stat, StatType};
@@ -76,7 +77,7 @@ impl ItemData {
         let count = self.stack.count;
         let kind = self.stack.item;
         let before = self.thrower.map(|t| (t, self.stack.clone()));
-        player.inventory.add(None, &mut self.stack, infinite);
+        let consumed = player.inventory.add(None, &mut self.stack, infinite);
         let amount = count - self.stack.count;
         if amount == 0 {
             return None;
@@ -85,6 +86,9 @@ impl ItemData {
             player
                 .advancements
                 .check_inventory(&player.inventory, slot_hooks);
+        }
+        if !consumed && !report_partial {
+            return None;
         }
         player
             .stats

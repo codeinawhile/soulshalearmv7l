@@ -468,7 +468,9 @@ impl GameWorld {
                     if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
                         continue;
                     }
-                    if let Some(pickup) = item.pick_up(player, None) {
+                    if let Some(pickup) =
+                        item.pick_up(player, self.level.settings.report_partial_pickups, None)
+                    {
                         if item.stack.is_empty() {
                             taken.push(item_id);
                         } else if let Some(mut e) = entities.store.get_mut(item_id) {

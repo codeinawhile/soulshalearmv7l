@@ -586,7 +586,9 @@ impl GameWorld {
                             if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
                                 continue;
                             }
-                            if let Some(pickup) = item.pick_up(data, None) {
+                            if let Some(pickup) =
+                                item.pick_up(data, level.settings.report_partial_pickups, None)
+                            {
                                 thrown.extend(pickup.thrown);
                                 if item.stack.is_empty() {
                                     ents.despawn(p);
