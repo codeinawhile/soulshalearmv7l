@@ -452,18 +452,20 @@ impl WorldPlayers {
             .save_json(JsonFile::Stats, uuid, player.stats.to_json());
         self.store
             .save_json(JsonFile::Advancements, uuid, player.advancements.to_json());
-        self.save_data(level, global, id);
-    }
-
-    /// Queues the write of a player's data file alone.
-    /// [`save_player`](Self::save_player) also writes its statistics and
-    /// advancements. A later [`PlayerDataStore::load`] of the player reads what it wrote.
-    ///
-    /// [`PlayerDataStore::load`]: soulshale_storage::player_data::PlayerDataStore::load
-    pub(crate) fn save_data(&self, level: &Level, global: Option<&Global>, id: EntityId) {
         if let Some((uuid, change)) = self.data_change(level, global, id, None) {
             self.store.update(uuid, change);
         }
+    }
+
+    pub(crate) fn checkpoint(&self, level: &Level, global: &Global, id: EntityId) -> bool {
+        let Some((uuid, change)) = self.data_change(level, Some(global), id, None) else {
+            return false;
+        };
+        if !self.store.writable(uuid) {
+            return false;
+        }
+        self.store.checkpoint(uuid, change);
+        true
     }
 
     pub(crate) fn save_data_now(

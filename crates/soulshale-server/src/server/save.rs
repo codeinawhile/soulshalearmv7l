@@ -116,10 +116,24 @@ impl Server {
     }
 
     pub(super) fn commit_transfers(&mut self, advanced: bool) {
+        if !self.pending_world_saves.is_empty() {
+            let mut worlds = LentWorlds::new(self);
+            worlds.lend();
+            worlds.publish_pending();
+        }
         let level = &self.global.world.level;
         let Some(j) = level.writer().journal() else {
             return;
         };
+        if j.take_explicit() {
+            let journal = Arc::clone(j);
+            self.publish_worlds(Some(Box::new(move |ok| {
+                if !ok {
+                    journal.request_explicit();
+                }
+            })));
+            return;
+        }
         if !level.auto_save.load(Ordering::Relaxed) {
             return;
         }

@@ -64,7 +64,12 @@ impl Journal {
 
     /// Copy the local records alone into a sealed log. Unrelated owners can still
     /// be ticking, and their partial snapshots must stay in the open group.
-    pub(crate) fn publish_local(&self, world: u16, dimension: &str) -> io::Result<()> {
+    pub(crate) fn publish_local(
+        &self,
+        world: u16,
+        dimension: &str,
+        allow_empty: bool,
+    ) -> io::Result<()> {
         let _guard = lock(&self.publishing);
         self.independent(world)?;
         let p = path(&self.level);
@@ -73,7 +78,9 @@ impl Journal {
             return Err(invalid());
         }
         let mut open = lock(&self.open);
-        let log = open.log.as_ref().ok_or_else(invalid)?;
+        let Some(log) = &open.log else {
+            return if allow_empty { Ok(()) } else { Err(invalid()) };
+        };
         let tmp = p.with_extension("local.tmp");
         if tmp.try_exists()? {
             fs::remove_file(&tmp)?;
@@ -92,7 +99,9 @@ impl Journal {
             }
         }
         if local.entries.is_empty() {
-            return Err(invalid());
+            drop(local);
+            fs::remove_file(&tmp)?;
+            return if allow_empty { Ok(()) } else { Err(invalid()) };
         }
         local.seal()?;
         self.independent(world)?;
@@ -119,6 +128,13 @@ impl Journal {
         drop(open);
         self.install(&p, sealed.as_ref().ok_or_else(invalid)?)?;
         *sealed = None;
+        let mut open = lock(&self.open);
+        if open.log.as_ref().is_some_and(|log| log.entries.is_empty())
+            && fs::remove_file(p.with_extension("tmp")).is_ok()
+        {
+            open.log = None;
+            self.staged.store(false, Ordering::Release);
+        }
         Ok(())
     }
 }

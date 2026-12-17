@@ -184,7 +184,11 @@ pub struct PlayerDataStore {
     unreadable: Arc<Mutex<FxHashSet<u128>>>,
     /// Records whose write failed, until the writer's retry writes them: reads take them.
     unsaved: Unsaved,
+    /// The online session's last player save before recovery-only writes, including absence.
+    reload: Arc<Mutex<ReloadPoints>>,
 }
+
+type ReloadPoints = FxHashMap<u128, Option<Arc<PlayerData>>>;
 
 /// A record by player: its data (`None`) or a JSON record.
 type RecordId = (u128, Option<JsonFile>);
@@ -291,6 +295,7 @@ impl PlayerDataStore {
             keys: PlayTimeKeys::default(),
             unreadable: Arc::default(),
             unsaved: Arc::default(),
+            reload: Arc::default(),
         }
     }
 
@@ -329,10 +334,30 @@ impl PlayerDataStore {
     /// none; a damaged record is an error.
     pub fn load(&self, uuid: u128) -> io::Result<Option<PlayerData>> {
         self.wait_for_writes(uuid);
-        if let Some(UnsavedRecord::Data(data)) = unsaved_get(&self.unsaved, (uuid, None)) {
-            return Ok(Some(PlayerData::from_nbt((*data).clone())));
+        read_previous(self.records.as_ref(), &self.unsaved, uuid)
+    }
+
+    /// `Player.loadData` reads the last player save. Rejoins read the recovery record instead.
+    pub fn load_for_reload(&self, uuid: u128) -> io::Result<Option<PlayerData>> {
+        self.wait_for_writes(uuid);
+        let saved = self
+            .reload
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&uuid)
+            .cloned();
+        match saved {
+            Some(data) => Ok(data.as_deref().cloned()),
+            None => read_previous(self.records.as_ref(), &self.unsaved, uuid),
         }
-        Ok(self.records.read_data(uuid)?.map(PlayerData::from_nbt))
+    }
+
+    /// A synchronous player save completed through a local journal publication.
+    pub fn player_saved(&self, uuid: u128) {
+        self.reload
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&uuid);
     }
 
     /// Reads what a joining player needs (`PlayerList.placeNewPlayer`, `getPlayerStats`,
@@ -420,6 +445,21 @@ impl PlayerDataStore {
     /// Changes a player's data: reads it (keeping the fields this server does not handle),
     /// applies `change` and writes it, in the background when the service has a writer.
     pub fn update(&self, uuid: u128, change: impl FnOnce(&mut PlayerData) + Send + 'static) {
+        self.queue_data(uuid, change, false);
+    }
+
+    /// Pair the live inventory and vehicle with the world's recovery point without
+    /// advancing the online player's reload point.
+    pub fn checkpoint(&self, uuid: u128, change: impl FnOnce(&mut PlayerData) + Send + 'static) {
+        self.queue_data(uuid, change, true);
+    }
+
+    fn queue_data(
+        &self,
+        uuid: u128,
+        change: impl FnOnce(&mut PlayerData) + Send + 'static,
+        recovery: bool,
+    ) {
         if self.writes_refused(uuid, "data") {
             if let Some(j) = self.writer.as_ref().and_then(|w| w.journal()) {
                 j.abort();
@@ -436,13 +476,34 @@ impl PlayerDataStore {
         };
         let records = Arc::clone(&self.records);
         let (writer, unsaved) = (self.writer.clone(), Arc::clone(&self.unsaved));
+        let reload = Arc::clone(&self.reload);
         self.queue(uuid, move || {
-            let Some(data) = apply(records.as_ref(), &unsaved, uuid, change) else {
-                if let Some(j) = writer.as_ref().and_then(|w| w.journal()) {
-                    j.abort();
+            let saved = match read_previous(records.as_ref(), &unsaved, uuid) {
+                Ok(saved) => saved,
+                Err(e) if DamagedRecord::is(&e) => None,
+                Err(e) => {
+                    log::error!(
+                        "The data of player {} cannot be read, the change is not saved: {e}",
+                        uuid_string(uuid)
+                    );
+                    if let Some(j) = writer.as_ref().and_then(|w| w.journal()) {
+                        j.abort();
+                    }
+                    return;
                 }
-                return;
             };
+            {
+                let mut points = reload.lock().unwrap_or_else(PoisonError::into_inner);
+                if recovery {
+                    points
+                        .entry(uuid)
+                        .or_insert_with(|| saved.clone().map(Arc::new));
+                } else {
+                    points.remove(&uuid);
+                }
+            }
+            let mut data = saved.unwrap_or_default();
+            change(&mut data);
             let data = UnsavedRecord::Data(Arc::new(data.to_nbt()));
             if let Err(e) = save_record(writer.as_ref(), records, &unsaved, (uuid, None), data) {
                 log::error!(
@@ -502,6 +563,7 @@ impl PlayerDataStore {
         let unsaved = Arc::clone(&self.unsaved);
         let online = self.lock_online().get(&uuid).cloned();
         let keys = self.keys;
+        let reload = Arc::clone(&self.reload);
         let commit = move || {
             // On the writer, after earlier saves. A retained retry could overwrite the
             // receipt. Nor may this write itself be retried after the caller rolls back.
@@ -538,6 +600,10 @@ impl PlayerDataStore {
             } else {
                 records.write_data(uuid, &saved)?;
             }
+            reload
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&uuid);
             Ok(MenuReturn::Committed)
         };
         let (send, receive) = std::sync::mpsc::channel();
@@ -564,6 +630,7 @@ impl PlayerDataStore {
             j.request();
         }
         self.lock_online().remove(&uuid);
+        self.player_saved(uuid);
         self.unreadable
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -704,33 +771,16 @@ impl PlayerDataStore {
     }
 }
 
-/// Reads a player's data (keeping the fields this server does not handle; a kept version
-/// whose write failed first) and applies `change`. Data that cannot be read is not replaced
-/// (`None`); damaged data whose copy the store kept is.
-fn apply(
+/// A retained write supersedes the version in the store.
+fn read_previous(
     records: &dyn PlayerRecordStore,
     unsaved: &Unsaved,
     uuid: u128,
-    change: impl FnOnce(&mut PlayerData),
-) -> Option<PlayerData> {
-    let read = match unsaved_get(unsaved, (uuid, None)) {
-        Some(UnsavedRecord::Data(data)) => Ok(Some((*data).clone())),
-        _ => records.read_data(uuid),
-    };
-    let mut data = match read {
-        Ok(root) => root.map(PlayerData::from_nbt).unwrap_or_default(),
-        Err(e) if DamagedRecord::is(&e) => PlayerData::default(),
-        Err(e) => {
-            // A change must not replace data that could not be read with empty data.
-            log::error!(
-                "The data of player {} cannot be read, the change is not saved: {e}",
-                uuid_string(uuid)
-            );
-            return None;
-        }
-    };
-    change(&mut data);
-    Some(data)
+) -> io::Result<Option<PlayerData>> {
+    if let Some(UnsavedRecord::Data(data)) = unsaved_get(unsaved, (uuid, None)) {
+        return Ok(Some(PlayerData::from_nbt((*data).clone())));
+    }
+    Ok(records.read_data(uuid)?.map(PlayerData::from_nbt))
 }
 
 /// UUID in Java's `UUID.toString()` form.

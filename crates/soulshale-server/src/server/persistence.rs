@@ -104,7 +104,9 @@ impl LentWorlds<'_> {
                 .presences()
                 .iter()
                 .any(|(_, w, _)| *w == id)
-            || (!saving && self.global.world.level.level_writes.pending())
+            || (!saving
+                && (self.server.pending_world_saves.contains_key(&id)
+                    || self.global.world.level.level_writes.pending()))
         {
             return Err(status::DENIED);
         }
@@ -126,6 +128,40 @@ impl LentWorlds<'_> {
         Ok(id)
     }
 
+    fn check_independent(&mut self, id: WorldId) -> Result<(), Status> {
+        if let Some(j) = self.global.world.level.writer().journal()
+            && (self.server.crashed.is_some()
+                || j.independent(id.0).is_err()
+                || self.world(id.index()).is_none_or(|w| w.in_transit()))
+        {
+            return Err(status::DENIED);
+        }
+        Ok(())
+    }
+
+    /// The post-tick owner captures the selected generation before releasing it.
+    /// A transfer since acceptance requires a joint cut instead.
+    pub(crate) fn publish_pending(&mut self) {
+        let global = Arc::clone(&self.global);
+        let writer = global.world.level.writer();
+        let Some(j) = writer.journal() else { return };
+        for (id, generation) in std::mem::take(&mut self.server.pending_world_saves) {
+            if global.world.dimensions.generation(id) != Some(generation) {
+                continue;
+            }
+            if self.check_independent(id).is_err()
+                || !self.world(id.index()).is_some_and(|world| {
+                    world.capture_group(&global)
+                        && writer
+                            .publish_world(id.0, world.dimension().to_owned(), false)
+                            .is_ok()
+                })
+            {
+                j.request_explicit();
+            }
+        }
+    }
+
     pub(super) fn save_checked(
         &mut self,
         handle: WorldHandle,
@@ -133,6 +169,9 @@ impl LentWorlds<'_> {
         unloading: bool,
     ) -> Result<(), Status> {
         let id = self.current(handle)?;
+        if flush {
+            self.check_independent(id)?;
+        }
         self.world(id.index()).ok_or(status::NOT_FOUND)?.fire_save();
         if unloading {
             self.removable(handle, true)?;
@@ -141,6 +180,9 @@ impl LentWorlds<'_> {
         }
         let global = Arc::clone(&self.global);
         let level = &global.world.level;
+        if flush {
+            self.check_independent(id)?;
+        }
         let world = self.world(id.index()).ok_or(status::NOT_FOUND)?;
         let data_errors = world.data.writes.failures();
         let level_errors = level.level_writes.failures();
@@ -159,18 +201,27 @@ impl LentWorlds<'_> {
         }
         ok &= data_errors == world.data.writes.failures();
         let name = world.dimension().to_owned();
-        if ok && let Some(j) = level.writer().journal() {
+        if ok && level.writer().journal().is_some() {
             if flush {
-                ok = self.capture_group() && level.writer().publish_now();
-                if ok && unloading {
-                    self.world(id.index())
-                        .ok_or(status::NOT_FOUND)?
-                        .level_mut()
-                        .chunks
-                        .wait_for_commit();
+                ok = self.check_independent(id).is_ok()
+                    && self.world(id.index()).is_some_and(|world| {
+                        if !world.capture_group(&global) {
+                            return false;
+                        }
+                        world.level_mut().chunks.wait_for_commit();
+                        world.level().chunks.unconfirmed_commit().is_none()
+                            && level
+                                .writer()
+                                .publish_world(id.0, name.clone(), true)
+                                .is_ok()
+                    });
+                if ok {
+                    self.server.pending_world_saves.remove(&id);
                 }
             } else {
-                j.request();
+                self.server
+                    .pending_world_saves
+                    .insert(id, handle.generation);
             }
         }
         if !ok || level_errors != level.level_writes.failures() {
