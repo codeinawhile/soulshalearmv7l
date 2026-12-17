@@ -124,7 +124,7 @@ impl GameWorld {
     /// One round of [`GameWorld::handle_clients`]; `resume`: only the packets that waited.
     fn client_round(&mut self, resume: bool) -> Result<(), String> {
         use soulshale_config::{GameMode, Profile, RuleSet, WorldRules};
-        use soulshale_game::player::{ChatContext, Handled, MoveContext, PlayContext};
+        use soulshale_game::player::{ChatContext, Handled, MoveContext, PlayContext, Swing};
         use soulshale_game::survival::Rule;
         let data = self.level.game_data_arc().cloned().ok_or("no game data")?;
         // The scenario world runs the `vanilla` profile.
@@ -243,7 +243,13 @@ impl GameWorld {
                         .handle_packets(&mut state, ctx, chat, &mut play, usize::MAX)
                 };
                 let actor = play.actor;
+                for (_, swing) in swings {
+                    let _ = swing.start(player);
+                }
                 for (i, drop) in drops.into_iter().enumerate() {
+                    if !drop.stack.is_empty() {
+                        let _ = Swing::Drop.start(player);
+                    }
                     soulshale_game::player::throw_item(
                         &mut world,
                         &player.connection.drop_actor(&actor, i),
