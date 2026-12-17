@@ -487,7 +487,7 @@ fn use_on(pos: BlockPos, cursor_y: f32) -> UseItemOn {
 fn bed_entry_syncs_the_head_immediately_for_both_players() {
     use soulshale_base::{ChunkPos, Direction};
     use soulshale_config::{RuleSet, WorldRules};
-    use soulshale_data::block::property::{FACING, PART};
+    use soulshale_data::block::property::{FACING, OCCUPIED, PART};
     use soulshale_data::block::values::BedPart;
     use soulshale_world::entity::{NetworkId, NewEntity};
     use soulshale_world::tracking::{
@@ -520,6 +520,9 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
         Vec3::new(3.5, -60.0, 3.5),
     );
     let observer = world.entities.store.spawn(other, |_| 1);
+    let sink = Arc::new(Sink::default());
+    let sleeper = world.entities.player_mut(player).expect("player");
+    sleeper.connection.sink = sink.clone();
     let viewers = [player, observer].map(|entity| Viewer {
         entity,
         view_center: ChunkPos::new(0, 0),
@@ -554,11 +557,21 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
     with_ctx(None, &mut level, mode, ItemStack::EMPTY, |ctx| {
         ctx.actor.pos = start;
         ctx.actor.entity = Some(player);
-        Digging::new().use_item_on(ctx, &use_on(foot, 0.5625), &Sink::default());
+        Digging::new().use_item_on(ctx, &use_on(foot, 0.5625), sink.as_ref());
     });
     let world = level.level_mut().expect("world");
     crate::survival::run_block_uses(world, &crate::hooks::NoHooks);
     let p = world.entities.player(player).expect("player");
+    assert!(world.block(foot).flag(OCCUPIED));
+    let expected = [foot, foot.relative(Direction::Up)].map(|pos| {
+        soulshale_protocol::frame::encode_body(
+            &soulshale_protocol::packets::play::clientbound::BlockUpdate {
+                pos,
+                state: i32::from(world.block(pos).0),
+            },
+        )
+    });
+    assert!(sink.0.lock().unwrap().ends_with(&expected));
     let target = Vec3::new(2.5, -59.3125, 1.5);
     assert_eq!(
         p.connection.movement.pending_teleport().map(|(_, pos)| pos),

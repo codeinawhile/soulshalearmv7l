@@ -8,6 +8,7 @@ use super::{
     was_block_placement_attempt, wear,
 };
 use crate::advancements::trigger::{Event, TriggerKind};
+use crate::block::bed::PlayerBlockUse;
 use crate::block::place::{self, PlaceContext};
 use crate::inventory::Drop;
 use crate::item::{self, ItemStack};
@@ -79,6 +80,7 @@ impl Digging {
         } else if pos.y < min_y {
             build_limit_message(sink, false, min_y);
         } else {
+            let pending = ctx.level.level().map_or(0, |l| l.player_block_uses.len());
             if (ctx.spawn_protected)(pos) {
                 spawn_protection_message(sink, pos);
             } else if !ctx.level.is_loaded(pos) {
@@ -142,8 +144,15 @@ impl Digging {
                     ctx.swings.push((p.hand, swing));
                 }
             }
-            block_update(sink, ctx.level, pos);
-            block_update(sink, ctx.level, relative(pos, face));
+            if let Some(level) = ctx.level.level_mut()
+                && let Some(&(player, _, PlayerBlockUse::Bed)) =
+                    level.player_block_uses.get(pending)
+            {
+                level.player_block_use(player, pos, PlayerBlockUse::BlockUpdates(face));
+            } else {
+                block_update(sink, ctx.level, pos);
+                block_update(sink, ctx.level, relative(pos, face));
+            }
             if std::mem::take(&mut self.plugin_denied) {
                 ctx.inventory.send_all(sink);
             }
