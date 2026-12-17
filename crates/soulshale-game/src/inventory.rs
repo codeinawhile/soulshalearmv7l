@@ -265,8 +265,8 @@ impl PlayerInventory {
     }
 
     /// `Inventory.add(slot, stack)`: moves what fits from `stack` into the inventory (`slot`
-    /// `None` = anywhere). Returns whether anything was added. With infinite materials a stack
-    /// that does not fit is consumed.
+    /// `None` = anywhere). Returns whether the stack was consumed. Partial insertion leaves the
+    /// remainder in `stack` and returns false. Infinite materials consume any remainder.
     pub fn add(&mut self, slot: Option<usize>, stack: &mut ItemStack, infinite: bool) -> bool {
         if stack.is_empty() {
             return false;
@@ -301,7 +301,7 @@ impl PlayerInventory {
                     *stack = ItemStack::EMPTY;
                     return true;
                 }
-                return stack.count < last;
+                return false;
             }
         }
     }

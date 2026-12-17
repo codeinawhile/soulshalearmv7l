@@ -460,7 +460,6 @@ impl GameWorld {
                 entities
                     .store
                     .for_each_non_player_in(&reach, |e| near.push(e));
-                let infinite = player.game_mode == soulshale_config::GameMode::Creative;
                 for item_id in near {
                     let Some(item) = entities.item_mut(item_id) else {
                         continue;
@@ -469,13 +468,13 @@ impl GameWorld {
                     if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
                         continue;
                     }
-                    let before = item.thrower.map(|t| (t, item.stack.clone()));
-                    if player.inventory.add(None, &mut item.stack, infinite) {
-                        taken.push(item_id);
-                        if let Some((thrower, mut stack)) = before {
-                            if !item.stack.is_empty() {
-                                stack = item.stack.clone();
-                            }
+                    if let Some(pickup) = item.pick_up(player, None) {
+                        if item.stack.is_empty() {
+                            taken.push(item_id);
+                        } else if let Some(mut e) = entities.store.get_mut(item_id) {
+                            e.mark_data_dirty();
+                        }
+                        if let Some((thrower, stack)) = pickup.thrown {
                             thrown.push((id, thrower, stack));
                         }
                     }
@@ -488,9 +487,7 @@ impl GameWorld {
             mob::item_picked_up(level_data.as_deref(), entities, picker, thrower, &stack);
         }
         for item_id in taken {
-            if entities.item(item_id).is_none_or(|i| i.stack.is_empty()) {
-                entities.despawn(item_id);
-            }
+            entities.despawn(item_id);
         }
         // `resetPosition` for the moves of the next tick.
         for &id in &ids {

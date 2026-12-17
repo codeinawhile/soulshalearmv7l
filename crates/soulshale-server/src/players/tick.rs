@@ -20,7 +20,7 @@ use soulshale_game::item::ItemStack;
 use soulshale_game::item_obfuscation::ItemObfuscation;
 use soulshale_game::level::Level;
 use soulshale_game::player::{self, Actor, PlayContext, PlayerData, throw_item};
-use soulshale_game::stats::{Stat, StatType, custom};
+use soulshale_game::stats::custom;
 use soulshale_nbt::{List, Tag};
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::{
@@ -116,7 +116,7 @@ impl WorldPlayers {
                 level,
                 player,
                 (id, uuid, aabb),
-                (global, dimension_name),
+                global,
                 ctx.gear_hooks,
                 &mut lists,
             );
@@ -149,14 +149,7 @@ impl WorldPlayers {
         let mut lists = TickLists::default();
         let mut players = level.entities.lend_players();
         if let Some(player) = players.get_mut(row) {
-            touch(
-                level,
-                player,
-                picker,
-                (global, dimension.as_str()),
-                hooks.as_deref(),
-                &mut lists,
-            );
+            touch(level, player, picker, global, hooks.as_deref(), &mut lists);
         }
         level.entities.restore_players(players);
         if !lists.taken.is_empty()
@@ -219,7 +212,7 @@ impl WorldPlayers {
         // `ServerPlayer.take`: `broadcastChanges` right after the take packet.
         let mut takers: Vec<EntityId> = taken_orbs.iter().map(|&(_, p)| p).collect();
         takers.extend(taken_projectiles.iter().map(|&(_, p)| p));
-        takers.extend(taken.iter().map(|&(_, p, _)| p));
+        takers.extend(taken.iter().map(|take| take.picker));
         let entities = &mut level.entities;
         for (picker, thrower, stack) in thrown {
             soulshale_game::mob::item_picked_up(
@@ -287,31 +280,10 @@ impl WorldPlayers {
             }
             entities.despawn_for(projectile, PICKED_UP);
         }
-        let mut pickers: Vec<EntityId> = taken.iter().map(|&(_, p, _)| p).collect();
+        let mut pickers: Vec<EntityId> = taken.iter().map(|take| take.picker).collect();
         pickers.dedup();
-        for (item_id, player_id, count) in taken {
-            let (Some(item_net), Some(player_net)) = (
-                entities.store.get(item_id).map(|e| e.network_id().0),
-                entities.store.get(player_id).map(|e| e.network_id().0),
-            ) else {
-                continue;
-            };
-            let packet = SharedPacket::of(&TakeItemEntity {
-                item_id: item_net,
-                player_id: player_net,
-                amount: count,
-            });
-            for viewer in super::trackers_of(blocks.tracker, entities, item_id) {
-                if let Some(p) = entities.player(*viewer) {
-                    p.connection.sink.send_shared(&packet);
-                }
-            }
-            let empty = entities.item(item_id).is_none_or(|i| i.stack.is_empty());
-            if empty {
-                entities.despawn_for(item_id, PICKED_UP);
-            } else if let Some(mut e) = entities.store.get_mut(item_id) {
-                e.mark_data_dirty();
-            }
+        for take in taken {
+            take.deliver(entities, blocks);
         }
         // As Paper: the pickup statistic's event after the item is gone.
         if !pickers.is_empty()
@@ -728,11 +700,43 @@ pub(crate) enum Leave {
     Reconfigure,
 }
 
+struct TakenItem {
+    item: EntityId,
+    picker: EntityId,
+    amount: i32,
+    // A later player can take the remainder before either packet goes out.
+    emptied: bool,
+}
+
+impl TakenItem {
+    fn deliver(self, entities: &mut Entities, blocks: &WorldBlocks<'_>) {
+        if let (Some(item), Some(player)) = (
+            entities.store.get(self.item),
+            entities.store.get(self.picker),
+        ) {
+            let packet = SharedPacket::of(&TakeItemEntity {
+                item_id: item.network_id().0,
+                player_id: player.network_id().0,
+                amount: self.amount,
+            });
+            for viewer in super::trackers_of(blocks.tracker, entities, self.item) {
+                if let Some(p) = entities.player(*viewer) {
+                    p.connection.sink.send_shared(&packet);
+                }
+            }
+        }
+        if self.emptied {
+            entities.despawn_for(self.item, PICKED_UP);
+        } else if let Some(mut e) = entities.store.get_mut(self.item) {
+            e.mark_data_dirty();
+        }
+    }
+}
+
 /// What [`WorldPlayers::tick_players`] collects in the players' loop for after it.
 #[derive(Default)]
 struct TickLists {
-    /// The picked up items: the item, the picker and the count.
-    taken: Vec<(EntityId, EntityId, i32)>,
+    taken: Vec<TakenItem>,
     equipment: Vec<(EntityId, SetEquipment)>,
     attributes: Vec<(EntityId, UpdateAttributes)>,
     taken_orbs: Vec<(EntityId, EntityId)>,
@@ -946,7 +950,7 @@ fn touch(
     level: &mut Level,
     player: &mut PlayerData,
     (id, uuid, aabb): (EntityId, u128, Aabb),
-    world: (&Global, &str),
+    global: &Global,
     gear_hooks: Option<&(dyn GameHooks + Send)>,
     lists: &mut TickLists,
 ) {
@@ -955,14 +959,14 @@ fn touch(
     }
     let own = player.survival.touch_box(aabb);
     let reach = soulshale_game::mob::player_touch_area(&level.entities, id, own);
-    pick_up_items(world, gear_hooks, level, player, (id, uuid), &reach, lists);
+    pick_up_items(gear_hooks, level, player, (id, uuid), &reach, lists);
     touch_orb(
         level,
         id,
         &mut player.survival,
         &mut player.inventory,
         &reach,
-        world.0,
+        global,
         &mut lists.taken_orbs,
     );
 }
@@ -971,7 +975,6 @@ fn touch(
 /// seen player.
 #[inline]
 fn pick_up_items(
-    (global, dimension_name): (&Global, &str),
     gear_hooks: Option<&(dyn GameHooks + Send)>,
     level: &mut Level,
     player: &mut PlayerData,
@@ -1004,11 +1007,9 @@ fn pick_up_items(
         // Bukkit's `EntityPickupItemEvent` with what fits: cancelled, the item
         // stays. The handlers read the world (the item entity) and the player's
         // inventory.
-        let hooks = crate::plugins::hooks(global, dimension_name);
-        if soulshale_game::hooks::GameHooks::wants(
-            &hooks,
-            soulshale_game::hooks::EventKind::EntityPickupItem,
-        ) {
+        if let Some(hooks) = gear_hooks
+            && hooks.wants(soulshale_game::hooks::EventKind::EntityPickupItem)
+        {
             let room = if infinite {
                 item.stack.count
             } else {
@@ -1023,7 +1024,7 @@ fn pick_up_items(
             if room > 0
                 && let Some(item_uuid) = level.entities.store.get(item_id).map(|e| e.uuid())
                 && soulshale_game::player::player_event(
-                    &hooks,
+                    hooks,
                     world,
                     soulshale_game::hooks::EventKind::EntityPickupItem,
                     uuid,
@@ -1042,27 +1043,16 @@ fn pick_up_items(
         let Some(item) = level.entities.item_mut(item_id) else {
             continue;
         };
-        let count = item.stack.count;
-        let kind = item.stack.item;
-        let before = item.thrower.map(|t| (t, item.stack.clone()));
-        if player.inventory.add(None, &mut item.stack, infinite) {
-            lists.taken.push((item_id, id, count));
-            // Paper's `PlayerInventorySlotChangeEvent` of the pickup at once.
-            if let Some(h) = slot_hooks {
-                player
-                    .advancements
-                    .check_inventory(&player.inventory, Some((h, uuid)));
-            }
-            if let Some((thrower, mut stack)) = before {
-                // `getItem()` after `take`: the rest, or the whole stack again.
-                if !item.stack.is_empty() {
-                    stack = item.stack.clone();
-                }
+        if let Some(pickup) = item.pick_up(player, slot_hooks.map(|h| (h, uuid))) {
+            lists.taken.push(TakenItem {
+                item: item_id,
+                picker: id,
+                amount: pickup.amount,
+                emptied: item.stack.is_empty(),
+            });
+            if let Some((thrower, stack)) = pickup.thrown {
                 lists.thrown.push((id, thrower, stack));
             }
-            player
-                .stats
-                .award(Stat::of(StatType::PickedUp, kind), count);
         }
     }
 }
@@ -1196,3 +1186,6 @@ fn broadcast_menus(
     }
     level.entities.restore_players(players);
 }
+
+#[cfg(test)]
+mod pickup_tests;
