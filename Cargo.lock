@@ -2087,6 +2087,7 @@ dependencies = [
  "soulshale-base",
  "soulshale-data",
  "soulshale-datagen",
+ "soulshale-game",
  "soulshale-nbt",
  "soulshale-protocol",
  "soulshale-server",
