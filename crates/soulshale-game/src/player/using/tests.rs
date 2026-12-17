@@ -84,12 +84,17 @@ fn cancelled_crossbow_keeps_only_an_unfired_charge() {
         }
     }
 
-    for cancel_at in [1, 2] {
+    for (ammo, damage, cancel_at) in [
+        (ids::ARROW, 1, 1),
+        (ids::ARROW, 1, 2),
+        (ids::FIREWORK_ROCKET, 3, 1),
+        (ids::FIREWORK_ROCKET, 3, 2),
+    ] {
         let mut level = crate::level::tests::flat_level();
         let id =
             crate::block::spawner_tests::add_player(&mut level, Vec3::ZERO, GameMode::Survival);
         let mut bow = ItemStack::new(ids::CROSSBOW.0, 1);
-        crate::crossbow::set_charged(&mut bow, &vec![ItemStack::new(ids::ARROW.0, 1); 3]);
+        crate::crossbow::set_charged(&mut bow, &vec![ItemStack::new(ammo.0, 1); 3]);
         level
             .entities
             .player_mut(id)
@@ -102,6 +107,7 @@ fn cancelled_crossbow_keeps_only_an_unfired_charge() {
             start(t.ents, t.env, t.level.network_ids(), id, Hand::MainHand);
         });
         assert_eq!(listener.0.load(Ordering::Relaxed), 0);
+        assert_eq!(level.entities.store.len(), cancel_at);
         let p = level.entities.player(id).expect("player");
         let used = Stat::of(StatType::Used, bow.item);
         assert_eq!(p.stats.get(used), i32::from(cancel_at == 2));
@@ -109,7 +115,7 @@ fn cancelled_crossbow_keeps_only_an_unfired_charge() {
             assert_eq!(p.inventory.get(0), &bow);
         } else {
             assert!(!crate::crossbow::is_charged(p.inventory.get(0)));
-            assert_eq!(item::damage(p.inventory.get(0)), 1);
+            assert_eq!(item::damage(p.inventory.get(0)), damage);
         }
     }
 }
