@@ -869,7 +869,7 @@ pub fn load(s: &mut State, tag: &Compound) {
     if let Some(Tag::Compound(a)) = tag.get("anger") {
         s.anger.load(a);
     } else {
-        s.anger = Default::default();
+        s.anger = AngerManagement::default();
     }
     if let Some(Tag::Compound(l)) = tag.get("listener") {
         s.vibration = VibrationData::load(l, |_| None);
