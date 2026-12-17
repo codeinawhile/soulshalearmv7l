@@ -45,11 +45,13 @@
 //! independently ([`Start`], [`segment`]): the segment's world is the session's snapshot with
 //! the checkpoint's chunks over it, its players start in their checkpointed state and select
 //! the hotbar slot of their last `set_carried_item` before it (a checkpoint does not keep
-//! it). The players must follow their recorded moves ([`crate::follow`]). A resync
+//! it). A matching start and stop across the boundary restore the unfinished dig.
+//! The players must follow their recorded moves ([`crate::follow`]). A resync
 //! after a divergence starts the rest of a segment the same way from Vanilla's state at the
 //! divergent tick (`"checkpoint"` of the Vanilla recorder).
 
 use soulshale_base::jcast;
+use soulshale_protocol::packets::play::serverbound::{DigAction, PlayerActionPacket};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -540,6 +542,7 @@ pub fn scenario_from(
         &mut entities,
     )?;
     actions.extend(select_held_slots(&packets, start.tick, &entities));
+    let mut digs = checkpoint_digs(&entities);
     for (n, line) in packets.lines().enumerate() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             // The last line of a session that is still running may be incomplete.
@@ -548,6 +551,7 @@ pub fn scenario_from(
         let bad = || format!("packets.jsonl line {}: {line}", n + 1);
         let recorded = entry["tick"].as_u64().ok_or_else(bad)?;
         if recorded < start.tick {
+            observe_dig(&mut digs, &entry, recorded, start.tick);
             continue;
         }
         if end.is_some_and(|e| recorded >= e) {
@@ -564,6 +568,7 @@ pub fn scenario_from(
             untracked = Some((tick, format!("{what}{who}")));
             break;
         }
+        observe_dig(&mut digs, &entry, recorded, start.tick);
         if let Some(name) = entry["join"].as_str() {
             if left_out(name) {
                 continue;
@@ -637,6 +642,7 @@ pub fn scenario_from(
     }
     let mut ticks = scenario_ticks(start, end, last, max_ticks);
     end_early(dir, untracked.as_ref(), cut, &mut actions, &mut ticks)?;
+    resume_digs(digs, &mut entities, &mut actions);
     let (main, views) = ways.regions();
     let mut description = description(dir, only, start, state, cut, &bedrock);
     describe_end(&mut description, untracked.as_ref(), &settings.notes);
@@ -878,6 +884,125 @@ fn checkpoint_players(
         entities.push(client_player(name, player));
     }
     Ok(())
+}
+
+/// Checkpoints omit unfinished digs. Only resume a start followed by a stop at the
+/// same block across the boundary. Replaying the start would attack the block twice.
+#[derive(Default)]
+struct PendingDig {
+    start: Option<(u64, soulshale_base::BlockPos, u8)>,
+    grounded: bool,
+    matched: Option<Value>,
+}
+
+fn checkpoint_digs(players: &[Value]) -> BTreeMap<String, PendingDig> {
+    players
+        .iter()
+        .filter(|p| p["game_mode"] == "survival")
+        .filter_map(|p| Some((p["name"].as_str()?.to_owned(), PendingDig::default())))
+        .collect()
+}
+
+fn observe_dig(digs: &mut BTreeMap<String, PendingDig>, entry: &Value, tick: u64, boundary: u64) {
+    use soulshale_protocol::codec::{Decode, Reader};
+    if digs.is_empty() {
+        return;
+    }
+    if entry.get("untracked").is_some() {
+        for dig in digs.values_mut() {
+            *dig = PendingDig::default();
+        }
+        return;
+    }
+    let Some(name) = entry["player"]
+        .as_str()
+        .or_else(|| entry["leave"].as_str())
+        .or_else(|| entry["join"].as_str())
+    else {
+        return;
+    };
+    let Some(dig) = digs.get_mut(name) else {
+        return;
+    };
+    if dig.matched.is_some() {
+        return;
+    }
+    if entry.get("dimension").is_some()
+        || entry.get("leave").is_some()
+        || entry.get("join").is_some()
+    {
+        *dig = PendingDig::default();
+        return;
+    }
+    if tick < boundary
+        && entry["packet"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("move_player_"))
+    {
+        // Every player move ends with MoveFlags, bit zero is onGround.
+        dig.grounded = entry["data"]
+            .as_str()
+            .and_then(|s| s.chars().next_back()?.to_digit(16))
+            .is_some_and(|f| f & 1 != 0);
+    }
+    if entry["packet"] != "player_action" {
+        return;
+    }
+    let packet = entry["data"]
+        .as_str()
+        .and_then(crate::trace::unhex)
+        .and_then(|b| PlayerActionPacket::decode(&mut Reader::new(&b)).ok());
+    let Some(p) = packet else {
+        dig.start = None;
+        return;
+    };
+    match p.action {
+        DigAction::StartDestroyBlock if tick < boundary => {
+            dig.start = Some((tick, p.pos, p.direction));
+        }
+        DigAction::ChangeDestroyDirection if tick < boundary => {
+            if let Some((_, _, face)) = dig.start.as_mut() {
+                *face = p.direction;
+            }
+        }
+        DigAction::AbortDestroyBlock | DigAction::StartDestroyBlock => dig.start = None,
+        DigAction::StopDestroyBlock => {
+            if let Some((start, pos, face)) = dig.start.take()
+                && tick >= boundary
+                && pos == p.pos
+                && let Ok(elapsed) = i32::try_from(boundary - start)
+            {
+                dig.matched =
+                    Some(json!({"pos":[pos.x,pos.y,pos.z],"face":face,"elapsed":elapsed}));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn resume_digs(
+    mut digs: BTreeMap<String, PendingDig>,
+    players: &mut [Value],
+    actions: &mut Vec<Value>,
+) {
+    let mut ground = Vec::new();
+    for player in players {
+        let Some(name) = player["name"].as_str() else {
+            continue;
+        };
+        let Some(dig) = digs.remove(name) else {
+            continue;
+        };
+        if let Some(state) = dig.matched {
+            // Accepting the harness's join teleport clears onGround before the stop.
+            if dig.grounded {
+                ground.push(json!({"tick":1,"op":"packet","entity":name,
+                    "packet":"move_player_status_only","data":"01"}));
+            }
+            player["dig"] = state;
+        }
+    }
+    actions.splice(0..0, ground);
 }
 
 /// A checkpoint does not keep the hotbar slot its `players` selected: the actions that select

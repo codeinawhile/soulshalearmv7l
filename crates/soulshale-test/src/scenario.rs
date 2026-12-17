@@ -631,6 +631,8 @@ pub struct Divergence {
 /// A scenario entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntitySpec {
+    /// Target, face and ticks already spent digging at a session checkpoint.
+    pub dig: Option<(BlockPos, u8, i32)>,
     /// Player random at a recorded join or checkpoint.
     pub random_state: Option<i64>,
     /// Name in the trace.
@@ -669,6 +671,12 @@ pub struct EntitySpec {
 }
 
 impl EntitySpec {
+    pub(crate) fn resume_dig(&self, player: &mut soulshale_game::player::PlayerData) {
+        if let Some((pos, face, elapsed)) = self.dig {
+            player.connection.play.resume_dig(pos, face, elapsed);
+        }
+    }
+
     /// Whether the entity is a player.
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
@@ -1074,6 +1082,19 @@ fn entity(v: &Value) -> Result<EntitySpec, String> {
         )
     };
     Ok(EntitySpec {
+        dig: if let Some(dig) = v.get("dig") {
+            let face = dig["face"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or("bad dig face")?;
+            let elapsed = dig["elapsed"]
+                .as_u64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or("bad dig duration")?;
+            Some((pos(dig.get("pos"))?, face, elapsed))
+        } else {
+            None
+        },
         random_state: v.get("random_state").and_then(Value::as_i64),
         name: s("name").ok_or("an entity needs a name")?,
         pos: vec3(v.get("pos"))?,

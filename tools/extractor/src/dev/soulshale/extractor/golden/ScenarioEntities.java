@@ -336,8 +336,25 @@ final class ScenarioEntities {
       // A real client accepts after the server's first connection tick, which starts the
       // movement checks from where the player stands (`resetPosition`).
       player.connection.resetPosition();
+      if (spec.has("dig")) {
+        resumeDig(player, spec.getAsJsonObject("dig"));
+      }
       untrack(player);
     }
+  }
+
+  // The start packet preceded the checkpoint. Replaying it here would attack the block twice.
+  private static void resumeDig(ServerPlayer player, JsonObject dig) {
+    JsonArray at = dig.getAsJsonArray("pos");
+    BlockPos pos = new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
+    var mode = player.gameMode;
+    Class<?> c = net.minecraft.server.level.ServerPlayerGameMode.class;
+    int start = (int) field(c, mode, "gameTicks") - dig.get("elapsed").getAsInt();
+    setField(c, mode, "destroyProgressStart", start);
+    setField(c, mode, "destroyPos", pos);
+    setField(c, mode, "destroyDirection",
+        net.minecraft.core.Direction.from3DDataValue(dig.get("face").getAsInt()));
+    setField(c, mode, "isDestroyingBlock", true);
   }
 
   /**

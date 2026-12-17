@@ -668,6 +668,7 @@ impl ServerWorld {
                 })
         });
         if let Some(p) = overworld.entities.player_mut(id) {
+            spec.resume_dig(p);
             // A client player moves by its packets.
             p.survival.simulate_movement = !spec.client;
             // The recorder's player joins in the world's game mode (creative) and is then set

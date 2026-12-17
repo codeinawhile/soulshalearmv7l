@@ -696,6 +696,15 @@ impl Digging {
         }
     }
 
+    /// Resume a session dig without repeating the hit, its effects or the packet ack.
+    #[cfg(feature = "test-support")]
+    pub fn resume_dig(&mut self, pos: BlockPos, face: u8, elapsed: i32) {
+        self.is_destroying = true;
+        self.destroy_pos = Some(pos);
+        self.destroy_direction = face % 6;
+        self.destroy_progress_start = self.game_ticks.wrapping_sub(elapsed);
+    }
+
     /// A new `ServerPlayerGameMode` (a respawned player): no dig in progress or delayed.
     pub fn reset_game_mode(&mut self) {
         *self = Digging {
