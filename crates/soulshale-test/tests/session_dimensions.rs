@@ -405,6 +405,9 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     drop(p);
     let setup = wait_session_end(&dir, 0);
     check_respawn(&setup);
+    let data = dir.join("world/dimensions/minecraft/overworld/data");
+    std::fs::write(data.join("snapshot.dat"), b"published").unwrap();
+    std::fs::write(data.join("snapshot.tmp"), b"pending").unwrap();
 
     // Overworld → Nether → overworld; then the console sends the player into the End, which
     // the recording marks untracked.
@@ -424,6 +427,12 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     p.fly(5, 0.0);
     drop(p);
     let nether = wait_session_end(&dir, 1);
+    let copy = nether.join("world/data");
+    assert_eq!(
+        std::fs::read(copy.join("snapshot.dat")).unwrap(),
+        b"published"
+    );
+    assert!(!copy.join("snapshot.tmp").exists());
 
     // The next session starts with the player in the End, where it left.
     let mut p = Player::join(&opener);
