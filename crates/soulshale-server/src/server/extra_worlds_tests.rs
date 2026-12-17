@@ -1338,3 +1338,109 @@ fn damage_and_death_read_live_player_distances() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn idle_remote_menu_allows_saved_return_after_joint_save() {
+    use soulshale_abi::menu_targets::{MenuTarget, menu_owner};
+    use soulshale_data::item::ids::OAK_LOG;
+    use soulshale_game::item::ItemStack;
+    use soulshale_plugin_host::{GlobalWorlds, Text};
+    use soulshale_protocol::packets::play::serverbound::{
+        ContainerClick, ContainerInput, HashedStack,
+    };
+    use soulshale_protocol::sets::ServerboundPlay;
+
+    let (dir, mut server) = start("remote-return", "");
+    let (viewer, owner) = (1, 2);
+    let _viewer = server.join_unread("Viewer", viewer, None, 2);
+    let _owner = server.join_unread("Owner", owner, None, 2);
+    server.step_until_held(WorldId(0), viewer);
+    server.step_until_held(WorldId(0), owner);
+    let global = Arc::clone(&server.global);
+    let mut destination = to(&server.services(), WorldId(1));
+    destination.pos.y = 95.0;
+    let pos = soulshale_abi::BlockPos { x: 0, y: 0, z: 0 };
+    let spec = MenuTarget {
+        size: soulshale_abi::size_of::<MenuTarget>(),
+        kind: menu_owner::PLAYER,
+        world: destination.world,
+        entity: Uuid::from_u128(owner),
+        pos,
+        other: pos,
+        first: 0,
+        second: 0,
+        reachable: 0,
+        session: 1,
+    };
+    let logs = |count| ItemStack::new(OAK_LOG.0, count);
+    let restore = |world: &mut ServerWorld| world.restore_saved(&global, viewer, logs(3), 42);
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    worlds.move_player_now(owner, &destination).unwrap();
+    let target = worlds.world(1).unwrap().entities_mut();
+    let other = target.player_by_uuid(owner).unwrap();
+    target.player_mut(other).unwrap().inventory.items[0] = logs(7);
+    let window = worlds
+        .open_remote(viewer, &spec, "minecraft:generic_9x4", Text::Plain("Items"))
+        .unwrap();
+    let home = worlds.world(0).unwrap().entities_mut();
+    let player = home.player_by_uuid(viewer).unwrap();
+    let menu = home
+        .player_mut(player)
+        .unwrap()
+        .inventory
+        .container
+        .as_mut()
+        .unwrap();
+    menu.remote
+        .as_mut()
+        .unwrap()
+        .push(ServerboundPlay::ContainerClick(ContainerClick {
+            container_id: i32::try_from(window).unwrap(),
+            state_id: 0,
+            slot: 0,
+            button: 0,
+            input: ContainerInput::Pickup,
+            changed: Vec::new(),
+            carried: HashedStack { item: None },
+        }));
+    worlds.save_players_now().unwrap();
+    worlds.tick_menus();
+    let home = worlds.world(0).unwrap();
+    assert_eq!(restore(home).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!(
+        soulshale_game::menu::cursor(home.level(), player),
+        Some(logs(7))
+    );
+    assert!(home.entities().player(player).unwrap().inventory.items[0].is_empty());
+    let target = worlds.world(1).unwrap();
+    assert!(target.entities().player(other).unwrap().inventory.items[0].is_empty());
+    assert!(
+        global
+            .world
+            .level
+            .writer()
+            .journal()
+            .unwrap()
+            .independent(1)
+            .is_err()
+    );
+    worlds.save_players_now().unwrap();
+    drop(worlds);
+    server.global_pre_phase();
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    let home = worlds.world(0).unwrap();
+    assert!(restore(home).unwrap());
+    assert!(restore(home).unwrap());
+    let inv = &home.entities().player(player).unwrap().inventory;
+    assert_eq!(inv.items[0], logs(3));
+    assert_eq!(inv.container.as_ref().unwrap().session, spec.session);
+    assert_eq!(
+        soulshale_game::menu::cursor(home.level(), player),
+        Some(logs(7))
+    );
+    drop(worlds);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

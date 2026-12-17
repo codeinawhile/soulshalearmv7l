@@ -425,17 +425,29 @@ impl LentWorlds<'_> {
         handle
     }
 
-    fn pair(
-        &mut self,
-        home: usize,
-        target: usize,
-    ) -> (Option<&mut ServerWorld>, Option<&mut ServerWorld>) {
-        if let Some(j) = self.global.world.level.writer().journal()
+    fn link_pair(global: &Global, home: usize, target: usize) {
+        if let Some(j) = global.world.level.writer().journal()
             && let (Ok(a), Ok(b)) = (u16::try_from(home), u16::try_from(target))
         {
             j.link(a);
             j.link(b);
         }
+    }
+
+    fn pair(
+        &mut self,
+        home: usize,
+        target: usize,
+    ) -> (Option<&mut ServerWorld>, Option<&mut ServerWorld>) {
+        Self::link_pair(&self.global, home, target);
+        self.borrow_pair(home, target)
+    }
+
+    fn borrow_pair(
+        &mut self,
+        home: usize,
+        target: usize,
+    ) -> (Option<&mut ServerWorld>, Option<&mut ServerWorld>) {
         match &mut self.server.worlds {
             Worlds::Sequential(worlds) => {
                 let Ok([a, b]) = worlds.get_disjoint_mut([home, target]) else {
@@ -458,6 +470,7 @@ impl LentWorlds<'_> {
     pub(super) fn tick_menus(&mut self) {
         self.lend();
         let mut menus = std::mem::take(&mut self.server.remote_menus);
+        let global = Arc::clone(&self.global);
         menus.retain(|entry| {
             let a = self
                 .handle(entry.home.index)
@@ -465,10 +478,16 @@ impl LentWorlds<'_> {
             let b = self
                 .handle(entry.target.index)
                 .is_some_and(|h| h.generation == entry.target.generation);
-            let (home, target) = self.pair(entry.home.index as usize, entry.target.index as usize);
+            let home_id = entry.home.index as usize;
+            let target_id = entry.target.index as usize;
+            let (home, target) = self.borrow_pair(home_id, target_id);
             match (home.filter(|_| a), target.filter(|_| b)) {
                 (Some(home), Some(target)) => {
-                    if entry.binding.tick(home.level_mut(), target.level_mut()) {
+                    let link = || Self::link_pair(&global, home_id, target_id);
+                    if entry
+                        .binding
+                        .tick_guarded(home.level_mut(), target.level_mut(), link)
+                    {
                         return true;
                     }
                     entry.binding.release(target.level_mut());
