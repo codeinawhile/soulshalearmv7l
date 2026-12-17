@@ -81,7 +81,7 @@ pub fn use_rod(
     let fishing = ents
         .player(player)
         .and_then(|p| p.survival.fishing)
-        .filter(|&b| ents.missile(b).is_some_and(|d| !d.removed));
+        .filter(|&b| active_owner(ents, b) == Some(player));
     let uuid = ents.store.get(player).map_or(0, |e| e.uuid());
     if let Some(bobber) = fishing {
         let damage = retrieve(
@@ -255,6 +255,15 @@ fn player_owner(ents: &Entities, d: &MissileData) -> Option<EntityId> {
     d.owner.filter(|o| ents.player(*o).is_some())
 }
 
+fn active_owner(ents: &Entities, bobber: EntityId) -> Option<EntityId> {
+    let d = ents.missile(bobber)?;
+    if d.removed || d.kind != MissileKind::FishingBobber || d.bobber.is_none() {
+        return None;
+    }
+    let owner = player_owner(ents, d)?;
+    (d.owner_uuid == Some(ents.store.get(owner)?.uuid())).then_some(owner)
+}
+
 /// `shouldStopFishing`: the owner must be alive, hold a rod and be within 32 blocks.
 fn should_stop(ents: &Entities, bobber: EntityId, owner: EntityId) -> bool {
     let Some(p) = ents.player(owner) else {
@@ -302,7 +311,7 @@ fn water_height(level: &Level, pos: BlockPos) -> f32 {
 /// `FishingHook.tick`.
 pub fn tick(t: &mut MissileTick<'_, '_>) {
     let id = t.id;
-    let Some(mut d) = t.ents.missile(id).cloned() else {
+    let Some(mut d) = t.ents.missile(id).filter(|d| !d.removed).cloned() else {
         return;
     };
     let Some(mut b) = d.bobber.take().map(|b| *b) else {
@@ -613,10 +622,7 @@ pub fn plugin_retrieve(
     bobber: EntityId,
     hand: Hand,
 ) -> Option<i32> {
-    let owner = ents
-        .missile(bobber)
-        .filter(|d| d.bobber.is_some())
-        .and_then(|d| d.owner)?;
+    let owner = active_owner(ents, bobber)?;
     let p = ents.player(owner)?;
     let rod = match hand {
         Hand::MainHand => p.inventory.selected_item(),
@@ -1215,7 +1221,11 @@ pub fn encode(w: &mut DataWriter<'_>, d: &MissileData) {
 
 /// The bobber of a player that leaves or dies goes with it.
 pub fn drop_player_bobber(ents: &mut Entities, player: EntityId) {
-    if let Some(b) = ents.player(player).and_then(|p| p.survival.fishing) {
+    if let Some(b) = ents
+        .player_mut(player)
+        .and_then(|p| p.survival.fishing.take())
+        && active_owner(ents, b) == Some(player)
+    {
         discard(ents, b);
     }
 }
