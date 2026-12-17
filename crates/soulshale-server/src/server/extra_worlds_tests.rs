@@ -639,6 +639,9 @@ fn extra_worlds_tick_on_their_own_threads() {
 #[test]
 fn save_all_reports_level_dat_failure_and_recovery() {
     let (dir, mut server) = start("save-all-failure", "");
+    // Unthrottled ticks awaiting the writer can trigger a pause save or periodic autosave.
+    server.set_pause_when_empty(0);
+    server.ticks_until_autosave = i64::MAX;
     let (events, received) = std::sync::mpsc::channel();
     server.events = crate::events::Events::new(Arc::new(move |event| {
         if let crate::ServerEvent::Saved {
