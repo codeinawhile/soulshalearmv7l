@@ -817,7 +817,11 @@ impl MenuSlots for PlayerInventory {
     }
 
     fn before_set_by_player(&mut self, slot: usize, stack: &ItemStack, previous: &ItemStack) {
-        if let Some(eq) = armor_slot(slot) {
+        let equipment = match slot {
+            45 => Some(EquipmentSlot::OffHand),
+            _ => armor_slot(slot),
+        };
+        if let Some(eq) = equipment {
             self.equips.push((eq, previous.clone(), stack.clone()));
         }
     }
