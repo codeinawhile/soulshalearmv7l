@@ -41,6 +41,13 @@ pub(super) fn finding_key(name: &str, outcome: &super::Outcome) -> Option<String
         {
             Some("block_leaves".into())
         }
+        super::Outcome::Diverges(34, sig, diff)
+            if name == "fuzz_20800024"
+                && sig == "entities missing: [EntityObs"
+                && sand_rail_drops_only(diff) =>
+        {
+            Some("sand_rail_drops".into())
+        }
         super::Outcome::Diverges(3716, sig, diff)
             if name == "session_30100_2026_12_05_12_07_08_s2"
                 && sig == "entities missing: [EntityObs"
@@ -79,6 +86,29 @@ fn leaves_distance_difference(states: &str) -> bool {
         return false;
     };
     a.contains("_leaves[") && a == c && b == d && x.abs_diff(y) == 1
+}
+
+fn sand_rail_drops_only(diff: &[String]) -> bool {
+    let [missing, unexpected, rest @ ..] = diff else {
+        return false;
+    };
+    let drops = |line: &str| {
+        line.matches("EntityObs { ").count() == 2
+            && line
+                .matches(r#"EntityObs { kind: "minecraft:item","#)
+                .count()
+                == 2
+            && line.contains(r#""item": String("minecraft:sand")"#)
+            && line.contains(r#""item": String("minecraft:rail")"#)
+            && line.matches(r#""count": Number(1)"#).count() == 2
+    };
+    missing.starts_with("tick 34 entities missing: [")
+        && unexpected.starts_with("tick 34 entities unexpected: [")
+        && drops(missing)
+        && drops(unexpected)
+        && !rest
+            .first()
+            .is_some_and(|line| line.starts_with("tick 34 "))
 }
 
 fn silverfish_rng_only(diff: &[String]) -> bool {
@@ -330,6 +360,27 @@ mod tests {
                 known
             );
         }
+    }
+
+    #[test]
+    fn sand_rail_registration_excludes_other_drops() {
+        let name = "fuzz_20800024";
+        let sand = r#"EntityObs { kind: "minecraft:item", detail: Some({"item": String("minecraft:sand"), "count": Number(1)}) }"#;
+        let rail = sand.replace("sand", "rail");
+        let known = |scenario, tick, item| {
+            let diff = vec![
+                format!("tick {tick} entities missing: [{sand}, {item}]"),
+                format!("tick {tick} entities unexpected: [{item}, {sand}]"),
+            ];
+            let outcome =
+                super::super::Outcome::Diverges(tick, "entities missing: [EntityObs".into(), diff);
+            let key = finding_key(scenario, &outcome).expect("drop divergence");
+            registered(&super::super::found_name(scenario, &key))
+        };
+        assert!(known(name, 34, &rail));
+        assert!(!known("fuzz_28513", 34, &rail));
+        assert!(!known(name, 35, &rail));
+        assert!(!known(name, 34, &sand.replace("sand", "shield")));
     }
 
     #[test]
