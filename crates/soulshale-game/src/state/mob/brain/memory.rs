@@ -149,7 +149,7 @@ pub struct Visible {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MemValue {
     Unit,
-    /// The previous and next nodes still in PATH until MoveToTargetSink adopts the new path.
+    /// The previous and next nodes still in `PATH` until `MoveToTargetSink` adopts the new path.
     ReplacedPath(Option<(BlockPos, BlockPos)>),
     Bool(bool),
     Int(i32),

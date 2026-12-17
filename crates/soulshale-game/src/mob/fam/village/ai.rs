@@ -1122,7 +1122,7 @@ mod tests {
                 .nav_ref()
                 .path
                 .as_ref()
-                .and_then(|path| path.previous_and_next())
+                .and_then(crate::mob::path::Path::previous_and_next)
                 .expect("recomputed");
             assert_ne!(old, new);
             let mut last = Some(new.1);
