@@ -1152,6 +1152,35 @@ pub fn close(
     });
 }
 
+/// Only items returned or dropped on close. A result preview and the contents
+/// of the backing container never belong to the player's recovery record.
+pub fn save_menu_items(inv: &PlayerInventory, out: &mut soulshale_nbt::Compound) {
+    use soulshale_nbt::{List, Tag};
+    let mut list = List::new();
+    let mut add = |stack: &ItemStack| {
+        if !stack.is_empty() {
+            list.0
+                .push(Tag::Compound(crate::inventory::stack_to_nbt(stack)));
+        }
+    };
+    add(inv.carried());
+    inv.craft.iter().for_each(&mut add);
+    if let Some(menu) = inv.container.as_ref() {
+        let inputs = match menu.kind {
+            MenuKind::Crafting => menu.local.get(1..),
+            MenuKind::Enchantment | MenuKind::Merchant => menu.local.get(..2),
+            MenuKind::Beacon => Some(menu.local.as_slice()),
+            kind => super::workstation::result_slot(kind).and_then(|n| menu.local.get(..n)),
+        };
+        if let Some(inputs) = inputs {
+            inputs.iter().for_each(add);
+        }
+    }
+    if !list.0.is_empty() {
+        out.insert("soulshale:menu_items", list);
+    }
+}
+
 /// An event of `kind` about an open menu: `entity` the player, `key` the menu type, `value`
 /// the container id, `flags` [`crate::hooks::codes::menu_flag::PLUGIN`] for plugin menus.
 pub fn menu_event(menu: &ContainerMenu, kind: crate::hooks::EventKind) -> crate::hooks::Event {

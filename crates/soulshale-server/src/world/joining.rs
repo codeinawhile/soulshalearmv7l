@@ -5,11 +5,39 @@ use super::*;
 
 impl ServerWorld {
     /// Commit the live data file of an online player in this world.
-    pub(crate) fn save_player_data(&self, global: &Global, uuid: u128) -> std::io::Result<bool> {
+    pub(crate) fn save_player_data(
+        &mut self,
+        global: &Global,
+        uuid: u128,
+    ) -> std::io::Result<bool> {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {
             return Ok(false);
         };
-        self.players.save_data_now(&self.level, global, id)
+        self.check_save_owner(global)?;
+        match self.players.save_data_now(&self.level, global, id) {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                self.commit_local(global)?;
+                Ok(true)
+            }
+            result => result,
+        }
+    }
+
+    fn check_save_owner(&self, global: &Global) -> std::io::Result<()> {
+        if let Some(j) = global.world.level.writer().journal() {
+            j.independent(self.id.0)?;
+        }
+        Ok(())
+    }
+
+    fn commit_local(&mut self, global: &Global) -> std::io::Result<()> {
+        let writer = global.world.level.writer();
+        if writer.journal().is_none() || self.in_transit() || !self.capture_group(global) {
+            return Err(std::io::Error::other(
+                "incomplete player and world snapshot",
+            ));
+        }
+        writer.publish_local(self.id.0, self.dimension.clone())
     }
 
     pub(crate) fn restore_saved(
@@ -19,8 +47,20 @@ impl ServerWorld {
         stack: soulshale_game::item::ItemStack,
         receipt: u128,
     ) -> std::io::Result<bool> {
-        self.players
-            .restore_saved(&mut self.level, global, player, stack, receipt)
+        self.check_save_owner(global)?;
+        match self
+            .players
+            .restore_saved(&mut self.level, global, player, stack.clone(), receipt)
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                // Commit the pre-deposit state first. No staged write ever contains
+                // the proposed deposit or its receipt.
+                self.commit_local(global)?;
+                self.players
+                    .restore_saved(&mut self.level, global, player, stack, receipt)
+            }
+            result => result,
+        }
     }
 
     /// Paper's `Player.loadData` on an online player of this world: its saved data over the
@@ -266,6 +306,11 @@ impl ServerWorld {
             .and_then(|saved| saved.other.get("RootVehicle"))
             .and_then(soulshale_nbt::Tag::as_compound)
             .cloned();
+        let menu = arrival
+            .saved
+            .as_ref()
+            .and_then(|saved| saved.other.get("soulshale:menu_items"))
+            .cloned();
         let saved_pearls = arrival
             .saved
             .as_ref()
@@ -299,6 +344,9 @@ impl ServerWorld {
             &weather,
             &state,
         );
+        if let Some(soulshale_nbt::Tag::List(items)) = menu {
+            self.recover_menu(uuid, &items);
+        }
         // `PrepareSpawnTask`: the player rides back in.
         if let Some(vehicle) = vehicle
             && let Some(id) = self.level.entities.player_by_uuid(uuid)
@@ -331,6 +379,35 @@ impl ServerWorld {
                     .packets
                     .source(&self.level.chunks, &self.level.block_entities),
                 &self.rules.chunks,
+            );
+        }
+    }
+
+    fn recover_menu(&mut self, uuid: u128, items: &soulshale_nbt::List) {
+        let entities = &mut self.level.entities;
+        let Some(id) = entities.player_by_uuid(uuid) else {
+            return;
+        };
+        let Some(pos) = entities.store.get(id).map(|e| e.pos()) else {
+            return;
+        };
+        let Some(player) = entities.player_mut(id) else {
+            return;
+        };
+        let mut drops = Vec::new();
+        for tag in items.0.iter().filter_map(soulshale_nbt::Tag::as_compound) {
+            let stack = soulshale_game::inventory::stack_from_nbt(tag);
+            player.inventory.place_back_unsent(stack, false, &mut drops);
+        }
+        soulshale_game::player::send_inventory(entities, id);
+        for drop in drops {
+            soulshale_game::block::spawn_item(
+                &mut self.level,
+                pos,
+                drop.stack,
+                soulshale_base::Vec3::default(),
+                40,
+                None,
             );
         }
     }

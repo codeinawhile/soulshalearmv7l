@@ -29,6 +29,7 @@ impl PlayerDataStoreProvider for PlayerFilesProvider {
 pub struct PlayerFiles {
     /// `<world>/players`.
     dir: PathBuf,
+    journal: Option<Arc<crate::journal::Journal>>,
 }
 
 impl PlayerFiles {
@@ -36,6 +37,15 @@ impl PlayerFiles {
     pub fn new(level_dir: &Path) -> PlayerFiles {
         PlayerFiles {
             dir: level_dir.join("players"),
+            journal: None,
+        }
+    }
+
+    /// Read and stage through the server's joint journal.
+    pub fn journaled(level: &Path, journal: Arc<crate::journal::Journal>) -> Self {
+        Self {
+            journal: Some(journal),
+            ..Self::new(level)
         }
     }
 
@@ -81,6 +91,11 @@ impl PlayerRecordStore for PlayerFiles {
     /// one is fine, so the next save never links an unread file over a good one.
     fn read_data(&self, uuid: u128) -> io::Result<Option<Compound>> {
         let path = self.path(uuid);
+        if let Some(j) = &self.journal
+            && let Some(bytes) = j.read_player(uuid)?
+        {
+            return files::decode_gzip_nbt(&path, &bytes).map(Some);
+        }
         let current = match read_file(&path) {
             Ok(Some(root)) => return Ok(Some(root)),
             Ok(None) => None,
@@ -111,6 +126,15 @@ impl PlayerRecordStore for PlayerFiles {
 
     /// Like Vanilla: atomically, the previous file kept as `<uuid>.dat_old`.
     fn write_data(&self, uuid: u128, data: &Compound) -> io::Result<()> {
+        if let Some(j) = &self.journal {
+            let mut raw = Vec::new();
+            soulshale_nbt::write::write_named("", data, &mut raw).map_err(io::Error::other)?;
+            let dimension = data
+                .get("Dimension")
+                .and_then(soulshale_nbt::Tag::as_str)
+                .unwrap_or("minecraft:overworld");
+            return j.stage_player(uuid, dimension, &crate::Compression::Gzip.compress(&raw)?);
+        }
         files::write_gzip_nbt(&self.path(uuid), data, true)
     }
 
@@ -140,12 +164,12 @@ impl PlayerRecordStore for PlayerFiles {
     /// The players with a data file (`<uuid>.dat`, or only `<uuid>.dat_old`), from the folder
     /// listing alone; none when the folder does not exist yet.
     fn known(&self) -> io::Result<Vec<u128>> {
+        let mut out = self.journal.as_ref().map_or_else(Vec::new, |j| j.known());
         let entries = match soulshale_platform::fs::read_dir(self.data_dir()) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
             Err(e) => return Err(e),
         };
-        let mut out = Vec::new();
         for entry in entries {
             let name = entry?.file_name();
             let Some(name) = name.to_str() else {

@@ -367,7 +367,7 @@ pub(super) struct RemoteMenu {
 }
 
 impl LentWorlds<'_> {
-    fn world(&mut self, index: usize) -> Option<&mut ServerWorld> {
+    pub(super) fn world(&mut self, index: usize) -> Option<&mut ServerWorld> {
         match &mut self.server.worlds {
             Worlds::Sequential(worlds) => worlds.get_mut(index).and_then(Option::as_mut),
             Worlds::Parallel(_) => self
@@ -430,6 +430,12 @@ impl LentWorlds<'_> {
         home: usize,
         target: usize,
     ) -> (Option<&mut ServerWorld>, Option<&mut ServerWorld>) {
+        if let Some(j) = self.global.world.level.writer().journal()
+            && let (Ok(a), Ok(b)) = (u16::try_from(home), u16::try_from(target))
+        {
+            j.link(a);
+            j.link(b);
+        }
         match &mut self.server.worlds {
             Worlds::Sequential(worlds) => {
                 let Ok([a, b]) = worlds.get_disjoint_mut([home, target]) else {

@@ -169,6 +169,9 @@ impl soulshale_plugin_host::api::MenuStorageWrite for PluginWorld<'_> {
         self.0
             .restore_saved(player.to_u128(), stack, receipt.to_u128())
             .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return Error::new(status::DENIED, "retry after a joint world save");
+                }
                 log::error!("Failed to commit a saved menu return: {e}");
                 Error::new(status::ERROR, "cannot commit menu return")
             })

@@ -136,6 +136,10 @@ impl SavePipeline {
             || !self.unsaved_unloaded.is_empty()
     }
 
+    pub(super) fn group_ready(&self) -> bool {
+        !self.encode_failed && self.unsaved_unloaded.is_empty()
+    }
+
     /// Whether no encode job is running.
     pub(super) fn is_idle(&self) -> bool {
         self.encode_jobs == 0

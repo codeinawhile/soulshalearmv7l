@@ -47,6 +47,7 @@ impl Server {
     pub(super) fn leave_held_tick(&mut self, started: u64) {
         let clock = self.global.ticking.clock;
         self.step_save_rounds();
+        self.commit_transfers(false);
         if self.global.diagnostics.stats.profiler.is_active() {
             // A profile ends while paused too; the held ticks run no world.
             let spent = Duration::from_nanos(clock.now().saturating_sub(started));

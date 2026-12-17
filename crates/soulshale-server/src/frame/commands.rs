@@ -23,6 +23,17 @@ use super::Frame;
 use crate::survival::WorldSurvival;
 use crate::world::{ServerWorld, WorldId};
 
+impl Frame {
+    fn link_inventory(&self, level: &Level) {
+        let state = &self.global.world;
+        if let Some(j) = state.level.writer().journal()
+            && let Some(id) = state.dimensions.world(&level.chunks.info().dimension)
+        {
+            j.link(id.0);
+        }
+    }
+}
+
 impl CommandFrame for Frame {
     fn parts(&self) -> Parts<'_> {
         self.global.parts()
@@ -56,10 +67,13 @@ impl CommandFrame for Frame {
         y_rot: f32,
         x_rot: f32,
     ) -> Option<Compound> {
-        ServerWorld::take_entity(level, id, pos, y_rot, x_rot)
+        let nbt = ServerWorld::take_entity(level, id, pos, y_rot, x_rot)?;
+        self.link_inventory(level);
+        Some(nbt)
     }
 
     fn load_moved(&self, level: &mut Level, nbt: Compound) {
+        self.link_inventory(level);
         ServerWorld::load_moved(level, nbt);
     }
 

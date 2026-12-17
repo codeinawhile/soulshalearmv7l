@@ -421,6 +421,9 @@ impl PlayerDataStore {
     /// applies `change` and writes it, in the background when the service has a writer.
     pub fn update(&self, uuid: u128, change: impl FnOnce(&mut PlayerData) + Send + 'static) {
         if self.writes_refused(uuid, "data") {
+            if let Some(j) = self.writer.as_ref().and_then(|w| w.journal()) {
+                j.abort();
+            }
             return;
         }
         let online = self.lock_online().get(&uuid).cloned();
@@ -435,6 +438,9 @@ impl PlayerDataStore {
         let (writer, unsaved) = (self.writer.clone(), Arc::clone(&self.unsaved));
         self.queue(uuid, move || {
             let Some(data) = apply(records.as_ref(), &unsaved, uuid, change) else {
+                if let Some(j) = writer.as_ref().and_then(|w| w.journal()) {
+                    j.abort();
+                }
                 return;
             };
             let data = UnsavedRecord::Data(Arc::new(data.to_nbt()));
@@ -456,7 +462,7 @@ impl PlayerDataStore {
         receipt: u128,
         change: Option<impl FnOnce(&mut PlayerData) + Send + 'static>,
     ) -> io::Result<MenuReturn> {
-        self.commit_snapshot(uuid, Some(receipt), change)
+        self.commit_snapshot(uuid, Some(receipt), change, None)
     }
 
     /// Write a live snapshot in order with background saves, reporting the actual write result.
@@ -465,7 +471,19 @@ impl PlayerDataStore {
         uuid: u128,
         change: impl FnOnce(&mut PlayerData) + Send + 'static,
     ) -> io::Result<()> {
-        self.commit_snapshot(uuid, None, Some(change)).map(|_| ())
+        self.commit_snapshot(uuid, None, Some(change), None)
+            .map(|_| ())
+    }
+
+    /// Return a deposit only if the pre-deposit inventory has no open dependency.
+    pub fn return_to_live(
+        &self,
+        uuid: u128,
+        receipt: u128,
+        change: Option<impl FnOnce(&mut PlayerData) + Send + 'static>,
+        live: Compound,
+    ) -> io::Result<MenuReturn> {
+        self.commit_snapshot(uuid, Some(receipt), change, Some(live))
     }
 
     fn commit_snapshot(
@@ -473,8 +491,10 @@ impl PlayerDataStore {
         uuid: u128,
         receipt: Option<u128>,
         change: Option<impl FnOnce(&mut PlayerData) + Send + 'static>,
+        live: Option<Compound>,
     ) -> io::Result<MenuReturn> {
         const KEY: &str = "soulshale:menu_return";
+        let journal = self.writer.as_ref().and_then(|w| w.journal().cloned());
         if self.writes_refused(uuid, "data") {
             return Err(io::Error::other("player data unavailable"));
         }
@@ -512,7 +532,12 @@ impl PlayerDataStore {
             if let Some(receipt) = receipt {
                 data.other.insert(KEY, Tag::uuid(receipt));
             }
-            records.write_data(uuid, &data.to_nbt())?;
+            let saved = data.to_nbt();
+            if let Some(j) = journal {
+                j.immediate(uuid, live.as_ref().unwrap_or(&saved), &saved)?;
+            } else {
+                records.write_data(uuid, &saved)?;
+            }
             Ok(MenuReturn::Committed)
         };
         let (send, receive) = std::sync::mpsc::channel();
@@ -535,6 +560,9 @@ impl PlayerDataStore {
 
     /// A player left (after its last save was queued).
     pub fn left(&self, uuid: u128) {
+        if let Some(j) = self.writer.as_ref().and_then(|w| w.journal()) {
+            j.request();
+        }
         self.lock_online().remove(&uuid);
         self.unreadable
             .lock()
@@ -595,6 +623,7 @@ impl PlayerDataStore {
         }
         // What is written is in the current format whatever the caller says.
         root.remove("DataVersion");
+        root.remove("soulshale:menu_return");
         self.update(uuid, move |data| {
             let mut merged = data.to_nbt();
             for (key, tag) in root.iter() {
@@ -602,6 +631,9 @@ impl PlayerDataStore {
             }
             *data = PlayerData::from_nbt(merged);
         });
+        if let Some(j) = self.writer.as_ref().and_then(|w| w.journal()) {
+            j.request();
+        }
         drop(joining);
         true
     }

@@ -286,6 +286,12 @@ at the start) stops the start.
 - **Disk work** (reading and writing files) runs on its own IO threads (`storage.io-threads`),
   compression on the shared worker pool. `storage.max-pending-writes` bounds the memory of
   saves waiting for a slow disk.
+- With both built-in stores, the server saves inventories, chunks, block entities and
+  loose items together for Anvil and VWR. After a crash it can roll back to the last complete
+  group. Keep `<level>/soulshale/transfer.redo` with the world and all its dimensions until
+  recovery finishes. Startup and offline export replay this file under the session lock.
+  If recovery reports an error, keep the journal, correct the disk problem or restore a
+  consistent backup. Use the server backup command for a running world.
 - **Small files** (`level.dat`, player data, `data/`) are written to a temporary file, synced
   and renamed over the old one; `level.dat_old` and `<uuid>.dat_old` keep the previous version
   as in Vanilla.

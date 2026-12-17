@@ -273,7 +273,7 @@ impl ServerWorld {
                 continue;
             }
             if self.level.entities.player(p).is_some() {
-                if let Some(mut rider) = self.take_player(p, Route::Back) {
+                if let Some(mut rider) = self.take_player(p, Route::Back, target) {
                     rider.mount = soulshale_game::mob::uuid_of(&nbt);
                     ctx.global
                         .roster
@@ -289,6 +289,13 @@ impl ServerWorld {
         }
         self.level.entities.despawn_kept(id);
         let traveller = EntityTraveller {
+            _transit: ctx
+                .global
+                .world
+                .level
+                .writer()
+                .journal()
+                .map(|j| j.travelling(self.id.0, target.0)),
             nbt,
             width,
             height,
@@ -336,6 +343,7 @@ impl ServerWorld {
         traveller: EntityTraveller,
     ) {
         let EntityTraveller {
+            _transit,
             mut nbt,
             width,
             height,
@@ -683,7 +691,7 @@ impl ServerWorld {
                 x_rot,
                 keep_rotation,
             };
-            let Some(mut traveller) = self.take_player(id, route) else {
+            let Some(mut traveller) = self.take_player(id, route, target) else {
                 return;
             };
             traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
@@ -705,8 +713,15 @@ impl ServerWorld {
         let Some(nbt) = Self::take_entity(&mut self.level, id, pos, y_rot, x_rot) else {
             return;
         };
+        let transit = global
+            .world
+            .level
+            .writer()
+            .journal()
+            .map(|j| j.travelling(self.id.0, target.0));
         frame.run_in_world(target, move |world: &mut ServerWorld| {
             Self::load_moved(&mut world.level, nbt);
+            drop(transit);
         });
     }
 
@@ -764,7 +779,7 @@ impl ServerWorld {
         route: Route,
         after_worlds: bool,
     ) {
-        let Some(traveller) = self.take_player(id, route) else {
+        let Some(traveller) = self.take_player(id, route, target) else {
             return;
         };
         if target == self.id {
@@ -787,7 +802,12 @@ impl ServerWorld {
     }
 
     /// `removePlayerImmediately`: the player entity leaves; its data travels.
-    pub(super) fn take_player(&mut self, id: EntityId, route: Route) -> Option<Traveller> {
+    pub(super) fn take_player(
+        &mut self,
+        id: EntityId,
+        route: Route,
+        target: WorldId,
+    ) -> Option<Traveller> {
         // `Player.remove`: the open menu closes (`doCloseContainer`) before the player leaves,
         // so it is never checked against the other world.
         soulshale_game::menu::close_for(&mut self.level, id);
@@ -840,6 +860,14 @@ impl ServerWorld {
         // The camera entity stays behind (`setCamera(this)` of the transition).
         data.connection.camera = None;
         Some(Traveller {
+            _transit: self
+                .frame
+                .global
+                .world
+                .level
+                .writer()
+                .journal()
+                .map(|j| j.travelling(self.id.0, target.0)),
             uuid,
             network_id: removed.network_id,
             data,

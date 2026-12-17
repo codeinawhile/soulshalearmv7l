@@ -3,7 +3,8 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{FileWriter, Server};
+use super::{FileWriter, Server, ServerHandle, lent::LentWorlds};
+use soulshale_plugin_host::GlobalWorlds;
 
 pub(crate) type AfterSave = Box<dyn FnOnce(bool) + Send + 'static>;
 
@@ -12,6 +13,7 @@ struct SaveDone {
     failed: AtomicBool,
     writer: FileWriter,
     flush: bool,
+    group: Option<ServerHandle>,
     then: Mutex<Option<AfterSave>>,
     events: crate::events::Events,
 }
@@ -24,7 +26,13 @@ impl SaveDone {
         if self.remaining.fetch_sub(1, Ordering::AcqRel) != 1 {
             return;
         }
-        if self.flush {
+        if let Some(handle) = self.group.clone()
+            && !self.failed.load(Ordering::Relaxed)
+        {
+            handle.run_global(move |server| {
+                server.publish_worlds(Some(Box::new(move |ok| self.finish(ok))));
+            });
+        } else if self.flush {
             self.finish(self.writer.barrier());
         } else {
             // Complete behind the queued writes without blocking the tick.
@@ -61,6 +69,8 @@ impl Server {
         self.global.world.level.save();
         let loaded = self.loaded_worlds();
         let done = Arc::new(SaveDone {
+            group: (!skip_chunks && self.global.world.level.writer().journal().is_some())
+                .then(|| self.handle()),
             remaining: AtomicUsize::new(loaded.len()),
             failed: AtomicBool::new(false),
             writer: self.global.world.level.writer().clone(),
@@ -78,6 +88,46 @@ impl Server {
                     w.when_saved(Box::new(move |ok| done.world_saved(ok)));
                 }),
             );
+        }
+    }
+}
+
+impl Server {
+    /// Capture the remaining changes together after the budgeted save rounds. This
+    /// deliberately includes subsequent transfers, including into other worlds.
+    pub(crate) fn publish_worlds(&mut self, done: Option<AfterSave>) {
+        let writer = self.global.world.level.writer().clone();
+        let mut worlds = LentWorlds::new(self);
+        worlds.lend();
+        if !worlds.capture_group() {
+            if let Some(j) = writer.journal() {
+                j.request();
+            }
+            if let Some(done) = done {
+                done(false);
+            }
+            return;
+        }
+        writer.publish(move |ok| {
+            if let Some(done) = done {
+                done(ok);
+            }
+        });
+    }
+
+    pub(super) fn commit_transfers(&mut self, advanced: bool) {
+        let level = &self.global.world.level;
+        let Some(j) = level.writer().journal() else {
+            return;
+        };
+        if !level.auto_save.load(Ordering::Relaxed) {
+            return;
+        }
+        let due = self
+            .tick_count
+            .is_multiple_of(u64::from(self.config.server.storage.commit_interval).max(1) * 20);
+        if j.take_request() || (advanced && due && j.pending()) {
+            self.publish_worlds(None);
         }
     }
 }
