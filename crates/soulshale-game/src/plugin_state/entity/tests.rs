@@ -417,3 +417,63 @@ fn death_listener_can_remove_the_falling_mob_during_its_tick() {
     assert!(!level.entities.store.contains(id));
     assert_eq!(level.entities.take_destroyed(), vec![uuid]);
 }
+
+#[test]
+fn dismount_listener_removes_seat_once() {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::state::Entities;
+    use soulshale_world::entity::EntityFlags;
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::VehicleExit
+        }
+
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            let seat = entities.store.by_uuid(event.other).expect("seat");
+            let rider = entities.store.by_uuid(event.entity).expect("rider");
+            assert_eq!(entities.vehicle_of(rider), Some(seat));
+            assert!(entities.remove_by_plugin(seat));
+            assert!(!entities.remove_by_plugin(seat));
+        }
+    }
+
+    let mut level = flat_level();
+    let seat = load(
+        &mut level,
+        r#"{id:"minecraft:armor_stand",Pos:[4.5d,0d,4.5d]}"#,
+    );
+    let uuid = level.entities.store.get(seat).expect("seat").uuid();
+    let rider = crate::block::spawner_tests::add_player(
+        &mut level,
+        Vec3::new(4.5, 0.0, 4.5),
+        soulshale_config::GameMode::Survival,
+    );
+    level.set_hooks(std::sync::Arc::new(Listener));
+    with_tick(&mut level, rider, 0, |t| {
+        assert!(crate::riding::start_riding(
+            t.ents, t.env, rider, seat, true
+        ));
+        assert_eq!(crate::riding::stop_riding(t.ents, t.env, rider), Some(seat));
+        assert_eq!(crate::riding::stop_riding(t.ents, t.env, rider), None);
+        assert!(!t.ents.store.contains(seat));
+        assert_eq!(t.ents.take_destroyed(), vec![uuid]);
+        assert!(
+            !t.ents
+                .player(rider)
+                .expect("player")
+                .connection
+                .movement
+                .passenger
+        );
+        assert!(
+            !t.ents
+                .store
+                .get(rider)
+                .expect("rider")
+                .flags()
+                .contains(EntityFlags::PASSENGER)
+        );
+    });
+}
