@@ -135,7 +135,7 @@ impl WorldPlayers {
     ) {
         use soulshale_game::player::{Kick, float_tick};
         for id in floating {
-            let tick = float_tick(&level.entities, id);
+            let tick = float_tick(level, id);
             let Some(player) = level.entities.player_mut(id) else {
                 continue;
             };
