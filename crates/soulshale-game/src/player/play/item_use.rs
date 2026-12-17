@@ -1031,7 +1031,7 @@ fn swap_with_equipment_slot(ctx: &mut PlayContext<'_>, hand: Hand) -> Used {
     Used::Success
 }
 
-/// `LivingEntity.onEquipItem` of a player's armour slot ([`crate::equip`]): the equip sound
+/// `LivingEntity.onEquipItem` of a player's equipment slot ([`crate::equip`]): the equip sound
 /// of an item made for the slot, seeded by the player's random, and `equip` or `unequip`.
 pub(crate) fn on_equip_item(
     ctx: &mut PlayContext<'_>,
@@ -1055,7 +1055,7 @@ pub(crate) fn on_equip_item(
     crate::equip::player_equip_effects(level, player, at, slot, new, seed);
 }
 
-/// `onEquipItem` of the armour slots the player's menu clicks set (`ArmorSlot.setByPlayer`).
+/// `onEquipItem` from `setByPlayer` on armour slots and the offhand slot of `InventoryMenu`.
 pub(crate) fn flush_equips(ctx: &mut PlayContext<'_>) {
     if ctx.inventory.equips.is_empty() {
         return;
