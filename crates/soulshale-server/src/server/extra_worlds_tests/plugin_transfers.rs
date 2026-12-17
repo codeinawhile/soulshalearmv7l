@@ -1,0 +1,148 @@
+use super::*;
+
+#[test]
+fn plugin_transfers_recover_both_worlds_together() {
+    use crate::plugins::PluginWorld;
+    use soulshale_abi::{Items, Text, inventories::MenuSpec, item_stack};
+    use soulshale_data::item::ids::OAK_LOG;
+    use soulshale_game::{inventory::PlayerInventory, item::ItemStack, menu};
+    use soulshale_plugin_host::GlobalWorlds;
+    use soulshale_plugin_host::api::{InventoriesGlobal, InventoriesWrite, PlayersWrite};
+    use soulshale_protocol::packets::play::serverbound::ContainerInput;
+    use soulshale_storage::player_data::{PlayerFiles, PlayerRecordStore, uuid_string};
+
+    for format in ["anvil", "soulshale"] {
+        let (dir, mut server) = start(
+            &format!("plugin-transfer-{format}"),
+            &format!("[storage]\nworld-format = \"{format}\"\n"),
+        );
+        let _a = server.join_unread("Sender", 1, None, 2);
+        let _b = server.join_new_at(
+            "Receiver",
+            2,
+            None,
+            2,
+            ("minecraft:the_nether", [0.5, 95., 0.5], [0., 0.]),
+        );
+        server.step_until_held(WorldId(0), 1);
+        server.step_until_held(WorldId(1), 2);
+        // A successful give spawns the pickup animation. Its chunk must accept entity saves.
+        let chunk = soulshale_base::ChunkPos::new(0, 0);
+        let deadline = Instant::now() + WAIT;
+        while let Worlds::Sequential(worlds) = &server.worlds {
+            if worlds[1].as_ref().unwrap().level().entities_loaded(chunk) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            server.step_once();
+        }
+        let level = dir.join("world");
+        let counts = |path: &Path| {
+            let disk = PlayerFiles::new(path);
+            [1, 2].map(|id| {
+                let data = disk.read_data(id).unwrap().unwrap();
+                PlayerInventory::load(&data)
+                    .items
+                    .iter()
+                    .filter(|s| s.item == OAK_LOG.0)
+                    .map(|s| s.count)
+                    .sum::<i32>()
+            })
+        };
+        let frame = server.frame.clone();
+        let writer = server.global.world.level.writer().clone();
+        let hooks = crate::plugins::world_hooks(&server.global, WorldId(0));
+        let stack = server
+            .global
+            .plugin
+            .item_stacks
+            .insert(ItemStack::new(OAK_LOG.0, 5))
+            .unwrap();
+        let container = server
+            .services()
+            .create_container(&Caller::server(), 9)
+            .unwrap();
+        let [a, b] = [1, 2].map(Uuid::from_u128);
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let mut source = PluginWorld(worlds.world(0).unwrap(), &*frame);
+        source.set_slot(a, "hotbar.0", stack).unwrap();
+        worlds.save_players_now().unwrap();
+        assert_eq!(counts(&level), [5, 0]);
+
+        let mut source = PluginWorld(worlds.world(0).unwrap(), &*frame);
+        source.set_slot(a, "hotbar.0", item_stack::EMPTY).unwrap();
+        assert_eq!(source.save_live(a).unwrap_err().code, status::DENIED);
+        let mut target = PluginWorld(worlds.world(1).unwrap(), &*frame);
+        target.give(b, stack).unwrap();
+        assert_eq!(target.save_live(b).unwrap_err().code, status::DENIED);
+        assert_eq!(counts(&level), [5, 0]);
+        worlds.save_players_now().unwrap();
+        assert_eq!(counts(&level), [0, 5]);
+
+        let mut source = PluginWorld(worlds.world(1).unwrap(), &*frame);
+        assert_eq!(source.take_into(b, "hotbar.0", container, 0, 5).unwrap(), 5);
+        assert_eq!(source.save_live(b).unwrap_err().code, status::DENIED);
+        let target = worlds.world(0).unwrap();
+        target.level_mut().set_hooks(Arc::new(hooks));
+        let spec = MenuSpec {
+            size: soulshale_abi::size_of::<MenuSpec>(),
+            menu_type: Str::new("generic_9x1"),
+            title: Text::plain("Transfer"),
+            items: Items::new(&[]),
+            container,
+            bound: 0,
+            block: soulshale_abi::BlockPos { x: 0, y: 0, z: 0 },
+            offers: Str::EMPTY,
+        };
+        PluginWorld(target, &*frame).open_menu(a, &spec).unwrap();
+        assert!(writer.journal().unwrap().independent(0).is_ok());
+        let id = target.entities().player_by_uuid(1).unwrap();
+        menu::with_open_menu(target.level_mut(), id, |slots, _| {
+            menu::click(
+                None,
+                slots,
+                0,
+                0,
+                ContainerInput::Swap,
+                menu::ClickContext { infinite: false },
+                &mut Vec::new(),
+            );
+        })
+        .unwrap();
+        assert_eq!(
+            PluginWorld(target, &*frame).save_live(a).unwrap_err().code,
+            status::DENIED
+        );
+        assert_eq!(counts(&level), [0, 5]);
+
+        // Interrupt installation after sealing. Replay just the durable log in a fresh directory.
+        assert!(worlds.capture_group());
+        assert!(writer.barrier());
+        let player = level.join(format!("players/data/{}.dat", uuid_string(1)));
+        let old = player.with_extension("before");
+        fs::rename(&player, &old).unwrap();
+        fs::create_dir(&player).unwrap();
+        assert!(!writer.publish_now());
+        let restart = dir.join("restart");
+        let copy = restart.join("world");
+        fs::create_dir_all(copy.join("soulshale")).unwrap();
+        let redo = "soulshale/transfer.redo";
+        fs::copy(level.join(redo), copy.join(redo)).unwrap();
+        soulshale_storage::journal::recover(&restart, &copy).unwrap();
+        assert_eq!(counts(&copy), [5, 0]);
+
+        fs::remove_dir(&player).unwrap();
+        fs::rename(old, &player).unwrap();
+        assert!(writer.publish_now());
+        for (index, player) in [a, b].into_iter().enumerate() {
+            PluginWorld(worlds.world(index).unwrap(), &*frame)
+                .save_live(player)
+                .unwrap();
+        }
+        assert_eq!(counts(&level), [5, 0]);
+        drop(worlds);
+        server.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

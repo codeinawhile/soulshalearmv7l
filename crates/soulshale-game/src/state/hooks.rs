@@ -297,6 +297,9 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         self.event(lent.hook_world(), event);
     }
 
+    /// Record a transfer through shared slots under their lock. Must not invoke plugins.
+    fn shared_inventory_changed(&self) {}
+
     /// Notify the global owner of a click parked on this player's shared plugin menu.
     fn queue_menu_click(&self, _player: u128) -> bool {
         false

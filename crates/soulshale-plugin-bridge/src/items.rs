@@ -32,6 +32,7 @@ pub const MAX_COUNT: u32 = 9900;
 /// The item stacks plugins hold, by handle.
 #[derive(Debug)]
 pub struct Stacks {
+    journal: Option<std::sync::Arc<soulshale_storage::journal::Journal>>,
     shards: [CheckedMutex<Shard>; SHARDS],
     next_shard: AtomicUsize,
     /// The containers of plugin menus (`inventories.create_container`).
@@ -55,7 +56,16 @@ struct Slot {
 
 impl Default for Stacks {
     fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl Stacks {
+    pub(super) fn new(
+        journal: Option<std::sync::Arc<soulshale_storage::journal::Journal>>,
+    ) -> Self {
         Stacks {
+            journal,
             shards: std::array::from_fn(|_| CheckedMutex::new("items.shard", Shard::default())),
             next_shard: AtomicUsize::new(0),
             containers: super::inventories::Containers::default(),
@@ -71,6 +81,16 @@ thread_local! {
 }
 
 impl Stacks {
+    // A plugin can debit and credit in separate calls, even with freshly created handles.
+    // Keep each side out of local saves from its first write through the joint cut.
+    pub(super) fn link_inventory(&self, world: u32) {
+        if let Some(journal) = &self.journal
+            && let Ok(id) = u16::try_from(world)
+        {
+            journal.link(id);
+        }
+    }
+
     fn home(&self) -> usize {
         HOME.get().unwrap_or_else(|| {
             let shard = self.next_shard.fetch_add(1, Ordering::Relaxed) % SHARDS;

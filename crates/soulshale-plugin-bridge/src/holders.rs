@@ -177,6 +177,9 @@ pub(super) fn write(
         .collect::<Result<Vec<_>>>()?;
     size(w.0.level(), stacks, h)?;
     let slots = range(w.0.level(), stacks, h, first, new.len())?;
+    if !slots.is_empty() && h.kind == holder::ENTITY {
+        w.link_inventory();
+    }
     match h.kind {
         holder::ENTITY => match entity(w.0.level(), h.entity)? {
             EntityHolder::Player(id) => {
@@ -221,6 +224,9 @@ pub(super) fn write_block(
     size(level, w.stacks(), h)?;
     let slots = range(level, w.stacks(), h, first, new.len())?;
     let c = block(level, h)?;
+    if !slots.is_empty() {
+        w.stacks().link_inventory(w.world_id());
+    }
     c.set_slots(w.level_mut()?, slots.start, new);
     Ok(())
 }

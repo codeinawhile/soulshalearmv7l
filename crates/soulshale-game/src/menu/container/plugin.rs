@@ -102,6 +102,7 @@ fn update<R>(
     let (result, swap) = f(view);
     if view.menu.local != items.items || swap.is_some() {
         items.commit(
+            view.level,
             &view.menu.local,
             player_action.then_some(view.menu.player),
             swap,

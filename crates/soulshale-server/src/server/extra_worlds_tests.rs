@@ -1011,6 +1011,9 @@ fn event_views_read_the_current_spawn_of_each_world() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[path = "extra_worlds_tests/plugin_transfers.rs"]
+mod plugin_transfers;
+
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
     use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};

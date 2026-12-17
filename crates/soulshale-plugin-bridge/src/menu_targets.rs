@@ -153,6 +153,7 @@ impl soulshale_plugin_host::api::MenuStorageWrite for PluginWorld<'_> {
             return Ok(false);
         }
         soulshale_game::player::send_inventory(&mut level.entities, id);
+        self.link_inventory();
         Ok(true)
     }
 

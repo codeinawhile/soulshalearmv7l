@@ -45,6 +45,7 @@ impl PluginParts {
         proxy_enabled: bool,
         plugins: soulshale_plugin_host::PluginHost,
         packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+        journal: Option<Arc<soulshale_storage::journal::Journal>>,
     ) -> Self {
         Self {
             paused: std::sync::atomic::AtomicBool::new(false),
@@ -52,7 +53,7 @@ impl PluginParts {
             trees: std::sync::OnceLock::new(),
             plugins,
             packet_tap,
-            item_stacks: Arc::default(),
+            item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
         }

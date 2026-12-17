@@ -115,6 +115,12 @@ pub(super) fn slot_stack(w: &impl ReadWorld, holder: u128, slot: &str) -> Result
     Ok(items::slot_get(entities, id, slot))
 }
 
+impl PluginWorld<'_> {
+    pub(super) fn link_inventory(&self) {
+        self.1.plugin().item_stacks.link_inventory(self.world_id());
+    }
+}
+
 /// `setItemSlot`: any stack in any slot (armour slots too, unlike `/item`);
 /// [`status::INVALID_ARGUMENT`] when the entity has no such slot.
 pub(super) fn set_slot_stack(
@@ -125,6 +131,7 @@ pub(super) fn set_slot_stack(
 ) -> Result<()> {
     let id = entity(w.0.entities(), holder)?;
     let slot = entity_slot(w.0.entities(), id, slot)?;
+    w.link_inventory();
     let level = w.0.level_mut();
     if !items::slot_put(level, id, slot, stack, false) {
         return Err(Error::invalid("the slot does not take the stack"));
@@ -143,8 +150,9 @@ pub(super) fn give_stack(w: &mut PluginWorld<'_>, uuid: u128, stack: &ItemStack)
     if stack.count < 1 || stack.count > max.saturating_mul(100) {
         return Err(Error::invalid("the count is more than a hundred stacks"));
     }
+    let id = player(w.0.entities(), uuid)?;
+    w.link_inventory();
     let level = w.0.level_mut();
-    let id = player(&level.entities, uuid)?;
     items::give_to(level, id, &prototype, stack.count, max);
     Ok(())
 }
@@ -209,10 +217,13 @@ pub(super) fn set_menu_stack(
     let w_data = crate::game_data_of(&*w);
     let id = player(w.0.entities(), uuid)?;
     let slot = usize::try_from(slot).map_err(|_| Error::invalid("slot out of range"))?;
+    let stacks = &w.1.plugin().item_stacks;
+    let world = w.world_id();
     let set = menu::with_open_menu(w.0.level_mut(), id, |slots, sink| {
         if slot >= slots.slot_count() {
             return false;
         }
+        stacks.link_inventory(world);
         slots.set_item(w_data.as_deref(), slot, stack);
         slots.set_changed(w_data.as_deref(), slot);
         let current = slots.item(slot).clone();
@@ -270,6 +281,7 @@ fn set_menu_title(
 /// `HumanEntity.setItemOnCursor`.
 fn set_menu_cursor(w: &mut PluginWorld<'_>, uuid: u128, stack: ItemStack) -> Result<()> {
     let id = player(w.0.entities(), uuid)?;
+    w.link_inventory();
     menu::set_cursor(w.0.level_mut(), id, stack)
         .ok_or_else(|| Error::not_found("no such player in this world"))
 }
@@ -803,6 +815,7 @@ impl InventoriesWrite for LevelView<'_> {
         if let Some((_, lent)) = &mut self.lent
             && let Some(i) = storage_slot(&**lent, holder.to_u128(), slot)
         {
+            self.stacks.link_inventory(self.id);
             let slots = lent.slots_mut();
             slots.set_item(None, i, stack);
             slots.set_changed(None, i);
@@ -816,6 +829,7 @@ impl InventoriesWrite for LevelView<'_> {
             return Err(Error::wrong_owner());
         }
         if items::player_slot_set(inventory, slot, stack, false) {
+            self.stacks.link_inventory(self.id);
             Ok(())
         } else {
             Err(Error::invalid("the slot does not take the stack"))
@@ -826,6 +840,7 @@ impl InventoriesWrite for LevelView<'_> {
         let game_data_arc = crate::game_data_of(self);
         let game_data = game_data_arc.as_deref();
         let stack = self.stacks.get(stack)?;
+        let (stacks, world) = (self.stacks, self.id);
         let (slots, slot): (&mut dyn MenuSlots, usize) = if self.picker.is_some() {
             if !(1..=4).contains(&slot) {
                 return Err(Error::wrong_owner());
@@ -838,6 +853,7 @@ impl InventoriesWrite for LevelView<'_> {
             let slot = lent_menu_slot(lent, slot)?;
             (lent.slots_mut(), slot)
         };
+        stacks.link_inventory(world);
         slots.set_item(game_data, slot, stack);
         slots.set_changed(game_data, slot);
         Ok(())
@@ -850,6 +866,7 @@ impl InventoriesWrite for LevelView<'_> {
         } else {
             *self.pick_menu(player.to_u128())?.carried_mut() = stack;
         }
+        self.stacks.link_inventory(self.id);
         Ok(())
     }
 
@@ -863,12 +880,16 @@ impl InventoriesWrite for LevelView<'_> {
             .collect::<Result<Vec<_>>>()?;
         let start = first as usize;
         let end = start.saturating_add(new.len());
+        let (store, world) = (self.stacks, self.id);
         let uuid = holder.entity.to_u128();
         match holder.kind {
             soulshale_abi::inventories::holder::ENTITY => {
                 let inventory = self.event_inventory(uuid)?;
                 if end > PLAYER_INVENTORY_SLOTS {
                     return Err(Error::invalid("the slots go beyond the holder"));
+                }
+                if !new.is_empty() {
+                    store.link_inventory(world);
                 }
                 for (i, stack) in (start..end).zip(new) {
                     items::player_slot_set(inventory, EntitySlot::Inventory(i), stack, false);
@@ -882,6 +903,9 @@ impl InventoriesWrite for LevelView<'_> {
                 let slots = lent.slots_mut();
                 if end > slots.slot_count() {
                     return Err(Error::invalid("the slots go beyond the holder"));
+                }
+                if !new.is_empty() {
+                    store.link_inventory(world);
                 }
                 for (i, stack) in (start..end).zip(new) {
                     slots.set_item(data, i, stack);

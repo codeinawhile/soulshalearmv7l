@@ -214,13 +214,14 @@ pub(super) fn take_into(
         .items
         .get(container_slot as usize)
         .ok_or_else(|| Error::invalid("the container has no such slot"))?;
-    let level = w.0.level_mut();
-    let source = items::slot_get(&level.entities, id, a);
+    let source = items::slot_get(entities, id, a);
     let n = movable(&source, cell, count);
     if n == 0 {
         return Ok(0);
     }
     let (rest, target) = moved(&source, cell, n);
+    w.link_inventory();
+    let level = w.0.level_mut();
     // The equip sound and game event reach plugins: emitted once the container is unlocked.
     let Some(equipped) = items::slot_write(level, id, a, rest, false) else {
         return Err(refused());
