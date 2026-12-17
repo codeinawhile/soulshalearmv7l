@@ -79,7 +79,8 @@ impl PlayerAhead {
         let (pos, aabb, flags) = (entity.pos(), entity.aabb(), entity.flags());
         let stuck = player.connection.movement.stuck;
         let stuck = (stuck.length_sqr() > 1.0e-7).then_some(stuck);
-        let asked = client_motion(entity, player, false, stuck).delta;
+        let velocity = super::travel::travel_velocity(entity, player, blocks);
+        let asked = client_motion(entity, player, false, stuck, velocity).delta;
         let on_ground = flags.contains(EntityFlags::ON_GROUND);
         let edge_fall = edge_fall(flags, player);
         let fast_fall = player.survival.fall_distance > 2.5;

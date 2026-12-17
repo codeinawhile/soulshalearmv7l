@@ -5,6 +5,43 @@ use crate::actions::{ElytraActions, Game, MobActions, MobLiving};
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
+pub(super) fn cut_off(v: Vec3) -> Vec3 {
+    let (x, z) = if v.x * v.x + v.z * v.z < 9.0e-6 {
+        (0.0, 0.0)
+    } else {
+        (v.x, v.z)
+    };
+    let y = if v.y.abs() < 0.003 { 0.0 } else { v.y };
+    Vec3::new(x, y, z)
+}
+
+/// `Player.travel` steers a swimmer toward the look direction before the collision move.
+/// Without jump input, looking up only lifts the player while still below the surface.
+pub(super) fn travel_velocity(
+    entity: &soulshale_world::entity::EntityRef<'_>,
+    player: &PlayerData,
+    blocks: &dyn BlockAccess,
+) -> Vec3 {
+    let mut v = cut_off(entity.velocity());
+    if entity.flags().contains(EntityFlags::SWIMMING)
+        && !player.survival.flying
+        && player.game_mode != GameMode::Spectator
+    {
+        let rot = entity.rot();
+        let look = Game::mob_view_vector(rot.x_rot, rot.y_rot).y;
+        let pos = entity.pos();
+        if look <= 0.0
+            || blocks
+                .block_state(BlockPos::containing(pos.x, pos.y + 1.0 - 0.1, pos.z))
+                .is_some_and(|s| !s.fluid_state().is_empty())
+        {
+            let rate = if look < -0.2 { 0.085 } else { 0.06 };
+            v.y += (look - v.y) * rate;
+        }
+    }
+    v
+}
+
 /// `LivingEntity.aiStep` → `Player.travel` without input, for a player the server moves itself
 /// ([`Survival::simulate_movement`]): the small motion cut-off, then air or fluid travel with
 /// gravity, friction and block collisions (`Entity.move`).
@@ -13,14 +50,8 @@ pub(super) fn simulate_travel(
     player: &mut PlayerData,
     env: &mut Env<'_>,
 ) {
-    let v = entity.as_ref().velocity();
-    let (x, z) = if v.x * v.x + v.z * v.z < 9.0e-6 {
-        (0.0, 0.0)
-    } else {
-        (v.x, v.z)
-    };
-    let y = if v.y.abs() < 0.003 { 0.0 } else { v.y };
-    entity.set_velocity(Vec3::new(x, y, z));
+    let velocity = travel_velocity(&entity.as_ref(), player, env.blocks);
+    entity.set_velocity(velocity);
     // A dying player keeps moving (`travel` runs for immobile entities too).
     let fluids = player.survival.fluids;
     if fluids.in_water() || fluids.in_lava() {
@@ -186,32 +217,19 @@ fn travel_in_fluid(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
     let falling = entity.as_ref().velocity().y <= 0.0;
     let old_y = entity.as_ref().pos().y;
     let gravity = player_gravity(entity, player);
-    let adjusted = |movement: Vec3| {
-        if gravity == 0.0 {
-            return movement;
-        }
-        let y = if falling
-            && (movement.y - 0.005).abs() >= 0.003
-            && (movement.y - gravity / 16.0).abs() < 0.003
-        {
-            -0.003
-        } else {
-            movement.y - gravity / 16.0
-        };
-        Vec3::new(movement.x, y, movement.z)
-    };
     let v = entity.as_ref().velocity();
     let slow_down = player_water_slow_down(player, entity.as_ref().flags());
     simulate_move(entity, player, env, v);
     let movement = entity.as_ref().velocity();
     if player.survival.fluids.in_water() {
         // `travelInWater` without input.
-        let m = movement.multiply(
-            f64::from(slow_down),
-            f64::from(0.8_f32),
-            f64::from(slow_down),
-        );
-        entity.set_velocity(adjusted(m));
+        entity.set_velocity(water_motion(
+            movement,
+            slow_down,
+            gravity,
+            falling,
+            entity.as_ref().flags(),
+        ));
     } else {
         entity.set_velocity(Game::lava_motion(
             movement,
@@ -238,6 +256,29 @@ fn travel_in_fluid(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
             entity.set_velocity(Vec3::new(v.x, f64::from(0.3_f32), v.z));
         }
     }
+}
+
+/// Water drag and `getFluidFallingAdjustedMovement` after the collision.
+pub(super) fn water_motion(
+    velocity: Vec3,
+    slow_down: f32,
+    gravity: f64,
+    falling: bool,
+    flags: EntityFlags,
+) -> Vec3 {
+    let mut v = velocity.multiply(
+        f64::from(slow_down),
+        f64::from(0.8_f32),
+        f64::from(slow_down),
+    );
+    if gravity != 0.0 && !flags.contains(EntityFlags::SPRINTING) {
+        v.y = if falling && (v.y - 0.005).abs() >= 0.003 && (v.y - gravity / 16.0).abs() < 0.003 {
+            -0.003
+        } else {
+            v.y - gravity / 16.0
+        };
+    }
+    v
 }
 
 /// `travelInWater`'s horizontal slow down of a player, taken before the move: 0.9 while

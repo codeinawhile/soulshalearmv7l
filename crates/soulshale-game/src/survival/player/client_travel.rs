@@ -96,10 +96,14 @@ pub fn server_step_solids(ents: &crate::state::Entities, id: EntityId, out: &mut
             .aabb()
             .expand_towards(v.x, v.y, v.z)
             .expand_towards(0.0, 0.6, 0.0);
+        if e.flags().contains(EntityFlags::SPRINTING) {
+            // A dive can start this tick, before the swimming flag was set.
+            area = area.expand_towards(0.0, -0.085, 0.0);
+        }
         if e.flags().contains(EntityFlags::FALL_FLYING)
             && let Some(player) = ents.player(id)
         {
-            let glide = client_motion(&e, player, false, None).delta;
+            let glide = client_motion(&e, player, false, None, super::travel::cut_off(v)).delta;
             area = area.expand_towards(glide.x - v.x, glide.y - v.y, glide.z - v.z);
         }
         crate::block::piston::solid_entity_boxes(ents, id, area, out);
@@ -189,15 +193,8 @@ pub(super) fn client_motion(
     player: &PlayerData,
     climbing: bool,
     stuck: Option<Vec3>,
+    mut velocity: Vec3,
 ) -> ClientMotion {
-    let v = entity.velocity();
-    let (x, z) = if v.x * v.x + v.z * v.z < 9.0e-6 {
-        (0.0, 0.0)
-    } else {
-        (v.x, v.z)
-    };
-    let y = if v.y.abs() < 0.003 { 0.0 } else { v.y };
-    let mut velocity = Vec3::new(x, y, z);
     let flags = entity.flags();
     let fluids = player.survival.fluids;
     let gliding = flags.contains(EntityFlags::FALL_FLYING)
@@ -207,7 +204,7 @@ pub(super) fn client_motion(
         && !fluids.in_lava();
     if gliding {
         let rot = entity.rot();
-        let gravity = super::travel::gravity_for_motion(flags, player, y);
+        let gravity = super::travel::gravity_for_motion(flags, player, velocity.y);
         velocity = Game::fall_flying_movement(velocity, rot.x_rot, rot.y_rot, gravity);
     }
     ClientMotion {
@@ -336,10 +333,12 @@ pub(super) fn travel_motion(
     }
     let m = if fluids.in_water() {
         let slow_down = super::travel::player_water_slow_down(player, flags);
-        Vec3::new(
-            v.x * f64::from(slow_down),
-            fall * f64::from(0.8_f32) - gravity / 16.0,
-            v.z * f64::from(slow_down),
+        super::travel::water_motion(
+            Vec3::new(v.x, fall, v.z),
+            slow_down,
+            gravity,
+            v.y <= 0.0,
+            flags,
         )
     } else if fluids.in_lava() {
         Game::lava_motion(
