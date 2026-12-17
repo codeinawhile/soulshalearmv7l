@@ -1072,6 +1072,7 @@ impl Entities {
         let passengers: Vec<EntityId> = self.passengers_of(id).to_vec();
         for p in passengers {
             self.remove_passenger(p);
+            crate::riding::passenger_removed(self, p);
         }
         self.remove_leash(id);
     }

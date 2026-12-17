@@ -324,6 +324,13 @@ pub fn start_riding(
     if ents.vehicle_of(passenger).is_some() && stop_riding(ents, env, passenger).is_none() {
         return false;
     }
+    // Either the enter listener or the previous vehicle's exit listener can discard a participant.
+    if [passenger, vehicle]
+        .into_iter()
+        .any(|id| !ents.store.contains(id) || ents.store.detached(id))
+    {
+        return false;
+    }
     let is_player = ents.player(passenger).is_some();
     let first = is_player && ents.player_goes_first(vehicle);
     let scale = ents
@@ -436,7 +443,7 @@ pub fn start_riding(
 /// `passenger` and `vehicle`: whether it may. Without listeners one branch.
 /// `level`: the level whose blocks plugins read meanwhile (its entities are `ents`).
 fn riding_event(
-    ents: &Entities,
+    ents: &mut Entities,
     level: Option<&crate::state::Level>,
     kind: crate::hooks::EventKind,
     passenger: EntityId,
@@ -455,13 +462,7 @@ fn riding_event(
         other_type: v.kind().name().to_owned(),
         ..crate::hooks::Event::new(kind)
     };
-    let world = crate::hooks::HookWorld {
-        level,
-        entities: Some(ents),
-        player: None,
-        attributes: None,
-    };
-    hooks.event(world, &mut ev);
+    hooks.event_entities(level, ents, &mut ev);
     !ev.cancelled
 }
 
@@ -469,25 +470,26 @@ fn riding_event(
 /// bed): `passenger` gets off where it is and the players near the vehicle see it. The exit
 /// event cannot be cancelled here.
 pub fn stop_riding_in_level(level: &mut crate::state::Level, passenger: EntityId) {
-    if let Some(vehicle) = level.entities.vehicle_of(passenger) {
+    if let Some(vehicle) = level.entities.vehicle_of(passenger)
+        && level
+            .entities
+            .hooks_for(crate::hooks::EventKind::VehicleExit)
+            .is_some()
+    {
+        let mut ents = std::mem::take(&mut level.entities);
         riding_event(
-            &level.entities,
+            &mut ents,
             Some(level),
             crate::hooks::EventKind::VehicleExit,
             passenger,
             vehicle,
         );
+        level.entities = ents;
     }
     let Some(vehicle) = level.entities.remove_passenger(passenger) else {
         return;
     };
     passenger_removed(&mut level.entities, passenger);
-    if let Some(mut e) = level.entities.store.get_mut(passenger) {
-        e.set_flags(EntityFlags::PASSENGER, false);
-    }
-    if let Some(p) = level.entities.player_mut(passenger) {
-        p.connection.movement.passenger = false;
-    }
     crate::effect::living::send_vehicle_effects(&mut level.entities, passenger, vehicle, false);
     let Some(v) = level.entities.store.get(vehicle) else {
         return;
@@ -522,6 +524,12 @@ pub fn stop_riding_in_level(level: &mut crate::state::Level, passenger: EntityId
 /// `removePassenger`: the passenger may not get on a vehicle by itself for 60 ticks (players
 /// reset it in `removeVehicle`; only mobs board by themselves).
 pub fn passenger_removed(ents: &mut Entities, passenger: EntityId) {
+    if let Some(mut e) = ents.store.get_mut(passenger) {
+        e.set_flags(EntityFlags::PASSENGER, false);
+    }
+    if let Some(p) = ents.player_mut(passenger) {
+        p.connection.movement.passenger = false;
+    }
     if let Some(m) = ents.mob_mut(passenger) {
         m.boarding_cooldown = 60;
     }
@@ -552,13 +560,18 @@ pub fn stop_riding(
     passenger: EntityId,
 ) -> Option<EntityId> {
     let vehicle = ents.vehicle_of(passenger)?;
-    if !riding_event(
+    let allowed = riding_event(
         ents,
         env.hook_world.level,
         crate::hooks::EventKind::VehicleExit,
         passenger,
         vehicle,
-    ) {
+    );
+    // Removing the vehicle already unlinked its passengers, even if the event was cancelled.
+    if ents.vehicle_of(passenger).is_none() {
+        return Some(vehicle);
+    }
+    if !allowed {
         send_passengers(ents, env, vehicle);
         return None;
     }
@@ -589,12 +602,6 @@ fn dismount_from(
     if let Some(at) = ents.store.get(vehicle).map(|e| e.pos()) {
         let event = crate::game_events::events().entity_dismount;
         crate::output::game_event(env.out, event, at, Some(passenger));
-    }
-    if let Some(mut e) = ents.store.get_mut(passenger) {
-        e.set_flags(EntityFlags::PASSENGER, false);
-    }
-    if let Some(p) = ents.player_mut(passenger) {
-        p.connection.movement.passenger = false;
     }
     crate::effect::living::send_vehicle_effects(ents, passenger, vehicle, false);
     send_passengers(ents, env, vehicle);
