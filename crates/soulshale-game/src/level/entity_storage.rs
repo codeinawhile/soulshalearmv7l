@@ -1019,8 +1019,9 @@ impl Base {
                     .0
                     .iter()
                     .map(|t| match t {
-                        Tag::Double(v) => *v,
-                        Tag::Float(v) => f64::from(*v),
+                        Tag::Double(_) | Tag::Float(_) => {
+                            crate::entity_nbt::number(t).unwrap_or_default()
+                        }
                         _ => 0.0,
                     })
                     .collect(),
