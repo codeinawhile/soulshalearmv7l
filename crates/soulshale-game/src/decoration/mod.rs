@@ -126,10 +126,20 @@ pub fn spawn(
     rot: Rotation,
     decor: Decor,
 ) -> EntityId {
+    // Pairing records the initial position as the movement base. Moving from the block
+    // center to the wall after insertion would send that offset on top of the spawn anchor.
+    let hanging_box = hanging::bounding_box(data, kind, &decor.data);
+    let pos = hanging_box.map_or(pos, |aabb| aabb.center());
     let mut new = NewEntity::new(kind, network_ids.next(), uuid, pos);
     new.rot = rot;
     let id = ents.spawn_decor(new, decor);
-    refresh_box(data, ents, id);
+    if let Some(aabb) = hanging_box {
+        if let Some(mut entity) = ents.store.get_mut(id) {
+            entity.set_aabb(aabb);
+        }
+    } else {
+        refresh_box(data, ents, id);
+    }
     id
 }
 
@@ -1022,8 +1032,50 @@ pub fn break_in_level(level: &mut Level, id: EntityId) {
 }
 
 #[cfg(test)]
-mod flag_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn frames_spawn_flush_without_a_first_move() {
+        use soulshale_base::Aabb;
+        use soulshale_data::block::ids as blocks;
+        use soulshale_world::tracking::{EntityUpdate, spawn_of};
+
+        let mut level = crate::level::tests::flat_level();
+        let mut support = BlockPos::new(-8, 64, -1);
+        for block in [blocks::CHEST, blocks::STONE] {
+            for kind in [ids::ITEM_FRAME, ids::GLOW_ITEM_FRAME] {
+                assert!(level.set_block(support, block.default_state(), crate::level::update::ALL));
+                let wall = Aabb::of_block(support);
+                for face in Direction::ALL {
+                    let mut stack = hanging::frame_item(kind);
+                    assert_eq!(
+                        hanging::use_on(
+                            &mut level, kind, support, face, &mut stack, None, true, false, 0
+                        ),
+                        hanging::Placed::Success
+                    );
+                    assert!(stack.is_empty());
+                    let ents = &level.entities;
+                    let id = *ents.store.columns().id.last().expect("placed frame");
+                    let frame = ents.store.get(id).expect("live frame");
+                    let anchor = block_vec(support.relative(face));
+                    assert_eq!(
+                        add_entity_packet(ents, id),
+                        Some((i32::from(face as u8), anchor))
+                    );
+                    let [x, y, z] = face.normal().map(f64::from);
+                    let center = wall.center() + Vec3::new(x, y, z) * (0.5 + 1.0 / 32.0);
+                    assert_eq!(frame.pos(), center);
+                    assert!(!frame.aabb().intersects(&wall));
+                    assert!(
+                        matches!(spawn_of(&frame), EntityUpdate::Spawn { pos, .. } if pos == center)
+                    );
+                }
+                support = support.offset(4, 0, 0);
+            }
+        }
+    }
 
     /// Entity flags read like `getBooleanOr`: `byteValue() != 0`, so `256` is `false`.
     #[test]
