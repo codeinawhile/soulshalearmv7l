@@ -1035,6 +1035,8 @@ impl Entities {
             return None;
         }
         let uuid = entity.uuid();
+        // A quick return can resolve the old hook's owner by UUID before its next tick.
+        crate::fishing::drop_player_bobber(self, id);
         self.unlink(id);
         let removed = self.store.despawn(id)?;
         self.leaving(id, true);
@@ -1165,6 +1167,41 @@ pub use crate::state::entities::{
 mod tests {
     use super::*;
     use soulshale_world::entity::NetworkId;
+
+    #[test]
+    fn player_transfer_discards_only_own_hook() {
+        use crate::mob::{MissileData, MissileKind};
+
+        let mut ents = Entities::new();
+        let mut player = |n| {
+            ents.spawn_player_as(
+                NetworkId(n),
+                u128::try_from(n).expect("positive id"),
+                Vec3::ZERO,
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        };
+        let owner = player(1);
+        let traveller = player(2);
+        let mut data = MissileData::new(MissileKind::FishingBobber);
+        data.owner = Some(owner);
+        data.owner_uuid = Some(1);
+        data.bobber = Some(Box::default());
+        let hook = ents.spawn_missile(
+            NewEntity::new(data.kind.type_id(), NetworkId(3), 3, Vec3::ZERO),
+            data,
+        );
+        for id in [owner, traveller] {
+            ents.player_mut(id).expect("player").survival.fishing = Some(hook);
+        }
+        let (_, moved) = ents.despawn_player(traveller).expect("traveller");
+        assert!(moved.survival.fishing.is_none());
+        assert!(!ents.missile(hook).expect("foreign hook").removed);
+        let (_, moved) = ents.despawn_player(owner).expect("owner");
+        assert!(moved.survival.fishing.is_none());
+        assert!(ents.missile(hook).expect("own hook").removed);
+    }
 
     #[test]
     fn players_ride_in_front() {
