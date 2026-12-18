@@ -14,6 +14,14 @@ impl ServerWorld {
     /// Returns when the tick started.
     #[inline]
     pub(super) fn tick_network_in(&mut self, ctx: &mut TickContext<'_>) -> Instant {
+        let started = self.network_in_ahead(ctx);
+        self.network_in_rest(ctx);
+        started
+    }
+
+    /// [`ServerWorld::tick_network_in`] up to the chat messages and commands of the tick's
+    /// packets, which run before the other packets. Returns when the tick started.
+    fn network_in_ahead(&mut self, ctx: &mut TickContext<'_>) -> Instant {
         debug_assert_eq!(ctx.world, self.id);
         if self.survival.compute.is_none() {
             self.survival.compute = Some(ctx.compute.clone());
@@ -39,14 +47,25 @@ impl ServerWorld {
         if self.level.settings.spawn_protection != protection {
             self.level.settings.spawn_protection = protection;
         }
+        self.moved_from = positions;
+        self.level.set_game_time(ctx.packet_time);
+        self.players
+            .begin_input(&mut self.level, ctx.global, ctx.frame, self.id);
+        started
+    }
+
+    /// The rest of [`ServerWorld::tick_network_in`]: the other packets, then the plugins'
+    /// tasks.
+    fn network_in_rest(&mut self, ctx: &mut TickContext<'_>) {
+        let positions = self.moved_from.take();
         self.handle_player_packets(ctx, false);
         self.players_moved(ctx, positions);
         lap!(self, NetworkIn);
         let frame = Arc::clone(&self.frame);
         crate::plugins::chunks::report_saved(self, &*frame);
+        let plugins = ctx.global.plugin.plugins.clone();
         plugins.run_world_tasks(&mut crate::plugins::PluginWorld(self, &*frame), ctx.tick);
         lap!(self, Plugins);
-        started
     }
 
     /// The plugins' `PLAYERS_MOVED` of the players that moved since `before`.
@@ -181,11 +200,47 @@ impl ServerWorld {
         }
     }
 
-    pub(crate) fn shared_input(&mut self, ctx: &mut TickContext<'_>) {
+    /// The players as this tick ends, for the plugin callbacks of the other worlds until the
+    /// next tick ends (only while plugins listen to events).
+    pub(super) fn publish_player_values(&self, ctx: &TickContext<'_>) {
+        if !ctx.global.plugin.plugins.listens() {
+            return;
+        }
+        let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {
+            return;
+        };
+        let entities = &self.level.entities;
+        for (id, player) in entities.all_players() {
+            if let Some(values) =
+                soulshale_plugin_bridge::player_values(entities, id, self.id.0, generation)
+            {
+                player.connection.presence.publish_values(ctx.tick, values);
+            }
+        }
+    }
+
+    /// The world's first part of the joint input phase: the joins and the tick's chat
+    /// messages and commands; what plugins listen to waits for the server
+    /// ([`WorldPlayers::take_joint`](crate::players::WorldPlayers::take_joint)).
+    pub(crate) fn shared_input_ahead(&mut self, ctx: &mut TickContext<'_>) {
         self.phase.start();
-        let started = self.tick_network_in(ctx);
+        self.players.set_joint(true);
+        self.input_started = Some(self.network_in_ahead(ctx));
+        self.players.set_joint(false);
+    }
+
+    /// The world's second part of the joint input phase: the other packets and what they
+    /// leave for the world.
+    pub(crate) fn shared_input_rest(&mut self, ctx: &mut TickContext<'_>) {
+        self.players.set_joint(true);
+        self.network_in_rest(ctx);
         self.tick_actions(ctx);
+        self.players.set_joint(false);
         lap!(self, Players);
+        let started = self
+            .input_started
+            .take()
+            .unwrap_or_else(soulshale_platform::time::now);
         self.input_time = Some(started.elapsed());
     }
 

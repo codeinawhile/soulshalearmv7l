@@ -348,10 +348,18 @@ impl ServerWorld {
         self.load_pearls(global, &std::sync::Arc::clone(&self.frame), pearls);
         let plugins = global.plugin.plugins.clone();
         if plugins.wants(soulshale_abi::events::event::PLAYER_JOIN) {
+            if self.players.in_joint() {
+                // The join event gets every world: the server runs it next.
+                self.players
+                    .queue_joint(crate::players::JointInput::Join { uuid, name, back });
+                return;
+            }
             let message = crate::players::joined_message(global, &name, uuid);
             let message = crate::plugins::player_message(&**frame, message, |json| {
                 plugins.player_join(
-                    &mut crate::plugins::PluginWorld(self, &**frame),
+                    soulshale_plugin_host::EventWorlds::Own(Some(
+                        &mut crate::plugins::PluginWorld(self, &**frame),
+                    )),
                     uuid,
                     &name,
                     json,
@@ -361,7 +369,12 @@ impl ServerWorld {
                 global.roster.players.broadcast_system(message, false, None);
             }
         }
-        // After the join listeners (they may move the player).
+        self.send_joined_chunks(uuid);
+    }
+
+    /// The first chunks of a joined player still in this world, after the join listeners
+    /// (they may move the player).
+    pub(crate) fn send_joined_chunks(&mut self, uuid: u128) {
         if let Some(id) = self.level.entities.player_by_uuid(uuid) {
             WorldPlayers::send_first_chunks(
                 &mut self.level.entities,

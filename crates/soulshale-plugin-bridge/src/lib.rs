@@ -69,6 +69,7 @@ mod hosting;
 mod hurt_props;
 mod inventories;
 mod items;
+mod last_tick;
 mod loot;
 mod maps;
 mod menu_extras;
@@ -122,6 +123,7 @@ pub use client_events::{connection_close, server_command, spawn_location, unknow
 pub use data::registry_changes;
 pub use hosting::VanillaJar;
 pub use items::Stacks;
+pub use last_tick::player_values;
 pub use openbukkit::LAYER_ID as OPENBUKKIT_ID;
 pub use openbukkit::jars_allowed as bukkit_jars_allowed;
 pub use openbukkit::java_binary;

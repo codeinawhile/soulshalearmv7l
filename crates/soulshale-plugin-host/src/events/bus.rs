@@ -123,6 +123,11 @@ impl Events {
             .is_some_and(|m| m.load(Ordering::Relaxed) & (1 << (kind % 64)) != 0)
     }
 
+    /// Whether any plugin listens to any event.
+    pub(crate) fn any(&self) -> bool {
+        self.mask.0.iter().any(|m| m.load(Ordering::Relaxed) != 0)
+    }
+
     /// The subscribers of a slot.
     pub(crate) fn list(&self, slot: Slot) -> Option<Arc<[Subscriber]>> {
         self.table.load().list(slot).cloned()
@@ -488,7 +493,17 @@ impl Inner {
             Scope::Local(world) => CallCtx::new(crate::context::reborrow(world), &plugin),
             Scope::Global(worlds) => {
                 let mut ctx = CallCtx::event(*worlds, &plugin);
-                ctx.allow_transfer = kind == ev::event::PLAYER_GAME_MODE_CHANGE;
+                // Every world is lent and no player is borrowed: handlers may move players
+                // between worlds at once.
+                ctx.allow_transfer = matches!(
+                    kind,
+                    ev::event::PLAYER_GAME_MODE_CHANGE
+                        | ev::event::PLAYER_CHAT
+                        | ev::event::PLAYER_COMMAND
+                        | ev::event::PLAYER_PLUGIN_MESSAGE
+                        | ev::event::PLAYER_JOIN
+                        | ev::event::PLAYER_LEAVE
+                );
                 ctx
             }
         };

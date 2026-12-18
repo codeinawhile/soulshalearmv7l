@@ -37,6 +37,11 @@ pub struct PluginParts {
     /// A plugin asked for chunks since the last tick (a chunk ticket or request): an empty
     /// server does not pause while plugins pregenerate, and a paused one resumes.
     pub plugin_chunk_work: std::sync::atomic::AtomicBool,
+    /// This tick handles the players' input in the joint input phase: every world is lent to
+    /// the input's plugin callbacks, before the worlds tick in parallel.
+    pub joint_input: std::sync::atomic::AtomicBool,
+    /// A player's chat message, command or plugin message waits for the joint input phase.
+    pub input_waiting: std::sync::atomic::AtomicBool,
 }
 
 impl PluginParts {
@@ -56,6 +61,8 @@ impl PluginParts {
             item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
+            joint_input: std::sync::atomic::AtomicBool::new(false),
+            input_waiting: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

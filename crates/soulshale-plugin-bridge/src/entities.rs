@@ -167,7 +167,7 @@ fn prop_tag(p: u32) -> u32 {
     clippy::cast_possible_truncation,
     reason = "integer properties are whole numbers far inside i64"
 )]
-fn tagged(p: u32, v: f64) -> Value {
+pub(super) fn tagged(p: u32, v: f64) -> Value {
     let tag = prop_tag(p);
     Value {
         tag,

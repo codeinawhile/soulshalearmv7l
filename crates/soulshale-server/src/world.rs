@@ -54,6 +54,7 @@ mod entity_phase;
 mod entry;
 mod initial_spawn;
 mod joining;
+mod joint_input;
 mod lead;
 mod night_skip;
 mod portal_command;
@@ -215,6 +216,10 @@ pub struct ServerWorld {
     pub(crate) phase: Arc<crate::watchdog::WorldPhase>,
     /// Time spent on input already handled while all worlds were idle.
     input_time: Option<Duration>,
+    /// When the joint input phase started the world's input, between its two parts.
+    input_started: Option<soulshale_platform::time::Instant>,
+    /// The players' positions before this tick's packets, for `PLAYERS_MOVED`.
+    moved_from: Option<Vec<(u128, [f64; 3])>>,
     /// A `/soulshale profile` runs this tick.
     profiling: bool,
     /// What this world measured for the running or last profile, until the server takes it.
@@ -236,7 +241,37 @@ macro_rules! lap {
 
 mod tick_phases;
 
+/// Whether this tick handles the players' input in the joint input phase (`server/input.rs`):
+/// while plugins listen to the input's events, and for chat messages, commands and plugin
+/// messages only while one waits for it. Decided once per tick by the server thread before the
+/// worlds tick.
+pub(crate) fn decide_shared_input(global: &Global) -> bool {
+    use soulshale_abi::events::event;
+    use std::sync::atomic::Ordering;
+    let plugins = &global.plugin.plugins;
+    let joint = listens_to_input(global)
+        || ([
+            event::PLAYER_CHAT,
+            event::PLAYER_COMMAND,
+            event::PLAYER_PLUGIN_MESSAGE,
+        ]
+        .into_iter()
+        .any(|kind| plugins.wants(kind))
+            && global.plugin.input_waiting.swap(false, Ordering::AcqRel));
+    global.plugin.joint_input.store(joint, Ordering::Release);
+    joint
+}
+
+/// Whether the players' input of this tick runs in the joint input phase.
 pub(crate) fn shared_input(global: &Global) -> bool {
+    global
+        .plugin
+        .joint_input
+        .load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Whether plugins listen to input events that always use the joint input phase.
+fn listens_to_input(global: &Global) -> bool {
     use soulshale_abi::events::event;
     [
         event::PLAYER_JOIN,
@@ -415,6 +450,8 @@ impl ServerWorld {
             pregen: None,
             phase: Arc::default(),
             input_time: None,
+            input_started: None,
+            moved_from: None,
             profiling: false,
             profile: None,
         }
@@ -883,6 +920,7 @@ impl ServerWorld {
         {
             self.place_ready_spawns(ctx.global, ctx.frame);
         }
+        self.publish_player_values(ctx);
         // One write per connection and tick.
         for (_, player) in self.level.entities.all_players() {
             player.connection.sink.flush();
