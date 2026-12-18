@@ -575,6 +575,7 @@ pub(super) fn options(steps: &[Step], settle: u64, hold: u64) -> Options {
         settle: Duration::from_secs(settle),
         join_rate: 20.0,
         chat_interval: 0.0,
+        chat_mix: false,
         view_distance: 10,
         profile: "release-fast",
         limits: loadtest::LIMITS.to_owned(),

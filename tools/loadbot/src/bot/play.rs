@@ -454,10 +454,19 @@ pub(super) async fn tick_moves(
     {
         st.next_chat += every;
         let n = bot.rng.next_u64() % 1000;
-        conn.queue_body(&crate::control::chat_body(&format!(
-            "hello from {} #{n}",
-            bot.name
-        )))?;
+        match n % 3 {
+            // `--chat-mix`: a command and a plugin message besides the chat messages.
+            1 if bot.config.chat_mix => {
+                crate::control::say(conn, "/list", &mut st.sequence, st.screen)?;
+            }
+            2 if bot.config.chat_mix => {
+                crate::control::say(conn, "!payload bench:ping 01", &mut st.sequence, st.screen)?;
+            }
+            _ => conn.queue_body(&crate::control::chat_body(&format!(
+                "hello from {} #{n}",
+                bot.name
+            )))?,
+        }
     }
     conn.flush().await?;
     Ok(())
