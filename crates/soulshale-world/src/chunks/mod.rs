@@ -465,8 +465,8 @@ pub struct Chunks {
     pregen_hold: Option<u64>,
     /// Whether plugins' chunk requests are open ([`Chunks::set_requests_open`]).
     requests_open: bool,
-    /// While they are open and no player ticket is in the world: how long the chunks they
-    /// release are held.
+    /// While they are open (and one unload delay after) and no player ticket is in the world:
+    /// how long the chunks they release are held.
     revisits: revisits::Revisits,
     /// The shape of the players' load tickets ([`ChunkSettings::player_area`] at the view
     /// distance).
@@ -894,11 +894,8 @@ impl Chunks {
     /// requests take to come back to them ([`revisits`]).
     pub fn set_requests_open(&mut self, open: bool) {
         self.requests_open = open;
-        if open {
-            self.revisits.tick(self.tick, self.settings.unload_delay);
-        } else {
-            self.revisits.clear();
-        }
+        self.revisits
+            .requests(open, self.tick, self.settings.unload_delay);
     }
 
     /// The tick a chunk that leaves the loaded levels now unloads at.
@@ -908,9 +905,7 @@ impl Chunks {
             if let Some(hold) = self.pregen_hold {
                 delay = delay.min(hold);
             }
-            if self.requests_open
-                && let Some(hold) = self.revisits.hold()
-            {
+            if let Some(hold) = self.revisits.hold() {
                 delay = delay.min(hold);
             }
         }

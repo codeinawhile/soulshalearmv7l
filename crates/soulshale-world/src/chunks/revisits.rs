@@ -40,12 +40,35 @@ pub(super) struct Revisits {
     /// The measured hold; `None` until enough returns were counted.
     hold: Option<u64>,
     next: u64,
+    /// The last tick the measurement goes on without open requests: one unload delay after
+    /// they were last open (Chunky's requests run dry between its batches); 0 while none were.
+    until: u64,
 }
 
 impl Revisits {
     /// The measured hold in ticks.
     pub(super) fn hold(&self) -> Option<u64> {
         self.hold
+    }
+
+    /// Whether returns are counted at `tick`: plugins' chunk requests were open up to one
+    /// unload delay ago.
+    pub(super) fn active(&self, tick: u64) -> bool {
+        tick <= self.until
+    }
+
+    /// Runs every tick with whether plugins' chunk requests are open; `delay` is the unload
+    /// delay. Everything is forgotten one unload delay after they were last open.
+    pub(super) fn requests(&mut self, open: bool, tick: u64, delay: u64) {
+        if open {
+            self.until = tick + delay;
+        } else if self.until == 0 {
+            return;
+        } else if tick > self.until {
+            *self = Self::default();
+            return;
+        }
+        self.tick(tick, delay);
     }
 
     /// Notes a chunk's level change from `old` to `new` at `tick`: leaving or coming back to
@@ -76,7 +99,7 @@ impl Revisits {
     }
 
     /// Measures the hold every [`PERIOD`] ticks; `delay` is the unload delay.
-    pub(super) fn tick(&mut self, tick: u64, delay: u64) {
+    fn tick(&mut self, tick: u64, delay: u64) {
         if tick < self.next {
             return;
         }
@@ -102,11 +125,6 @@ impl Revisits {
         for count in &mut self.returns {
             *count *= FADE;
         }
-    }
-
-    /// Forgets everything (the requests ended).
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
     }
 }
 
@@ -146,7 +164,8 @@ mod tests {
 
     /// Returns are measured from leaving the loaded levels to coming back (settling levels do
     /// not count); of two groups of returns (the next region, the next row of regions) the hold
-    /// covers the first, one group alone is covered, too few returns measure nothing.
+    /// covers the first, one group alone is covered, too few returns measure nothing; requests
+    /// running dry between batches do not end the measurement.
     #[test]
     fn the_hold_covers_the_first_group_of_returns() {
         let two = counted(
@@ -167,7 +186,7 @@ mod tests {
         assert_eq!(first_group(&few), None);
 
         let mut revisits = Revisits::default();
-        revisits.tick(0, 100);
+        revisits.requests(true, 0, 100);
         for i in 0..80 {
             let pos = ChunkPos::new(i, 0);
             revisits.level_changed(pos, 33, 45, 44, 10);
@@ -176,7 +195,13 @@ mod tests {
             revisits.level_changed(settling, 33, 45, 44, 10);
             revisits.level_changed(settling, 45, 33, 44, 11);
         }
-        revisits.tick(20, 100);
+        // The requests ran dry for a moment: the measurement goes on until one unload delay
+        // after they were last open.
+        revisits.requests(false, 20, 100);
+        assert!(revisits.active(20));
         assert_eq!(revisits.hold(), Some(30));
+        revisits.requests(false, 101, 100);
+        assert_eq!(revisits.hold(), None);
+        assert!(!revisits.active(101));
     }
 }

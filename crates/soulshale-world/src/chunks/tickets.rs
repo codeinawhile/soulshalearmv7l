@@ -373,7 +373,7 @@ impl Chunks {
         if visibility_of_level(old) != visibility_of_level(new) {
             self.visibility_check.push(pos);
         }
-        if self.requests_open && self.player_tickets == 0 {
+        if self.player_tickets == 0 && self.revisits.active(self.tick) {
             let tick = self.tick;
             self.revisits.level_changed(pos, old, new, MAX_LEVEL, tick);
         }
