@@ -332,3 +332,75 @@ fn mobs_stay_still_on_the_block_ticking_simulation_ring() {
     );
     std::fs::remove_dir_all(&snapshot).unwrap();
 }
+
+/// The performance profile keeps flush farms collecting like Vanilla: six items resting on
+/// the floor of a lane are carried by water from a source at its back into a hopper with a
+/// chest, both when the water stays (Vanilla 6 of 6) and when the source is gone after 10
+/// ticks and only a wave runs down the lane (Vanilla 6 of 6). Resting items that checked for
+/// water only every 4th tick (`items.idle-interval` 4) fell behind the front and stayed on the
+/// floor (after the 10-tick flush none of six reached the hopper).
+#[test]
+fn performance_flush_farms_collect_every_item() {
+    let (y, lanes) = (-60, [(2, None, "stone"), (5, Some(10), "gravel")]);
+    let mut setup = Vec::new();
+    let mut actions = Vec::new();
+    for z in [1, 4, 7] {
+        setup.push(
+            serde_json::json!({"op": "fill", "from": [-1, y, z], "to": [9, y + 1, z],
+            "block": "minecraft:stone"}),
+        );
+    }
+    for x in [-1, 8] {
+        setup.push(
+            serde_json::json!({"op": "fill", "from": [x, y, 1], "to": [x, y + 1, 7],
+            "block": "minecraft:stone"}),
+        );
+    }
+    for (z, pulse, kind) in lanes {
+        setup.push(
+            serde_json::json!({"op": "set", "pos": [7, y - 1, z], "block": "minecraft:hopper"}),
+        );
+        setup.push(
+            serde_json::json!({"op": "set", "pos": [7, y - 2, z], "block": "minecraft:chest"}),
+        );
+        for x in 1..7 {
+            actions.push(serde_json::json!({"tick": 5, "op": "command", "command": format!(
+                "summon minecraft:item {x}.5 -59.9 {z}.5 {{Item:{{id:\"minecraft:{kind}\",count:1}}}}"
+            )}));
+        }
+        actions.push(serde_json::json!({"tick": 60, "op": "place", "pos": [0, y, z], "block": "minecraft:water"}));
+        if let Some(p) = pulse {
+            actions.push(
+                serde_json::json!({"tick": 60 + p, "op": "place", "pos": [0, y, z],
+                "block": "minecraft:air"}),
+            );
+        }
+    }
+    let json = serde_json::json!({
+        "dimensions": true, "block_entities": true, "region": [[-1, y - 2, 1], [9, y + 1, 7]],
+        "ticks": 400, "setup": setup, "actions": actions,
+        "entities": [{"name": "afk", "type": "minecraft:player", "pos": [4.5, -60.0, 10.5],
+                      "game_mode": "creative"}]
+    });
+    let frames = performance_frames(&json, "", &[400]);
+    let all = crate::farm::items(&frames[0]);
+    let lying: Vec<_> = frames[0]
+        .entities
+        .iter()
+        .filter(|e| e.kind == "minecraft:item")
+        .map(|e| e.pos)
+        .collect();
+    for (_, _, kind) in lanes {
+        let collected = all.get(&format!("minecraft:{kind}")).copied().unwrap_or(0)
+            - frames[0]
+                .entities
+                .iter()
+                .filter_map(|e| e.detail.as_ref())
+                .filter(|d| {
+                    d.get("item").and_then(|i| i.as_str()) == Some(&format!("minecraft:{kind}"))
+                })
+                .filter_map(|d| d.get("count")?.as_u64())
+                .sum::<u64>();
+        assert_eq!(collected, 6, "{kind}: items left at {lying:?}");
+    }
+}

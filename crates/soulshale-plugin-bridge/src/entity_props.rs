@@ -212,8 +212,8 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
             p::ITEM_USE_HAND if m.using_item >= 0 => f64::from(hand::MAIN),
             p::ITEM_USE_HAND => -1.0,
             p::ITEM_USE_END => 0.0,
-            // Mobs here keep no invulnerable flag.
-            p::INVULNERABLE => 0.0,
+            // `Entity.isInvulnerable`: the `Invulnerable` tag (`invulnerable_time` is not part of it).
+            p::INVULNERABLE => flag(flags.contains(EntityFlags::INVULNERABLE)),
             p::CUSTOM_NAME_VISIBLE => flag(flags.contains(EntityFlags::NAME_VISIBLE)),
             _ => return Err(status::INVALID_ARGUMENT),
         });
@@ -357,6 +357,30 @@ fn items_and_vehicles_answer_their_entity_fields() {
     assert_eq!(read(2, p::FIRE_TICKS), Ok(0.0));
     assert_eq!(read(2, p::INVULNERABLE), Ok(0.0));
     assert_eq!(read(2, p::HEALTH), Err(status::INVALID_ARGUMENT));
+}
+
+#[test]
+fn mobs_keep_the_invulnerable_tag_plugins_set() {
+    use soulshale_game::hooks::HookWorld;
+    use soulshale_nbt::Tag;
+
+    let stacks = crate::items::Stacks::default();
+    let mut level = crate::test_level::flat_level();
+    let tag = crate::entities::parse_snbt(
+        "{id:\"minecraft:pig\",Pos:[0.5d,-59.0d,0.5d],Invulnerable:1b}",
+    )
+    .expect("entity")
+    .with("UUID", Tag::uuid(3));
+    assert!(level.load_entity(tag));
+    let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    assert_eq!(entity_get(&view, 3, p::INVULNERABLE), Ok(1.0));
+    let id = crate::player_props::any_entity(&level.entities, 3).expect("pig");
+    assert_eq!(
+        set_live_mob(&mut level.entities, id, p::INVULNERABLE, 0.0, false),
+        Ok(())
+    );
+    let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    assert_eq!(entity_get(&view, 3, p::INVULNERABLE), Ok(0.0));
 }
 
 /// Sets a property. Health 0 kills as `/kill` does (as `player_set`); flags take 0 or 1;
@@ -635,6 +659,13 @@ pub(super) fn set_live_mob(
     value: f64,
     on: bool,
 ) -> Result<()> {
+    if prop == p::INVULNERABLE {
+        // `Entity.setInvulnerable`: the `Invulnerable` tag, which the mob's hurt checks.
+        entities.mob(id).ok_or(status::NOT_FOUND)?;
+        let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
+        e.set_flags(EntityFlags::INVULNERABLE, on);
+        return Ok(());
+    }
     let live_max = live_max_health(entities, id);
     let m = entities.mob_mut(id).ok_or(status::NOT_FOUND)?;
     // Whether the synched entity data changed.
@@ -680,7 +711,6 @@ pub(super) fn set_live_mob(
             m.tick_count = whole(value, 0..=i32::MAX)?;
             data_changed = false;
         }
-        p::INVULNERABLE => return Err(status::UNSUPPORTED),
         _ => return Err(status::INVALID_ARGUMENT),
     }
     if data_changed && let Some(mut e) = entities.store.get_mut(id) {
