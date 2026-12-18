@@ -22,7 +22,16 @@
 //! orientation and position every time.
 //!
 //! Redstone wire is set with the connections a player placing it would give it (computed
-//! after the rotation, [`wire_state`]); everything else as written.
+//! after the rotation, [`wire_state`]); everything else as written. Blocks are set in the order
+//! the build lists them, the same in every orientation: the setup has no neighbour updates,
+//! so a block placed sees only the blocks before it (a hopper locks only if its torch is
+//! already there).
+//!
+//! Every scenario says what its build must do (`"expect"`, [`crate::expect`]): the sorter
+//! sorts, the door opens and closes, the flying machines arrive, the TNT blows up the ground,
+//! one piston of each race wins. A random circuit reports how often its lamps, pistons and
+//! repeaters switch and is flagged if no output ever does (its circuit is dead in Vanilla). `parity fuzz` checks it
+//! on Vanilla's trace, so a build that does nothing cannot compare equal unnoticed.
 
 mod builds;
 mod random;
@@ -61,6 +70,25 @@ pub enum Act {
     Items(u32, Pos, Vec<(u8, &'static str, u32, Option<&'static str>)>),
 }
 
+/// What a build must do at the end of a tick, in its own coordinates ([`crate::expect`]).
+#[derive(Clone, Debug)]
+pub enum Expect {
+    /// The block has this name and these properties.
+    Block(u32, Pos, &'static str),
+    /// A container holds exactly these items.
+    Items(u32, Pos, Vec<(&'static str, u32)>),
+    /// This many entities of a type in a box (none: the whole region).
+    Entities(u32, &'static str, Option<(Pos, Pos)>, u32),
+    /// At most this many blocks of a name in the region.
+    AtMost(u32, &'static str, u32),
+    /// Blocks of these names change at least this often over the run (named).
+    Changes(&'static str, Vec<&'static str>, u32),
+    /// Blocks of these names change over the run; flagged (not failed) if they never do.
+    Active(&'static str, Vec<&'static str>),
+    /// The checks of one of the (named) alternatives hold.
+    OneOf(Vec<(&'static str, Vec<Expect>)>),
+}
+
 /// A machine or circuit in its own coordinates.
 #[derive(Clone, Debug)]
 pub struct Build {
@@ -73,6 +101,7 @@ pub struct Build {
     pub ticks: u32,
     /// Frames also hold the level random (TNT, explosions).
     pub level_rng: bool,
+    pub expect: Vec<Expect>,
 }
 
 /// A rotation (clockwise seen from above, quarter turns) after an optional mirror in x.
@@ -237,21 +266,24 @@ pub fn redstone() -> Vec<(String, Value)> {
 /// The scenario of `build` turned by `orient` at `position`.
 pub fn scenario(build: &Build, orient: Orient, position: &Position, seed: Option<u64>) -> Value {
     let mut blocks: BTreeMap<Pos, String> = BTreeMap::new();
+    // The build's order (a block written again keeps its first place).
+    let mut order: Vec<Pos> = Vec::new();
+    let mut put = |p: Pos, s: String| {
+        if blocks.insert(p, s).is_none() {
+            order.push(p);
+        }
+    };
     let mut points: Vec<Pos> = build.reach.iter().map(|p| orient.pos(*p)).collect();
     for shape in &build.shapes {
         match shape {
-            Shape::Block(p, s) => {
-                blocks.insert(orient.pos(*p), orient.state(s));
-            }
-            Shape::State(p, s) => {
-                blocks.insert(orient.pos(*p), orient.state(s));
-            }
+            Shape::Block(p, s) => put(orient.pos(*p), orient.state(s)),
+            Shape::State(p, s) => put(orient.pos(*p), orient.state(s)),
             Shape::Fill(a, b, s) => {
                 let (a, b) = (orient.pos(*a), orient.pos(*b));
                 for x in a[0].min(b[0])..=a[0].max(b[0]) {
                     for y in a[1].min(b[1])..=a[1].max(b[1]) {
                         for z in a[2].min(b[2])..=a[2].max(b[2]) {
-                            blocks.insert([x, y, z], orient.state(s));
+                            put([x, y, z], orient.state(s));
                         }
                     }
                 }
@@ -281,9 +313,10 @@ pub fn scenario(build: &Build, orient: Orient, position: &Position, seed: Option
     ];
     let mut setup = vec![json!({"op": "fill", "from": region_lo, "to": region_hi,
         "block": "minecraft:air"})];
-    for (p, s) in &world {
+    for p in order.iter().map(|p| shift(*p)) {
+        let Some(s) = world.get(&p) else { continue };
         let state = if s.starts_with("minecraft:redstone_wire") {
-            wire_state(&world, *p)
+            wire_state(&world, p)
         } else {
             s.clone()
         };
@@ -320,6 +353,12 @@ pub fn scenario(build: &Build, orient: Orient, position: &Position, seed: Option
     if build.level_rng {
         v["level_rng"] = json!(true);
     }
+    let world_pos = |p: &Pos| shift(orient.pos(*p));
+    v["expect"] = build
+        .expect
+        .iter()
+        .map(|e| expect_json(e, orient, &world_pos))
+        .collect();
     if let Some(seed) = seed {
         v["seed"] = json!(seed);
     }
@@ -365,6 +404,41 @@ fn act_json(act: &Act, orient: Orient, shift: &dyn Fn(Pos) -> Pos) -> Value {
                 stacks.join(",")
             );
             json!({"tick": tick, "op": "command", "command": command})
+        }
+    }
+}
+
+fn expect_json(e: &Expect, orient: Orient, at: &dyn Fn(&Pos) -> Pos) -> Value {
+    match e {
+        Expect::Block(tick, p, s) => json!({"tick": tick, "pos": at(p), "block": orient.state(s)}),
+        Expect::Items(tick, p, items) => {
+            let items: serde_json::Map<String, Value> = items
+                .iter()
+                .map(|(i, n)| ((*i).to_owned(), json!(n)))
+                .collect();
+            json!({"tick": tick, "pos": at(p), "items": items})
+        }
+        Expect::Entities(tick, kind, area, count) => {
+            let mut v = json!({"tick": tick, "entities": kind, "count": count});
+            if let Some((a, b)) = area {
+                let (lo, hi) = bounds(&[at(a), at(b)]);
+                v["from"] = json!(lo);
+                v["to"] = json!(hi);
+            }
+            v
+        }
+        Expect::AtMost(tick, name, n) => json!({"tick": tick, "blocks": name, "at_most": n}),
+        Expect::Changes(name, names, n) => json!({"changes": names, "at_least": n, "name": name}),
+        Expect::Active(name, names) => json!({"changes": names, "flag_below": 1, "name": name}),
+        Expect::OneOf(alternatives) => {
+            let alternatives: Vec<Value> = alternatives
+                .iter()
+                .map(|(name, all)| {
+                    let all: Vec<Value> = all.iter().map(|e| expect_json(e, orient, at)).collect();
+                    json!({"name": name, "all": all})
+                })
+                .collect();
+            json!({"one_of": alternatives})
         }
     }
 }

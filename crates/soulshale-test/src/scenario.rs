@@ -45,6 +45,8 @@
 //!   saturation point drops later). Default `false`; session replays set it.
 //! - `follow_moves`: the run fails when a client player's position in Vanilla's trace stays
 //!   off its recorded moves ([`crate::follow`]). Default `false`; session replays set it.
+//! - `expect`: what the build must do, checked on Vanilla's trace ([`crate::expect`]): a
+//!   scenario whose build does not work in Vanilla fails the run (`parity fuzz`).
 //!
 //! Random ticks: the level random is reseeded with the world seed after the setup, and the LCG
 //! of random tick positions (`Level.randValue`) starts at the seed's low 32 bits.
