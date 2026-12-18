@@ -304,6 +304,9 @@ pub(super) struct ChunkSystem {
     /// before left. Light updates do not count against the job budget of loading and
     /// generation.
     pub(super) relighting: FxHashSet<ChunkPos>,
+    /// The most chunks the next light update takes (at most `max_relights`): halved when most
+    /// of an update was thrown away, doubled when none was ([`Self::apply_relit`]).
+    relight_cap: usize,
     /// Blocks a features job wrote into finished chunks below full that another job held
     /// when it ended: they go in when that job is done ([`Self::patch_finished`]).
     deferred_patches: FxHashMap<ChunkPos, Vec<(BlockPos, BlockStateId, BlockStateId)>>,
@@ -352,6 +355,7 @@ impl ChunkSystem {
             promote_now: FxHashSet::default(),
             unload_candidates: FxHashSet::default(),
             relighting: FxHashSet::default(),
+            relight_cap: usize::MAX,
             deferred_patches: FxHashMap::default(),
             relights: Relights::default(),
             waste: ChunkWaste::default(),
