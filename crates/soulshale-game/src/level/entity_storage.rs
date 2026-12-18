@@ -197,6 +197,7 @@ impl Level {
         }
         self.entity_chunks.insert(chunk);
         let marked = self.entities.cut_chunk_marked(chunk);
+        let mut discarded = false;
         let mut all = Vec::new();
         let mut parked = Vec::new();
         for data in stored {
@@ -217,15 +218,19 @@ impl Level {
                 parked.push(data);
                 continue;
             }
-            self.discard_duplicate_uuids(&loaded);
+            discarded |= self.discard_duplicate_uuids(&loaded);
             all.append(&mut loaded);
         }
         if !parked.is_empty() {
             self.parked_entities.insert(chunk, parked);
         }
         // The loaded entities are what the record holds; entities that came into the chunk
-        // before keep its mark.
-        self.entities.cut_loaded(chunk, &all, marked);
+        // before keep its mark, and so does a record the load changed.
+        let changed = discarded
+            || all
+                .iter()
+                .any(|&id| self.entities.record_chunk(id).is_some_and(|c| c != chunk));
+        self.entities.cut_loaded(chunk, &all, marked, changed);
     }
 
     /// Fires `EventKind::EntitiesLoad` after the entities of a chunk loaded or `EventKind::EntitiesUnload` before
@@ -605,7 +610,8 @@ impl Level {
     /// `PersistentEntitySectionManager.addEntityUuid`: a loaded entity whose UUID a live
     /// entity already has is not added ("UUID of added entity already exists"), so an entity
     /// stored twice cannot come back twice.
-    fn discard_duplicate_uuids(&mut self, loaded: &[EntityId]) {
+    /// Discards the loaded entities whose UUID another entity has; whether there was one.
+    fn discard_duplicate_uuids(&mut self, loaded: &[EntityId]) -> bool {
         let store = &self.entities.store;
         let duplicates: Vec<EntityId> = loaded
             .iter()
@@ -622,6 +628,7 @@ impl Level {
             }
         }
         self.discard_loaded(&duplicates);
+        !duplicates.is_empty()
     }
 
     fn discard_loaded(&mut self, loaded: &[EntityId]) {

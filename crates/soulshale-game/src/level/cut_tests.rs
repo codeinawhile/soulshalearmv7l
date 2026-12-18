@@ -443,3 +443,51 @@ fn written_records_of_every_kind_are_clean() {
     level.save_cut(&inline_fork);
     assert_eq!(marked(&level).len(), 0, "{:?}", level.entities.cut_chunks());
 }
+
+fn record(snbt: &str) -> std::sync::Arc<[u8]> {
+    let nbt = soulshale_nbt::snbt::parse_compound(snbt).expect("snbt");
+    let mut out = Vec::new();
+    soulshale_nbt::write::write_network_compound(&nbt, &mut out).expect("write");
+    out.into()
+}
+
+/// A record whose load changes what the chunk holds (here a duplicate UUID discarded) is not
+/// what the record says: the next cut rewrites it, as a full one would, so the stale copy
+/// does not stay in the journal.
+#[test]
+fn records_changed_by_their_load_go_into_the_cut() {
+    let mut level = flat_level();
+    let a = ChunkPos::new(0, 0);
+    let item = |x: f64, count: i32| {
+        record(&format!(
+            "{{id:\"minecraft:item\",Pos:[{x}d,-60.0d,4.5d],UUID:[I;1,2,3,4],\
+             Item:{{id:\"minecraft:diamond\",count:{count}}}}}"
+        ))
+    };
+    level
+        .chunks
+        .set_stored_entities(a, vec![item(4.5, 3), item(5.5, 5)]);
+    level.load_entities(a);
+    assert_eq!(level.entities.store.ids().count(), 1);
+    assert_eq!(marked(&level), [a], "the discarded duplicate");
+    level.save_cut(&inline_fork);
+    assert_eq!(level.chunks.stored_entities(a).len(), 1);
+}
+
+/// [`records_changed_by_their_load_go_into_the_cut`] of an entity that lies in another chunk
+/// than its record: it is written into that chunk and leaves the record's.
+#[test]
+fn a_record_whose_entity_lies_elsewhere_goes_into_the_cut() {
+    let (a, b) = (ChunkPos::new(0, 0), ChunkPos::new(1, 0));
+    let item = record(
+        "{id:\"minecraft:item\",Pos:[20.5d,-60.0d,4.5d],UUID:[I;1,2,3,4],\
+         Item:{id:\"minecraft:diamond\",count:3}}",
+    );
+    let mut level = flat_level();
+    level.chunks.set_stored_entities(a, vec![item]);
+    level.load_entities(a);
+    assert_eq!(marked(&level), [a, b], "the entity left the record's chunk");
+    level.save_cut(&inline_fork);
+    assert_eq!(level.chunks.stored_entities(a).len(), 0);
+    assert_eq!(level.chunks.stored_entities(b).len(), 1);
+}
