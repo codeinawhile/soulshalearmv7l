@@ -686,8 +686,12 @@ impl Server {
         let global = Arc::clone(&self.global);
         let tick = self.tick_count;
         let mut outboxes = self.new_outboxes();
-        let joint =
-            input && self.plugin_reload.is_none() && crate::world::decide_shared_input(&global);
+        let joint = if input && self.plugin_reload.is_none() {
+            crate::world::decide_shared_input(&global)
+        } else {
+            crate::world::clear_shared_input(&global);
+            false
+        };
         {
             let mut worlds = lent::LentWorlds::new(self);
             if joint {

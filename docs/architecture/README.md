@@ -224,8 +224,11 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    before `tickChildren` advances the time, a task a packet's handler scheduled for the next
    tick runs in this one, before the worlds tick, and sees the time the packet saw. Held ticks
    (pause, plugin reload) run the tasks without input; a reload started in step 2 still runs
-   this tick's tasks before it holds, as the held ticks after it do. The joint input's
-   cross-world work goes to the world phase as its outboxes.
+   this tick's tasks before it holds, as the held ticks after it do; these ticks have no
+   joint input. The joint input's cross-world work goes to the world phase as its outboxes.
+   Its packet handlers see the clocks before they advance, as Vanilla between ticks; input
+   handled in the world phase sees the advanced clocks (the day time only; both run on the
+   same game time, `TickContext::packet_time`).
 4. **Clocks and joins**: game time advances; logins that finished configuration join their
    world.
 5. **World phase**: every world ticks once, in Vanilla's order (overworld, nether, end) on the
