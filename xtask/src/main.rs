@@ -643,8 +643,9 @@ pub const USAGE: &str = "usage:
       target directory) every profile directory no build holds the lock of loses incremental
       caches not written for N hours (default 2), older incremental sessions, the least recently
       built incremental caches beyond N GiB per profile directory (default 6; the next build of
-      such a crate compiles it in full once), and build units none of whose files was read for
-      N hours (default 48). Each <dir> also loses tmp/ entries not written for N hours (default
+      such a crate compiles it in full once), build units none of whose files was read for
+      N hours (default 48), and split debug info (deps/*.dwo) no artifact of its unit names
+      any more. Each <dir> also loses tmp/ entries not written for N hours (default
       6) or beyond N GiB (default 2), and run outputs (parity-*, loadtest*, *-sweep) not written
       for N hours (default 72). Nothing written in the last 30 minutes goes. Safe while other
       builds run. --every repeats it every MIN minutes. --auto: this checkout's target directory

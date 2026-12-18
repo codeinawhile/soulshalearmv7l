@@ -74,6 +74,7 @@ nix = { version = "0.32", default-features = false }
 # Socket options std does not offer (`TCP_NOTSENT_LOWAT`).
 socket2 = { version = "0.6", features = ["all"] }
 log = { version = "0.4", features = ["std"] }
+memchr = "2"
 md5 = { package = "md-5", version = "0.11", default-features = false }
 rustc-hash = "2.1"
 # Readable Rust symbol names in the watchdog's stack samples (`soulshale_platform::stack`).
