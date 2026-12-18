@@ -290,7 +290,6 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     }
     let o = parse(args)?;
     let host = bench_host()?;
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
     if o.deploy && o.binary.is_none() && o.targets.contains(&Target::Soulshale) {
         build.extend(["-p", "soulshale"]);
@@ -301,7 +300,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         .map(|p| package_name(&p.dir))
         .collect::<Result<Vec<_>>>()?;
     build.extend(packages.iter().flatten().flat_map(|p| ["-p", p.as_str()]));
-    crate::devenv::run(Command::new(&cargo).current_dir(root).args(&build))?;
+    crate::devenv::run(crate::devenv::cargo(root).args(&build))?;
     let bin_dir = crate::target_dir(root).join(o.profile);
     let mut specs = o.movements.clone();
     specs.dedup();
