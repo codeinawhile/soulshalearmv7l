@@ -48,16 +48,48 @@ fn state(state: BlockState) -> Result<soulshale_data::block::BlockState> {
 }
 
 /// The `setBlock` flags of a plugin's [`set_mode`]: a mode, optionally with
-/// [`set_mode::SKIP_BLOCK_ENTITY_DROPS`]; unknown modes and bits are invalid.
+/// [`set_mode::SKIP_BLOCK_ENTITY_DROPS`] and [`set_mode::LOAD_EDGE_CHUNKS`] (which `set`
+/// handles); unknown modes and bits are invalid.
 pub(super) fn mode_flags(mode: u32) -> Result<u32> {
     let skip = mode & set_mode::SKIP_BLOCK_ENTITY_DROPS != 0;
-    let flags = match mode & !set_mode::SKIP_BLOCK_ENTITY_DROPS {
+    let flags = match mode & !(set_mode::SKIP_BLOCK_ENTITY_DROPS | set_mode::LOAD_EDGE_CHUNKS) {
         set_mode::UPDATE => set_flags(SetMode::Update),
         set_mode::NO_PHYSICS => set_flags(SetMode::NoPhysics),
         _ => return Err(Error::invalid("unknown set mode")),
     };
     let skip_flag = soulshale_game::level::update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
     Ok(if skip { flags | skip_flag } else { flags })
+}
+
+/// [`set_mode::LOAD_EDGE_CHUNKS`]: loads the chunks beside `pos` that a block physics
+/// handler may read (as `chunks.load` would each that is not loaded); one that cannot load is
+/// left out.
+fn load_edge_chunks(level: &mut soulshale_game::level::Level, pos: soulshale_base::BlockPos) {
+    let edge = |c: i32| match c & 15 {
+        0 | 1 => -1,
+        14 | 15 => 1,
+        _ => 0,
+    };
+    let corner = |c: i32| matches!(c & 15, 0 | 15);
+    let (dx, dz) = (edge(pos.x), edge(pos.z));
+    let chunk = pos.chunk();
+    let mut load = |dx: i32, dz: i32| {
+        let at = soulshale_base::ChunkPos::new(chunk.x + dx, chunk.z + dz);
+        if level.chunks.visibility(at) == soulshale_world::chunks::Visibility::Hidden
+            && super::chunks::valid_chunk(at.x, at.z).is_ok()
+        {
+            level.load_chunk(at);
+        }
+    };
+    if dx != 0 {
+        load(dx, 0);
+    }
+    if dz != 0 {
+        load(0, dz);
+    }
+    if dx != 0 && dz != 0 && corner(pos.x) && corner(pos.z) {
+        load(dx, dz);
+    }
 }
 
 /// A box a plugin passes as the host's type, with its volume: ordered and at most
@@ -559,6 +591,9 @@ macro_rules! blocks_write {
                 let (state, flags) = (self::state(state)?, mode_flags(mode)?);
                 let pos = soulshale_base::BlockPos::new(pos.x, pos.y, pos.z);
                 let level = self.level_mut()?;
+                if mode & set_mode::LOAD_EDGE_CHUNKS != 0 && mode & set_mode::NO_PHYSICS == 0 {
+                    load_edge_chunks(level, pos);
+                }
                 if !level.is_loaded(pos) {
                     return Err(not_loaded());
                 }
@@ -1055,7 +1090,29 @@ mod tests {
             0
         );
         assert!(dropped(soulshale_base::BlockPos::new(10, -59, 2), set_mode::UPDATE) > 0);
-        assert!(mode_flags(1 << 9).is_err());
+        assert!(mode_flags(1 << 10).is_err());
         assert!(mode_flags(2 | set_mode::SKIP_BLOCK_ENTITY_DROPS).is_err());
+    }
+
+    /// [`set_mode::LOAD_EDGE_CHUNKS`] loads the chunks beside a position near a chunk's edge
+    /// (the diagonal one only on both edges) and nothing inside a chunk.
+    #[test]
+    fn load_edge_chunks_loads_the_chunks_beside() {
+        use soulshale_base::{BlockPos, ChunkPos};
+        use soulshale_world::chunks::Visibility;
+        let mut level = crate::test_level::flat_level();
+        let loaded = |level: &soulshale_game::level::Level, x: i32, z: i32| {
+            level.chunks.visibility(ChunkPos::new(x, z)) != Visibility::Hidden
+        };
+        assert!(!loaded(&level, 19, 0) && !loaded(&level, 21, 0));
+        load_edge_chunks(&mut level, BlockPos::new(20 * 16 + 8, 0, 8));
+        assert!(!loaded(&level, 19, 0) && !loaded(&level, 21, 0));
+        load_edge_chunks(&mut level, BlockPos::new(20 * 16 + 14, 0, 8));
+        assert!(loaded(&level, 21, 0) && !loaded(&level, 20, 1));
+        load_edge_chunks(&mut level, BlockPos::new(30 * 16 + 1, 0, 1));
+        assert!(loaded(&level, 29, 0) && loaded(&level, 30, -1));
+        assert!(!loaded(&level, 29, -1));
+        load_edge_chunks(&mut level, BlockPos::new(40 * 16, 0, 0));
+        assert!(loaded(&level, 39, 0) && loaded(&level, 40, -1) && loaded(&level, 39, -1));
     }
 }

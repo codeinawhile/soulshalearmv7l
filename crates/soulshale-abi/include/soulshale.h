@@ -12903,7 +12903,7 @@ struct SoulWorlds {
 /* Tier: common. */
 #define SOUL_BLOCKS_NAME "soulshale.blocks"
 #define SOUL_BLOCKS_MAJOR 1
-#define SOUL_BLOCKS_MINOR 12
+#define SOUL_BLOCKS_MINOR 13
 struct SoulBlocks {
     uint32_t size;
     uint16_t major;
@@ -16352,6 +16352,7 @@ struct SoulTrim {
 #define SOUL_SET_MODE_UPDATE 0u
 #define SOUL_SET_MODE_NO_PHYSICS 1u
 #define SOUL_SET_MODE_SKIP_BLOCK_ENTITY_DROPS 256u
+#define SOUL_SET_MODE_LOAD_EDGE_CHUNKS 512u
 
 /**
  * Limits of block boxes.
