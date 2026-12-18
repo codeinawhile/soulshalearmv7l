@@ -82,8 +82,26 @@ impl LentWorlds<'_> {
         }
     }
 
+    /// The joint input phase: world by world, the joins and the chat messages and commands
+    /// ahead of the other packets, then the other packets; after each part the server runs the
+    /// plugin events the world queued, with every world lent ([`LentWorlds::run_joint`]).
     pub(in crate::server) fn input(&mut self, outboxes: &mut [Vec<(WorldId, WorldTask)>]) {
         self.lend();
+        for (index, outbox) in outboxes.iter_mut().enumerate() {
+            self.input_part(index, outbox, ServerWorld::shared_input_ahead);
+            self.run_joint(index);
+            self.input_part(index, outbox, ServerWorld::shared_input_rest);
+            self.run_joint(index);
+        }
+    }
+
+    /// One part of world `index`'s input in the joint input phase.
+    fn input_part(
+        &mut self,
+        index: usize,
+        outbox: &mut Vec<(WorldId, WorldTask)>,
+        part: fn(&mut ServerWorld, &mut TickContext<'_>),
+    ) {
         let global = Arc::clone(&self.global);
         let frame = Arc::clone(&self.server.frame);
         let compute = self.server.compute.clone();
@@ -91,22 +109,20 @@ impl LentWorlds<'_> {
         let deadline = self.server.next_tick;
         let packet_time = global.world.level.game_time();
         let running = global.ticking.tick_rate().runs_normally();
-        for (index, outbox) in outboxes.iter_mut().enumerate() {
-            self.visit_world(index, |world| {
-                let mut ctx = TickContext::new(
-                    world.id(),
-                    tick,
-                    packet_time,
-                    running,
-                    deadline,
-                    &compute,
-                    &global,
-                    &frame,
-                    outbox,
-                );
-                world.shared_input(&mut ctx);
-            });
-        }
+        self.visit_world(index, |world| {
+            let mut ctx = TickContext::new(
+                world.id(),
+                tick,
+                packet_time,
+                running,
+                deadline,
+                &compute,
+                &global,
+                &frame,
+                outbox,
+            );
+            part(world, &mut ctx);
+        });
     }
 
     fn mode_target(&mut self, uuid: u128) -> Option<soulshale_command_exec::select::Target> {

@@ -39,6 +39,8 @@ pub struct ParitySeeds {
     /// The random of entities that is not the level random ([`Seeds::with_entity_random`]),
     /// once reseeded.
     entity_random: Option<LegacyRandom>,
+    /// The seeds of the next player spawn searches' randoms, in order (then the shuffle seed).
+    spawn: std::collections::VecDeque<i64>,
 }
 
 impl ParitySeeds {
@@ -59,6 +61,12 @@ impl ParitySeeds {
     /// unique seeds).
     pub fn set_shuffle_seed(&mut self, seed: Option<i64>) {
         self.shuffle = seed;
+    }
+
+    /// The next player spawn searches seed their randoms with `seeds`, in order
+    /// ([`Seeds::parity_spawn_seed`]).
+    pub fn set_spawn_seeds(&mut self, seeds: &[i64]) {
+        self.spawn = seeds.iter().copied().collect();
     }
 
     /// Reseeds the random of [`Seeds::with_entity_random`].
@@ -193,6 +201,12 @@ impl Seeds {
     /// like in Vanilla's recorder.
     pub fn parity_shuffle_seed(&self) -> Option<i64> {
         self.with_parity(|p| p.shuffle)
+    }
+
+    /// The seed of a player spawn search's random (`PlayerSpawnFinder`), if parity seeds are
+    /// set: the next of [`ParitySeeds::set_spawn_seeds`], then the shuffle seed.
+    pub fn parity_spawn_seed(&self) -> Option<i64> {
+        self.with_parity(|p| p.spawn.pop_front().or(p.shuffle))
     }
 
     /// `Mth.createInsecureUUID(entity.random)` of a new entity: the parity UUID of the entity

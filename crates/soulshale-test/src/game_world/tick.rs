@@ -214,9 +214,8 @@ impl GameWorld {
         {
             return;
         }
-        if !self
-            .level
-            .is_block_ticking(BlockPos::containing(pos.x, pos.y, pos.z).chunk())
+        let chunk = BlockPos::containing(pos.x, pos.y, pos.z).chunk();
+        if !self.level.chunks.in_entity_ticking_range(chunk) || !self.level.is_block_ticking(chunk)
         {
             return;
         }

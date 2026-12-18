@@ -156,10 +156,12 @@ impl CommandFrame for Frame {
     ) -> soulshale_plugin_host::TextDecision {
         let hooks = crate::plugins::hooks_of_world(&self.global, world);
         let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
-        self.global
-            .plugin
-            .plugins
-            .player_command(Some(&mut view), player, name, command)
+        self.global.plugin.plugins.player_command(
+            soulshale_plugin_host::EventWorlds::Own(Some(&mut view)),
+            player,
+            name,
+            command,
+        )
     }
 
     fn plugin_command(

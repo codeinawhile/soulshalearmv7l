@@ -9,6 +9,7 @@ use soulshale_abi::{Status, status};
 use soulshale_plugin_host::{GlobalWorlds, WorldCreator};
 
 mod input;
+mod joint_input;
 mod persistence;
 
 use super::{Server, ServerMsg, WorldMsg, Worlds};
