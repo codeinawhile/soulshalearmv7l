@@ -56,6 +56,8 @@ Or get your own free Soulshale test server at [megapanel.cloud](https://megapane
   The [Open Bukkit Layer](https://github.com/hthoene/open-bukkit-layer) can also be used by other
   servers; its interface is still being reworked for that, so expect changes.
 - **Native plugins** in Rust or C with a stable API.
+- **WebAssembly (WASM) plugins** in Rust or C with the same API, each sandboxed, through the
+  optional [WASM plugin layer](https://github.com/hthoene/soulshale-wasm).
 - **Vanilla, Paper and Spigot worlds** open as they are.
 - **Profiles**: `balanced` (default: faster than Vanilla without changes players notice) or `vanilla` for the most exact Vanilla behaviour.
 - **Windows, Linux, macOS, Docker and Pterodactyl.** No Java needed.
