@@ -72,17 +72,18 @@ fn plugin_transfers_recover_both_worlds_together() {
 
         let mut source = PluginWorld(worlds.world(0).unwrap(), &*frame);
         source.set_slot(a, "hotbar.0", item_stack::EMPTY).unwrap();
-        assert_eq!(source.save_live(a).unwrap_err().code, status::DENIED);
+        // Shared unsaved changes: the call only requests the next joint save.
+        source.save_live(a).unwrap();
         let mut target = PluginWorld(worlds.world(1).unwrap(), &*frame);
         target.give(b, stack).unwrap();
-        assert_eq!(target.save_live(b).unwrap_err().code, status::DENIED);
+        target.save_live(b).unwrap();
         assert_eq!(counts(&level), [5, 0]);
         worlds.save_players_now().unwrap();
         assert_eq!(counts(&level), [0, 5]);
 
         let mut source = PluginWorld(worlds.world(1).unwrap(), &*frame);
         assert_eq!(source.take_into(b, "hotbar.0", container, 0, 5).unwrap(), 5);
-        assert_eq!(source.save_live(b).unwrap_err().code, status::DENIED);
+        source.save_live(b).unwrap();
         let target = worlds.world(0).unwrap();
         target.level_mut().set_hooks(Arc::new(hooks));
         let spec = MenuSpec {
@@ -110,10 +111,7 @@ fn plugin_transfers_recover_both_worlds_together() {
             );
         })
         .unwrap();
-        assert_eq!(
-            PluginWorld(target, &*frame).save_live(a).unwrap_err().code,
-            status::DENIED
-        );
+        PluginWorld(target, &*frame).save_live(a).unwrap();
         assert_eq!(counts(&level), [0, 5]);
 
         // Interrupt installation after sealing. Replay just the durable log in a fresh directory.

@@ -289,7 +289,8 @@ impl Activation {
         let falling = !flags.contains(EntityFlags::ON_GROUND) && velocity.y < 0.0;
         let attacked = (m.last_hurt_by_mob.is_some()
             && m.tick_count - m.last_hurt_by_mob_time < 100)
-            || (m.last_hurt_by_player.is_some() && m.last_hurt_by_player_time > 0);
+            || ((m.last_hurt_by_player.is_some() || m.last_hurt_by_remote.is_some())
+                && m.last_hurt_by_player_time > 0);
         (group != Group::Water && m.fluids.in_water())
             || (falling && group != Group::Flying)
             || riding

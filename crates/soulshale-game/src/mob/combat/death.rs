@@ -203,16 +203,13 @@ pub(super) fn die(
     let network_id = e.network_id().0;
     let victim_uuid = e.uuid();
     let victim_kind = e.kind();
-    // `getKillCredit().awardKillScore(this, source)`: the player that hurt it last, else the
-    // last attacking mob.
-    let credit = ents.mob(target).and_then(|m| {
-        m.last_hurt_by_player
-            .filter(|_| m.last_hurt_by_player_time > 0)
-            .or(m.last_hurt_by_mob)
-    });
+    // `getKillCredit().awardKillScore(this, source)`: the player that hurt it last (here or in
+    // another world), else the last attacking mob.
+    let (credit, remote) = kill_credit(ents, target);
     // `ServerPlayer.awardKillScore`: `PLAYER_KILLED_ENTITY` of the player with the credit,
-    // before the death loot (the victim still wears its equipment).
+    // before the death loot (the victim still wears its equipment), also in another world.
     player_killed_entity(ents, env, target, &source, credit, mob_kind, pos);
+    remote_kill(ents, env, target, &source, remote);
     // `Creeper.killedEntity`: a charged creeper's kill drops `charged_creeper/root` (the
     // mob heads) once.
     charged_creeper_heads(level, ents, env, target, &source, pos);
@@ -253,7 +250,9 @@ pub(super) fn die(
     let killer = credit.or(source.cause);
     let killer_uuid = killer
         .and_then(|id| ents.store.get(id))
-        .map_or(0, |e| e.uuid());
+        .map(|e| e.uuid())
+        .or(remote.or(source.remote).map(|r| r.uuid))
+        .unwrap_or(0);
     if let Some(hooks) = ents.hooks_for(crate::hooks::EventKind::EntityDrops)
         && let Some(e) = ents.store.get(target)
     {
@@ -263,7 +262,9 @@ pub(super) fn die(
             other: source
                 .cause
                 .and_then(|c| ents.store.get(c))
-                .map_or(0, |c| c.uuid()),
+                .map(|c| c.uuid())
+                .or(source.remote.map(|r| r.uuid))
+                .unwrap_or(0),
             key: env.types.get(source.kind).id.clone(),
             item: crate::hooks::items_snbt(&drops),
             value: i64::from(experience),
@@ -493,6 +494,87 @@ fn death_hook(
             killer,
         );
     }
+}
+
+/// `ServerPlayer.awardKillScore` of `remote`, the kill credit of the dying `target` in another
+/// world: sent there after the tick.
+fn remote_kill(
+    ents: &mut Entities,
+    env: &Env<'_>,
+    target: EntityId,
+    source: &DamageSource,
+    remote: Option<crate::state::damage::RemoteCause>,
+) {
+    let (Some(r), Some((victim, victim_kind))) =
+        (remote, ents.store.get(target).map(|e| (e.uuid(), e.kind())))
+    else {
+        return;
+    };
+    let kill = view::RemoteKill {
+        killer: r.uuid,
+        world: r.world,
+        victim,
+        victim_name: soulshale_protocol::types::Uuid(victim).to_string(),
+        victim_kind,
+        victim_view: view::snapshot(env.data, ents, target),
+        damage: view::damage_view(env.data, ents, env.types, source),
+        victim_listens: false,
+    };
+    ents.remote_awards.push(view::RemoteAward::Kill(kill));
+}
+
+/// `getKillCredit` of a mob: [`last_hurt_by_player`], here or in another world, else the last
+/// attacking mob.
+fn kill_credit(
+    ents: &Entities,
+    target: EntityId,
+) -> (Option<EntityId>, Option<crate::state::damage::RemoteCause>) {
+    let Some(m) = ents.mob(target) else {
+        return (None, None);
+    };
+    match last_hurt_by_player(ents, m) {
+        Some(LastPlayer::Here(p)) => (Some(p), None),
+        Some(LastPlayer::Elsewhere(r)) => (None, Some(r)),
+        None => (m.last_hurt_by_mob, None),
+    }
+}
+
+/// Where `getLastHurtByPlayer()` of a mob is.
+pub(crate) enum LastPlayer {
+    Here(EntityId),
+    /// A player in another world (the owner of a projectile that hit it), with the world it is
+    /// in now.
+    Elsewhere(crate::state::damage::RemoteCause),
+}
+
+/// `getLastHurtByPlayer()` of a mob while remembered: a player of this world, or one in another
+/// world that hit it through a projectile, as the same player object (wherever it went since,
+/// while it is online).
+pub(crate) fn last_hurt_by_player(
+    ents: &Entities,
+    m: &crate::state::MobData,
+) -> Option<LastPlayer> {
+    if m.last_hurt_by_player_time <= 0 {
+        return None;
+    }
+    if let Some(p) = m.last_hurt_by_player {
+        return Some(LastPlayer::Here(p));
+    }
+    let r = *m.last_hurt_by_remote.as_deref()?;
+    let here = ents.store.by_uuid(r.uuid).filter(|&id| {
+        let (Some(e), Some(p)) = (ents.store.get(id), ents.player(id)) else {
+            return false;
+        };
+        crate::state::presence::life(e.network_id().0, p.connection.presence.lives()) == r.life
+    });
+    if let Some(id) = here {
+        return Some(LastPlayer::Here(id));
+    }
+    let now = ents.elsewhere.find(r.uuid).filter(|p| p.life() == r.life)?;
+    Some(LastPlayer::Elsewhere(crate::state::damage::RemoteCause {
+        world: now.world,
+        ..r
+    }))
 }
 
 /// `ServerPlayer.awardKillScore`: `PLAYER_KILLED_ENTITY` of the player with the credit.

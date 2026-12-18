@@ -952,6 +952,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         projectile_motion: None,
         responsible_player: None,
         own_blocked_by_item: false,
+        remote: None,
     };
     let hurt = if let Some(id) = target.entity {
         let dimension = env.global.world.dimensions.name_or_overworld(target.world);

@@ -52,6 +52,10 @@ pub(crate) struct Slots {
 pub trait PlayersElsewhere: Send + Sync {
     /// The player `uuid` when it is online in another world.
     fn find(&self, uuid: u128) -> Option<RemotePlayer>;
+    /// The name of the player `uuid` when it is online in another world.
+    fn name(&self, _uuid: u128) -> Option<String> {
+        None
+    }
     /// The server tick the world runs now (what [`Self::find`] reads is from before it).
     fn set_tick(&self, _tick: u64) {}
 }

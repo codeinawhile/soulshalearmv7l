@@ -12,6 +12,7 @@ use super::{
 use crate::output::play_sound;
 use crate::state::Entities;
 use crate::state::Level;
+use crate::state::advancements::view::RemoteAward;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
 use soulshale_base::random::{LegacyRandom, RandomSource};
@@ -672,6 +673,13 @@ fn hit_entity(
     }
     let mut source = combat::entity_source(ents, env.types.arrow, owner, id);
     source.position = Some(pos);
+    // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
+    if h.a.owner.is_none()
+        && let Some(remote) = ents.elsewhere.cause(h.a.owner_uuid)
+    {
+        source.cause = None;
+        source.remote = Some(remote);
+    }
     source.projectile_motion = Some(velocity);
     // A dragon part passes the hit on (`EnderDragonPart.hurtServer`).
     if let Some(i) = part
@@ -815,8 +823,16 @@ fn hit_living(
     } else {
         crate::effect::cloud::arrow_hit(level, ents, env, cx, target, &h.a.item, owner);
     }
-    arrow_kills(env.data, ents, h.a, target);
-    // `PLAY_ARROW_HIT_SOUND` to a player who shot another player.
+    arrow_kills(env.data, ents, h.a, target, source.remote);
+    // `PLAY_ARROW_HIT_SOUND` to a player who shot another player (also from another world).
+    let hit_sound = || {
+        soulshale_protocol::SharedPacket::of(
+            &soulshale_protocol::packets::play::clientbound::GameEvent {
+                event: 6,
+                param: 0.0,
+            },
+        )
+    };
     if let Some(owner) = h.a.owner
         && owner != target
         && ents.player(target).is_some()
@@ -824,12 +840,14 @@ fn hit_living(
     {
         env.out.push(crate::output::Effect::To {
             player: owner,
-            packet: soulshale_protocol::SharedPacket::of(
-                &soulshale_protocol::packets::play::clientbound::GameEvent {
-                    event: 6,
-                    param: 0.0,
-                },
-            ),
+            packet: hit_sound(),
+        });
+    } else if let Some(remote) = source.remote
+        && ents.player(target).is_some()
+    {
+        ents.remote_awards.push(RemoteAward::Packet {
+            player: remote.uuid,
+            packet: hit_sound(),
         });
     }
     play_hit_sound(env, h);
@@ -848,7 +866,9 @@ fn arrow_kills(
     ents: &mut Entities,
     a: &mut ArrowData,
     target: EntityId,
+    remote: Option<crate::state::damage::RemoteCause>,
 ) {
+    use crate::advancements::{predicate::EntityView, trigger, view};
     let dead = ents.mob(target).map_or_else(
         || {
             ents.player(target)
@@ -871,31 +891,141 @@ fn arrow_kills(
     } else {
         victim.filter(|_| dead).map(|v| vec![v])
     };
-    if let Some(player) = a.owner.filter(|&o| ents.player(o).is_some())
-        && let Some(victims) = victims
-    {
-        use crate::advancements::{predicate::EntityView, trigger, view};
-        view::fire(
-            ents,
-            player,
-            trigger::TriggerKind::KILLED_BY_ARROW,
-            |ents| {
-                let mut types: Vec<&str> = victims.iter().map(|v| v.1).collect();
-                types.sort_unstable();
-                types.dedup();
-                let views = victims
-                    .iter()
-                    .map(|&(id, kind, pos)| {
-                        view::snapshot(data, ents, id)
-                            .map_or_else(|| EntityView::new(kind, pos), |v| *v)
-                    })
-                    .collect();
-                trigger::Event::KilledByArrow(
-                    views,
-                    i32::try_from(types.len()).unwrap_or(i32::MAX),
-                    a.weapon.clone(),
-                )
-            },
+    let Some(victims) = victims else {
+        return;
+    };
+    let event = |ents: &Entities| {
+        let mut types: Vec<&str> = victims.iter().map(|v| v.1).collect();
+        types.sort_unstable();
+        types.dedup();
+        let views = victims
+            .iter()
+            .map(|&(id, kind, pos)| {
+                view::snapshot(data, ents, id).map_or_else(|| EntityView::new(kind, pos), |v| *v)
+            })
+            .collect();
+        trigger::Event::KilledByArrow(
+            views,
+            i32::try_from(types.len()).unwrap_or(i32::MAX),
+            a.weapon.clone(),
+        )
+    };
+    let kind = trigger::TriggerKind::KILLED_BY_ARROW;
+    if let Some(player) = a.owner.filter(|&o| ents.player(o).is_some()) {
+        view::fire(ents, player, kind, event);
+    } else if let Some(remote) = remote {
+        // Its world fires it if anything of the owner listens.
+        let event = Box::new(event(ents));
+        ents.remote_awards.push(RemoteAward::Trigger {
+            player: remote.uuid,
+            world: remote.world,
+            kind,
+            event,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::advancements::trigger::TriggerKind;
+    use crate::state::presence::{Elsewhere, PlayersElsewhere, RemotePlayer};
+    use crate::survival::player::{KillCredit, kill_credit_at};
+    use soulshale_world::entity::NewEntity;
+    use std::sync::Arc;
+
+    const OWNER: u128 = 0x0123;
+
+    /// The shooter, online in world 1.
+    struct Away;
+    impl PlayersElsewhere for Away {
+        fn find(&self, uuid: u128) -> Option<RemotePlayer> {
+            (uuid == OWNER).then_some(RemotePlayer {
+                eye: Vec3::ZERO,
+                pos: Vec3::ZERO,
+                rot: (0.0, 0.0),
+                alive: true,
+                spectator: false,
+                world: 1,
+                velocity: Vec3::ZERO,
+                fall_flying: false,
+                rocket_hand: Vec3::ZERO,
+                network_id: 7,
+                lives: 0,
+            })
+        }
+        fn name(&self, uuid: u128) -> Option<String> {
+            (uuid == OWNER).then(|| "Archer".to_owned())
+        }
+    }
+
+    /// An arrow whose shooter went to another world before it hit: `getOwner` finds the
+    /// shooter there (`getEntityInAnyDimension`), so the shooter gets the kill of a mob
+    /// (`awardKillScore`, `KILLED_BY_ARROW`) and the hit signal and kill credit of a player.
+    #[test]
+    fn arrow_owner_in_another_world_keeps_kill_credit() {
+        let mut level = crate::level::tests::flat_level();
+        level.entities.elsewhere = Elsewhere(Some(Arc::new(Away)));
+        let network_ids = Arc::clone(level.network_ids_arc());
+        let shoot = |level: &mut Level, at: Vec3, uuid: u128| {
+            let mut data = ArrowData::shot(None, 2.0, 0, 1, crate::item::ItemStack::default());
+            data.owner_uuid = Some(OWNER);
+            data.left_owner = true;
+            let from = at + Vec3::new(0.0, 2.5, 0.0);
+            let new = NewEntity::new(entity_ids::ARROW, network_ids.next(), uuid, from);
+            let arrow = level.entities.spawn_arrow(new, data);
+            if let Some(mut e) = level.entities.store.get_mut(arrow) {
+                e.set_velocity(Vec3::new(0.0, -2.0, 0.0));
+            }
+            arrow
+        };
+        let zombie_at = Vec3::new(0.5, -60.0, 0.5);
+        let data = crate::mob::MobData::new(crate::mob::Kind::Zombie, 1);
+        let rot = Rotation::default();
+        let zombie = crate::mob::spawn(&mut level.entities, &network_ids, 5, zombie_at, rot, data);
+        if let Some(m) = level.entities.mob_mut(zombie) {
+            m.health = 1.0;
+        }
+        let player_at = Vec3::new(8.5, -60.0, 8.5);
+        let player = crate::block::spawner_tests::add_player(
+            &mut level,
+            player_at,
+            soulshale_config::GameMode::Survival,
         );
+        if let Some(p) = level.entities.player_mut(player) {
+            p.connection.movement.mark_client_loaded();
+        }
+        let zombie_arrow = shoot(&mut level, zombie_at, 11);
+        let player_arrow = shoot(&mut level, player_at, 12);
+        for _ in 0..4 {
+            crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+                for arrow in [zombie_arrow, player_arrow] {
+                    tick_arrow(level, ents, env, cx, arrow);
+                }
+            });
+        }
+        let awards = &level.entities.remote_awards;
+        let kills: Vec<_> = awards
+            .iter()
+            .filter_map(|a| match a {
+                RemoteAward::Kill(k) => Some((k.killer, k.world, k.victim, k.victim_kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kills, vec![(OWNER, 1, 5, entity_ids::ZOMBIE)]);
+        assert!(awards.iter().any(|a| matches!(
+            a,
+            RemoteAward::Trigger { player: OWNER, world: 1, kind, .. }
+                if *kind == TriggerKind::KILLED_BY_ARROW
+        )));
+        assert!(
+            awards
+                .iter()
+                .any(|a| matches!(a, RemoteAward::Packet { player: OWNER, .. }))
+        );
+        let s = &level.entities.player(player).expect("player").survival;
+        assert!(s.health < 20.0);
+        assert_eq!(kill_credit_at(s), Some(KillCredit::Elsewhere(OWNER, 1)));
+        assert!(crate::survival::kill_credit_name(s).is_some());
     }
 }

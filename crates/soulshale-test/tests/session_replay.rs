@@ -436,3 +436,41 @@ fn checkpoint_health_reaches_the_scenario_and_old_states_keep_full_health() {
     assert!(entity.get("health").is_none(), "{entity}");
     assert_eq!(health, None);
 }
+
+#[test]
+fn checkpoint_container_counter_reaches_the_scenario_and_old_states_start_at_zero() {
+    use soulshale_test::session::{Start, scenario_from};
+    let player = |counter: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "soulshale-counter-{}-{}",
+            std::process::id(),
+            counter.len()
+        ));
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+        std::fs::write(
+            dir.join("state.json"),
+            format!(
+                r#"{{"players":[{{"name":"p0","pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20{counter},"inventory":[]}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("packets.jsonl"),
+            "{\"tick\":2,\"player\":\"p0\",\"packet\":\"move_player_status_only\",\"data\":\"01\"}\n",
+        )
+        .unwrap();
+        let start = Start::checkpoint(1, &dir).unwrap();
+        let json = scenario_from(&dir, &start, Some(3), None, None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let entity = json["entities"][0].clone();
+        let scenario = Scenario::parse("checkpoint_counter", &json.to_string()).unwrap();
+        (entity, scenario.entities[0].container_counter)
+    };
+    let (entity, counter) = player(r#","container_counter":4"#);
+    assert_eq!(entity["container_counter"], 4);
+    assert_eq!(counter, Some(4));
+    let (entity, counter) = player("");
+    assert!(entity.get("container_counter").is_none(), "{entity}");
+    assert_eq!(counter, None);
+}

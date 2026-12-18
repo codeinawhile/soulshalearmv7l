@@ -469,24 +469,24 @@ fn hurt_apply(
     };
     let id = entity.as_ref().id();
     let pos = entity.as_ref().pos();
+    // A projectile's owner in another world (`getEntityInAnyDimension`) is remembered there.
+    let remote = source.remote.filter(|_| source.cause.is_none());
     // `setLastHurtByMob`: the living entity that caused it.
-    if let Some(cause) = source.cause
-        && cause != id
-    {
-        player.survival.last_hurt_by_mob = Some((Some(cause), player.survival.tick_count));
+    let cause = source.cause.filter(|&c| c != id).map(Some);
+    if let Some(by) = cause.or(remote.map(|_| None)) {
+        player.survival.last_hurt_by_mob = Some((by, player.survival.tick_count));
         player.survival.last_hurt_by_mob_uuid = cause_uuid.unwrap_or(0);
         player.survival.last_hurt_by_lives.0 = lives.0;
-        player.survival.last_hurt_by_elsewhere.0 = None;
+        player.survival.last_hurt_by_elsewhere.0 = remote.map(|r| r.world).filter(|_| by.is_none());
         player.survival.last_hurt_by_names.0 = cause_name;
     }
     // `resolvePlayerResponsibleForDamage`: remembered for 100 ticks.
-    if let Some(by) = source.responsible_player
-        && by != id
-    {
-        player.survival.last_hurt_by_player = Some((Some(by), LAST_HURT_BY_PLAYER_MEMORY));
+    let responsible = source.responsible_player.filter(|&b| b != id).map(Some);
+    if let Some(by) = responsible.or(remote.map(|_| None)) {
+        player.survival.last_hurt_by_player = Some((by, LAST_HURT_BY_PLAYER_MEMORY));
         player.survival.last_hurt_by_player_uuid = responsible_uuid.unwrap_or(0);
         player.survival.last_hurt_by_lives.1 = lives.1;
-        player.survival.last_hurt_by_elsewhere.1 = None;
+        player.survival.last_hurt_by_elsewhere.1 = remote.map(|r| r.world).filter(|_| by.is_none());
         player.survival.last_hurt_by_names.1 = responsible_name;
     }
     if took_full
@@ -587,6 +587,7 @@ fn hurt_tail(
     // `ENTITY_HURT_PLAYER`, `DAMAGE_BLOCKED_BY_SHIELD` and the causing player's
     // `PLAYER_HURT_ENTITY` (resolved with the entities: `view::resolve_combat`).
     if source.cause.is_some()
+        || source.remote.is_some()
         || player
             .advancements
             .listens(crate::state::advancements::trigger::TriggerKind::ENTITY_HURT_PLAYER)
