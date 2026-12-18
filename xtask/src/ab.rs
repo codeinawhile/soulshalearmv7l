@@ -245,7 +245,7 @@ enum Outcome {
 
 /// Runs the whole pair on `host`, whose lock the caller holds; on the nightly series' machine
 /// gives up before a run when the runs so far say the rest (up to the most rounds it may take)
-/// would not end before the series.
+/// would not end before the series, or when a series run (also a release check's) reserved it.
 fn measure_pair(root: &Path, host: &str, pair: &Pair, o: &Options) -> Result<Outcome> {
     let until = free_until(host)?;
     let started = Instant::now();
@@ -300,6 +300,12 @@ fn measure_rounds(
     let stop = loop {
         let order = if round % 2 == 0 { [0, 1] } else { [1, 0] };
         for i in order {
+            // A release benchmark run reserves the machine while the pair measures: its
+            // free-until drops to now, and the pair gives the machine up after the run in hand.
+            let until = match free_until(host) {
+                Ok(Some(t)) => Some(until.map_or(t, |u| u.min(t))),
+                _ => until,
+            };
             let left = u32::try_from(most.saturating_sub(runs.len())).unwrap_or(u32::MAX);
             if until.is_some_and(|t| SystemTime::now() + longest * left + MARGIN > t) {
                 let whole = longest * u32::try_from(most).unwrap_or(u32::MAX) + MARGIN;
