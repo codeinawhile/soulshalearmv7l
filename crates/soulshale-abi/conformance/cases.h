@@ -1011,6 +1011,7 @@ static void conf_fill_TaskSpec(ConfCall *c, SoulTaskSpec *r) {
     r->drop = conf_drop;
     r->user = conf_user(c);
     r->retired = conf_cb_TaskFn;
+    r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
 }
 static void conf_fill_TeamSpec(ConfCall *c, SoulTeamSpec *r) {
     memset(r, 0, sizeof *r);

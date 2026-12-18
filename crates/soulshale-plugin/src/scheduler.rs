@@ -48,6 +48,7 @@ fn schedule<T>(
         drop: Some(drop_box::<T>),
         user: user.user(),
         retired: None,
+        flags: 0,
     };
     user.settle(raw::scheduler::schedule(&spec)).map(TaskId)
 }

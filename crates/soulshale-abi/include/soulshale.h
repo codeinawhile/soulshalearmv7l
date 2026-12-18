@@ -9739,6 +9739,11 @@ struct SoulTaskSpec {
      * entity is gone (removed, dead or unloaded), on the owner it was on, then `drop`.
      */
     SoulTaskFn retired;
+    /**
+     * Since 1.1. Bits of `task_flag` (a smaller record has none); an unknown bit is
+     * `status::INVALID_ARGUMENT`.
+     */
+    uint32_t flags;
 };
 
 /**
@@ -13751,13 +13756,15 @@ struct SoulAdvancements {
 /* Tier: core. */
 #define SOUL_SCHEDULER_NAME "soulshale.scheduler"
 #define SOUL_SCHEDULER_MAJOR 1
-#define SOUL_SCHEDULER_MINOR 0
+#define SOUL_SCHEDULER_MINOR 1
 struct SoulScheduler {
     uint32_t size;
     uint16_t major;
     uint16_t minor;
     /**
-     * Schedules a task; writes its id. From any thread.
+     * Schedules a task; writes its id. From any thread. `status::INVALID_ARGUMENT` for
+     * an unknown owner kind or flag, or `task_flag::BETWEEN_TICKS` on a task it does not
+     * allow.
      */
     SoulStatus (*schedule)(SoulPluginId plugin, const SoulTaskSpec *spec, uint64_t *out);
     /**
@@ -16483,6 +16490,11 @@ struct SoulTrim {
 #define SOUL_ADVANCEMENT_FRAME_TASK 0u
 #define SOUL_ADVANCEMENT_FRAME_CHALLENGE 1u
 #define SOUL_ADVANCEMENT_FRAME_GOAL 2u
+
+/**
+ * Flags of `TaskSpec::flags`. Since 1.1.
+ */
+#define SOUL_TASK_FLAG_BETWEEN_TICKS 1u
 
 /**
  * Protocol states of packets.
