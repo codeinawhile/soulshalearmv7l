@@ -120,20 +120,18 @@ impl FoodData {
         is_hurt: bool,
         health: f32,
     ) -> FoodAction {
-        self.tick_with(difficulty, natural_regen, is_hurt, health, true, &mut Some)
+        self.tick_with(difficulty, natural_regen, is_hurt, health, &mut Some)
     }
 
     /// [`Self::tick`] where `drop` decides a food point lost to exhaustion: it gets the new
     /// level and answers the level to set, `None` to keep the old one (Bukkit's
-    /// `FoodLevelChangeEvent`). Without `exhausts` (the player's `abilities.invulnerable`,
-    /// which `causeFoodExhaustion` checks) healing spends no exhaustion.
+    /// `FoodLevelChangeEvent`).
     pub fn tick_with(
         &mut self,
         difficulty: Difficulty,
         natural_regen: bool,
         is_hurt: bool,
         health: f32,
-        exhausts: bool,
         drop: &mut dyn FnMut(i32) -> Option<i32>,
     ) -> FoodAction {
         if self.exhaustion > EXHAUSTION_DROP {
@@ -150,18 +148,14 @@ impl FoodData {
             self.tick_timer += 1;
             if self.tick_timer >= self.rates.saturated {
                 let spent = self.saturation.min(6.0);
-                if exhausts {
-                    self.exhaust(exhaustion_reason::REGEN, spent);
-                }
+                self.exhaust(exhaustion_reason::REGEN, spent);
                 self.tick_timer = 0;
                 return FoodAction::Heal(spent / 6.0);
             }
         } else if natural_regen && self.food_level >= 18 && is_hurt {
             self.tick_timer += 1;
             if self.tick_timer >= self.rates.unsaturated {
-                if exhausts {
-                    self.exhaust(exhaustion_reason::REGEN, exhaustion::HEAL);
-                }
+                self.exhaust(exhaustion_reason::REGEN, exhaustion::HEAL);
                 self.tick_timer = 0;
                 return FoodAction::Heal(1.0);
             }
@@ -216,20 +210,6 @@ impl FoodData {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A creative player (`abilities.invulnerable`) heals without spending exhaustion:
-    /// `causeFoodExhaustion` adds none, so the saturation stays.
-    #[test]
-    fn invulnerable_players_heal_without_exhaustion() {
-        let mut food = FoodData::default();
-        let mut action = FoodAction::None;
-        for _ in 0..10 {
-            action = food.tick_with(Difficulty::Easy, true, true, 11.0, false, &mut Some);
-        }
-        assert_eq!(action, FoodAction::Heal(5.0 / 6.0));
-        assert_eq!(food.exhaustion, 0.0);
-        assert_eq!(food.saturation, 5.0);
-    }
 
     /// Saturation regeneration: every 10 ticks heal `min(saturation, 6) / 6` and pay the
     /// saturation as exhaustion (Vanilla 26.3 `FoodData.tick`).
