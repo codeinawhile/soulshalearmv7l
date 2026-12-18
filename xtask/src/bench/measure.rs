@@ -55,12 +55,13 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     if scenario.name == "join-storm" {
         result["bot_cpus"] = ctx.hardware["bots"]["cpus"].clone();
     }
-    // A vanished JVM is a measurement error, unless it ended under the load of a ramp.
+    // A vanished JVM is a measurement error, unless it ended under the load of a ramp or of a
+    // built scenario.
     if let Ok((target, _)) = target_of(server) {
         if !matches!(scenario.kind, Kind::Pregen) && small_java(ctx, target) {
             if let Err(e) = stop(ctx, target)
                 && result["status"] != "error"
-                && !stopped_under_load(&mut result, &e)
+                && !stopped_under_load(&mut result, &e, matches!(scenario.kind, Kind::Built { .. }))
             {
                 result["status"] = json!("error");
                 result["note"] = json!(first_line(&e));
@@ -83,29 +84,45 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     result
 }
 
-/// A reference JVM (Paper, Vanilla) that ended during a 1c1g ramp (killed for memory, stopped by
-/// its watchdog) reached its capacity there: the result is `failed` with the reason and the step
-/// under `reference_stopped`, like a server that stops answering its bots. False when the ramp
-/// measured no step or the stop failed for another reason (the result stays an error).
-fn stopped_under_load(result: &mut Value, error: &str) -> bool {
-    let Some((_, reason)) = error.split_once("stopped during measurement: ") else {
+/// The reason of a reference JVM's stop during a measurement (`oom-kill`, `exit-code (watchdog)`,
+/// ...) in the error of `soulshale-bench stop <server> require-active`.
+pub(super) fn stop_reason(error: &str) -> Option<String> {
+    error
+        .split_once("stopped during measurement: ")
+        .map(|(_, reason)| first_line(reason))
+}
+
+/// A reference JVM (Paper, Vanilla) that ended during a 1c1g ramp or a built scenario (`built`:
+/// redstone, farm; killed for memory, stopped by its watchdog) reached its capacity there: the
+/// result is `failed` with the reason (and the ramp's step) under `reference_stopped`, like a
+/// server that stops answering its bots. False when a ramp measured no step, the scenario is no
+/// load (startup) or the stop failed for another reason (the result stays an error).
+fn stopped_under_load(result: &mut Value, error: &str, built: bool) -> bool {
+    let Some(reason) = stop_reason(error) else {
         return false;
     };
-    let Some(step) = result["steps"].as_array().and_then(|steps| {
+    let reason = reason.as_str();
+    let step = result["steps"].as_array().and_then(|steps| {
         steps
             .iter()
             .find(|s| s["server_stopped"] == true)
             .or(steps.last())
-    }) else {
-        return false;
+    });
+    let (stopped, at) = match step {
+        Some(step) => (
+            json!({"reason": reason, "target": step["target"], "movement": step["movement"]}),
+            format!(
+                "the server stopped during the step with {} players ({}): {reason}",
+                step["target"],
+                step["movement"].as_str().unwrap_or("?")
+            ),
+        ),
+        None if built => (
+            json!({"reason": reason}),
+            format!("the server stopped under the scenario's load: {reason}"),
+        ),
+        None => return false,
     };
-    let reason = first_line(reason);
-    let stopped = json!({"reason": reason, "target": step["target"], "movement": step["movement"]});
-    let at = format!(
-        "the server stopped during the step with {} players ({}): {reason}",
-        step["target"],
-        step["movement"].as_str().unwrap_or("?")
-    );
     result["note"] = match result["note"].as_str() {
         Some(note) => json!(format!("{note}; {at}")),
         None => json!(at),
@@ -826,7 +843,7 @@ mod tests {
             {"target": 50, "movement": "straight:21.6", "server_stopped": false},
             {"target": 50, "movement": "straight:elytra", "server_stopped": true}
         ]});
-        assert!(stopped_under_load(&mut r, error));
+        assert!(stopped_under_load(&mut r, error, false));
         assert_eq!(r["status"], "failed");
         assert_eq!(
             r["reference_stopped"],
@@ -839,11 +856,25 @@ mod tests {
                 .ends_with("(straight:elytra): oom-kill")
         );
         let mut ok = json!({"status": "ok", "steps": [{"target": 100, "movement": "random"}]});
-        assert!(stopped_under_load(&mut ok, error));
+        assert!(stopped_under_load(&mut ok, error, false));
         assert_eq!(ok["reference_stopped"]["target"], 100);
         let mut startup = json!({"status": "ok"});
-        assert!(!stopped_under_load(&mut startup, error));
-        assert!(!stopped_under_load(&mut r, "ssh: connection refused"));
+        assert!(!stopped_under_load(&mut startup, error, false));
+        assert!(!stopped_under_load(
+            &mut r,
+            "ssh: connection refused",
+            false
+        ));
+        // Redstone and farm have no steps: the built scenario itself is the load.
+        let mut redstone = json!({"status": "ok", "commands": 466});
+        assert!(stopped_under_load(&mut redstone, error, true));
+        assert_eq!(redstone["status"], "failed");
+        assert_eq!(redstone["reference_stopped"], json!({"reason": "oom-kill"}));
+        assert!(!stopped_under_load(
+            &mut startup,
+            "ssh: connection refused",
+            true
+        ));
     }
 
     #[test]

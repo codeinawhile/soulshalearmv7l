@@ -267,7 +267,20 @@ fn check(
             baseline["hardware"]["bots"]["cpus"].as_f64(),
         );
         for server in scenario.servers {
-            let old = &baseline["scenarios"][name]["results"][*server];
+            let mut old = &baseline["scenarios"][name]["results"][*server];
+            // Paper and Vanilla of another Java heap series (`environment.series`) are no base:
+            // the publication starts their new series with this run.
+            if matches!(*server, "paper" | "vanilla")
+                && old.is_object()
+                && run["environment"]["series"] != baseline["environment"]["series"]
+            {
+                println!(
+                    "gate: {name}/{server}: Java heap series {} instead of the published {}, not \
+                     compared",
+                    run["environment"]["series"], baseline["environment"]["series"]
+                );
+                old = &Value::Null;
+            }
             match results.get(*server) {
                 Some(r) => result(limits, scenario, server, (r, old), bots, &mut findings),
                 None => findings.push(format!("{name}/{server}: not measured")),
@@ -312,14 +325,24 @@ fn result(
     let old_status = old["status"].as_str();
     // A reference JVM that ended under the load of a 1c1g ramp reached its capacity at that
     // step (`reference_stopped`, oom-kill or watchdog); only the steps before it are measured.
+    let reference = small && matches!(server, "paper" | "vanilla");
     let stopped = &r["reference_stopped"];
-    let stopped = (small && status == "failed" && matches!(server, "paper" | "vanilla"))
+    let stopped = (reference && status == "failed")
         .then(|| stopped.as_object().map(|_| stopped))
         .flatten();
+    // A built scenario (redstone, farm) is load without steps: a reference stopped there was
+    // recorded as an error with the stop's reason before `reference_stopped` covered it.
+    let built = matches!(scenario.kind, super::Kind::Built { .. });
+    let built_stop = built
+        && reference
+        && (stopped.is_some() || status == "error" && super::measure::stop_reason(note).is_some());
     match status {
         "ok" => {}
         "failed" if stopped.is_some() => {
             println!("gate: {at}: {note}");
+        }
+        "error" if built_stop => {
+            println!("gate: {at}: stopped under the scenario's load ({note})");
         }
         // A capacity scenario's limit (`failed at N players`) or an unsupported command is
         // normal outside 1c1g when the published run had the same.
@@ -329,6 +352,11 @@ fn result(
             "{at}: {status} ({note}), the published run had {}",
             old_status.unwrap_or("no result")
         )),
+    }
+    if built_stop && let Some(old) = old["headline"].as_f64() {
+        findings.push(format!(
+            "{at}: stopped under the scenario's load ({note}), the published run measured {old}"
+        ));
     }
     if r["load"]["unreliable"] == true {
         findings.push(format!(
@@ -622,6 +650,26 @@ fn incomplete_small_comparisons_block_publication() {
     for name in ["farm", "redstone"] {
         assert_eq!(check_result(name, &r).len(), 1);
     }
+    // A reference stopped under a built scenario's load reached its capacity; a crash did not.
+    let stop = "\"ssh\" \"local\" \"soulshale-bench 'stop' 'paper' 'require-active'\" failed: \
+                paper-loadtest.service stopped during measurement: oom-kill";
+    let mut built = json!({"limits": {"profile": "1c1g"}, "status": "error", "note": stop});
+    assert_eq!(check_result("redstone", &built), Vec::<String>::new());
+    built["status"] = json!("failed");
+    built["reference_stopped"] = json!({"reason": "oom-kill"});
+    assert_eq!(check_result("farm", &built), Vec::<String>::new());
+    built["headline"] = json!(20.0);
+    assert_eq!(check_result("redstone", &built).len(), 1);
+    built["note"] = json!("cmds: EOF while parsing a value at line 1 column 0");
+    built["status"] = json!("error");
+    assert_eq!(check_result("redstone", &built).len(), 1);
+    for (name, steps, count) in [("startup", false, 1), ("flight", true, 2)] {
+        let mut not_built = json!({"limits": {"profile": "1c1g"}, "status": "error", "note": stop});
+        if steps {
+            not_built["steps"] = json!([]);
+        }
+        assert_eq!(check_result(name, &not_built).len(), count);
+    }
     r["status"] = json!("ok");
     r["headline"] = json!(1.0);
     r["steps"] = json!([
@@ -657,6 +705,38 @@ fn incomplete_small_comparisons_block_publication() {
         &mut findings,
     );
     assert_eq!(findings.len(), 3);
+}
+
+#[test]
+fn reference_servers_of_another_heap_series_are_not_compared() {
+    use serde_json::json;
+
+    let limits = limits(&crate::repo_root()).unwrap();
+    let small = json!({"profile": "1c1g"});
+    let run_of = |series: Value, paper: f64, soulshale: f64| {
+        json!({"date": "20261218T194840Z", "environment": {"series": series}, "scenarios": {
+            "startup": {"results": {
+                "paper": {"status": "ok", "limits": small, "headline": paper},
+                "vanilla": {"status": "ok", "limits": small, "headline": 600.0},
+                "soulshale": {"status": "ok", "limits": small, "headline": soulshale},
+                "soulshale-paper": {"status": "ok", "limits": small, "headline": 60.0}
+            }}
+        }})
+    };
+    let baseline = run_of(Value::Null, 845.0, 57.6);
+    let mut run = run_of(json!("1c1g-java-640m"), 553.75, 58.5);
+    run["scenarios"]["startup"]["results"]["vanilla"]["headline"] = json!(441.56);
+    let check = |run: &Value, baseline: &Value| {
+        let mut baseline = baseline.clone();
+        baseline["date"] = json!("20261208T134600Z");
+        check(&limits, run, &baseline, "", true, None)
+    };
+    assert_eq!(check(&run, &baseline), Vec::<String>::new());
+    // Soulshale's own values are still compared, and so are references of the same series.
+    run["scenarios"]["startup"]["results"]["soulshale"]["headline"] = json!(90.0);
+    assert_eq!(check(&run, &baseline).len(), 1);
+    let same = run_of(json!("1c1g-java-640m"), 845.0, 90.0);
+    assert_eq!(check(&run, &same).len(), 2);
 }
 
 #[test]
