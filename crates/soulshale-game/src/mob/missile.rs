@@ -156,6 +156,7 @@ impl MissileData {
             explosion_power: 1,
             target: None,
             target_uuid: None,
+            target_lives: 0,
             ints: [0; 4],
             vec: Vec3::ZERO,
             in_ground: false,

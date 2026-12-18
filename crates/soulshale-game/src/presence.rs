@@ -15,6 +15,16 @@ use soulshale_protocol::packets::play::serverbound::Hand;
 pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer};
 
 impl Presence {
+    /// The respawns of this login: the player object an attached rocket follows across worlds.
+    pub fn lives(&self) -> u32 {
+        self.lives.load(Ordering::Acquire)
+    }
+
+    /// The player respawned (`PlayerList.respawn`): a new player object.
+    pub fn respawned(&self) {
+        self.lives.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// The connection's live item use hand, independent of tick-end positions.
     pub fn item_use_hand(&self) -> Option<Hand> {
         match self.item_use.load(Ordering::Acquire) {
@@ -98,6 +108,14 @@ pub fn publish(entities: &crate::state::Entities, world: u16, tick: u64) {
         let pos = e.pos();
         let rot = e.rot();
         let eye = crate::player::player_eye_height(entities, id);
+        let fall_flying = e
+            .flags()
+            .contains(soulshale_world::entity::EntityFlags::FALL_FLYING);
+        let rocket_hand = if fall_flying {
+            crate::firework::hand_angle(entities, id)
+        } else {
+            Vec3::ZERO
+        };
         p.connection.presence.publish(
             tick,
             RemotePlayer {
@@ -107,6 +125,11 @@ pub fn publish(entities: &crate::state::Entities, world: u16, tick: u64) {
                 alive: !p.survival.is_dead_or_dying(),
                 spectator: p.game_mode == soulshale_config::GameMode::Spectator,
                 world,
+                velocity: e.velocity(),
+                fall_flying,
+                rocket_hand,
+                network_id: e.network_id().0,
+                lives: p.connection.presence.lives(),
             },
         );
     }
@@ -128,6 +151,11 @@ mod tests {
             alive: true,
             spectator: false,
             world: 0,
+            velocity: Vec3::ZERO,
+            fall_flying: false,
+            rocket_hand: Vec3::ZERO,
+            network_id: 0,
+            lives: 0,
         };
         p.publish(4, at(4.0));
         assert_eq!(p.read(5), Some(at(4.0)));
