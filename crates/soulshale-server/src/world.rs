@@ -728,7 +728,8 @@ impl ServerWorld {
         self.level.chunks.pump();
         self.level.chunks.take_due(&mut self.due_between);
         let pregen = self.pregen.is_some();
-        if self.due_between.is_empty() && !pregen {
+        let requests = !self.plugin_tickets.requests.is_empty();
+        if self.due_between.is_empty() && !pregen && !requests {
             return;
         }
         if self
@@ -742,9 +743,11 @@ impl ServerWorld {
         let entities = &self.level.entities;
         let waiting = &mut self.waiting_players;
         let run = self.pregen.as_deref();
+        let plugin_requests = &self.plugin_tickets.requests;
         self.due_between.retain(|&pos| {
-            // A pregeneration's chunk goes live now, so its ticket goes to the next chunk.
-            let mut wanted = run.is_some_and(|run| run.wants(pos));
+            // A pregeneration's or plugin request's chunk goes live now, so its ticket goes to
+            // the next chunk.
+            let mut wanted = run.is_some_and(|run| run.wants(pos)) || plugin_requests.wants(pos);
             for (id, player) in entities.all_players() {
                 if player.connection.chunks.is_pending(pos) {
                     wanted = true;
@@ -778,9 +781,14 @@ impl ServerWorld {
             }
             self.packets.mark_sent(&mut self.level.chunks);
         }
-        if pregen {
+        if pregen || requests {
             let promoted = std::mem::take(&mut self.due_between);
-            if crate::operator::pregen::between_ticks(self, &promoted) {
+            let mut changed = pregen && crate::operator::pregen::between_ticks(self, &promoted);
+            if requests {
+                let frame = Arc::clone(&self.frame);
+                changed |= crate::plugins::between_ticks(self, &*frame, &promoted);
+            }
+            if changed {
                 // The moved tickets take effect and their first steps start now.
                 self.level.apply_tickets_between_ticks();
                 self.level.chunks.pump();

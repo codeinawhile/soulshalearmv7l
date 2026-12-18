@@ -900,6 +900,7 @@ fn refuse_tasks(plugin: PluginId) {
             drop: Some(count_drop),
             user: std::ptr::null_mut(),
             retired: None,
+            flags: 0,
         };
         // SAFETY: as above.
         let s = unsafe { (scheduler.schedule)(plugin, &raw const spec, &raw mut handle) };

@@ -101,7 +101,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     if kind != "loadtest" && o.rules.iter().any(|r| !r.is_empty()) {
         return Err("ab: --a-rule and --b-rule need `loadtest` (bench sets no rules)".into());
     }
-    let pregen = (kind == "pregen")
+    let mut pregen = (kind == "pregen")
         .then(|| pregen::parse(inner))
         .transpose()?;
     let micro = (kind == "micro").then(|| micro::parse(inner)).transpose()?;
@@ -138,8 +138,19 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         };
         s.binary = run_dir.stage(&s.binary, &format!("{}-{file}", s.label))?;
     }
-    let driver = match pregen {
-        Some(_) => Some(run_dir.stage(&root.join(pregen::DRIVER), "pregen-ab.py")?),
+    let driver = match &mut pregen {
+        Some(p) => {
+            if p.wants_chunky {
+                let jar = crate::robustness::chunky_jar(root)?;
+                p.chunky = Some(run_dir.stage(&jar, "Chunky.jar")?);
+            }
+            if let Some(dir) = &p.b_layer {
+                let tar = run_dir.dir.join("B-layer.tar");
+                pregen::pack_layer(dir, &tar)?;
+                p.layer_tar = Some(tar);
+            }
+            Some(run_dir.stage(&root.join(pregen::DRIVER), "pregen-ab.py")?)
+        }
         None => None,
     };
     println!("== run directory: {}", run_dir.dir.display());
@@ -251,9 +262,9 @@ fn measure_pair(root: &Path, host: &str, pair: &Pair, o: &Options) -> Result<Out
     let started = Instant::now();
     let hw = loadtest::hardware(host)?;
     println!("{}", machine_line(host, &hw));
-    if let Some((_, driver)) = &pair.pregen {
+    if let Some((args, driver)) = &pair.pregen {
         let [a, b] = &pair.sides;
-        pregen::prepare(host, [&a.binary, &b.binary], driver)?;
+        pregen::prepare(host, [&a.binary, &b.binary], driver, args)?;
     }
     if pair.micro.is_some() {
         let [a, b] = &pair.sides;

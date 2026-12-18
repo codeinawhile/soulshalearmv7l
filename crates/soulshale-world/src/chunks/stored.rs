@@ -265,9 +265,11 @@ impl Chunks {
             }
         }
         self.idle.unloaded += system.unload(save_allowed, &mut save, self);
-        // A pregeneration without players unloads chunks as fast as it generates them and no
-        // generation step is awaited: encoded first, they never pile up in memory behind it.
-        let first = self.pregen_hold.is_some() && self.player_centers.is_empty();
+        // A pregeneration (or plugins' chunk requests) without players unloads chunks as fast
+        // as it generates them and no generation step is awaited: encoded first, they never
+        // pile up in memory behind it.
+        let first =
+            (self.pregen_hold.is_some() || self.requests_open) && self.player_centers.is_empty();
         self.save.submit_unloaded(&save, first);
     }
 }

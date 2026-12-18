@@ -378,6 +378,7 @@ impl ServerBuilder {
         let (global, frame, clock, random_sequences) = new_global(env, &mut phases, global_parts)?;
         let (watch, heartbeat) = watch_state(&config);
         let (sender, receiver) = soulshale_platform::thread::mailbox::channel();
+        wake_for_plugin_tasks(&global, &sender);
         phases.lap("watchdog state");
 
         let ports = (self.network, self.inherited, self.handed);
@@ -450,6 +451,17 @@ struct StartEnv<'a> {
 }
 
 /// Fills the `entity-tracker` slot: embedded or the built-in one.
+/// Plugin tasks between ticks wake the server thread in its wait for the next tick.
+fn wake_for_plugin_tasks(global: &Global, sender: &Sender<ServerMsg>) {
+    let wake = sender.clone();
+    global
+        .plugin
+        .plugins
+        .set_between_ticks_waker(Box::new(move || {
+            let _ = wake.send(ServerMsg::PluginTasks);
+        }));
+}
+
 fn entity_tracker(slot: Slot<dyn EntityTrackerProvider>) -> Box<dyn EntityTrackerProvider> {
     let (tracker_provider, origin) = slot
         .take()

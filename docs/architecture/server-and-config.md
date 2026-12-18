@@ -107,7 +107,11 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
 - **Server thread** runs a port of Vanilla's `runServer`: 50 ms deadline per tick from the tick
   rate manager (rate, freeze, step, sprint), catch-up and "Can't keep up!" after 1 s + 20 ticks,
   pause when empty (`pause-when-empty-seconds`), and between ticks it handles messages until
-  the next deadline (Vanilla's `waitUntilNextTick`).
+  the next deadline (Vanilla's `waitUntilNextTick`). Plugin tasks scheduled with
+  `task_flag::BETWEEN_TICKS` (Vanilla's `server.execute`, e.g. the layer's chunk futures) run
+  there: the scheduler sets one pending flag and sends one `ServerMsg::PluginTasks`, the server
+  drains them in its wait (worlds lent only when exclusive ones wait), and at the latest at the
+  start of the wait and before G1 when the server has no time to wait.
 - **Server tick**: G1 (console commands and global tasks, `&mut Server`) → world phase →
   cross-world hand-offs in world order → G2 (player list, autosave).
 - **Parallel chunk ticks** (`performance.parallel-chunk-ticks`, on in the `balanced`, `performance` and

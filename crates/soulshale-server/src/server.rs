@@ -70,6 +70,9 @@ enum ServerMsg {
     /// A login or a finished configuration waits in the network's arrivals: decided and
     /// placed between ticks, like Vanilla's `server.execute`.
     Arrivals,
+    /// Plugin tasks wait to run between ticks (`task_flag::BETWEEN_TICKS`), like Vanilla's
+    /// `server.execute`.
+    PluginTasks,
 }
 
 enum Route {
@@ -655,6 +658,8 @@ impl Server {
 
     /// G1: console commands and global tasks, with `&mut` to everything (no world is ticking).
     fn global_pre_phase(&mut self) {
+        // Plugin tasks between ticks that found no wait (an overloaded server) run first.
+        self.run_plugin_tasks_between_ticks();
         if !self.remote_menus.is_empty() {
             lent::LentWorlds::new(self).tick_menus();
         }
@@ -1083,6 +1088,8 @@ impl Server {
     /// when the tick ran late, queued work may still use up to one tick length).
     /// Returns the nanoseconds spent idle (waiting for messages).
     fn wait_until_next_tick(&mut self, this_tick: u64, sprinting: bool) -> u64 {
+        // Woken during the world phase, whose wake message waits for the next global phase.
+        self.run_plugin_tasks_between_ticks();
         let clock = self.global.ticking.clock;
         let mut idle = 0u64;
         if sprinting {
@@ -1168,7 +1175,19 @@ impl Server {
                 log::warn!("Unexpected tick completion of world {}", id.0);
             }
             ServerMsg::Arrivals => self.accept_joins(),
+            ServerMsg::PluginTasks => self.run_plugin_tasks_between_ticks(),
         }
+    }
+
+    /// Runs the plugin tasks waiting to run between ticks, with every world lent to the
+    /// exclusive ones; nothing when none wait.
+    fn run_plugin_tasks_between_ticks(&mut self) {
+        if !self.global.plugin.plugins.between_ticks_pending() {
+            return;
+        }
+        let global = Arc::clone(&self.global);
+        let mut worlds = lent::LentWorlds::new(self);
+        global.plugin.plugins.run_between_ticks(&mut worlds);
     }
 
     fn world_crashed(&mut self, id: WorldId) {
