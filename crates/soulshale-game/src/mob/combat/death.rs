@@ -560,7 +560,7 @@ pub(crate) fn last_hurt_by_player(
     if let Some(p) = m.last_hurt_by_player {
         return Some(LastPlayer::Here(p));
     }
-    let r = m.last_hurt_by_remote?;
+    let r = *m.last_hurt_by_remote.as_deref()?;
     let here = ents.store.by_uuid(r.uuid).filter(|&id| {
         let (Some(e), Some(p)) = (ents.store.get(id), ents.player(id)) else {
             return false;

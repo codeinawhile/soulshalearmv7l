@@ -96,8 +96,9 @@ pub struct MobData {
     pub last_hurt_by_player: Option<EntityId>,
     pub last_hurt_by_player_time: i32,
     /// `lastHurtByPlayer` while it is a player in another world (the owner of a projectile
-    /// that hit; `last_hurt_by_player` is then `None`).
-    pub last_hurt_by_remote: Option<crate::state::damage::RemoteCause>,
+    /// that hit; `last_hurt_by_player` is then `None`). Boxed: rare, and every mob carries the
+    /// field.
+    pub last_hurt_by_remote: Option<Box<crate::state::damage::RemoteCause>>,
     pub last_hurt_by_mob: Option<EntityId>,
     pub last_hurt_by_mob_time: i32,
     pub last_hurt_mob: Option<EntityId>,
