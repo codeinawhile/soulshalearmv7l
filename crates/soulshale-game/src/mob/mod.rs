@@ -58,6 +58,7 @@ use crate::survival::blocks::FluidContact;
 
 pub use fam::Family;
 pub use fam::undead::cubes::Archetypes as SulfurArchetypes;
+pub use fam::undead::zombies::is_zombie;
 pub use kinds::Kind;
 pub use soulshale_world::entity::Dimensions;
 
