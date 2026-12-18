@@ -16,6 +16,7 @@ use super::Advancements;
 use super::trigger::{Event, TRIGGERS, TriggerContext, TriggerKind};
 use crate::inventory::PlayerInventory;
 use crate::item::ItemStack;
+use crate::state::advancements::progress::Listeners;
 
 /// `VISIBILITY_DEPTH`: how many ancestors decide the visibility of an unfinished advancement.
 const VISIBILITY_DEPTH: usize = 2;
@@ -59,6 +60,24 @@ impl std::fmt::Debug for GrantGate {
 impl PlayerAdvancements {
     /// `load`: the progress file (if any), then the listeners of everything unfinished.
     pub fn load(set: Arc<Advancements>, json: Option<&str>) -> PlayerAdvancements {
+        let mut me = Self::load_unshared(set, json);
+        let fresh = me
+            .set
+            .fresh_listeners
+            .get_or_init(|| Self::load_unshared(Arc::clone(&me.set), None).listeners);
+        // Thousands of criteria per player: the triggers nothing changed for are shared.
+        for (mine, fresh) in me.listeners.iter_mut().zip(fresh) {
+            if mine == fresh {
+                *mine = Arc::clone(fresh);
+            } else {
+                Arc::make_mut(mine).shrink_to_fit();
+            }
+        }
+        me
+    }
+
+    /// [`load`](Self::load) with listeners of the player's own.
+    fn load_unshared(set: Arc<Advancements>, json: Option<&str>) -> PlayerAdvancements {
         let mut me = PlayerAdvancements {
             visible: vec![false; set.len()],
             set,
@@ -67,7 +86,7 @@ impl PlayerAdvancements {
             roots_to_update: BTreeSet::new(),
             first_packet: true,
             selected_tab: None,
-            listeners: vec![BTreeSet::new(); TRIGGERS.len()],
+            listeners: (0..TRIGGERS.len()).map(|_| Listeners::default()).collect(),
             listener_peak: vec![0; TRIGGERS.len()],
             events: Vec::new(),
             completed: Vec::new(),
@@ -336,7 +355,9 @@ impl PlayerAdvancements {
             if !self.criterion_done(index, c)
                 && let Some(l) = self.listeners.get_mut(kind)
             {
-                l.insert((index, c));
+                if let Err(at) = l.binary_search(&(index, c)) {
+                    Arc::make_mut(l).insert(at, (index, c));
+                }
                 if let Some(peak) = self.listener_peak.get_mut(kind) {
                     *peak = (*peak).max(l.len());
                 }
@@ -355,7 +376,9 @@ impl PlayerAdvancements {
             if (done || self.criterion_done(index, c))
                 && let Some(l) = self.listeners.get_mut(kind)
             {
-                l.remove(&(index, c));
+                if let Ok(at) = l.binary_search(&(index, c)) {
+                    Arc::make_mut(l).remove(at);
+                }
                 // `removeListener` drops the emptied map; the next one starts small.
                 if l.is_empty()
                     && let Some(peak) = self.listener_peak.get_mut(kind)
@@ -700,6 +723,29 @@ mod tests {
             ),
         );
         Arc::new(Advancements::load(&files))
+    }
+
+    #[test]
+    fn players_without_progress_share_listeners_until_one_awards() {
+        let set = set();
+        let root = set.index("minecraft:root").unwrap();
+        let mut a = PlayerAdvancements::load(Arc::clone(&set), None);
+        let b = PlayerAdvancements::load(Arc::clone(&set), None);
+        let tick = TriggerKind::TICK.index();
+        assert!(Arc::ptr_eq(
+            a.listeners.get(tick).unwrap(),
+            b.listeners.get(tick).unwrap()
+        ));
+        assert!(a.award(root, 0));
+        assert!(!a.listens(TriggerKind::TICK) && b.listens(TriggerKind::TICK));
+        let json = a.to_json();
+        let back = PlayerAdvancements::load(Arc::clone(&set), Some(&json));
+        assert!(!back.listens(TriggerKind::TICK));
+        let impossible = TriggerKind::IMPOSSIBLE.index();
+        assert!(Arc::ptr_eq(
+            back.listeners.get(impossible).unwrap(),
+            b.listeners.get(impossible).unwrap()
+        ));
     }
 
     #[test]

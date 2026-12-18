@@ -291,7 +291,7 @@ impl Chunks {
 
     /// The chunks [`Self::random_ticking_chunks`] chooses from, by simulation level only;
     /// [`Self::is_random_ticking`] is the rest of its check. For phases that check the chunks
-    /// on several threads (tile region mode).
+    /// on several threads (parallel chunk ticks).
     pub fn random_ticking_candidates(&self, out: &mut Vec<ChunkPos>) {
         out.extend(
             self.simulation

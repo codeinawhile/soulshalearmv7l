@@ -126,7 +126,7 @@ impl ChunkStructures {
     }
 }
 
-/// A cache of parsed chunk structure data (per world, or per tile in tile region mode).
+/// A cache of parsed chunk structure data (per world, or per tile with parallel chunk ticks).
 ///
 /// Entries are keyed by the chunk's stored data, so a reloaded chunk is parsed again. When the
 /// cache reaches its sweep size, entries of chunks that are no longer loaded (or were reloaded)

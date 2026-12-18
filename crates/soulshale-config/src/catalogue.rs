@@ -57,8 +57,8 @@ rules! {
             /// Threads that share a parallel phase of a world's tick (in crowds: the entity
             /// packets, the delivery of sounds and particles, the advancement checks; with players
             /// spread out: the ticking checks of the chunks for natural spawning and random
-            /// ticks; the tiles of `region-threading`), the tick thread included. 0 = one per core the server may
-            /// use; 1 = the tick thread alone. The other threads are tick helpers at the tick
+            /// ticks; the tiles of `parallel-chunk-ticks`), the tick thread included. 0 = one per
+            /// core the server may use; 1 = the tick thread alone. The other threads are tick helpers at the tick
             /// threads' OS priority (not the compute workers, which run below it). The result is
             /// the same with any number, only the speed differs.
             tick_phases: u16 = "tick-phases", Setting, range = [0, 1024], restart = true,
@@ -519,22 +519,22 @@ rules! {
         }
         /// Redstone.
         redstone: RedstoneRules = "performance.redstone" {
-            /// The redstone wire implementation. "vanilla" is tick-exact. "alternate-current"
-            /// follows Alternate Current (by Space Walker, MIT): a change computes the power of
-            /// the whole connected wire network in one pass and then updates every block
-            /// around the changed wires once, instead of Vanilla's recursive updates with
-            /// thousands of redundant ones. Final wire powers are the same as Vanilla's, but
+            /// The redstone wire implementation. "vanilla" (every profile's default) is
+            /// tick-exact. "alternate-current" follows Alternate Current (by Space Walker, MIT):
+            /// a change computes the power of the whole connected wire network in one pass and
+            /// then updates every block around the changed wires once, instead of Vanilla's
+            /// recursive updates with thousands of redundant ones, which makes large dust
+            /// networks several times cheaper. Final wire powers are the same as Vanilla's, but
             /// the order of the neighbour and shape updates differs: it follows the direction
             /// power flows in (front, back, right, left, down, up of each wire, wires nearest
-            /// the change first) instead of Vanilla's location-dependent hash order, so a
-            /// circuit behaves the same in every rotation and place, but contraptions that
-            /// depend on Vanilla's update order (some piston and observer builds) can behave
-            /// differently. Wires powered only by blocks update north first. Only the
-            /// `performance` profile uses it (Paper's own default is its vanilla wire); set
-            /// "vanilla" there if such a contraption breaks.
+            /// the change first) instead of Vanilla's location-dependent hash order, and wires
+            /// powered only by blocks update north first. Contraptions that depend on Vanilla's
+            /// update order then behave differently: piston doors (such as a 2x2 door driven by
+            /// quasi-connectivity) can end in another state, comparator circuits can keep
+            /// another output, and pistons and observers racing for the same update fire in
+            /// another order, pushing other blocks. Use it only where no such builds exist.
             implementation: RedstoneImplementation = "implementation", Performance,
-                restart = true, vanilla = RedstoneImplementation::Vanilla,
-                performance = RedstoneImplementation::AlternateCurrent;
+                restart = true, vanilla = RedstoneImplementation::Vanilla;
         }
         /// Development and test helpers. Never needed on a production server.
         debug: DebugRules = "debug" {

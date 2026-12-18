@@ -22,7 +22,7 @@ use super::checkpoint::{CheckpointPart, Parts};
 use super::copy::{copy_dir, copy_packs, copy_tree_all, is_own_format, to_anvil};
 use super::{
     Activity, MAX_MARK_NOTE, MAX_MARKS, Mark, RESUME_GAP, RecordingState, SessionStart, Untracked,
-    dimension_folder, mark_complete, player_fields, utc_name,
+    dig_json, dimension_folder, mark_complete, player_fields, utc_name,
 };
 use crate::world::WorldId;
 
@@ -686,7 +686,7 @@ impl Session {
             };
             let name = &recorded.name;
             out.push(format!(
-                "{{\"name\":\"{name}\",\"op\":{},{}}}",
+                "{{\"name\":\"{name}\",\"op\":{},{},\"dig\":{}}}",
                 self.operators.contains(name),
                 player_fields(
                     entity.pos(),
@@ -694,7 +694,8 @@ impl Session {
                     player,
                     self.bedrock.contains(name),
                     &recorded.dimension
-                )
+                ),
+                dig_json(player.connection.play.dig_state())
             ));
         }
         out

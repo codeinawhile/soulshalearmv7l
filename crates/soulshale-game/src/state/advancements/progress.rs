@@ -13,6 +13,10 @@ pub struct GrantGate(pub Arc<GrantFn>);
 /// The function of a [`GrantGate`].
 pub type GrantFn = dyn Fn(&str, &str) -> bool + Send + Sync;
 
+/// The unfinished criteria (advancement, criterion) of one trigger type, sorted; shared with
+/// [`Advancements::fresh_listeners`] until they differ.
+pub(crate) type Listeners = Arc<Vec<(u32, u16)>>;
+
 /// A player's advancement progress.
 #[derive(Debug)]
 pub struct PlayerAdvancements {
@@ -24,8 +28,8 @@ pub struct PlayerAdvancements {
     pub(crate) roots_to_update: BTreeSet<u32>,
     pub(crate) first_packet: bool,
     pub(crate) selected_tab: Option<u32>,
-    /// Unfinished criteria by trigger type (`activeTriggers`).
-    pub(crate) listeners: Vec<BTreeSet<(u32, u16)>>,
+    /// Unfinished criteria by trigger type (`activeTriggers`), each sorted.
+    pub(crate) listeners: Vec<Listeners>,
     /// The most criteria each trigger type's `HashMap` held since it was made: its table size,
     /// which orders the awards of one trigger.
     pub(crate) listener_peak: Vec<usize>,

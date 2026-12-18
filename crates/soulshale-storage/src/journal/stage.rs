@@ -92,7 +92,7 @@ impl Staging {
                     Some(Version::Written(b)) => {
                         let (b, to) = (b.clone(), to.clone());
                         drop(map);
-                        self.writer.submit(move || {
+                        self.writer.submit_record(move || {
                             to.post(
                                 token,
                                 index,
@@ -120,7 +120,7 @@ impl Staging {
         let mut map = lock(&self.stage.index);
         map.insert(slot, Version::Queued(value.clone()));
         drop(map);
-        self.writer.submit(move || {
+        self.writer.submit_record(move || {
             let tag = format!(
                 "journal:{}:{:?}:{}:{}",
                 stage.dir.display(),

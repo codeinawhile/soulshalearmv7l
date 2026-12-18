@@ -90,6 +90,7 @@ use holders::Holders;
 pub use light_change::LightChange;
 use order::{NOT_URGENT, job_priority};
 pub use ready::ReadyChanges;
+pub use save_pipeline::SaveFence;
 pub use settings::{ChunkSettings, PREGEN_GROUP_SIDE, PlayerArea, SaveSettings};
 use soulshale_platform::time::Duration;
 use std::fmt;

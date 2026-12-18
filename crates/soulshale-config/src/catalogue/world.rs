@@ -339,13 +339,13 @@ rules! {
             full_ring_shape: FullRingShape = "full-ring-shape", Performance,
                 vanilla = FullRingShape::Square, performance = FullRingShape::Circle;
         }
-        /// Tile region mode: one world on several cores. The world is cut into fixed square
-        /// tiles; the tiles' natural mob spawning and random ticks are worked out in parallel
-        /// on the world as it is at the start of the phase, each tile with its own random
+        /// Parallel chunk ticks: the chunk-tick phase of one world on several cores. The world
+        /// is cut into fixed square tiles; the tiles' natural mob spawning and random ticks are
+        /// worked out in parallel on the world as it is at the start of the phase, each tile with its own random
         /// numbers, and then applied tile by tile. Helps when players are spread out (every
         /// player loads own chunks); a crowd in one place lies in one tile and gains nothing.
         /// The result is deterministic: it does not depend on the number of threads.
-        /// Deviations (see `docs/architecture/region-threading.md`): random ticks, spawn
+        /// Deviations (see `docs/architecture/parallel-chunk-ticks.md`): random ticks, spawn
         /// attempts and the shuffled chunk order draw from a random stream per tile and tick
         /// instead of the world's one stream (same rates, other positions than a seeded
         /// Vanilla run); tiles tick in tile order instead of the world's chunk order; a tile
@@ -356,8 +356,8 @@ rules! {
         /// tile's chunks run after its spawn attempts. While all ticking chunks lie in one
         /// tile or are fewer than 512, or a tick phase has one thread (one core,
         /// `performance.threads.tick-phases = 1`), the world ticks in Vanilla's exact order.
-        region_threading: RegionThreadingRules = "performance.region-threading" {
-            /// Turns the tile region mode on: natural mob spawning and random ticks of a world
+        parallel_chunk_ticks: ParallelChunkTicksRules = "performance.parallel-chunk-ticks" {
+            /// Turns parallel chunk ticks on: natural mob spawning and random ticks of a world
             /// are worked out per tile (a fixed square of chunks) on several cores. Faster when
             /// players are spread out; no gain for a crowd in one place or on one core, where
             /// the world ticks in Vanilla's exact order. Deviation: these phases draw their
@@ -369,7 +369,8 @@ rules! {
             /// spawns in the next ticks. On in
             /// the balanced, performance and crowd profiles; `false` (vanilla, spigot)
             /// keeps Vanilla's exact serial order at no cost. A `soulshale.toml` that sets
-            /// the key keeps its value.
+            /// the key keeps its value; the former name `performance.region-threading` (file
+            /// and variables) is still read.
             enabled: bool = "enabled", Performance, vanilla = false, balanced = true;
             /// Edge of a tile in chunks. Smaller tiles balance better over the cores, larger
             /// ones cost less bookkeeping.
@@ -493,14 +494,18 @@ rules! {
         /// collisions, ageing and damage still run every tick, and the immunities of the
         /// activation range apply (new, leashed, burning, hurt, in water, falling, riding,
         /// with a target, attacked, in love, panicking or working villagers). Bosses always
-        /// think. With the performance values a mob 16 blocks away thinks every tick, at 24
-        /// blocks every 2nd, at 32 every 4th and from 72 every 20th. Deviation: mobs away
-        /// from players react a few ticks later.
+        /// think. A mob thinks in ticks where Vanilla's goal selectors run fully, so the
+        /// interval is even: with `start-distance` 12 a mob 16 blocks away thinks every tick,
+        /// at 24 blocks every 2nd, at 32 every 4th and from 72 every 20th. Deviation: mobs
+        /// away from players react a few ticks later, and mobs 24 to 32 blocks away (the
+        /// spawning floors of mob farms seen from their AFK spot) wander less often, so the
+        /// farms produce less; it is "disabled" (Vanilla) in every profile, only for admins
+        /// who accept that.
         dynamic_activation: DynamicActivationRules = "performance.activation-range.dynamic" {
             /// Blocks from the nearest player within which mobs always think; "disabled"
             /// turns dynamic activation off (Vanilla).
             start_distance: DisabledOr<u16> = "start-distance", Performance, range = [0, 128],
-                vanilla = DisabledOr::Disabled, performance = DisabledOr::Value(12);
+                vanilla = DisabledOr::Disabled;
             /// Most ticks between two thinking ticks of a mob.
             max_interval: u8 = "max-interval", Performance, range = [1, 100], vanilla = 20;
             /// The squared distance is shifted right by this to give the interval: higher
@@ -560,9 +565,12 @@ rules! {
             /// Horizontal radius in blocks within which equal item stacks merge into one entity
             /// (vertically the radius minus 0.5). Fewer item entities to tick, track and send
             /// near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items
-            /// lying apart jump together into one stack.
+            /// lying apart jump together into one stack, also through walls: the items of a
+            /// water stream jump into a parallel one two blocks away (a disposal next to a
+            /// collection line burns them), so it is 0.5 (Vanilla) in every profile; only for
+            /// admins who accept that.
             merge_radius: f64 = "merge-radius", Performance, range = [0.5, 16.0],
-                vanilla = 0.5, performance = 2.5;
+                vanilla = 0.5;
             /// Radius in blocks within which experience orbs of the same value merge (Vanilla's
             /// scan every 20 ticks). Fewer orb entities after mob grinders. Deviation: with more
             /// than Vanilla's 0.5, orbs lying apart merge and fly to the player as one.
@@ -587,39 +595,45 @@ rules! {
         spawning: SpawningRules = "performance.spawning" {
             /// Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts,
             /// which cost a lot with many players. Deviation: the cap refills more slowly after
-            /// monsters die (mob farms produce less).
+            /// monsters die (mob farms with a quick kill produce about half at 2), so it is 1
+            /// (Vanilla) in every profile; only for admins who accept that.
             monster_interval: u16 = "monster-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 2;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of animals (`creature`, Vanilla 400).
             creature_interval: u16 = "creature-interval", Performance, range = [1, 24000],
                 vanilla = 400;
             /// Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts
-            /// fail (bats need dark caves), so they cost a lot; bats come back more slowly.
+            /// fail (bats need dark caves), so they cost a lot. Deviation: bats come back more
+            /// slowly. The same holds for the other water and cave categories below: their
+            /// farms produce about 1/n at an interval of n, so all are 1 (Vanilla) in every
+            /// profile.
             ambient_interval: u16 = "ambient-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 20;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of axolotls (Vanilla 1).
             axolotls_interval: u16 = "axolotls-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 20;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of glow squids (`underground_water_creature`,
             /// Vanilla 1).
             underground_water_creature_interval: u16 = "underground-water-creature-interval",
-                Performance, range = [1, 24000], vanilla = 1, performance = 20;
+                Performance, range = [1, 24000], vanilla = 1;
             /// Ticks between natural spawn rounds of squids and dolphins (`water_creature`,
             /// Vanilla 1).
             water_creature_interval: u16 = "water-creature-interval", Performance,
-                range = [1, 24000], vanilla = 1, performance = 10;
+                range = [1, 24000], vanilla = 1;
             /// Ticks between natural spawn rounds of fish (`water_ambient`, Vanilla 1).
             water_ambient_interval: u16 = "water-ambient-interval", Performance,
-                range = [1, 24000], vanilla = 1, performance = 10;
-            /// Mob cap of monsters (Vanilla 70). Fewer mobs to tick; fewer monsters at night.
+                range = [1, 24000], vanilla = 1;
+            /// Mob cap of monsters (Vanilla 70). Lower values: fewer mobs to tick, fewer
+            /// monsters at night, and mob farms that fill the cap produce less (about 30 % at
+            /// 50), so it is "vanilla" in every profile. The same holds for the other caps.
             monster_cap: VanillaOr<u16> = "monster-cap", Gameplay, range = [0, 1000],
-                vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(50);
+                vanilla = VanillaOr::Vanilla;
             /// Mob cap of animals (`creature`, Vanilla 10).
             creature_cap: VanillaOr<u16> = "creature-cap", Gameplay, range = [0, 1000],
                 vanilla = VanillaOr::Vanilla;
             /// Mob cap of bats (`ambient`, Vanilla 15).
             ambient_cap: VanillaOr<u16> = "ambient-cap", Gameplay, range = [0, 1000],
-                vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(5);
+                vanilla = VanillaOr::Vanilla;
             /// Mob cap of axolotls (Vanilla 5).
             axolotls_cap: VanillaOr<u16> = "axolotls-cap", Gameplay, range = [0, 1000],
                 vanilla = VanillaOr::Vanilla;
@@ -631,7 +645,7 @@ rules! {
                 range = [0, 1000], vanilla = VanillaOr::Vanilla;
             /// Mob cap of fish (`water_ambient`, Vanilla 20).
             water_ambient_cap: VanillaOr<u16> = "water-ambient-cap", Gameplay,
-                range = [0, 1000], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(10);
+                range = [0, 1000], vanilla = VanillaOr::Vanilla;
             /// Players moving faster than this many blocks per second (horizontally, averaged
             /// over about a second; teleports do not count) do not make the chunks around
             /// them spawn mobs naturally, so fast flight (elytra, creative flight, boats on
@@ -653,9 +667,12 @@ rules! {
                 balanced = true, performance = true;
             /// Blocks from the nearest player beyond which a mob that may despawn is removed at
             /// once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to
-            /// tick. Deviation: mobs disappear closer to players.
+            /// tick. Deviation: mobs disappear closer to players, and mob farms whose spawning
+            /// floors lie farther than this from the AFK spot (up to Vanilla's 128 blocks)
+            /// stop producing there, so it is "vanilla" in every profile; only for admins who
+            /// accept that.
             hard_despawn_range: VanillaOr<u16> = "hard-despawn-range", Gameplay,
-                range = [8, 512], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(96);
+                range = [8, 512], vanilla = VanillaOr::Vanilla;
             /// Blocks from the nearest player beyond which an idle mob may despawn by chance
             /// (Vanilla 32).
             soft_despawn_range: VanillaOr<u16> = "soft-despawn-range", Gameplay,

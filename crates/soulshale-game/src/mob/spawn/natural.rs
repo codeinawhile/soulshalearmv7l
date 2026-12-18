@@ -328,7 +328,7 @@ fn spawn_categories(state: &SpawnState, input: &SpawnInput<'_>) -> Vec<Category>
 /// The most chunks within [`RADIUS`] of one player.
 const NEARBY_CHUNKS: usize = ((2 * RADIUS + 1) * (2 * RADIUS + 1)) as usize;
 
-/// [`tick`] in tile region mode ([`crate::level::tiles`]): the spawning chunks are grouped by
+/// [`tick`] with parallel chunk ticks ([`crate::level::tiles`]): the spawning chunks are grouped by
 /// tile; every tile shuffles its chunks and runs its spawn attempts in parallel on the level
 /// as it is at the start of the round, with its own random; then the tiles' chunks tick
 /// (inhabited time, thunder) and their mobs are added, tile by tile. Falls back to [`tick`]'s

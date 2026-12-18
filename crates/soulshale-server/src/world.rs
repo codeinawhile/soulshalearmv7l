@@ -174,7 +174,7 @@ pub struct ServerWorld {
     /// The load tickets ahead of fast players in the circle shape.
     leads: lead::Leads,
     scratch: Vec<ChunkPos>,
-    /// `performance.region-threading`: the busy tiles' measured costs (empty while it is off).
+    /// `performance.parallel-chunk-ticks`: the busy tiles' measured costs (empty while it is off).
     tile_costs: soulshale_game::level::TileCosts,
     /// Weather, lightning and the players' survival.
     pub(crate) survival: crate::survival::WorldSurvival,
@@ -1276,6 +1276,19 @@ impl ServerWorld {
 
     /// All world-save callbacks ran before the cut. Only refresh persistence state here.
     pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
+        self.prepare_group(global) && self.level.chunks.capture_group()
+    }
+
+    /// [`ServerWorld::capture_group`] whose chunk records are encoded in the background
+    /// ([`soulshale_world::chunks::Chunks::begin_group`]): `None` if nothing was captured,
+    /// else whether the point may be published as far as this world knows now.
+    pub(crate) fn begin_group(&mut self, global: &Global) -> Option<bool> {
+        self.prepare_group(global)
+            .then(|| self.level.chunks.begin_group())
+    }
+
+    /// The players' checkpoints and the live state written into the chunks of a joint cut.
+    fn prepare_group(&mut self, global: &Global) -> bool {
         for (id, _) in self.level.entities.all_players() {
             if !self.players.checkpoint(&self.level, global, id) {
                 return false;
@@ -1298,7 +1311,7 @@ impl ServerWorld {
         }) {
             return false;
         }
-        self.level.chunks.capture_group()
+        true
     }
 
     pub(crate) fn occupied(&self) -> bool {

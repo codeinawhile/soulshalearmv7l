@@ -192,6 +192,41 @@ impl Chunks {
         ready
     }
 
+    /// Shares the server's [`SaveFence`] with this world's saves (before the first save).
+    pub fn share_save_fence(&mut self, fence: Arc<SaveFence>) {
+        self.save.share_fence(fence);
+    }
+
+    /// [`Chunks::capture_group`] without waiting for the encoding, on a tick: the chunks are
+    /// captured and their jobs queued before generation. The caller then holds the
+    /// [`SaveFence`] until the writer took their records and calls [`Chunks::finish_group`].
+    /// Returns whether the point may be published as far as this world knows now.
+    pub fn begin_group(&mut self) -> bool {
+        self.wait_for_fence();
+        let pending = self.save.take_round();
+        let mut captured = Vec::with_capacity(pending.len());
+        self.with_system(|system, world| {
+            for pos in pending {
+                captured.extend(world.capture(pos, system));
+            }
+        });
+        self.save.submit_group(&captured);
+        self.save.group_ready()
+    }
+
+    /// Commits the round of [`Chunks::begin_group`] once the fence is held.
+    pub fn finish_group(&mut self) {
+        self.save.finish_round(self.tick);
+    }
+
+    /// Waits until a held [`SaveFence`] is released and starts the jobs it kept back.
+    pub fn wait_for_fence(&mut self) {
+        if self.save.fenced() {
+            self.wait_until(|chunks, _| !chunks.save.fenced());
+        }
+        self.save.release_held();
+    }
+
     /// Saves every changed chunk. With `flush` everything is captured now, written and
     /// committed before this returns (shutdown, `save-all flush`); otherwise a save round
     /// starts and runs from the remaining time of the next ticks.
@@ -230,6 +265,8 @@ impl Chunks {
         self.with_system(|system, world| {
             loop {
                 world.drain_done(system);
+                // Jobs kept back by a joint save point start once its records are taken.
+                world.save.release_held();
                 if done(world, system) {
                     break;
                 }

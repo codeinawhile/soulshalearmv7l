@@ -84,7 +84,7 @@ fn tiles<'a>(fork: &'a Fork<'a>) -> TileRun<'a> {
 }
 
 /// The round on the world itself draws from the level's random in Vanilla's order: the
-/// spawns of a seeded world are those of the code without the tile region mode (the values
+/// spawns of a seeded world are those of the code without parallel chunk ticks (the values
 /// were taken from it; they change only when the spawn logic itself does).
 #[test]
 fn the_world_round_keeps_its_spawns() {

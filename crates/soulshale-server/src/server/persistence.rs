@@ -44,7 +44,8 @@ impl Drop for Closing {
 }
 
 impl LentWorlds<'_> {
-    pub(crate) fn capture_group(&mut self) -> bool {
+    /// The loaded worlds if a joint cut is possible now.
+    fn group_worlds(&mut self) -> Option<Vec<WorldId>> {
         if !self.lent_all
             || self.server.crashed.is_some()
             || self
@@ -55,16 +56,23 @@ impl LentWorlds<'_> {
                 .journal()
                 .is_some_and(|j| j.in_transit())
         {
-            return false;
+            return None;
         }
-        let global = Arc::clone(&self.global);
         let ids = self.server.loaded_worlds();
         if ids
             .iter()
             .any(|id| self.world(id.index()).is_none_or(|w| w.in_transit()))
         {
-            return false;
+            return None;
         }
+        Some(ids)
+    }
+
+    pub(crate) fn capture_group(&mut self) -> bool {
+        let Some(ids) = self.group_worlds() else {
+            return false;
+        };
+        let global = Arc::clone(&self.global);
         let mut ok = true;
         for id in ids {
             ok &= self
@@ -72,6 +80,46 @@ impl LentWorlds<'_> {
                 .is_some_and(|w| w.capture_group(&global));
         }
         ok
+    }
+
+    /// [`LentWorlds::capture_group`] without waiting for the chunk encoding: returns the worlds
+    /// whose rounds [`LentWorlds::finish_group`] must commit and whether the cut is complete
+    /// so far.
+    pub(crate) fn begin_group(&mut self) -> (Vec<WorldId>, bool) {
+        let Some(ids) = self.group_worlds() else {
+            return (Vec::new(), false);
+        };
+        let global = Arc::clone(&self.global);
+        let mut ok = true;
+        let mut begun = Vec::with_capacity(ids.len());
+        for id in ids {
+            match self.world(id.index()).map(|w| w.begin_group(&global)) {
+                Some(Some(ready)) => {
+                    ok &= ready;
+                    begun.push(id);
+                }
+                _ => ok = false,
+            }
+        }
+        (begun, ok)
+    }
+
+    /// Commits the rounds of [`LentWorlds::begin_group`] (behind the cut's publication).
+    pub(crate) fn finish_group(&mut self, begun: &[WorldId]) {
+        for id in begun {
+            if let Some(world) = self.world(id.index()) {
+                world.level_mut().chunks.finish_group();
+            }
+        }
+    }
+
+    /// Waits until the previous cut's records are taken (see [`LentWorlds::begin_group`]).
+    pub(crate) fn wait_for_fence(&mut self) {
+        for id in self.server.loaded_worlds() {
+            if let Some(world) = self.world(id.index()) {
+                world.level_mut().chunks.wait_for_fence();
+            }
+        }
     }
 
     fn current(&mut self, handle: WorldHandle) -> Result<WorldId, Status> {

@@ -244,6 +244,7 @@ impl Movement {
             changing_dimension: false,
             client_loaded_timeout: CLIENT_LOADED_TIMEOUT,
             waiting_for_respawn: false,
+            load_event_timeout: CLIENT_LOADED_TIMEOUT,
             loaded_event: None,
             moves: Vec::new(),
             passenger: false,
@@ -297,6 +298,9 @@ impl Movement {
     pub fn start_changing_dimension(&mut self) {
         self.dropped_position_ticks = 0;
         self.changing_dimension = true;
+        // Paper's `restartClientLoadTimerAfterRespawn` here: plugins hear of the client
+        // loading the new world again.
+        self.load_event_timeout = CLIENT_LOADED_TIMEOUT;
     }
 
     /// The player is a new one (`PlayerList.respawn`): not changing dimension.
@@ -313,6 +317,7 @@ impl Movement {
     pub fn restart_client_load_timer(&mut self) {
         self.waiting_for_respawn = false;
         self.client_loaded_timeout = CLIENT_LOADED_TIMEOUT;
+        self.load_event_timeout = CLIENT_LOADED_TIMEOUT;
     }
 
     /// `hasClientLoaded`: `player_loaded` arrived or the timeout ran out.
@@ -322,17 +327,21 @@ impl Movement {
 
     /// `player_loaded`.
     pub fn mark_client_loaded(&mut self) {
-        if self.client_loaded_timeout > 0 {
+        if self.load_event_timeout > 0 {
             self.loaded_event = Some(false);
         }
         self.client_loaded_timeout = 0;
+        self.load_event_timeout = 0;
     }
 
     /// `tickClientLoadTimeout`, once per player tick.
     pub fn tick_client_load_timeout(&mut self) {
         if self.client_loaded_timeout > 0 {
             self.client_loaded_timeout = self.client_loaded_timeout.saturating_sub(1);
-            if self.client_loaded_timeout == 0 {
+        }
+        if self.load_event_timeout > 0 {
+            self.load_event_timeout = self.load_event_timeout.saturating_sub(1);
+            if self.load_event_timeout == 0 {
                 self.loaded_event = Some(true);
             }
         }

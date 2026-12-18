@@ -850,7 +850,7 @@ fn open_level(
     let mut level = Level::new(
         chunks,
         settings,
-        Arc::new(Behaviours::vanilla()),
+        Arc::new(behaviours(&spec.profile)?),
         Arc::clone(&network_ids),
         spec.seed,
     );
@@ -915,6 +915,20 @@ fn apply_profile(settings: &mut LevelSettings, profile: &str) -> Result<(), Stri
         );
     }
     Ok(())
+}
+
+/// The block behaviours with the profile's redstone wire implementation
+/// (`performance.redstone.implementation`), as the server builds them.
+fn behaviours(profile: &str) -> Result<Behaviours, String> {
+    use soulshale_config::{Profile, RedstoneImplementation, RuleSet, ServerRules};
+    let profile = Profile::parse(profile).ok_or_else(|| format!("unknown profile `{profile}`"))?;
+    let mut behaviours = Behaviours::vanilla();
+    if ServerRules::for_profile(profile).redstone.implementation
+        == RedstoneImplementation::AlternateCurrent
+    {
+        soulshale_game::block::alternate_current_install(&mut behaviours);
+    }
+    Ok(behaviours)
 }
 
 fn apply_rules(

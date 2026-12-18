@@ -95,11 +95,20 @@ impl Server {
 impl Server {
     /// Capture the remaining changes together after the budgeted save rounds. This
     /// deliberately includes subsequent transfers, including into other worlds.
+    /// Between ticks only the cut itself runs: the players' checkpoints and the chunks' capture.
+    /// Their encoding and the publication follow on the pool and the writer, and the
+    /// [`soulshale_world::chunks::SaveFence`] keeps every later chunk record out of this group.
     pub(crate) fn publish_worlds(&mut self, done: Option<AfterSave>) {
         let writer = self.global.world.level.writer().clone();
+        let fence = Arc::clone(&self.factory.save_fence);
         let mut worlds = LentWorlds::new(self);
         worlds.lend();
-        if !worlds.capture_group() {
+        // Rare: the previous cut is still being written (a save right after it).
+        worlds.wait_for_fence();
+        let (begun, ready) = worlds.begin_group();
+        // A job that failed before the cut leaves a record of it unsaved.
+        if !ready | fence.take_failed() {
+            worlds.finish_group(&begun);
             if let Some(j) = writer.journal() {
                 j.request();
             }
@@ -108,14 +117,33 @@ impl Server {
             }
             return;
         }
-        writer.publish(move |ok| {
-            if let Some(done) = done {
-                done(ok);
-            }
-        });
+        fence.hold();
+        let (drained, complete) = (Arc::clone(&fence), Arc::clone(&fence));
+        let journal = writer.journal().cloned();
+        writer.publish_when(
+            move || drained.drained(),
+            move || {
+                let failed = complete.take_failed();
+                complete.release();
+                if failed && let Some(j) = journal {
+                    j.request();
+                }
+                !failed
+            },
+            move |ok| {
+                if let Some(done) = done {
+                    done(ok);
+                }
+            },
+        );
+        worlds.finish_group(&begun);
     }
 
     pub(super) fn commit_transfers(&mut self, advanced: bool) {
+        // The previous cut is still being written; requests wait for it.
+        if self.factory.save_fence.holding() {
+            return;
+        }
         if !self.pending_world_saves.is_empty() {
             let mut worlds = LentWorlds::new(self);
             worlds.lend();

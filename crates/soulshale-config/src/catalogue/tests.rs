@@ -2,18 +2,17 @@ use super::*;
 use crate::rule::{AntiXrayMode, GeneratorEngine};
 use crate::{Profile, RuleSet};
 
-/// Only `performance` (and `crowd`, which builds on it) gives up the tick-exact redstone
-/// wire: `balanced` and `spigot` keep Vanilla's update order.
+/// Every profile keeps the tick-exact redstone wire: Alternate Current changes what piston
+/// doors, comparator circuits and update-order races end in, so it is opt-in only.
 #[test]
 fn redstone_wire_by_profile() {
     for profile in Profile::ALL {
-        let expected = if matches!(profile, Profile::Performance | Profile::Crowd) {
-            RedstoneImplementation::AlternateCurrent
-        } else {
-            RedstoneImplementation::Vanilla
-        };
         let rules = ServerRules::for_profile(profile);
-        assert_eq!(rules.redstone.implementation, expected, "{profile}");
+        assert_eq!(
+            rules.redstone.implementation,
+            RedstoneImplementation::Vanilla,
+            "{profile}"
+        );
     }
 }
 
@@ -82,14 +81,25 @@ fn performance_falls_back_to_paper() {
         performance.spawning.creature_interval,
         vanilla.spawning.creature_interval
     );
-    // `performance` sets its own.
+    // No profile changes the mob caps (farms must keep their rates).
     assert_eq!(balanced.spawning.monster_cap, VanillaOr::Vanilla);
-    assert_eq!(performance.spawning.monster_cap, VanillaOr::Value(50));
-    assert!(balanced.region_threading.enabled && performance.region_threading.enabled);
-    assert!(!vanilla.region_threading.enabled);
+    let caps = |s: &SpawningRules| {
+        [
+            s.monster_cap,
+            s.creature_cap,
+            s.ambient_cap,
+            s.axolotls_cap,
+            s.underground_water_creature_cap,
+            s.water_creature_cap,
+            s.water_ambient_cap,
+        ]
+    };
+    assert_eq!(caps(&performance.spawning), [VanillaOr::Vanilla; 7]);
+    assert!(balanced.parallel_chunk_ticks.enabled && performance.parallel_chunk_ticks.enabled);
+    assert!(!vanilla.parallel_chunk_ticks.enabled);
     assert!(
         !WorldRules::for_profile(Profile::Spigot)
-            .region_threading
+            .parallel_chunk_ticks
             .enabled
     );
     // `crowd` builds on `performance`, so on `balanced` as well.
@@ -99,10 +109,11 @@ fn performance_falls_back_to_paper() {
     assert_eq!(crowd.distances, performance.distances);
 }
 
-/// The spawn intervals and the simulation distance deviate only in `performance`.
+/// The spawn intervals are Vanilla's in every profile; the simulation distance deviates only
+/// in `performance`.
 #[test]
 fn spawn_intervals_and_simulation_distance_by_profile() {
-    for profile in [Profile::Vanilla, Profile::Balanced] {
+    for profile in [Profile::Vanilla, Profile::Balanced, Profile::Performance] {
         let rules = WorldRules::for_profile(profile);
         let s = &rules.spawning;
         assert_eq!(
@@ -118,11 +129,14 @@ fn spawn_intervals_and_simulation_distance_by_profile() {
             [1, 400, 1, 1, 1, 1, 1],
             "{profile}"
         );
-        assert_eq!(rules.distances.simulation_distance, VanillaOr::Vanilla);
+        let vanilla_distance = profile != Profile::Performance;
+        assert_eq!(
+            rules.distances.simulation_distance == VanillaOr::Vanilla,
+            vanilla_distance,
+            "{profile}"
+        );
     }
     let rules = WorldRules::for_profile(Profile::Performance);
-    assert_eq!(rules.spawning.ambient_interval, 20);
-    assert_eq!(rules.spawning.water_ambient_interval, 10);
     assert_eq!(rules.distances.simulation_distance, VanillaOr::Value(8));
 }
 

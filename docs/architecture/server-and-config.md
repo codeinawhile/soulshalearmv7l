@@ -112,9 +112,9 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   start of the wait and before G1 when the server has no time to wait.
 - **Server tick**: G1 (console commands and global tasks, `&mut Server`) → world phase →
   cross-world hand-offs in world order → G2 (player list, autosave).
-- **Tile region mode** (`performance.region-threading`, on in the `balanced`, `performance` and
+- **Parallel chunk ticks** (`performance.parallel-chunk-ticks`, on in the `balanced`, `performance` and
   `crowd` profiles): natural spawning and random ticks of one world run per tile on the
-  compute pool; see `region-threading.md`.
+  compute pool; see `parallel-chunk-ticks.md`.
 - **Sequential mode**: the server thread ticks the worlds in Vanilla order (overworld, nether,
   end). `TickContext::in_world` runs on the other world immediately.
 - **Parallel mode** (`performance.tick.parallel-dimensions`, on in the `balanced`, `spigot` and
@@ -130,7 +130,11 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
 - With the built-in stores, the file writer stages the latest compressed records and
   deletions in a shared redo log. Reads see staged versions. After world save callbacks,
   the global owner captures remaining changes between ticks, including transfers since
-  the first snapshot. A writer queue marker closes the group. The writer syncs and
+  the first snapshot. Only the capture runs on the tick: the chunks are encoded on the
+  pool, and the writer's marker (`FileWriter::publish_when`) takes the records of every
+  encode job started before the cut ahead of later jobs. Until then the shared
+  `SaveFence` keeps the worlds' new encode jobs back, so no later record joins the group;
+  synchronous saves wait for it. The writer syncs and
   publishes the checksummed log before applying targets and retires it after all commits.
   Startup repeats interrupted installs before opening storage. Backups exclude staging
   files and share the publication lock.

@@ -183,7 +183,7 @@ impl LevelOutput {
 /// Range of `destroyBlockProgress` in blocks (squared distance below 1024).
 const DESTROY_PROGRESS_RANGE: f64 = 32.0;
 
-// Read-only phases share the level between threads (tile region mode, `tiles`).
+// Read-only phases share the level between threads (parallel chunk ticks, `tiles`).
 const _: () = {
     const fn shareable<T: Sync>() {}
     shareable::<Level>();

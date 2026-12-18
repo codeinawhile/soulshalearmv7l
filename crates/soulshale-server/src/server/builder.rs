@@ -1208,6 +1208,7 @@ fn create_worlds(
         terrains: slots.terrains,
         extra_gens: slots.extra_gens,
         writer: env.writer.clone(),
+        save_fence: Arc::default(),
         random_sequences: parts.random_sequences,
         fluid_shapes: Arc::default(),
         spawn_table: parts.spawn_table,

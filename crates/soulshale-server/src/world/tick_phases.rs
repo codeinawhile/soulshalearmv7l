@@ -360,13 +360,13 @@ impl ServerWorld {
             let (spawn, _) = effective_spawn(level, self.players.level.spawn);
             let spawn_point = (self.dimension == "minecraft:overworld")
                 .then(|| soulshale_base::BlockPos::containing(spawn.x, spawn.y, spawn.z));
-            // `performance.region-threading`: spawning and random ticks run per tile on the
+            // `performance.parallel-chunk-ticks`: spawning and random ticks run per tile on the
             // compute pool; off, or with one phase thread, both keep Vanilla's serial order.
             let compute = ctx.compute;
             let fork = move |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
-            let region = &self.rules.region_threading;
-            let tiles = (region.enabled && compute.phase_threads() > 1).then(|| TileRun {
-                size: i32::from(region.tile_size),
+            let parallel = &self.rules.parallel_chunk_ticks;
+            let tiles = (parallel.enabled && compute.phase_threads() > 1).then(|| TileRun {
+                size: i32::from(parallel.tile_size),
                 min_chunks: soulshale_game::level::MIN_CHUNKS,
                 fork: &fork,
                 threads: compute.phase_threads(),

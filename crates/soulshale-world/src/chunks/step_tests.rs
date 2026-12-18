@@ -45,6 +45,10 @@ impl Executor for Slow {
 }
 
 impl Slow {
+    fn queued(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
     fn run(&self, jobs: usize) {
         for _ in 0..jobs {
             let Some(job) = self.0.lock().unwrap().pop_front() else {
@@ -505,4 +509,49 @@ fn pregen_hold_applies_only_without_players() {
     assert_eq!(chunks.unload_at(), now + 7);
     chunks.set_pregen_hold(None);
     assert_eq!(chunks.unload_at(), now + delay);
+}
+
+/// A joint save point captures its chunks between ticks without waiting for their encoding
+/// (a tick of up to a second while flying, #1706); until the writer took the point's records
+/// and releases the fence, later encode jobs stay behind them.
+#[test]
+fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
+    let (mut chunks, pool) = world();
+    let fence = Arc::new(crate::chunks::SaveFence::default());
+    chunks.share_save_fence(Arc::clone(&fence));
+    let pos = ChunkPos::new(0, 0);
+    let _ticket = chunks.add_ticket(pos, 30);
+    for _ in 0..20_000 {
+        pool.run(usize::MAX);
+        chunks.tick();
+        if chunks.is_loaded_full(pos) && pool.queued() == 0 {
+            break;
+        }
+    }
+    assert!(chunks.is_loaded_full(pos));
+    chunks.save_all(false);
+    // The pool runs nothing here: waiting for the encoding would never return.
+    assert!(chunks.begin_group());
+    let queued = pool.queued();
+    assert!(queued > 0 && !fence.drained(), "{queued} encode jobs");
+    fence.hold();
+    chunks.finish_group();
+
+    chunks.set_stored_poi(pos, Some(Arc::from(&[1_u8][..])));
+    chunks.save_all(false);
+    chunks.autosave_step(std::time::Duration::from_secs(1));
+    assert_eq!(
+        pool.queued(),
+        queued,
+        "a later job started before the point's"
+    );
+    pool.run(usize::MAX);
+    assert!(fence.drained());
+    fence.release();
+    chunks.autosave_step(std::time::Duration::from_secs(1));
+    assert_eq!(
+        pool.queued(),
+        1,
+        "the kept job starts once the fence is released"
+    );
 }
