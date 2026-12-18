@@ -43,7 +43,7 @@
 
 My goal with Soulshale has been, from the very beginning of development, to create a clean, high-performance, and customizable structure that can be easily expanded upon with AI models. I don’t want the project to end up as AI slop, which is why I place a great deal of importance on its architecture. I want to keep Soulshale up to date, fix bugs, and maintain a strong foundation. Major changes can be made easily in plugins or forks—the code is built for that.
 
-— Hannes
+— Hannes (Translated with DeepL)
 
 ## Try it
 
