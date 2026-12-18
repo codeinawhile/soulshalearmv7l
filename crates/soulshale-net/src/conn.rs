@@ -124,6 +124,8 @@ struct KeepAlive {
 
 pub(crate) struct Conn {
     shared: Arc<Shared>,
+    /// Held from entering play until the connection has ended ([`crate::ending`]).
+    ending: Option<crate::ending::Guard>,
     addr: SocketAddr,
     source: Source,
     out: Outbound,
@@ -361,6 +363,7 @@ impl Conn {
             adopted: None,
             session: None,
             sessions: 0,
+            ending: None,
         }
     }
 
@@ -423,10 +426,22 @@ impl Conn {
             }
         }
         self.out.close();
-        if self.joined.is_some()
-            && !socket_failed
-            && let Source::Tcp { read, .. } = self.source
-        {
+        let drain = match self.source {
+            Source::Tcp { read, .. } if self.joined.is_some() && !socket_failed => Some(read),
+            _ => None,
+        };
+        if let Some(ending) = self.ending.take() {
+            let out = self.out;
+            tokio::spawn(async move {
+                let drained = async {
+                    if let Some(read) = drain {
+                        crate::outbound::drain(read).await;
+                    }
+                };
+                tokio::join!(drained, out.written());
+                drop(ending);
+            });
+        } else if let Some(read) = drain {
             tokio::spawn(crate::outbound::drain(read));
         }
     }

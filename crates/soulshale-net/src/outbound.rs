@@ -392,6 +392,12 @@ impl Outbound {
         Arc::clone(&self.sent)
     }
 
+    /// Returns once the writer has ended (after [`Outbound::close`]: it wrote what was queued,
+    /// or gave up).
+    pub(crate) async fn written(&self) {
+        self.tx.closed().await;
+    }
+
     /// Whether the connection was closed (by [`Outbound::close`] or its writer ending), or
     /// the handle's play session ended.
     pub fn is_closed(&self) -> bool {
