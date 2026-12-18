@@ -291,7 +291,9 @@ impl Level {
     /// The spawn event of an entity just added to this level's entities
     /// ([`crate::state::Entities::spawned`]); plugins read the whole level. A cancelled spawn
     /// removes the entity again. Returns whether it stays. Without listeners one branch.
+    /// As on Paper, the spawn reason and origin are readable in the event already.
     pub fn spawned(&mut self, id: EntityId, reason: u32, parent: u128) -> bool {
+        self.entities.record_spawn(id, reason);
         if reason == crate::hooks::codes::spawn_reason::PLUGIN
             && self.entities.mob(id).is_some()
             && let Some(hooks) = self
