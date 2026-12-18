@@ -52,6 +52,8 @@ mod block_level;
 pub type SharedRandomSequences = Arc<std::sync::Mutex<RandomSequences>>;
 
 #[cfg(test)]
+mod block_entity_runtime_tests;
+#[cfg(test)]
 mod physics_batch_tests;
 #[cfg(test)]
 pub(crate) mod tests;

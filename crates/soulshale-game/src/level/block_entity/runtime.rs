@@ -84,10 +84,10 @@ pub(super) fn keep(old: &BlockEntity, new: &mut BlockEntity, nbt: &Compound) {
                 n.ticks_since_song_started = o.ticks_since_song_started;
             }
         }
-        (E::PotentSulfur { countdown: o }, E::PotentSulfur { countdown: n }) => {
-            if nbt.get("countdown").is_none() {
-                *n = *o;
-            }
+        (E::PotentSulfur { countdown: o }, E::PotentSulfur { countdown: n })
+            if nbt.get("countdown").is_none() =>
+        {
+            *n = *o;
         }
         _ => {}
     }
