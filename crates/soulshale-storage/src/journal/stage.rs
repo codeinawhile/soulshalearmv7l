@@ -6,6 +6,8 @@ use super::{
 };
 use crate::writer::FileWriter;
 use soulshale_chunk::store::{CompletionTarget, Token};
+use soulshale_platform::thread::Inbox;
+use std::sync::MutexGuard;
 
 type Slot = (Stream, ChunkPos);
 type Value = Option<(RecordMeta, Arc<[u8]>)>;
@@ -20,6 +22,9 @@ pub(crate) struct Stage {
     dir: Arc<Path>,
     pub(super) dimension: String,
     index: Mutex<FxHashMap<Slot, Version>>,
+    /// New versions, oldest last. The encoders queue them at the idle priority, so they never
+    /// take `index`: a tick reading through it would wait for one preempted there.
+    queued: Inbox<(Slot, Arc<Value>)>,
     bytes: AtomicUsize,
 }
 
@@ -48,6 +53,7 @@ impl Staging {
             dir: rel.into(),
             dimension: dimension.to_owned(),
             index: Mutex::default(),
+            queued: Inbox::default(),
             bytes: 0.into(),
         });
         Ok(Some(Self {
@@ -78,7 +84,8 @@ impl Staging {
             StoreOp::Put { meta, bytes, .. } => Some((*meta, bytes.clone())),
             StoreOp::Delete(_) => None,
             StoreOp::Get(_) | StoreOp::Meta(_) => {
-                let map = lock(&self.stage.index);
+                let mut displaced = Vec::new();
+                let map = self.stage.index(&mut displaced);
                 let meta_only = matches!(op, StoreOp::Meta(_));
                 let result = match map.get(&slot) {
                     None => return false,
@@ -117,9 +124,7 @@ impl Staging {
         let journal = self.journal.clone();
         let to = to.clone();
         stage.bytes.fetch_add(size, Ordering::Relaxed);
-        let mut map = lock(&self.stage.index);
-        map.insert(slot, Version::Queued(value.clone()));
-        drop(map);
+        stage.queued.push((slot, value.clone()));
         self.writer.submit_record(move || {
             let tag = format!(
                 "journal:{}:{:?}:{}:{}",
@@ -136,10 +141,12 @@ impl Staging {
                     .map_or((RecordMeta::default(), &[][..]), |(m, b)| (*m, &b[..]));
                 let key = Key::Region(owner.dir.clone(), format, slot.0, slot.1);
                 let blob = journal.put(key, meta, bytes, Some(&owner))?;
-                let mut pending = lock(&owner.index);
+                let mut displaced = Vec::new();
+                let mut pending = owner.index(&mut displaced);
                 if matches!(pending.get(&slot),Some(Version::Queued(p)) if Arc::ptr_eq(p,&value)) {
-                    pending.insert(slot, Version::Written(blob));
+                    displaced.extend(pending.insert(slot, Version::Written(blob)));
                 }
+                drop(pending);
                 Ok(())
             });
             stage.bytes.fetch_sub(size, Ordering::Relaxed);
@@ -160,11 +167,25 @@ impl Staging {
 }
 
 impl Stage {
-    pub(super) fn forget(&self, key: Slot, installed: &Blob) {
+    /// The index with every queued version. Replaced versions go to `displaced`, which the
+    /// caller drops after the lock: the last handle of a retired log closes the file.
+    fn index(&self, displaced: &mut Vec<Version>) -> MutexGuard<'_, FxHashMap<Slot, Version>> {
         let mut map = lock(&self.index);
-        if matches!(map.get(&key),Some(Version::Written(b)) if b.matches(installed)) {
-            map.remove(&key);
+        let mut fresh = Vec::new();
+        self.queued.drain(|v| fresh.push(v));
+        for (slot, value) in fresh.into_iter().rev() {
+            displaced.extend(map.insert(slot, Version::Queued(value)));
         }
+        map
+    }
+
+    pub(super) fn forget(&self, key: Slot, installed: &Blob) {
+        let mut displaced = Vec::new();
+        let mut map = self.index(&mut displaced);
+        if matches!(map.get(&key),Some(Version::Written(b)) if b.matches(installed)) {
+            displaced.extend(map.remove(&key));
+        }
+        drop(map);
     }
     pub(super) fn apply(&self, ops: Vec<StoreOp>) -> io::Result<()> {
         for result in blocking::run(&self.store, ops) {
@@ -175,5 +196,70 @@ impl Stage {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IoPool, StoreSettings};
+    use soulshale_chunk::store::{Completion, DimensionId, RecordKey};
+    use std::time::Duration;
+
+    /// Encoders queue records at the idle priority: one must never wait for the index lock
+    /// a tick holds while it reads, or the tick waits for it once it is preempted there.
+    #[test]
+    fn records_never_wait_for_the_index_lock() {
+        let base = std::env::temp_dir().join(format!("soulshale-stage-{}", std::process::id()));
+        let level = base.join("world");
+        let dir = level.join("dimensions/minecraft/overworld");
+        soulshale_platform::fs::create_dir_all(&dir).unwrap();
+        let pool = IoPool::new(1).unwrap();
+        let mut writer = FileWriter::start().unwrap();
+        writer.enable_journal(&base, &level);
+        let store = RegionStore::new(
+            dir.clone(),
+            WorldFormat::Anvil,
+            StoreSettings::default(),
+            pool.clone(),
+        );
+        let staging = Staging::new(store, &writer, &dir, "minecraft:overworld")
+            .unwrap()
+            .unwrap();
+        let key = RecordKey::chunk(DimensionId(0), ChunkPos::new(3, 4));
+        let bytes: Arc<[u8]> = Arc::from(&[0u8, 7, 7, 7][..]);
+        let put = StoreOp::Put {
+            key,
+            meta: RecordMeta::default(),
+            bytes: bytes.clone(),
+        };
+        let (to, inbox) = CompletionTarget::channel();
+        let held = lock(&staging.stage.index);
+        let (queued, wait) = std::sync::mpsc::channel();
+        let encoder = staging.clone();
+        let target = to.clone();
+        soulshale_platform::thread::named("stage test".to_owned())
+            .spawn(move || {
+                encoder.submit(&put, WorldFormat::Anvil, Token(0), 0, &target);
+                queued.send(()).unwrap();
+            })
+            .unwrap();
+        assert!(wait.recv_timeout(Duration::from_secs(10)).is_ok());
+        drop(held);
+        assert!(matches!(
+            inbox.recv(),
+            Ok(Completion::Op {
+                result: StoreResult::Done,
+                ..
+            })
+        ));
+        assert!(staging.submit(&StoreOp::Get(key), WorldFormat::Anvil, Token(1), 0, &to));
+        assert!(matches!(
+            inbox.recv(),
+            Ok(Completion::Op { result: StoreResult::Record(_, b), .. }) if b == bytes
+        ));
+        drop(staging);
+        pool.shutdown();
+        soulshale_platform::fs::remove_dir_all(&base).unwrap();
     }
 }
