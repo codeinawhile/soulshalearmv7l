@@ -106,6 +106,12 @@ pub fn source_names(ents: &Entities, env: &Env<'_>, source: &DamageSource) -> So
             .map(|e| e.network_id().0)
     };
     let uuid = |id: Option<EntityId>| id.and_then(|id| ents.store.get(id)).map(|e| e.uuid());
+    let life = |id: Option<EntityId>| {
+        id.and_then(|id| Some((ents.store.get(id)?, ents.player(id)?)))
+            .map_or(0, |(e, p)| {
+                crate::state::presence::life(e.network_id().0, p.connection.presence.lives())
+            })
+    };
     SourceNames {
         cause: name(source.cause),
         direct: name(source.direct).map(|a| a.name),
@@ -114,5 +120,6 @@ pub fn source_names(ents: &Entities, env: &Env<'_>, source: &DamageSource) -> So
         direct_id: network_id(source.direct),
         cause_uuid: uuid(source.cause),
         responsible_uuid: uuid(source.responsible_player),
+        lives: (life(source.cause), life(source.responsible_player)),
     }
 }
