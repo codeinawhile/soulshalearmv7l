@@ -280,7 +280,18 @@ fn make_world(ctx: &Ctx, jar: &Path, name: &str, commands: &str) -> Result<()> {
     let result = (|| -> Result<()> {
         // Old releases start RCON only after "Done".
         server.wait_for("RCON running on", super::RUN_LIMIT)?;
-        let mut rcon = Rcon::connect(rcon_port, &password)?;
+        // Some releases log that line before the socket listens: retry briefly.
+        let listening = Instant::now();
+        let mut rcon = loop {
+            match Rcon::connect(rcon_port, &password) {
+                Ok(r) => break r,
+                Err(e) if listening.elapsed() > Duration::from_secs(30) => return Err(e),
+                Err(_) => {
+                    server.pump();
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        };
         let mut rlog = String::new();
         for line in commands.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
