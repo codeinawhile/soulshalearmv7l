@@ -13,7 +13,7 @@ use soulshale_base::Vec3;
 use soulshale_protocol::packets::play::serverbound::Hand;
 
 pub use crate::state::presence::{
-    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer,
+    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, life,
 };
 
 impl Presence {

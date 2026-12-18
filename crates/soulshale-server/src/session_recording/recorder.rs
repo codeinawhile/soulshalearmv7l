@@ -577,11 +577,14 @@ impl Session {
     fn started(&mut self, start: &SessionStart, server: &str) {
         let packs = copy_packs(&start.packs, &self.dir.join("level").join("datapacks"));
         self.meta_head = Some(format!(
-            "{{\"format\":{},\"minecraft\":\"{}\",\"soulshale\":\"{}\",\"seed\":{},\
-             \"day_time\":{},\"game_time\":{},\"weather\":\"{}\",\"difficulty\":\"{}\",\
+            "{{\"format\":{},\"minecraft\":\"{}\",\"protocol\":{},\"data_version\":{},\
+             \"soulshale\":\"{}\",\"seed\":{},\"day_time\":{},\"game_time\":{},\
+             \"weather\":\"{}\",\"difficulty\":\"{}\",\
              \"server\":{server},\"settings\":{},\"datapacks\":{packs}",
             super::FORMAT,
             soulshale_data::version::VERSION_ID,
+            soulshale_data::version::PROTOCOL_VERSION,
+            soulshale_data::version::DATA_VERSION,
             env!("CARGO_PKG_VERSION"),
             start.seed,
             start.day_time,

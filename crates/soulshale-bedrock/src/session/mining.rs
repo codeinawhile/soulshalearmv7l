@@ -7,13 +7,11 @@
 //! (`BlockState.getDestroyProgress`): the held tool, the mining attributes, the dig effects, water
 //! at the eyes and the ground. Digs of others get their speed from the timing of their stages.
 
-use std::sync::Arc;
-
 use rustc_hash::FxHashMap;
 use soulshale_data::block::{BlockState, flags};
 
 use super::Session;
-use crate::chunk::Container;
+use crate::chunk::{Container, JavaBlocks};
 use crate::num::f32_of;
 use crate::packets::{self as bp, id, level_event};
 use soulshale_protocol::packets::play::clientbound::{self as pcb, GameMode};
@@ -33,20 +31,38 @@ const LATE_GRACE: i32 = 40;
 const UNKNOWN_RATE: i32 = 65_535 / 600;
 
 /// The Java block sections of a chunk, lowest first.
-type Sections = Box<[Option<Arc<Container>>]>;
+type Sections = Box<[Option<JavaBlocks>]>;
 
-/// The Java blocks of the chunks the client has, by chunk; sections are shared with the section
-/// cache until a block update copies one.
+/// Sections a view keeps unpacked: a dig reads one, the eyes two.
+const OPEN: usize = 8;
+
+/// The Java blocks of the chunks the client has, by chunk. Sections stay packed (shared with the
+/// section cache and other views); the few last read or changed are unpacked, and a changed one
+/// is packed again when it makes room.
 #[derive(Debug, Default)]
 pub(super) struct BlockView {
     chunks: FxHashMap<(i32, i32), Sections>,
     min_section: i32,
+    /// Unpacked sections, least recently used first.
+    open: Vec<Open>,
+    scratch: Vec<u8>,
+}
+
+/// An unpacked section of a [`BlockView`].
+#[derive(Debug)]
+struct Open {
+    chunk: (i32, i32),
+    section: usize,
+    blocks: Container,
+    /// Changed since unpacked: its packed form is old.
+    changed: bool,
 }
 
 impl BlockView {
     /// Forgets every chunk (another dimension).
     pub(super) fn clear(&mut self) {
         self.chunks = FxHashMap::default();
+        self.open.clear();
     }
 
     /// The Java sections of a chunk, lowest first (at section `min_section`).
@@ -55,7 +71,7 @@ impl BlockView {
         x: i32,
         z: i32,
         min_section: i32,
-        sections: Vec<Option<Arc<Container>>>,
+        sections: Vec<Option<JavaBlocks>>,
     ) {
         if self.min_section != min_section {
             self.clear();
@@ -64,11 +80,13 @@ impl BlockView {
         if self.chunks.len() >= MAX_CHUNKS && !self.chunks.contains_key(&(x, z)) {
             self.clear();
         }
+        self.open.retain(|o| o.chunk != (x, z));
         self.chunks.insert((x, z), sections.into_boxed_slice());
     }
 
     /// `forget_level_chunk`.
     pub(super) fn forget(&mut self, x: i32, z: i32) {
+        self.open.retain(|o| o.chunk != (x, z));
         self.chunks.remove(&(x, z));
     }
 
@@ -77,11 +95,62 @@ impl BlockView {
         Some(((pos[0] >> 4, pos[2] >> 4), usize::try_from(section).ok()?))
     }
 
+    fn slot(&self, chunk: (i32, i32), section: usize) -> Option<&JavaBlocks> {
+        self.chunks.get(&chunk)?.get(section)?.as_ref()
+    }
+
+    /// The unpacked section, now the most recently used one (the last).
+    fn touch(&mut self, chunk: (i32, i32), section: usize) -> Option<usize> {
+        let i = self
+            .open
+            .iter()
+            .position(|o| o.chunk == chunk && o.section == section)?;
+        let o = self.open.remove(i);
+        self.open.push(o);
+        self.open.len().checked_sub(1)
+    }
+
+    /// Unpacks a section as the most recently used one, packing the least recently used one
+    /// away when the view is full.
+    fn open(&mut self, chunk: (i32, i32), section: usize) -> Option<usize> {
+        let packed = self.slot(chunk, section)?.clone();
+        let mut blocks = Container::default();
+        if self.open.len() >= OPEN {
+            let old = self.open.remove(0);
+            if old.changed
+                && let Some(slot) = self
+                    .chunks
+                    .get_mut(&old.chunk)
+                    .and_then(|s| s.get_mut(old.section))
+            {
+                *slot = Some(JavaBlocks::pack(&old.blocks, &mut self.scratch));
+            }
+            blocks = old.blocks;
+        }
+        if !packed.unpack_into(&mut blocks, &mut self.scratch) {
+            return None;
+        }
+        self.open.push(Open {
+            chunk,
+            section,
+            blocks,
+            changed: false,
+        });
+        self.open.len().checked_sub(1)
+    }
+
     /// The Java block state at `pos`, if its chunk is loaded.
-    pub(super) fn get(&self, pos: [i32; 3]) -> Option<u32> {
+    pub(super) fn get(&mut self, pos: [i32; 3]) -> Option<u32> {
         let (chunk, section) = self.index(pos)?;
-        let c = self.chunks.get(&chunk)?.get(section)?.as_ref()?;
-        Some(c.block(pos[0], pos[1], pos[2]))
+        let i = if let Some(i) = self.touch(chunk, section) {
+            i
+        } else {
+            if let JavaBlocks::Single(state) = self.slot(chunk, section)? {
+                return Some(*state);
+            }
+            self.open(chunk, section)?
+        };
+        Some(self.open.get(i)?.blocks.block(pos[0], pos[1], pos[2]))
     }
 
     /// A block update.
@@ -89,10 +158,24 @@ impl BlockView {
         let Some((chunk, section)) = self.index(pos) else {
             return;
         };
-        if let Some(Some(c)) = self.chunks.get_mut(&chunk).and_then(|s| s.get_mut(section))
-            && c.block(pos[0], pos[1], pos[2]) != state
+        let i = if let Some(i) = self.touch(chunk, section) {
+            i
+        } else {
+            match self.slot(chunk, section) {
+                None => return,
+                Some(JavaBlocks::Single(s)) if *s == state => return,
+                Some(_) => {}
+            }
+            let Some(i) = self.open(chunk, section) else {
+                return;
+            };
+            i
+        };
+        if let Some(o) = self.open.get_mut(i)
+            && o.blocks.block(pos[0], pos[1], pos[2]) != state
         {
-            Arc::make_mut(c).set_block(pos[0], pos[1], pos[2], state);
+            o.blocks.set_block(pos[0], pos[1], pos[2], state);
+            o.changed = true;
         }
     }
 }
@@ -211,7 +294,7 @@ fn water(state: u32) -> bool {
 impl Session {
     /// `Player.getDestroySpeed` / `BlockState.getDestroyProgress`: the part of the block at
     /// `pos` the own player breaks per tick now; `None` if the block is unknown.
-    fn dig_progress(&self, pos: [i32; 3]) -> Option<f32> {
+    fn dig_progress(&mut self, pos: [i32; 3]) -> Option<f32> {
         let state = BlockState(u16::try_from(self.blocks.get(pos)?).ok()?);
         if !state.is_valid() {
             return None;
@@ -220,6 +303,7 @@ impl Session {
         if hardness < 0.0 {
             return Some(0.0);
         }
+        let in_water = self.eyes_in_water();
         let tools = self.enchantments.tags().tools();
         let slot = 36 + usize::from(self.inv.selected);
         let stack = self.inv.slots.get(slot).map(|s| &s.stack)?;
@@ -233,7 +317,7 @@ impl Session {
             (a, b) => Some(a.unwrap_or(0).max(b.unwrap_or(0))),
         };
         speed = dig_effects(speed, dig, m.fatigue) * m.break_speed;
-        if self.eyes_in_water() {
+        if in_water {
             speed *= m.submerged;
         }
         if !m.on_ground {
@@ -250,7 +334,7 @@ impl Session {
     }
 
     /// `isEyeInFluid(WATER)`: the eyes (less a ninth) under the water surface of their block.
-    fn eyes_in_water(&self) -> bool {
+    fn eyes_in_water(&mut self) -> bool {
         let Some(w) = &self.world else {
             return false;
         };

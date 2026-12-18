@@ -17,6 +17,13 @@ pub enum PendingCombat {
         source: DamageSource,
         killer: EntityId,
     },
+    /// [`PendingCombat::Died`] by a player in another world (its UUID and world number):
+    /// its `awardKillScore` runs there ([`crate::advancements::take_remote_kills`]).
+    DiedElsewhere {
+        source: DamageSource,
+        killer: u128,
+        world: u16,
+    },
     /// `EFFECTS_CHANGED` of an effect another entity applied (`onEffectAdded`,
     /// `onEffectUpdated` with a source).
     EffectsChanged { source: EntityId },

@@ -628,8 +628,8 @@ pub trait ChunkGenerator: Send + Sync {
     );
 
     /// Precomputes what the first steps would otherwise compute on demand (Vanilla's
-    /// `ensureStructuresGenerated` when a level loads). Runs once as a background job when the
-    /// world starts; `generate` must work without it.
+    /// `ensureStructuresGenerated` when a level loads). Runs as a job when players are about to
+    /// need the generator (after the start, a login); `generate` must work without it.
     fn prepare(&self) {}
 
     /// Frees what the generator can make again when it is needed (tables, caches). Called

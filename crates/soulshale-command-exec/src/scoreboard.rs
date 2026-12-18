@@ -512,10 +512,14 @@ pub fn died(
         );
     }
     let killer = killer.filter(|k| *k != victim);
-    // `Player.die`: `ENTITY_KILLED_BY` of the killer's type.
+    // `Player.die`: `ENTITY_KILLED_BY` of the killer's type (also of a killer in another
+    // world, given by its type only).
+    let killed_by = match killer {
+        Some(k) => killer_kind.or_else(|| entities.store.get(k).map(|e| e.kind())),
+        None => killer_kind,
+    };
     if victim_player
-        && let Some(kind) =
-            killer.and_then(|k| killer_kind.or_else(|| entities.store.get(k).map(|e| e.kind())))
+        && let Some(kind) = killed_by
         && let Some(p) = entities.player_mut(victim)
     {
         p.stats.award(
@@ -523,7 +527,58 @@ pub fn died(
             1,
         );
     }
-    let Some((killer, killer_uuid, true)) = killer.and_then(|k| holder_name(entities, k)) else {
+    let Some(killer) = killer else {
+        return;
+    };
+    let victim = KillVictim {
+        name: &name,
+        uuid,
+        kind: victim_kind,
+        player: victim_player,
+        team: team.as_ref(),
+    };
+    award_kill(global, entities, killer, &victim);
+}
+
+/// The victim of [`award_kill`]: its score holder name, UUID, type, whether it is a player and
+/// its team.
+struct KillVictim<'a> {
+    name: &'a str,
+    uuid: u128,
+    kind: Option<soulshale_data::entity::EntityTypeId>,
+    player: bool,
+    team: Option<&'a soulshale_game::scoreboard::Team>,
+}
+
+/// `ServerPlayer.awardKillScore` of the player `killer` of a player in another world
+/// (`victim_name`, `victim_uuid`): its kill counts, kill statistics and `handleTeamKill`.
+pub fn award_remote_kill(
+    global: &Parts<'_>,
+    entities: &mut Entities,
+    killer: EntityId,
+    (victim_name, victim_uuid): (&str, u128),
+) {
+    let team = global
+        .systems
+        .game
+        .scoreboard()
+        .team_of(victim_name)
+        .cloned();
+    let victim = KillVictim {
+        name: victim_name,
+        uuid: victim_uuid,
+        kind: Some(soulshale_data::entity::ids::PLAYER),
+        player: true,
+        team: team.as_ref(),
+    };
+    award_kill(global, entities, killer, &victim);
+}
+
+/// `awardKillScore` of `killer`: for a player its kill counts, kill statistics and
+/// `handleTeamKill` (others keep no score).
+fn award_kill(global: &Parts<'_>, entities: &mut Entities, killer: EntityId, victim: &KillVictim) {
+    let increment = |v: i32| v.wrapping_add(1);
+    let Some((killer, killer_uuid, true)) = holder_name(entities, killer) else {
         return;
     };
     let killer_id = entities.all_players().map(|(id, _)| id).find(|&id| {
@@ -533,13 +588,13 @@ pub fn died(
             .is_some_and(|e| e.uuid() == killer_uuid)
     });
     if let Some(p) = killer_id.and_then(|id| entities.player_mut(id)) {
-        if let Some(kind) = victim_kind {
+        if let Some(kind) = victim.kind {
             p.stats.award(
                 soulshale_game::stats::Stat::of(soulshale_game::stats::StatType::Killed, kind.0),
                 1,
             );
         }
-        let counter = if victim_player {
+        let counter = if victim.player {
             "player_kills"
         } else {
             "mob_kills"
@@ -557,7 +612,7 @@ pub fn died(
         Some(&killer_display),
         increment,
     );
-    if victim_player {
+    if victim.player {
         board.for_criteria(
             &CriteriaKind::PlayerKillCount,
             &killer,
@@ -565,13 +620,14 @@ pub fn died(
             increment,
         );
     }
-    if let Some(color) = team.as_ref().and_then(|t| t.color) {
+    if let Some(color) = victim.team.and_then(|t| t.color) {
         let kind = CriteriaKind::TeamKill(color);
         board.for_criteria(&kind, &killer, Some(&killer_display), increment);
     }
     if let Some(color) = killer_team.and_then(|t| t.color) {
         let kind = CriteriaKind::KilledByTeam(color);
-        board.for_criteria(&kind, &name, Some(&display), increment);
+        let display = team_display_name(victim.team, victim.name, victim.uuid);
+        board.for_criteria(&kind, victim.name, Some(&display), increment);
     }
 }
 
