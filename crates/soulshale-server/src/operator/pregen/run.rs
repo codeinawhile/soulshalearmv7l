@@ -81,10 +81,8 @@ pub(crate) struct Run {
     looking: usize,
     /// Chunks to generate, waiting for a ticket: position, chunk.
     queue: VecDeque<(u64, ChunkPos)>,
-    /// The chunks with a ticket: their position and ticket.
-    admitted: FxHashMap<ChunkPos, (u64, TicketId)>,
-    /// Whether the last tick let the run give tickets ([`admit`]); between ticks it follows.
-    room: bool,
+    /// The chunks with a ticket: position, chunk, ticket.
+    admitted: Vec<(u64, ChunkPos, TicketId)>,
 }
 
 impl std::fmt::Debug for Run {
@@ -111,8 +109,7 @@ impl Run {
             batches: FxHashMap::default(),
             looking: 0,
             queue: VecDeque::new(),
-            admitted: FxHashMap::default(),
-            room: false,
+            admitted: Vec::new(),
         }
     }
 
@@ -189,8 +186,7 @@ impl Run {
                     store, dimension, ..
                 } = world.chunks().capture_for_reader(pos)
             {
-                // The answers wake the world, so its tickets follow between ticks.
-                let (target, results) = CompletionTarget::with_waker(world.chunks().inbox_waker());
+                let (target, results) = CompletionTarget::channel();
                 self.store = Some(Lookups {
                     store,
                     dimension,
@@ -255,10 +251,8 @@ impl Run {
         );
     }
 
-    /// Gives the waiting chunks their tickets while fewer than `max_in_flight` have one;
-    /// whether it gave any.
-    fn give_tickets(&mut self, world: &mut ServerWorld) -> bool {
-        let mut gave = false;
+    /// Gives the waiting chunks their tickets while fewer than `max_in_flight` have one.
+    fn give_tickets(&mut self, world: &mut ServerWorld) {
         while self.admitted.len() < self.job.max_in_flight
             && let Some((index, pos)) = self.queue.pop_front()
         {
@@ -268,35 +262,13 @@ impl Run {
                 continue;
             }
             let ticket = world.chunks_mut().add_pregen_ticket(pos, FULL_LEVEL);
-            self.admitted.insert(pos, (index, ticket));
-            gave = true;
+            self.admitted.push((index, pos, ticket));
         }
-        gave
-    }
-
-    /// Whether `pos` is a chunk of the run with a ticket.
-    pub(crate) fn wants(&self, pos: ChunkPos) -> bool {
-        self.admitted.contains_key(&pos)
-    }
-
-    /// Takes the tickets of those of `chunks` that are full now.
-    fn release(&mut self, world: &mut ServerWorld, chunks: &[ChunkPos]) -> bool {
-        let mut released = false;
-        for &pos in chunks {
-            if world.chunks().is_full(pos)
-                && let Some((_, ticket)) = self.admitted.remove(&pos)
-            {
-                world.chunks_mut().remove_ticket(ticket);
-                self.job.done.fetch_add(1, Ordering::Relaxed);
-                released = true;
-            }
-        }
-        released
     }
 
     /// Every chunk of the order before this position is done.
     fn resume_at(&self) -> u64 {
-        let admitted = self.admitted.values().map(|&(i, _)| i);
+        let admitted = self.admitted.iter().map(|&(i, ..)| i);
         let queued = self.queue.iter().map(|&(i, _)| i);
         let looking = self
             .batches
@@ -343,7 +315,7 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
         .plugin_chunk_work
         .store(true, Ordering::Relaxed);
     if job.cancelled.load(Ordering::Relaxed) {
-        for (_, (_, ticket)) in run.admitted.drain() {
+        for (_, _, ticket) in run.admitted.drain(..) {
             world.chunks_mut().remove_ticket(ticket);
         }
         finish(world.frame(), job, false);
@@ -351,8 +323,7 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
     }
     job.measure_disk(|| world.data.dir().join("region"));
     run.apply_lookups();
-    run.room = !job.paused.load(Ordering::Relaxed) && ticks_have_room(global);
-    if run.room {
+    if !job.paused.load(Ordering::Relaxed) && ticks_have_room(global) {
         run.give_tickets(world);
         run.look_up(world);
     } else if let Some(ring) = &mut run.ring {
@@ -369,45 +340,21 @@ pub(crate) fn collect(world: &mut ServerWorld) {
         return;
     };
     let job = Arc::clone(&run.job);
-    let full: Vec<ChunkPos> = run
-        .admitted
-        .keys()
-        .copied()
-        .filter(|&pos| world.chunks().is_full(pos))
-        .collect();
-    run.release(world, &full);
-    end_or_keep(world, run, &job);
-}
-
-/// Between ticks, after the world's chunk runtime applied finished jobs: the chunks of
-/// `promoted` that went live lose their ticket, the answered lookups are applied and, while
-/// the last tick left room, the next chunks get their tickets at once instead of with the next
-/// tick, so the workers do not wait for it. Whether tickets changed (the caller applies them).
-pub(crate) fn between_ticks(world: &mut ServerWorld, promoted: &[ChunkPos]) -> bool {
-    let Some(mut run) = world.pregen.take() else {
-        return false;
-    };
-    let job = Arc::clone(&run.job);
-    if job.cancelled.load(Ordering::Relaxed) {
-        // The next tick ends it.
-        world.pregen = Some(run);
-        return false;
+    let mut released = Vec::new();
+    run.admitted.retain(|&(_, pos, ticket)| {
+        let full = world.chunks().is_full(pos);
+        if full {
+            released.push(ticket);
+        }
+        !full
+    });
+    for ticket in released {
+        world.chunks_mut().remove_ticket(ticket);
+        job.done.fetch_add(1, Ordering::Relaxed);
     }
-    let mut changed = run.release(world, promoted);
-    run.apply_lookups();
-    if run.room && !job.paused.load(Ordering::Relaxed) {
-        changed |= run.give_tickets(world);
-        run.look_up(world);
-    }
-    end_or_keep(world, run, &job);
-    changed
-}
-
-/// Ends the pregeneration when every chunk is done, else keeps the run.
-fn end_or_keep(world: &mut ServerWorld, run: Box<Run>, job: &Arc<Job>) {
     job.resume_at.store(run.resume_at(), Ordering::Relaxed);
     if run.finished() {
-        finish(world.frame(), Arc::clone(job), true);
+        finish(world.frame(), job, true);
         return;
     }
     world.pregen = Some(run);

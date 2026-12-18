@@ -105,14 +105,15 @@ pub fn source_names(ents: &Entities, env: &Env<'_>, source: &DamageSource) -> So
         id.and_then(|id| ents.store.get(id))
             .map(|e| e.network_id().0)
     };
-    let uuid = |id: Option<EntityId>| id.and_then(|id| ents.store.get(id)).map(|e| e.uuid());
     SourceNames {
         cause: name(source.cause),
         direct: name(source.direct).map(|a| a.name),
         responsible: name(source.responsible_player).map(|a| a.name),
         cause_id: network_id(source.cause),
         direct_id: network_id(source.direct),
-        cause_uuid: uuid(source.cause),
-        responsible_uuid: uuid(source.responsible_player),
+        cause_uuid: source
+            .cause
+            .and_then(|id| ents.store.get(id))
+            .map(|e| e.uuid()),
     }
 }

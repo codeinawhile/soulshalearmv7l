@@ -689,8 +689,7 @@ impl ServerWorld {
     fn pump_and_send(&mut self) {
         self.level.chunks.pump();
         self.level.chunks.take_due(&mut self.due_between);
-        let pregen = self.pregen.is_some();
-        if self.due_between.is_empty() && !pregen {
+        if self.due_between.is_empty() {
             return;
         }
         if self
@@ -703,10 +702,8 @@ impl ServerWorld {
         }
         let entities = &self.level.entities;
         let waiting = &mut self.waiting_players;
-        let run = self.pregen.as_deref();
         self.due_between.retain(|&pos| {
-            // A pregeneration's chunk goes live now, so its ticket goes to the next chunk.
-            let mut wanted = run.is_some_and(|run| run.wants(pos));
+            let mut wanted = false;
             for (id, player) in entities.all_players() {
                 if player.connection.chunks.is_pending(pos) {
                     wanted = true;
@@ -739,15 +736,6 @@ impl ServerWorld {
                 }
             }
             self.packets.mark_sent(&mut self.level.chunks);
-        }
-        if pregen {
-            let promoted = std::mem::take(&mut self.due_between);
-            if crate::operator::pregen::between_ticks(self, &promoted) {
-                // The moved tickets take effect and their first steps start now.
-                self.level.apply_tickets_between_ticks();
-                self.level.chunks.pump();
-            }
-            self.due_between = promoted;
         }
         self.due_between.clear();
         self.waiting_players.clear();

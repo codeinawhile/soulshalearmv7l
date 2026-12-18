@@ -185,17 +185,12 @@ pub struct Survival {
     pub swing: Option<(i32, i32)>,
     /// `spawnExtraParticlesOnFall`: the next landing bursts block particles (mace smash).
     pub spawn_extra_particles_on_fall: bool,
-    /// `lastHurtByMob` with the tick it hit (`lastHurtByMobTimestamp`): its id in the player's
-    /// world, `None` while it is not found there (ids of the world the player left may belong
-    /// to other entities here, see [`crate::survival::player::left_world`]).
-    pub last_hurt_by_mob: Option<(Option<EntityId>, i32)>,
+    /// `lastHurtByMob` with the tick it hit (`lastHurtByMobTimestamp`).
+    pub last_hurt_by_mob: Option<(soulshale_world::entity::EntityId, i32)>,
     /// The UUID of `lastHurtByMob` (its `EntityReference`): saved also while the mob is gone.
     pub last_hurt_by_mob_uuid: u128,
-    /// `lastHurtByPlayer` with the ticks it is still remembered (`lastHurtByPlayerMemoryTime`),
-    /// its id like `last_hurt_by_mob`'s.
-    pub last_hurt_by_player: Option<(Option<EntityId>, i32)>,
-    /// The UUID of `lastHurtByPlayer` (its `EntityReference`).
-    pub last_hurt_by_player_uuid: u128,
+    /// `lastHurtByPlayer` with the ticks it is still remembered (`lastHurtByPlayerMemoryTime`).
+    pub last_hurt_by_player: Option<(soulshale_world::entity::EntityId, i32)>,
     /// The display names of `lastHurtByMob` and `lastHurtByPlayer` (`getKillCredit` of the
     /// death message).
     pub last_hurt_by_names: (Option<Component>, Option<Component>),

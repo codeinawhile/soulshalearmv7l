@@ -1033,7 +1033,7 @@ fn can_defend_trusted(t: &mut Tick<'_, '_>, timestamp: i32, found: &mut Option<E
         let Some(pd) = t.ents.player(id) else {
             continue;
         };
-        let by = pd.survival.last_hurt_by_mob.and_then(|(id, _)| id);
+        let by = pd.survival.last_hurt_by_mob.map(|(id, _)| id);
         let stamp = pd.survival.last_hurt_by_mob.map_or(0, |(_, at)| at);
         *found = by;
         return stamp != timestamp

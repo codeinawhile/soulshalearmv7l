@@ -751,13 +751,6 @@ impl Chunks {
         let _ = self.done_tx.wake.waker.set(waker);
     }
 
-    /// A waker for another inbox of the owner (its own store lookups): a posted result asks
-    /// for [`Chunks::pump`] like a finished job, batched by the same pending wake.
-    pub fn inbox_waker(&self) -> soulshale_chunk::slots::InboxWaker {
-        let wake = Arc::clone(&self.done_tx.wake);
-        Arc::new(move || wake.wake())
-    }
-
     /// Runs `f` with the chunk system and the world as its port ([`system::LivePort`]).
     /// `None` only if the system runs already (a port method never calls back into it).
     fn with_system<R>(

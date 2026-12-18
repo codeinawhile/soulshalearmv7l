@@ -570,12 +570,12 @@ pub fn abilities_nbt(
 pub fn last_hurt_by_mob_uuid(
     p: &crate::state::PlayerData,
     entities: &Entities,
-    attacker: Option<EntityId>,
+    attacker: EntityId,
 ) -> Option<u128> {
     if p.survival.last_hurt_by_mob_uuid != 0 {
         return Some(p.survival.last_hurt_by_mob_uuid);
     }
-    entities.store.get(attacker?).map(|a| a.uuid())
+    entities.store.get(attacker).map(|a| a.uuid())
 }
 /// A text component of a `custom_name` component value (network NBT) as an NBT tag.
 pub fn component_tag(encoded: &[u8]) -> Option<Tag> {
