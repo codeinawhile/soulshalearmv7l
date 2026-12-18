@@ -521,6 +521,15 @@ Wait for all four releases. If one fails, retry only the missing release for the
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
 server commit before promotion. The server workflow repeats this check before publishing.
 
+A release can also leave from a release branch `release/<version>` cut from dev, so dev does not
+have to wait. Its first commit sets the version as above and renames the `## Unreleased` section
+of CHANGELOG.md (new entries go there, at the top) to the version; fixes for the candidate go on
+the branch and on dev. CI runs on pushes to release branches, a manual run of the nightly workflow
+on a release branch checks its head, and the plugin release workflows accept its head as `server`.
+`BRANCH=release/<version> VERSION=<version> scripts/release/publish.sh` releases its head like
+dev. Afterwards the branch is merged into dev, with the released entries moved from
+`## Unreleased` into the version's section, so main fast-forwards to the next release again.
+
 Promote dev to main and push the tag
 `v<version>+mc<minecraft>` on that commit. The tag starts `.github/workflows/release.yml`:
 

@@ -4,7 +4,7 @@ name: Nightly
 # repeated smoke runs of the web shell,
 # fuzzing, random parity scenarios against Vanilla, the Minecraft version check and cargo-deny
 # (new RustSec advisories also between pushes). Runs on dev
-# once a night and on demand.
+# once a night and on demand; started on a release branch, it checks that branch's head.
 on:
   schedule:
     - cron: "0 2 * * *"
@@ -37,8 +37,14 @@ jobs:
       - id: dev
         env:
           GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
         run: |
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch && $REF == refs/heads/release/* ]]; then
+            sha=$SHA
+          else
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
+          fi
           [[ $sha =~ ^[0-9a-f]{40}$ ]]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
