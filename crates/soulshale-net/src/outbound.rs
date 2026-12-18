@@ -499,8 +499,12 @@ impl Drop for OutReceiver {
     }
 }
 
-/// Capacity of a writer's buffers kept after a write; larger ones are released.
+/// Capacity of a writer's framing scratch buffers kept after a write; larger ones are released.
 const IDLE_BUFFER_MAX: usize = 64 * 1024;
+/// Capacity of a writer's send buffer kept after a write; a larger one is released. A batch
+/// taken over as the send buffer ([`FrameEncoder::batch_owned`], one per tick and viewer) goes
+/// at once instead of waiting for the next batch: the next batch brings its own buffer.
+const KEPT_BUFFER: usize = 8 * 1024;
 /// A writer that wrote nothing for this long releases its buffers entirely.
 const IDLE_RELEASE: Duration = Duration::from_secs(1);
 
@@ -768,6 +772,10 @@ impl Wire {
 
     /// Appends a message to the write buffer. Returns false when the connection is to close.
     fn write(&mut self, msg: Out) -> bool {
+        // A batch into an empty buffer is taken over; anything else gets the usual room.
+        if self.buf.capacity() == 0 && !matches!(msg, Out::Batch(..)) {
+            self.buf.reserve(KEPT_BUFFER);
+        }
         let Self {
             encoder,
             codec,
@@ -1027,7 +1035,7 @@ pub(crate) async fn tcp_writer(
         encoder: FrameEncoder::new(),
         codec: Codec::new(levels.base),
         auto: levels.auto.then(|| AutoLevel::new(levels.base)),
-        buf: Vec::with_capacity(8192),
+        buf: Vec::with_capacity(KEPT_BUFFER),
         adapter: None,
         play: false,
         degrade: hold.degrade,
@@ -1148,9 +1156,10 @@ pub(crate) async fn tcp_writer(
             }
             wire.buf.clear();
         }
-        // Bursts (the chunks of a join) grow the buffers; give that memory back.
-        if wire.buf.capacity() > IDLE_BUFFER_MAX {
-            wire.buf = Vec::with_capacity(8192);
+        // Bursts (the chunks of a join) and taken-over batches grow the buffers; give that
+        // memory back.
+        if wire.buf.capacity() > KEPT_BUFFER {
+            wire.buf = Vec::new();
         }
         wire.encoder.trim(IDLE_BUFFER_MAX);
         rx.buffers.write.store(wire.heap_bytes(), Ordering::Relaxed);
