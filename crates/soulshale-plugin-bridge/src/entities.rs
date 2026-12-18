@@ -1345,3 +1345,25 @@ fn quit_listeners_set_the_players_own_data_and_refuse_world_changes() {
     let p = level.entities.player(id).expect("player");
     assert!((p.survival.abilities.walking_speed - 0.3).abs() < f32::EPSILON);
 }
+
+#[test]
+fn plugin_teleports_a_player_to_an_unloaded_chunk() {
+    use soulshale_game::player::PlayerData;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let id = level.entities.spawn_player(
+        &ids,
+        1,
+        soulshale_base::Vec3::ZERO,
+        soulshale_world::entity::Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    // Paper's `Player.teleport` succeeds there too; the chunks load around the player after it.
+    let to = soulshale_base::Vec3::new(10_000.5, -60.0, 0.5);
+    assert!(!level.is_loaded(soulshale_base::BlockPos::containing(to.x, to.y, to.z)));
+    assert!(soulshale_command_exec::exec::teleport_local_player(
+        &mut level, id, to, 0.0, 0.0
+    ));
+    assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
+}
