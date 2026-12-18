@@ -186,7 +186,7 @@ fn full_collision(state: BlockState) -> bool {
 /// The biome is in `#minecraft:produces_corals_from_bonemeal` (the warm ocean without data packs).
 fn produces_corals(level: &Level, pos: BlockPos) -> bool {
     if let Some(b) = crate::spawn_data::biome_at(level, pos) {
-        return b.is("minecraft:produces_corals_from_bonemeal");
+        return b.is(soulshale_data::tags::biome::PRODUCES_CORALS_FROM_BONEMEAL);
     }
     let biome = level.biome(pos);
     level

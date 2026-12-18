@@ -25,6 +25,7 @@ pub(super) fn generate(t: &Value) -> Result<String> {
         ("minecraft:item", "item", "ItemTag"),
         ("minecraft:block", "block", "BlockTag"),
         ("minecraft:entity_type", "entity_type", "EntityTypeTag"),
+        ("minecraft:worldgen/biome", "biome", "BiomeTag"),
     ] {
         let tags = t[registry]
             .as_object()

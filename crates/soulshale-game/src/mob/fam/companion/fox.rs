@@ -379,7 +379,7 @@ pub fn set_target_goals(m: &mut MobData) {
 /// `finalizeSpawn`: the variant of the biome (`#spawns_snow_foxes`), kits from the third of
 /// a group, the item in the mouth.
 pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let variant = i32::from(ctx.biome_is("minecraft:spawns_snow_foxes"));
+    let variant = i32::from(ctx.biome_is(soulshale_data::tags::biome::SPAWNS_SNOW_FOXES));
     m.variant = if let GroupData::Fox(v) = ctx.group {
         v
     } else {

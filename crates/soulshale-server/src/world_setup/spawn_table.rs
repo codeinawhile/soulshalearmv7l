@@ -78,8 +78,8 @@ pub fn spawn_table(packs: Option<&LoadedPacks>) -> Option<soulshale_game::mob::S
         list.sort();
         list.dedup();
     }
-    let warm = tag("minecraft:spawns_warm_variant_farm_animals");
-    let cold = tag("minecraft:spawns_cold_variant_farm_animals");
+    let warm = tag(soulshale_data::tags::biome::SPAWNS_WARM_VARIANT_FARM_ANIMALS.name());
+    let cold = tag(soulshale_data::tags::biome::SPAWNS_COLD_VARIANT_FARM_ANIMALS.name());
     let mut biomes = Vec::with_capacity(registry.entries().len());
     for (index, entry) in registry.entries().iter().enumerate() {
         let id = u32::try_from(index).unwrap_or(u32::MAX);

@@ -12,7 +12,7 @@ pub fn holds(c: &Condition, ctx: &SpawnContext<'_>) -> bool {
     match c {
         Condition::Biome { ids, tags } => ctx
             .biome
-            .is_some_and(|b| ids.contains(&b.name) || tags.iter().any(|t| b.is(t))),
+            .is_some_and(|b| ids.contains(&b.name) || tags.iter().any(|t| b.is_named(t))),
         Condition::Structure(ids) => {
             let Some(level) = ctx.level else {
                 return false;

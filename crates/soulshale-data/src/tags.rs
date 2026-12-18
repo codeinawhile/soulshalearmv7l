@@ -1,8 +1,8 @@
 //! Typed handles of Vanilla's built-in tags of the registries code tests (`minecraft:item`,
-//! `minecraft:block`, `minecraft:entity_type`), generated from the pinned version: a misspelt
-//! tag does not compile. A handle is the tag's number among the built-in tags of its registry;
-//! the game data resolves the loaded members of every tag once per (re)load, so testing a
-//! handle needs no name lookup.
+//! `minecraft:block`, `minecraft:entity_type`, `minecraft:worldgen/biome`), generated from the
+//! pinned version: a misspelt tag does not compile. A handle is the tag's number among the
+//! built-in tags of its registry; the game data resolves the loaded members of every tag once
+//! per (re)load, so testing a handle needs no name lookup.
 
 macro_rules! tag_type {
     ($(#[$doc:meta])* $ty:ident, $module:ident) => {
@@ -63,6 +63,12 @@ tag_type!(
     entity_type
 );
 
+tag_type!(
+    /// A built-in `minecraft:worldgen/biome` tag (`BiomeTags`).
+    BiomeTag,
+    biome
+);
+
 /// The built-in `minecraft:item` tags (`item::LOGS`).
 pub mod item {
     pub use crate::generated::tags::item::*;
@@ -76,6 +82,11 @@ pub mod block {
 /// The built-in `minecraft:entity_type` tags (`entity_type::UNDEAD`).
 pub mod entity_type {
     pub use crate::generated::tags::entity_type::*;
+}
+
+/// The built-in `minecraft:worldgen/biome` tags (`biome::IS_FOREST`).
+pub mod biome {
+    pub use crate::generated::tags::biome::*;
 }
 
 #[cfg(test)]
