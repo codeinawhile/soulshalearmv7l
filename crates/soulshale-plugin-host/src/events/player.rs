@@ -372,15 +372,22 @@ impl PluginHost {
     }
 
     /// A player clicked a dialog button or link with a custom action (`custom_click_action`):
-    /// `payload` is its payload as SNBT, empty without one.
-    pub fn player_custom_click(&self, player: u128, action: &str, payload: &str) {
+    /// `payload` is its payload as SNBT, empty without one; `world` is the player's world,
+    /// read-only for the handlers.
+    pub fn player_custom_click(
+        &self,
+        world: Option<&mut dyn crate::api::World>,
+        player: u128,
+        action: &str,
+        payload: &str,
+    ) {
         let kind = event::PLAYER_CUSTOM_CLICK;
         if !self.wants(kind) {
             return;
         }
         self.inner.fire_kind(
             kind,
-            None,
+            world,
             false,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
