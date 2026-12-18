@@ -17,7 +17,6 @@ use soulshale_data::names;
 use crate::spawn_data::INSTALLED;
 pub(crate) use crate::spawn_data::biome_at;
 pub use crate::spawn_data::{BiomeSpawns, SpawnEntry};
-use soulshale_chunk::HeightmapKind;
 use soulshale_data::entity::EntityTypeId;
 use soulshale_world::entity::EntityId;
 
@@ -753,12 +752,8 @@ fn spawn_animals(
     seed: i64,
     difficulty: Difficulty,
 ) {
-    let source = BlockPos::new(chunk.x * 16 + 8, 0, chunk.z * 16 + 8);
-    let biome = level.biome(BlockPos::new(
-        source.x,
-        surface_y(level, HeightmapKind::WorldSurface, source.x, source.z),
-        source.z,
-    ));
+    // `sourcePos`: the chunk's corner at the top of the world.
+    let biome = level.biome(BlockPos::new(chunk.x * 16, level.max_y(), chunk.z * 16));
     let Some(b) = table.biome(biome) else {
         return;
     };
@@ -777,6 +772,19 @@ fn spawn_animals(
         ^ seed;
     random.set_seed(decoration);
     let (xo, zo) = (chunk.x * 16, chunk.z * 16);
+    // `WorldGenRegion.getRandom()`: the region's own random for the spawn rules and
+    // `finalizeSpawn` (Vanilla's positional one; this one is distribution equal), so they
+    // draw nothing from the placement random above.
+    let mut region = {
+        use soulshale_base::random::PositionalRandomFactory;
+        let state = soulshale_worldgen::random_state::RandomState::without_noises(seed, false);
+        LegacyRandom::new(
+            state
+                .random_factory("minecraft:worldgen_region_random")
+                .at(xo, 0, zo)
+                .next_long(),
+        )
+    };
     while random.next_float() < probability {
         let Some(entry) = pick(&mobs, &mut random) else {
             continue;
@@ -800,58 +808,57 @@ fn spawn_animals(
                     let fz =
                         f64::from(z).clamp(f64::from(zo) + width, f64::from(zo) + 16.0 - width);
                     let at = Vec3::new(fx, f64::from(pos.y), fz);
-                    let aabb = super::Dimensions::of(entry.type_id).bounding_box(at);
+                    // `getSpawnAABB`; a region has no entities to collide with.
+                    let aabb = crate::block::spawner::spawn_aabb(entry.type_id, at);
                     let mut scratch = Vec::new();
                     let block = BlockPos::containing(fx, f64::from(pos.y), fz);
-                    let rules = Kind::of(entry.type_id).is_some_and(|k| {
-                        check_spawn_rules(
+                    let kind = Kind::of(entry.type_id);
+                    // A blocked spot, failed spawn rules or a type that is no mob: Vanilla's
+                    // `continue` tries the same spot again, without moving on.
+                    let Some(kind) = kind.filter(|&k| {
+                        physics::no_collision(&level.view(), &aabb, &mut scratch)
+                            && check_spawn_rules(
+                                level,
+                                env,
+                                k,
+                                block,
+                                &mut region,
+                                SpawnReason::ChunkGeneration,
+                            )
+                    }) else {
+                        continue;
+                    };
+                    let y_rot = random.next_float() * 360.0;
+                    let seed = crate::seeds::new_entity_seed(&level.seeds);
+                    let mut mob = MobData::new(kind, seed);
+                    if mob_check_spawn_rules(level, env, &mob, block)
+                        && check_spawn_obstruction(level, env, &mob, at)
+                    {
+                        let extra = finalize_in_group(
                             level,
+                            Some(table),
                             env,
-                            k,
+                            &mut mob,
                             block,
-                            &mut random,
+                            difficulty,
+                            group_index,
+                            &mut group,
                             SpawnReason::ChunkGeneration,
-                        )
-                    });
-                    if physics::no_collision(&level.view(), &aabb, &mut scratch) && rules {
-                        let kind = Kind::of(entry.type_id);
-                        let y_rot = random.next_float() * 360.0;
-                        if let Some(kind) = kind {
-                            let seed = crate::seeds::new_entity_seed(&level.seeds);
-                            let mut mob = MobData::new(kind, seed);
-                            if mob_check_spawn_rules(level, env, &mob, block)
-                                && check_spawn_obstruction(level, env, &mob, at)
-                            {
-                                let extra = finalize_in_group(
-                                    level,
-                                    Some(table),
-                                    env,
-                                    &mut mob,
-                                    block,
-                                    difficulty,
-                                    group_index,
-                                    &mut group,
-                                    SpawnReason::ChunkGeneration,
-                                    // `WorldGenRegion.getRandom()` is a positional random of
-                                    // the region; this one is distribution equal.
-                                    &mut random,
-                                );
-                                group_index += 1;
-                                add_mob_looking(
-                                    level,
-                                    mob,
-                                    at,
-                                    (y_rot, natural_look(seed)),
-                                    extra,
-                                    SpawnReason::ChunkGeneration,
-                                );
-                                success = true;
-                            } else {
-                                // The rejected mob was created all the same: its entity id
-                                // is taken.
-                                let _ = level.network_ids().next();
-                            }
-                        }
+                            &mut region,
+                        );
+                        group_index += 1;
+                        add_mob_looking(
+                            level,
+                            mob,
+                            at,
+                            (y_rot, natural_look(seed)),
+                            extra,
+                            SpawnReason::ChunkGeneration,
+                        );
+                        success = true;
+                    } else {
+                        // The rejected mob was created all the same: its entity id is taken.
+                        let _ = level.network_ids().next();
                     }
                 }
                 x += random.next_int_bounded(5) - random.next_int_bounded(5);
