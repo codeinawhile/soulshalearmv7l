@@ -444,7 +444,10 @@ fn plan_dwo(profile: &Path, now: SystemTime, opts: &Options) -> Vec<DwoUnit> {
         if ext == "dwo" {
             let unit = units.entry(hash).or_default();
             if unit.0.is_empty() {
-                name.split('.').next().unwrap_or_default().clone_into(&mut unit.0);
+                name.split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .clone_into(&mut unit.0);
             }
             unit.1.push(path);
         } else if !matches!(ext, "d" | "rmeta" | "o" | "dwp")
