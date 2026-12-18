@@ -301,7 +301,8 @@ fn teleport_destination(
     Some(to)
 }
 
-/// A synchronous player move cannot accept a delayed world transfer or an unloaded destination.
+/// A synchronous player move cannot accept a delayed world transfer. An unloaded destination
+/// is fine, as for Paper's `Player.teleport`: the player's chunk tickets follow it there.
 pub fn teleport_local_player(
     level: &mut Level,
     id: soulshale_world::entity::EntityId,
@@ -319,7 +320,6 @@ pub fn teleport_local_player(
     let pos = place.vec();
     place.world.is_none()
         && in_spawnable_bounds(pos)
-        && level.is_loaded(soulshale_base::BlockPos::containing(pos.x, pos.y, pos.z))
         && apply_teleport(level, id, pos, 0, place.yaw, place.pitch)
 }
 

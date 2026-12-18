@@ -47,6 +47,8 @@ pub(super) trait LivePort {
     fn pregen(&self) -> Option<&super::TicketLevels>;
     /// The world's tick.
     fn tick(&self) -> u64;
+    /// The tick a chunk that leaves the loaded levels now unloads at.
+    fn unload_at(&self) -> u64;
     /// The level of a chunk: the lower of its ticket and generation level.
     fn level(&self, pos: ChunkPos) -> u8;
     /// Gives a chunk with a ticket that is being generated its generation ticket.
@@ -523,7 +525,7 @@ impl ChunkSystem {
             }
             holder.level = new;
             // At least one tick later, like full chunks.
-            holder.unload_at = Some(port.tick() + self.settings.unload_delay.max(1));
+            holder.unload_at = Some(port.unload_at());
             self.unload_candidates.insert(pos);
             // A queued load nobody needs any more is dropped before IO and decoding.
             if holder.chunk.is_none()
