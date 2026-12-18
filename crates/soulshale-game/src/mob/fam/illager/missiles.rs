@@ -1011,7 +1011,7 @@ pub fn load(d: &mut MissileData, tag: &Compound) {
             d.acceleration = double("acceleration_power").unwrap_or(0.1);
             d.explosion_power = int("ExplosionPower").unwrap_or(1);
             if d.item.is_empty() {
-                d.item = super::super::super::equipment::stack(names::item::FIRE_CHARGE);
+                *d.item = super::super::super::equipment::stack(names::item::FIRE_CHARGE);
             }
         }
         MissileKind::ShulkerBullet => {

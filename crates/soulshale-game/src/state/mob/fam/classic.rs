@@ -39,10 +39,10 @@ pub struct Chicken {
 }
 
 /// `EnderMan`: the carried block and the stare.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Enderman {
     /// `DATA_CARRY_STATE`.
-    pub carried: Option<BlockState>,
+    pub carried: crate::state::cut::Tracked<Option<BlockState>>,
     /// `DATA_CREEPY`.
     pub creepy: bool,
     /// `DATA_STARED_AT` (only plugins set it: the server plays the stare sound itself).
@@ -54,7 +54,7 @@ pub struct Enderman {
 }
 
 /// The state of a classic kind that has one.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub enum State {
     Creeper(Creeper),
     Sheep(Sheep),

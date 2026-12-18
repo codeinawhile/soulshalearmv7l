@@ -313,7 +313,7 @@ pub fn enderman_leave_block(t: &mut Tick<'_, '_>) {
     let y = soulshale_base::math::floor(p.y + m.random.next_double() * 2.0);
     let z = soulshale_base::math::floor(p.z - 1.0 + m.random.next_double() * 2.0);
     let pos = BlockPos::new(x, y, z);
-    let Some(carried) = classic::enderman(t.mob_ref()).carried else {
+    let Some(carried) = *classic::enderman(t.mob_ref()).carried else {
         return;
     };
     let here = t.level.block(pos);
@@ -345,7 +345,7 @@ pub fn enderman_leave_block(t: &mut Tick<'_, '_>) {
     t.cx.actions.push(WorldAction::PlaceShaped(pos, carried));
     let place = crate::game_events::events().block_place;
     super::super::living::post_game_event(t, place, block_center(pos), Some(carried));
-    classic::enderman_mut(t.mob()).carried = None;
+    *classic::enderman_mut(t.mob()).carried = None;
     t.core_mut().mark_data_dirty();
 }
 
@@ -385,7 +385,7 @@ pub fn enderman_take_block(t: &mut Tick<'_, '_>) {
         .push(WorldAction::SetBlock(pos, BlockState::AIR, 3));
     let destroy = crate::game_events::events().block_destroy;
     super::super::living::post_game_event(t, destroy, block_center(pos), Some(state));
-    classic::enderman_mut(t.mob()).carried = Some(state.block().default_state());
+    *classic::enderman_mut(t.mob()).carried = Some(state.block().default_state());
     t.core_mut().mark_data_dirty();
 }
 

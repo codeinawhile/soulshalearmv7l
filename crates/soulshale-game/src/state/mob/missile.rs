@@ -39,7 +39,7 @@ pub enum MissileKind {
 
 /// The data of a projectile. The fields beyond the common ones are used as each kind needs
 /// them; the owning family documents its use.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, soulshale_macros::CutTracked)]
 pub struct MissileData {
     pub kind: MissileKind,
     /// The entity that shot it (`Projectile.owner`), when loaded; looked up again by
@@ -55,7 +55,7 @@ pub struct MissileData {
     pub touching_water: bool,
     pub fluid_tracked: bool,
     /// The item it shows or carries (snowball, potion, trident, fireball item).
-    pub item: ItemStack,
+    pub item: crate::state::cut::Tracked<ItemStack>,
     /// `AbstractHurtingProjectile.accelerationPower`.
     pub acceleration: f64,
     /// Explosion power of large fireballs (`ExplosionPower`).

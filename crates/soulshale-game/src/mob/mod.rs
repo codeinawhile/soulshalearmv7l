@@ -16,6 +16,7 @@ pub(crate) mod brain;
 pub(crate) mod combat;
 pub(crate) mod common;
 pub(crate) mod conversion;
+mod cut_watch;
 pub(crate) mod entity_nbt;
 pub(crate) mod equipment;
 pub(crate) mod fam;
@@ -389,7 +390,7 @@ impl MobData {
             last_known_pos: None,
             known_speed: Vec3::ZERO,
             stabbed: Vec::new(),
-            sheared: false,
+            sheared: crate::state::cut::Tracked::new(false),
             climbing: false,
             goal_path: None,
             // Chickens, cows and pigs start as the temperate variant (registry index 1).
@@ -905,7 +906,9 @@ pub fn tick(
     cx: &mut MobContext,
     id: EntityId,
 ) {
+    let watch = cut_watch::TickWatch::start(ents, env.out, &cx.actions);
     ents.with_ticking_mob(id, |ents| tick_inner(level, ents, env, cx, id));
+    watch.finish(ents, env.out, &cx.actions, id);
 }
 
 fn tick_inner(
@@ -986,7 +989,9 @@ pub fn think(
     cx: &mut MobContext,
     id: EntityId,
 ) {
+    let watch = cut_watch::TickWatch::start(ents, env.out, &cx.actions);
     ents.with_ticking_mob(id, |ents| think_inner(level, ents, env, cx, id));
+    watch.finish(ents, env.out, &cx.actions, id);
 }
 
 fn think_inner(

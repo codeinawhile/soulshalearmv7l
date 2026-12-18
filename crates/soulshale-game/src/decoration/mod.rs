@@ -47,7 +47,7 @@ impl Decor {
             silent: false,
             invulnerable: false,
             tick_count: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             random: soulshale_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(seeds)),
         }
     }
@@ -63,7 +63,7 @@ impl Decor {
             silent: false,
             invulnerable: false,
             tick_count: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             random: soulshale_base::random::LegacyRandom::new(0),
         }
     }
@@ -704,7 +704,7 @@ pub fn load(
         None => Decor::new(seeds, data),
     };
     read_base(&mut d, tag, &mut flags);
-    d.extra = tag.clone();
+    *d.extra = tag.clone();
     for k in BASE_KEYS.iter().chain(kind_keys(kind)) {
         d.extra.remove(k);
     }
@@ -813,7 +813,7 @@ pub fn apply_nbt(
     };
     read_base(&mut fresh, tag, &mut flags);
     fresh.tick_count = tick;
-    fresh.extra = tag.clone();
+    *fresh.extra = tag.clone();
     for k in BASE_KEYS.iter().chain(kind_keys(kind)) {
         fresh.extra.remove(k);
     }

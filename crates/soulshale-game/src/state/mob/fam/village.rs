@@ -3,10 +3,10 @@ use soulshale_gamedata::trading::MerchantOffers;
 use soulshale_world::entity::EntityId;
 
 /// What villagers and wandering traders share (`AbstractVillager`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
 pub struct Merchant {
     /// `offers`: `None` until first asked for (`getOffers` generates them).
-    pub offers: Option<MerchantOffers>,
+    pub offers: crate::state::cut::Tracked<Option<MerchantOffers>>,
     /// `tradingPlayer`.
     pub trading_player: Option<EntityId>,
     /// Session of a trading player owned by another world. Its entity id is not local.
@@ -14,7 +14,7 @@ pub struct Merchant {
     /// `DATA_UNHAPPY_COUNTER`.
     pub unhappy_counter: i32,
     /// The `SimpleContainer(8)` inventory.
-    pub inventory: [ItemStack; 8],
+    pub inventory: crate::state::cut::Tracked<[ItemStack; 8]>,
     /// `Villager.villagerXp` (`Xp`).
     pub villager_xp: i32,
     /// `Villager.lastRestockGameTime` (`LastRestock`).
@@ -33,7 +33,7 @@ pub struct Merchant {
 }
 
 /// The kind state of the family's mobs (in [`super::Ext::Village`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
 pub struct State {
     pub merchant: Merchant,
     pub villager: villager::Villager,

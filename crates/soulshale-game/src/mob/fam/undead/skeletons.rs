@@ -411,7 +411,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if m.kind != Kind::Bogged || crate::item::item_id(ix.stack).name() != names::item::SHEARS {
         return Interaction::Pass;
     }
-    if ss(m).is_some_and(|s| s.sheared) || !crate::gameplay_actions::shear_ok(ix) {
+    if ss(m).is_some_and(|s| *s.sheared) || !crate::gameplay_actions::shear_ok(ix) {
         return Interaction::Pass;
     }
     shear(
@@ -435,7 +435,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
 
 /// `Bogged.readyForShearing`.
 pub(crate) fn ready_for_shearing(m: &MobData) -> bool {
-    m.kind == Kind::Bogged && !ss(m).is_some_and(|s| s.sheared)
+    m.kind == Kind::Bogged && !ss(m).is_some_and(|s| *s.sheared)
 }
 
 /// `Bogged.shear`: the sound, `shearing/bogged` dropped at the top, then sheared.
@@ -472,7 +472,7 @@ pub(crate) fn shear(
     let Some(m) = ents.mob_mut(target) else {
         return;
     };
-    ss_mut(m).sheared = true;
+    *ss_mut(m).sheared = true;
     for stack in drops {
         super::drop_item(env, pos + Vec3::new(0.0, height, 0.0), stack, dropper);
     }
@@ -515,13 +515,13 @@ fn in_tag(
 
 pub fn encode_data(w: &mut DataWriter<'_>, m: &MobData) {
     if m.kind == Kind::Bogged {
-        w.boolean(16, ss(m).is_some_and(|s| s.sheared), false);
+        w.boolean(16, ss(m).is_some_and(|s| *s.sheared), false);
     }
 }
 
 pub fn save(_data: Option<&soulshale_gamedata::GameData>, m: &MobData, out: &mut Compound) {
     if m.kind == Kind::Bogged {
-        out.insert("sheared", ss(m).is_some_and(|s| s.sheared));
+        out.insert("sheared", ss(m).is_some_and(|s| *s.sheared));
     }
 }
 
@@ -529,7 +529,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
     let s = ss_mut(m);
     s.reassess = true;
     if m.kind == Kind::Bogged {
-        ss_mut(m).sheared = tag.get_bool_or("sheared", false);
+        *ss_mut(m).sheared = tag.get_bool_or("sheared", false);
     }
 }
 
@@ -632,11 +632,11 @@ mod tests {
     fn bogged_sheared_round_trip() {
         let data: Option<&soulshale_gamedata::GameData> = None;
         let mut m = MobData::new(Kind::Bogged, 1);
-        ss_mut(&mut m).sheared = true;
+        *ss_mut(&mut m).sheared = true;
         let mut out = Compound::new();
         save(data, &m, &mut out);
         let mut n = MobData::new(Kind::Bogged, 2);
         load(&mut n, &out);
-        assert!(ss(&n).is_some_and(|s| s.sheared));
+        assert!(ss(&n).is_some_and(|s| *s.sheared));
     }
 }

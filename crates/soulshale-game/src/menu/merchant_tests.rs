@@ -126,7 +126,7 @@ fn a_trade_pays_uses_the_offer_and_gives_experience() {
     );
     if let Some(m) = level.entities.mob_mut(id) {
         let s = village::state_mut(m);
-        s.merchant.offers = Some(MerchantOffers(vec![offer]));
+        *s.merchant.offers = Some(MerchantOffers(vec![offer]));
         s.merchant.trading_player = Some(id);
     }
     let mut inv = PlayerInventory::default();

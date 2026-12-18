@@ -163,7 +163,7 @@ pub fn release(
         // `AbstractArrow`: an `intangible_projectile` stack makes it creative only, like a
         // creative player's throw.
         let intangible = crate::crossbow::is_intangible(&thrown);
-        data.item = thrown;
+        *data.item = thrown;
         data.pickup = if creative || intangible { 2 } else { 1 };
         let id = crate::mob::missile::spawn_from_rotation(
             env.seeds,

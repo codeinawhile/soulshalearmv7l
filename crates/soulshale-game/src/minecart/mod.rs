@@ -171,7 +171,7 @@ impl MinecartData {
             custom_name: None,
             tick_count: 0,
             random: LegacyRandom::new(seed),
-            items: vec![ItemStack::EMPTY; kind.container_size()],
+            items: crate::state::cut::Tracked::new(vec![ItemStack::EMPTY; kind.container_size()]),
             loot_table: None,
             enabled: true,
             consumed_item: false,
@@ -184,7 +184,7 @@ impl MinecartData {
             ignited_by: None,
             command: crate::block::technical::command_block::BaseCommandBlock::default(),
             last_activated: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             spawner: (kind == MinecartKind::Spawner).then(Box::default),
             lerp_steps: Vec::new(),
         }

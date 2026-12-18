@@ -541,6 +541,10 @@ impl WorldFactory {
         dimension: &str,
         seed: i64,
     ) {
+        level.set_journal_cut(
+            config.server.storage.journal_cut,
+            config.server.storage.journal_cut_verify,
+        );
         level.set_game_time(global.world.level.game_time());
         level.generation = self
             .terrains

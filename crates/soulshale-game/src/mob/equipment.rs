@@ -42,7 +42,7 @@ pub use crate::state::mob::equipment::Equipment;
 impl Default for Equipment {
     fn default() -> Self {
         Equipment {
-            items: Default::default(),
+            items: crate::state::cut::Tracked::default(),
             drop_chances: [DEFAULT_DROP_CHANCE; 8],
         }
     }

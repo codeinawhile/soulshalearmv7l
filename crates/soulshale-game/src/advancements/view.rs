@@ -196,7 +196,7 @@ fn base_inner(
         v.fall_distance = m.fall_distance;
         v.tick_count = m.tick_count;
         if m.kind == Kind::Sheep {
-            v.sheared = Some(m.sheared);
+            v.sheared = Some(*m.sheared);
         }
         if matches!(m.kind, Kind::Slime | Kind::MagmaCube | Kind::SulfurCube) {
             v.cube_size = Some(Game::size(m));

@@ -2018,6 +2018,7 @@ dependencies = [
  "soulshale-datapack",
  "soulshale-gamedata",
  "soulshale-item",
+ "soulshale-macros",
  "soulshale-nbt",
  "soulshale-platform",
  "soulshale-protocol",

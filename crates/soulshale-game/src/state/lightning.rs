@@ -2,7 +2,7 @@ use soulshale_base::random::LegacyRandom;
 use soulshale_world::entity::EntityId;
 
 /// The kind data of a `lightning_bolt` (`LightningBolt`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, soulshale_macros::CutTracked)]
 pub struct LightningData {
     /// Ticks of the current flash left (`life`).
     pub life: i32,

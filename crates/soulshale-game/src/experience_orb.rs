@@ -154,11 +154,16 @@ fn try_merge_to_existing<R: RandomSource>(
             found = Some(other);
         }
     });
-    let Some(orb) = found.and_then(|id| entities.experience_orb_mut(id)) else {
+    let Some(found) = found else {
+        return false;
+    };
+    let Some(orb) = entities.experience_orb_mut(found) else {
         return false;
     };
     orb.count = orb.count.saturating_add(1);
     orb.age = 0;
+    // The experience joins this orb's record: it goes into the next cut.
+    entities.cut_mark(found);
     true
 }
 
@@ -1029,6 +1034,8 @@ fn scan_for_merges(entities: &mut Entities, id: EntityId, aabb: Aabb, radius: f6
             d.count = d.count.saturating_add(that.count);
             d.age = d.age.min(that.age);
         }
+        // The other orb's experience moves into this one's record (maybe of another chunk).
+        entities.cut_mark(id);
         entities.despawn(other);
     }
 }

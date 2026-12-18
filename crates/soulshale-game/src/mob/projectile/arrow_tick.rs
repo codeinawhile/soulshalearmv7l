@@ -435,7 +435,7 @@ fn arrow_hit_block(
     *velocity = Vec3::ZERO;
     a.last_state = Some(level.block(hit_pos));
     super::super::missile::hit_block(level, cx, id, hit_pos, at);
-    if let Some(weapon) = &a.weapon {
+    if let Some(weapon) = &*a.weapon {
         super::super::attack::hit_block_effects(
             level,
             ents,
@@ -551,7 +551,7 @@ fn lose_potion(env: &mut Env<'_>, a: &mut ArrowData, id: EntityId, network_id: i
             },
         ),
     });
-    a.item = crate::item::ItemStack::new(
+    *a.item = crate::item::ItemStack::new(
         soulshale_data::registry::ITEM
             .id(names::item::ARROW)
             .unwrap_or(0),
@@ -665,7 +665,7 @@ fn hit_entity(
     let velocity = *h.velocity;
     let pow = velocity.length_sqr().sqrt();
     let owner = h.a.owner.filter(|o| ents.store.contains(*o)).unwrap_or(id);
-    let (arrow_damage, knockback) = match &h.a.weapon {
+    let (arrow_damage, knockback) = match &*h.a.weapon {
         Some(w) => weapon_hit_values(ents, env, w, kind, owner, target, h.a.base_damage),
         None => (h.a.base_damage, h.a.knockback),
     };

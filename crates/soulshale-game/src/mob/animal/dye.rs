@@ -23,7 +23,7 @@ pub(super) fn dye_sheep(
         return Interaction::Pass;
     };
     let old = super::super::fam::classic::sheep(m).color;
-    if m.kind != Kind::Sheep || !m.is_alive() || m.sheared || old == color {
+    if m.kind != Kind::Sheep || !m.is_alive() || *m.sheared || old == color {
         return Interaction::Pass;
     }
     let uuid = |ents: &Entities, id| ents.store.get(id).map_or(0, |e| e.uuid());

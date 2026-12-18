@@ -8,7 +8,7 @@ use soulshale_base::{BlockPos, Vec3};
 use soulshale_world::entity::EntityId;
 
 /// The kind state of the family's mobs (in [`super::Ext::Undead`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
 pub enum State {
     #[default]
     None,
@@ -200,7 +200,7 @@ pub(crate) mod phantom {
 
 pub(crate) mod skeletons {
     /// The state of a skeleton.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
     pub struct SkeletonState {
         /// The powder snow conversion of the classic skeleton (`FreezingTime`,
         /// `StrayConversionTime`, `DATA_STRAY_CONVERSION_ID`).
@@ -208,7 +208,7 @@ pub(crate) mod skeletons {
         pub conversion_time: i32,
         pub converting: bool,
         /// `Bogged.isSheared`.
-        pub sheared: bool,
+        pub sheared: crate::state::cut::Tracked<bool>,
         /// `reassessWeaponGoal` is due (after loading or picking up a weapon).
         pub reassess: bool,
     }

@@ -961,7 +961,7 @@ pub fn eat_block(t: &mut Tick<'_, '_>) {
     let at = t.pos();
     super::living::post_game_event(t, crate::game_events::events().eat, at, None);
     // Bukkit's `SheepRegrowWoolEvent`: cancelled, the wool stays off.
-    let regrow = !t.mob_ref().sheared
+    let regrow = !*t.mob_ref().sheared
         || crate::gameplay_actions::allowed_split(
             t.level,
             t.ents,
@@ -971,7 +971,7 @@ pub fn eat_block(t: &mut Tick<'_, '_>) {
         );
     let m = t.mob();
     if regrow {
-        m.sheared = false;
+        *m.sheared = false;
     }
     if m.baby && !m.age_locked {
         m.age = (m.age + 60 * 20).min(0);
@@ -1204,7 +1204,7 @@ pub fn death_loot(m: &mut MobData, killed_by_player: bool) -> Vec<crate::item::I
                 push(rare[i], 1, &mut out);
             }
         }
-        Kind::Sheep if !m.sheared => {
+        Kind::Sheep if !*m.sheared => {
             push(
                 SHEEP_WOOL[usize::from(classic::sheep(m).color & 15)],
                 1,

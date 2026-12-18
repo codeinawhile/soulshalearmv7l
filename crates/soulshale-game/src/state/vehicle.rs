@@ -24,7 +24,7 @@ pub enum Status {
 }
 
 /// The kind data of a boat.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct BoatData {
     pub kind: BoatKind,
     pub status: Status,
@@ -45,7 +45,7 @@ pub struct BoatData {
     pub custom_name: Option<Box<[u8]>>,
     pub tick_count: i32,
     /// The 27 slots of a chest boat or raft (empty for the others).
-    pub items: Vec<ItemStack>,
+    pub items: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `LootTable` and `LootTableSeed` of a chest boat until the loot is rolled
     /// ([`crate::block::chest_loot::unpack_entity`]).
     pub loot_table: Option<(String, i64)>,

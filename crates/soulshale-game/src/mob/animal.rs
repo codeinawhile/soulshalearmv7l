@@ -858,7 +858,7 @@ fn own_interact(
         Kind::Sheep if name == names::item::SHEARS => {
             let ready = ents
                 .mob(target)
-                .is_some_and(|m| m.is_alive() && !m.sheared && !m.baby);
+                .is_some_and(|m| m.is_alive() && !*m.sheared && !m.baby);
             // Bukkit's `PlayerShearEntityEvent`: cancelled, nothing happens.
             if ready
                 && crate::gameplay_actions::player_shear(
@@ -1148,7 +1148,7 @@ pub(crate) fn shear_sheep(
         }
     }
     if let Some(m) = ents.mob_mut(target) {
-        m.sheared = true;
+        *m.sheared = true;
     }
     if let Some(mut e) = ents.store.get_mut(target) {
         e.mark_data_dirty();

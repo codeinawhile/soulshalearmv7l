@@ -91,7 +91,7 @@ pub fn player_slot(inventory: &PlayerInventory, index: i32) -> Option<EntitySlot
 /// The stack in a slot of an entity (`SlotAccess.get`).
 pub fn slot_get(entities: &Entities, id: EntityId, slot: EntitySlot) -> ItemStack {
     let stack = match slot {
-        EntitySlot::ItemEntity => entities.item(id).map(|i| &i.stack),
+        EntitySlot::ItemEntity => entities.item(id).map(|i| &*i.stack),
         EntitySlot::Inventory(_)
         | EntitySlot::EnderChest(_)
         | EntitySlot::Cursor
@@ -187,7 +187,7 @@ pub fn slot_write(
     let entities = &mut level.entities;
     if let EntitySlot::ItemEntity = slot {
         return written(entities.item_mut(id).is_some_and(|i| {
-            i.stack = stack;
+            *i.stack = stack;
             true
         }));
     }

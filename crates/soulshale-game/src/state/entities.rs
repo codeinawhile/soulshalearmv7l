@@ -6,7 +6,7 @@ use soulshale_data::block::BlockState;
 use soulshale_world::entity::{EntityId, EntityStore};
 
 /// A leash knot (`LeashFenceKnotEntity`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct KnotData {
     /// The fence block (`BlockAttachedEntity.pos`).
     pub pos: BlockPos,
@@ -18,7 +18,7 @@ pub struct KnotData {
 }
 
 /// The kind data of a `falling_block` (`FallingBlockEntity`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent flags of `FallingBlockEntity` as Vanilla keeps them"
@@ -50,11 +50,11 @@ pub struct FallingBlockData {
     /// roll.
     pub seed: i64,
     /// `blockData` (`TileEntityData`): merged into the block entity of the landed block.
-    pub block_data: Option<Box<soulshale_nbt::Compound>>,
+    pub block_data: crate::state::cut::Tracked<Option<Box<soulshale_nbt::Compound>>>,
 }
 
 /// The kind data of a `tnt` entity (`PrimedTnt`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct PrimedTntData {
     /// Ticks until it explodes (`DATA_FUSE_ID`).
     pub fuse: i32,
@@ -166,12 +166,16 @@ pub struct Entities {
     /// Vehicles and their passengers (`Entity.vehicle`, `Entity.passengers`).
     pub(crate) riding: Riding,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.
-    pub(crate) leashes: FxHashMap<EntityId, EntityId>,
+    pub(crate) leashes:
+        crate::state::cut::TrackedMap<EntityId, EntityId, soulshale_base::hash::FxBuildHasher>,
     /// The goals plugins added to mobs, out of line: mobs without any keep Vanilla's goals
     /// (see [`crate::mob::goals::plugin`]).
     pub plugin_goals: crate::state::mob::goals::plugin::PluginGoals,
     /// The seam where entities enter and leave the level ([`membership`]).
     pub(crate) membership: membership::Membership,
+    /// What the next journal cut must write besides the tracked fields
+    /// ([`crate::state::cut`]).
+    pub(crate) cut: crate::state::cut::CutMarks,
 }
 
 /// The plugin hooks [`Entities`] keeps ([`Entities::hooks_for`]).

@@ -29,11 +29,11 @@ pub struct Transformation {
 }
 
 /// What a display shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub enum Shown {
     Block(BlockState),
     Item {
-        item: ItemStack,
+        item: crate::state::cut::Tracked<ItemStack>,
         /// `ItemDisplayContext` id.
         context: u8,
     },
@@ -49,7 +49,7 @@ pub enum Shown {
 }
 
 /// A display entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Display {
     pub transformation: Transformation,
     /// `interpolation_duration`.

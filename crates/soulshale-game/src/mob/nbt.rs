@@ -243,7 +243,7 @@ pub fn save_mob(
             }
             if m.kind == Kind::Sheep {
                 out.insert("Color", super::fam::classic::sheep(m).color as i8);
-                out.insert("Sheared", m.sheared);
+                out.insert("Sheared", *m.sheared);
             } else {
                 let (variants, sounds) = super::kinds::farm_registries(m.kind);
                 let v = super::variants::entry_name(variants, m.variant, || {
@@ -267,7 +267,7 @@ pub fn save_mob(
         }
         Kind::Skeleton => super::fam::undead::skeletons::save_conversion(m, &mut out),
         Kind::Enderman => {
-            if let Some(state) = super::fam::classic::enderman(m).carried {
+            if let Some(state) = *super::fam::classic::enderman(m).carried {
                 out.insert(
                     "carriedBlockState",
                     crate::level::block_entity::write_state_codec(state),
@@ -518,7 +518,7 @@ fn read_mob(m: &mut MobData, tag: &Compound) {
             if kind == Kind::Sheep {
                 super::fam::classic::sheep_mut(m).color =
                     u8::try_from(int(tag, "Color").unwrap_or(0) & 15).unwrap_or(0);
-                m.sheared = tag.get_bool_or("Sheared", false);
+                *m.sheared = tag.get_bool_or("Sheared", false);
             } else {
                 let (variants, sounds) = super::kinds::farm_registries(kind);
                 let id = |name: &str| {
@@ -562,7 +562,7 @@ fn read_mob(m: &mut MobData, tag: &Compound) {
                 .get("carriedBlockState")
                 .and_then(crate::level::block_entity::read_state_codec)
                 .filter(|s| !s.is_air());
-            super::fam::classic::enderman_mut(m).carried = carried;
+            *super::fam::classic::enderman_mut(m).carried = carried;
             super::common::load_anger(m, tag, 0);
         }
         Kind::Spider => {}
@@ -751,7 +751,7 @@ pub fn load_arrow(
             fire: int(tag, "Fire").unwrap_or(0).max(0),
             touching_water: false,
             fluid_tracked: false,
-            item,
+            item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: int(tag, "Duration").unwrap_or(200),
             has_been_shot: tag.get_bool_or("HasBeenShot", false),
@@ -763,10 +763,10 @@ pub fn load_arrow(
                 tag.get("SoundEvent"),
                 Some(Tag::String(s)) if s.as_str() == names::sound_event::ITEM_CROSSBOW_HIT
             ),
-            weapon: match tag.get("weapon") {
+            weapon: crate::state::cut::Tracked::new(match tag.get("weapon") {
                 Some(Tag::Compound(c)) => Some(soulshale_item::item_nbt::stack_from_nbt(c)),
                 _ => None,
-            },
+            }),
             last_deflected: None,
         },
     ))
@@ -806,7 +806,7 @@ pub fn apply_arrow(a: &mut super::projectile::ArrowData, kind: EntityTypeId, tag
     a.left_owner = tag.get_bool_or("LeftOwner", false);
     a.pickup = u8::try_from(int(tag, "pickup").unwrap_or(0).clamp(0, 2)).unwrap_or(0);
     a.fire = int(tag, "Fire").unwrap_or(0).max(0);
-    a.item = arrow_item(kind, tag);
+    *a.item = arrow_item(kind, tag);
     a.spectral_duration = int(tag, "Duration").unwrap_or(200);
     a.has_been_shot = tag.get_bool_or("HasBeenShot", false);
     a.pierce_level = u8::try_from(int(tag, "PierceLevel").unwrap_or(0).clamp(0, 127)).unwrap_or(0);
@@ -814,7 +814,7 @@ pub fn apply_arrow(a: &mut super::projectile::ArrowData, kind: EntityTypeId, tag
         tag.get("SoundEvent"),
         Some(Tag::String(s)) if s.as_str() == names::sound_event::ITEM_CROSSBOW_HIT
     );
-    a.weapon = match tag.get("weapon") {
+    *a.weapon = match tag.get("weapon") {
         Some(Tag::Compound(c)) => Some(soulshale_item::item_nbt::stack_from_nbt(c)),
         _ => None,
     };

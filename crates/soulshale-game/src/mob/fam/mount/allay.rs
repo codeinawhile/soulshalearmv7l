@@ -368,7 +368,7 @@ pub fn on_die(h: &mut Hurt<'_, '_>) {
     let Some(m) = h.ents.mob_mut(h.target) else {
         return;
     };
-    let inv = std::mem::take(&mut allay_mut(m).inventory);
+    let inv = std::mem::take(&mut *allay_mut(m).inventory);
     let mut held = m.equipment.get(EquipmentSlot::MainHand).clone();
     // The held item is guaranteed (`dropEquipment`), not by chance, unless it vanishes.
     if crate::mob::equipment::prevents_drop(h.level.game_data(), &held) {
@@ -489,7 +489,7 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
         // `SimpleContainer.addItem`.
         let a = allay_mut(t.mob());
         let added = if a.inventory.is_empty() {
-            a.inventory = stack.clone();
+            *a.inventory = stack.clone();
             stack.count
         } else {
             let max = crate::item::max_stack_size(&a.inventory);
@@ -542,7 +542,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let inv = ix.ents.mob_mut(ix.target).map(|m| {
             m.equipment
                 .set(EquipmentSlot::MainHand, ItemStack::default());
-            std::mem::take(&mut allay_mut(m).inventory)
+            std::mem::take(&mut *allay_mut(m).inventory)
         });
         sound_for_player(ix, names::sound_event::ENTITY_ALLAY_ITEM_TAKEN);
         // `swing(MAIN_HAND, itemInHand.getInteractAnimation())`: no Vanilla item has an
@@ -702,7 +702,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
         a.vibration = VibrationData::default();
         a.vibration_uuids = None;
     }
-    a.inventory = inv.unwrap_or_default();
+    *a.inventory = inv.unwrap_or_default();
     a.duplication_cooldown = cooldown;
     super::ai::load_brain(m, tag);
 }
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn inventory_round_trip() {
         let mut m = MobData::new(Kind::Allay, 1);
-        allay_mut(&mut m).inventory = stack("minecraft:stone", 12);
+        *allay_mut(&mut m).inventory = stack("minecraft:stone", 12);
         allay_mut(&mut m).duplication_cooldown = 55;
         let mut out = Compound::new();
         save(&m, &mut out);

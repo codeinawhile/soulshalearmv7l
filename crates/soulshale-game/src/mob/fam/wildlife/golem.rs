@@ -183,7 +183,7 @@ pub(super) fn snow_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
     let (velocity, rot) =
         super::snowball::shoot(&mut own, Vec3::new(xd, yd + yo - start.y, zd), 1.6, 12.0);
     let mut data = MissileData::new(MissileKind::Snowball);
-    data.item = crate::mob::equipment::stack(names::entity_type::SNOWBALL);
+    *data.item = crate::mob::equipment::stack(names::entity_type::SNOWBALL);
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let r = t.mob().random.next_float();
     kinds::play_sound(
@@ -199,7 +199,7 @@ pub(super) fn snow_interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if crate::item::item_id(ix.stack).name() != names::item::SHEARS {
         return Interaction::Pass;
     }
-    if !ix.ents.mob(ix.target).is_some_and(|m| st(m).pumpkin)
+    if !ix.ents.mob(ix.target).is_some_and(|m| *st(m).pumpkin)
         || !crate::gameplay_actions::shear_ok(ix)
     {
         return Interaction::Pass;
@@ -246,7 +246,7 @@ pub(crate) fn snow_shear(
     );
     let eye = ents.mob(target).map_or(1.7, crate::mob::eye_height);
     if let Some(m) = ents.mob_mut(target) {
-        st_mut(m).pumpkin = false;
+        *st_mut(m).pumpkin = false;
     }
     if let Some(mut e) = ents.store.get_mut(target) {
         e.mark_data_dirty();
