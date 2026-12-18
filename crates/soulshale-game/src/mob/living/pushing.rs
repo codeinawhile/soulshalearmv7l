@@ -6,7 +6,7 @@ use super::super::Tick;
 use super::{hurt_self, on_climbable, pushable};
 use crate::rules::Rule;
 use crate::state::damage::DamageSource;
-use crate::state::entities::is_position_entity_ticking;
+use crate::state::entities::{is_chunk_entity_ticking, is_position_entity_ticking};
 use crate::state::{Entities, MobData};
 use soulshale_base::Vec3;
 use soulshale_base::random::RandomSource;
@@ -24,35 +24,170 @@ fn golem_push(t: &mut Tick<'_, '_>, other: EntityId) {
     }
 }
 
+/// The block and chunk facts of one `pushEntities` query. Nothing changes the blocks or the
+/// ticking chunks while the query filters its candidates, so a crowd standing on a few blocks
+/// looks each of them up once instead of once per entity.
+#[derive(Default)]
+struct PushMemo {
+    chunk: Option<((i32, i32), bool)>,
+    /// Direct-mapped by [`PushMemo::slot`].
+    climbable: [Option<(soulshale_base::BlockPos, bool)>; 8],
+}
+
+impl PushMemo {
+    /// [`is_position_entity_ticking`] in the block `pos`.
+    fn entity_ticking(
+        &mut self,
+        chunks: &soulshale_world::chunks::Chunks,
+        store: &soulshale_world::entity::EntityStore,
+        pos: soulshale_base::BlockPos,
+    ) -> bool {
+        let key = (pos.x >> 4, pos.z >> 4);
+        if let Some((k, v)) = self.chunk
+            && k == key
+        {
+            return v;
+        }
+        let v = is_chunk_entity_ticking(chunks, store, key.0, key.1);
+        self.chunk = Some((key, v));
+        v
+    }
+
+    /// [`super::travel::climbable_at`] at `pos`.
+    fn climbable(
+        &mut self,
+        level: &crate::state::Level,
+        facts: &crate::survival::blocks::BlockFacts,
+        pos: soulshale_base::BlockPos,
+    ) -> bool {
+        let slot = &mut self.climbable[Self::slot(pos)];
+        if let Some((p, v)) = *slot
+            && p == pos
+        {
+            return v;
+        }
+        let v = super::travel::climbable_at(level, facts, pos);
+        *slot = Some((pos, v));
+        v
+    }
+
+    /// The slot of `pos` in [`PushMemo::climbable`]: neighbouring blocks get different slots.
+    fn slot(pos: soulshale_base::BlockPos) -> usize {
+        usize::try_from((pos.x & 1) | ((pos.y & 1) << 1) | ((pos.z & 1) << 2)).unwrap_or(0)
+    }
+}
+
 // LivingEntity.isPushable checks the feet of the other entity too.
 fn climbing(
     level: &crate::state::Level,
     facts: &crate::survival::blocks::BlockFacts,
     ents: &crate::state::Entities,
     id: EntityId,
+    kind: Option<super::super::Kind>,
+    feet: Option<soulshale_base::BlockPos>,
+    memo: &mut PushMemo,
 ) -> bool {
     use super::super::Kind;
-    if ents.mob(id).is_some_and(|m| {
+    if kind.is_some_and(|k| {
         matches!(
-            m.kind,
+            k,
             Kind::Spider
                 | Kind::CaveSpider
                 | Kind::Parrot
                 | Kind::Phantom
                 | Kind::HappyGhast
                 | Kind::Ghast
-        ) || m.kind.is_abstract_horse()
+        ) || k.is_abstract_horse()
     }) {
         return false;
     }
+    if let Some(feet) = feet {
+        return memo.climbable(level, facts, feet);
+    }
     ents.store.get(id).is_some_and(|e| {
         let p = e.pos();
-        super::travel::climbable_at(
+        memo.climbable(
             level,
             facts,
             soulshale_base::BlockPos::containing(p.x, p.y, p.z),
         )
     })
+}
+
+/// The `pushEntities` filter of a mob candidate `o`: `isPushable`, with the climbing check of
+/// the block at its feet.
+fn mob_candidate(
+    level: &crate::state::Level,
+    facts: &crate::survival::blocks::BlockFacts,
+    ents: &crate::state::Entities,
+    o: EntityId,
+    m: &MobData,
+    memo: &mut PushMemo,
+) -> bool {
+    // `Entity.push` does nothing with the dragon, which has `noPhysics`.
+    if m.kind == super::super::Kind::EnderDragon {
+        return false;
+    }
+    let mut feet = None;
+    mob_pushable_by(ents, o, m, |p| {
+        let block = soulshale_base::BlockPos::containing(p.x, p.y, p.z);
+        feet = Some(block);
+        memo.entity_ticking(&level.chunks, &ents.store, block)
+    }) && !climbing(level, facts, ents, o, Some(m.kind), feet, memo)
+}
+
+/// The entities in `aabb` the ticking mob pushes and is pushed by (`EntitySelector.pushableBy`)
+/// into `ids`, in Vanilla's order. With a `limit` on the pushes (`max-entity-collisions`) only
+/// the first `limit` and, for the cramming check, `crowd` that ride nothing are needed: the rest
+/// of a crowd is not looked at.
+fn candidates(
+    t: &mut Tick<'_, '_>,
+    aabb: &soulshale_base::Aabb,
+    ids: &mut Vec<EntityId>,
+    limit: usize,
+    crowd: usize,
+) {
+    let id = t.id;
+    ids.clear();
+    t.ents.store.for_each_in(aabb, false, |other| {
+        if other != id {
+            ids.push(other);
+        }
+    });
+    let level = t.level;
+    let mut memo = PushMemo::default();
+    let mut keep = |o: EntityId| {
+        t.ents
+            .mob(o)
+            .is_some_and(|m| mob_candidate(level, t.env.facts, t.ents, o, m, &mut memo))
+            || t.ents.minecart(o).is_some()
+            || t.ents.boat(o).is_some()
+            || t.ents.player(o).is_some_and(|p| {
+                !p.survival.is_dead_or_dying()
+                    && !p.unseen()
+                    && !climbing(level, t.env.facts, t.ents, o, None, None, &mut memo)
+            })
+    };
+    if limit == usize::MAX || t.cx.team_push.is_some() || !t.ents.kinds.paper.is_empty() {
+        ids.retain(|&o| keep(o));
+        pushable::retain(t.ents, t.cx.team_push.as_ref(), id, ids);
+        return;
+    }
+    let (mut kept, mut free) = (0, 0);
+    for i in 0..ids.len() {
+        if kept >= limit.max(1) && free >= crowd {
+            break;
+        }
+        let o = ids[i];
+        if keep(o) {
+            ids[kept] = o;
+            kept += 1;
+            if crowd > 0 && t.ents.vehicle_of(o).is_none() {
+                free += 1;
+            }
+        }
+    }
+    ids.truncate(kept);
 }
 
 /// `pushEntities`: pushes and is pushed by the entities in its box; too many hurt
@@ -71,36 +206,24 @@ pub(super) fn push_entities(t: &mut Tick<'_, '_>) {
     ) {
         return;
     }
+    let max_cramming = t.env.rules.get(Rule::MAX_ENTITY_CRAMMING);
+    let cramming_limit = usize::try_from(max_cramming - 1).unwrap_or(usize::MAX);
+    // `max-entity-collisions`: only the first ones push.
+    let limit =
+        t.cx.settings
+            .max_entity_collisions
+            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+    let crowd = if max_cramming > 0 {
+        cramming_limit.saturating_add(1)
+    } else {
+        0
+    };
     let mut ids = std::mem::take(&mut t.cx.ids);
-    ids.clear();
-    t.ents.store.for_each_in(&aabb, false, |other| {
-        if other != id {
-            ids.push(other);
-        }
-    });
-    let level = t.level;
-    let chunks = &level.chunks;
-    ids.retain(|&o| {
-        t.ents.mob(o).is_some_and(|m| {
-            // `Entity.push` does nothing with the dragon, which has `noPhysics`.
-            m.kind != super::super::Kind::EnderDragon
-                && crate::mob::living::mob_pushable(chunks, t.ents, o, m)
-                && !climbing(level, t.env.facts, t.ents, o)
-        }) || t.ents.minecart(o).is_some()
-            || t.ents.boat(o).is_some()
-            || t.ents.player(o).is_some_and(|p| {
-                !p.survival.is_dead_or_dying()
-                    && !p.unseen()
-                    && !climbing(level, t.env.facts, t.ents, o)
-            })
-    });
-    pushable::retain(t.ents, t.cx.team_push.as_ref(), id, &mut ids);
+    candidates(t, &aabb, &mut ids, limit, crowd);
     if ids.is_empty() {
         t.cx.ids = ids;
         return;
     }
-    let max_cramming = t.env.rules.get(Rule::MAX_ENTITY_CRAMMING);
-    let cramming_limit = usize::try_from(max_cramming - 1).unwrap_or(usize::MAX);
     if max_cramming > 0
         && ids.len() > cramming_limit
         && t.mob().random.next_int_bounded(4) == 0
@@ -127,47 +250,54 @@ pub(super) fn push_entities(t: &mut Tick<'_, '_>) {
     // `!isVehicle() && isPushable()`: climbing counts for the kinds without an override.
     let kind = t.mob_ref().kind;
     let pushable_self = t.ents.passengers_of(id).is_empty()
-        && crate::mob::living::mob_pushable(&level.chunks, t.ents, id, t.mob_ref())
+        && crate::mob::living::mob_pushable(&t.level.chunks, t.ents, id, t.mob_ref())
         && (kind == super::super::Kind::Parrot || kind.is_abstract_horse() || !on_climbable(t));
     let root = super::super::root_vehicle(t.ents, id);
-    // `max-entity-collisions`: only the first ones push.
-    let limit =
-        t.cx.settings
-            .max_entity_collisions
-            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+    // Only these kinds act on what they push; they and the plugins' collision handlers can
+    // remove the mob during the loop.
+    let golem = kind == super::super::Kind::IronGolem;
+    let contact = golem || kind == super::super::Kind::SulfurCube;
+    let warden = kind == super::super::Kind::Warden;
+    let collide_hooked = t
+        .ents
+        .hooks_for(crate::hooks::EventKind::EntityCollide)
+        .is_some();
+    let may_vanish = contact || warden || collide_hooked;
+    // The mob's own velocity while only plain pushes change it: written back before anything
+    // else may read or change it (a minecart or boat push) and after the loop.
+    let mut own: Option<Vec3> = None;
     for &other in ids.iter().take(limit) {
         // Paper's `EntityCollideWithEntityEvent`: cancelled, neither pushes.
-        if !crate::gameplay_actions::collide(t.ents, id, other) {
+        if collide_hooked && !crate::gameplay_actions::collide(t.ents, id, other) {
             continue;
         }
-        golem_push(t, other);
-        if t.ents.minecart(other).is_some() {
-            // `AbstractMinecart.push(this)`.
-            Game::push_by(t.ents, other, id);
-            push_contact(t, other);
-            continue;
+        if golem {
+            golem_push(t, other);
         }
-        if t.ents.boat(other).is_some() {
-            // `AbstractBoat.push(this)`: a mob whose bottom is not above the boat's pushes and
-            // is pushed (`Entity.push`: not a passenger of the same vehicle).
-            let below = t
-                .ents
-                .store
-                .get(other)
-                .is_some_and(|b| aabb.min_y <= b.aabb().min_y);
-            if below && super::super::root_vehicle(t.ents, other) != root {
-                Game::push_apart(t.ents, other, id);
-            }
-            push_contact(t, other);
+        // A mob is neither a minecart, a boat nor a player.
+        let (is_mob, sleeping) = t.ents.mob(other).map_or((false, false), |m| {
+            (
+                true,
+                crate::mob::fam::village::villager::is_villager_sleeping(m)
+                    || crate::mob::fam::companion::fox::is_sleeping(m),
+            )
+        });
+        if !is_mob && push_vehicle(t, other, &aabb, root, &mut own) {
             continue;
         }
         // `Entity.push`: nothing between passengers of the same vehicle; a sleeper's
         // `LivingEntity.push(this)` does nothing.
         if super::super::root_vehicle(t.ents, other) == root
-            || crate::mob::living::ignores_pushes(t.ents, other)
+            || (if is_mob {
+                sleeping
+            } else {
+                crate::mob::living::ignores_pushes(t.ents, other)
+            })
         {
-            push_contact(t, other);
-            if !t.exists() {
+            if contact {
+                push_contact(t, other);
+            }
+            if may_vanish && !t.exists() {
                 break;
             }
             continue;
@@ -182,8 +312,10 @@ pub(super) fn push_entities(t: &mut Tick<'_, '_>) {
         let mut za = p.z - op.z;
         let mut dd = xa.abs().max(za.abs());
         if dd < f64::from(0.01_f32) {
-            push_contact(t, other);
-            if !t.exists() {
+            if contact {
+                push_contact(t, other);
+            }
+            if may_vanish && !t.exists() {
                 break;
             }
             continue;
@@ -195,16 +327,16 @@ pub(super) fn push_entities(t: &mut Tick<'_, '_>) {
         // `xa *= pow; xa *= 0.05F`: two roundings.
         xa = xa * pow * f64::from(0.05_f32);
         za = za * pow * f64::from(0.05_f32);
-        if t.mob_ref().kind == super::super::Kind::Warden {
+        if warden {
             // `Warden.doPush`.
             super::super::boss::warden::do_push(t, other);
         }
         // Players take the push in their server-side motion too; only one the server moves
         // itself is synced (a client moves the others).
-        let synced = t
-            .ents
-            .player(other)
-            .is_none_or(|p| p.survival.simulate_movement);
+        let synced = is_mob
+            || t.ents
+                .player(other)
+                .is_none_or(|p| p.survival.simulate_movement);
         // `Entity.push(entity)`: each side moves only if it is pushable and carries nobody (a
         // dying mob pushes but stays where it is).
         if t.ents.passengers_of(other).is_empty()
@@ -217,16 +349,62 @@ pub(super) fn push_entities(t: &mut Tick<'_, '_>) {
             }
         }
         if pushable_self {
-            let v = t.velocity();
-            t.set_velocity(Vec3::new(v.x + xa, v.y, v.z + za));
-            t.core_mut().set_flags(EntityFlags::HAS_IMPULSE, true);
+            let v = own.get_or_insert_with(|| t.velocity());
+            *v = Vec3::new(v.x + xa, v.y, v.z + za);
+            if may_vanish {
+                write_own(t, &mut own);
+            }
         }
-        push_contact(t, other);
-        if !t.exists() {
+        if contact {
+            push_contact(t, other);
+        }
+        if may_vanish && !t.exists() {
             break;
         }
     }
+    write_own(t, &mut own);
     t.cx.ids = ids;
+}
+
+/// The push of the ticking mob and `other` if `other` is a minecart or a boat (whether it is).
+fn push_vehicle(
+    t: &mut Tick<'_, '_>,
+    other: EntityId,
+    aabb: &soulshale_base::Aabb,
+    root: EntityId,
+    own: &mut Option<Vec3>,
+) -> bool {
+    let id = t.id;
+    if t.ents.minecart(other).is_some() {
+        write_own(t, own);
+        // `AbstractMinecart.push(this)`.
+        Game::push_by(t.ents, other, id);
+    } else if t.ents.boat(other).is_some() {
+        write_own(t, own);
+        // `AbstractBoat.push(this)`: a mob whose bottom is not above the boat's pushes and is
+        // pushed (`Entity.push`: not a passenger of the same vehicle).
+        let below = t
+            .ents
+            .store
+            .get(other)
+            .is_some_and(|b| aabb.min_y <= b.aabb().min_y);
+        if below && super::super::root_vehicle(t.ents, other) != root {
+            Game::push_apart(t.ents, other, id);
+        }
+    } else {
+        return false;
+    }
+    push_contact(t, other);
+    true
+}
+
+/// Writes the velocity [`push_entities`] keeps for the mob back, with the impulse its pushes
+/// give it.
+fn write_own(t: &mut Tick<'_, '_>, own: &mut Option<Vec3>) {
+    if let Some(v) = own.take() {
+        t.set_velocity(v);
+        t.core_mut().set_flags(EntityFlags::HAS_IMPULSE, true);
+    }
 }
 
 /// Contact damage after `doPush`, including a cube pushed by a golem.
@@ -346,24 +524,27 @@ pub fn player_push_entities(
     });
     // `isPassengerOfSameVehicle`: neither its vehicle nor what rides with it.
     let root = super::super::root_vehicle(ents, player);
+    let mut memo = PushMemo::default();
     ids.retain(|&o| {
         if super::super::root_vehicle(ents, o) == root {
             return false;
         }
-        ents.mob(o).is_some_and(|m| {
-            m.kind != super::super::Kind::EnderDragon
-                && crate::mob::living::mob_pushable(&level.chunks, ents, o, m)
-                && !climbing(level, facts, ents, o)
-        }) || ents.minecart(o).is_some()
+        ents.mob(o)
+            .is_some_and(|m| mob_candidate(level, facts, ents, o, m, &mut memo))
+            || ents.minecart(o).is_some()
             || ents.player(o).is_some_and(|p| {
-                !p.survival.is_dead_or_dying() && !p.unseen() && !climbing(level, facts, ents, o)
+                !p.survival.is_dead_or_dying()
+                    && !p.unseen()
+                    && !climbing(level, facts, ents, o, None, None, &mut memo)
             })
     });
     pushable::retain(ents, teams, player, &mut ids);
     // `isPushable()` of the player itself: a dead or dying one still pushes the others but
     // stays where it is (`Entity.push` moves only a pushable side).
     let pushable_self = ents.player(player).is_some_and(|p| {
-        !p.survival.is_dead_or_dying() && !p.unseen() && !climbing(level, facts, ents, player)
+        !p.survival.is_dead_or_dying()
+            && !p.unseen()
+            && !climbing(level, facts, ents, player, None, None, &mut memo)
     });
     for other in ids {
         if ents.minecart(other).is_some() {
@@ -423,6 +604,18 @@ pub fn mob_pushable(
     id: EntityId,
     m: &MobData,
 ) -> bool {
+    mob_pushable_by(ents, id, m, |p| {
+        is_position_entity_ticking(chunks, &ents.store, p)
+    })
+}
+
+/// [`mob_pushable`] with `entity_ticking` saying whether a position is entity ticking.
+fn mob_pushable_by(
+    ents: &Entities,
+    id: EntityId,
+    m: &MobData,
+    entity_ticking: impl FnOnce(Vec3) -> bool,
+) -> bool {
     use crate::mob::Kind;
     match m.kind {
         Kind::ArmorStand | Kind::Bat => false,
@@ -432,10 +625,7 @@ pub fn mob_pushable(
         k => {
             m.is_alive()
                 && !(matches!(k, Kind::Spider | Kind::CaveSpider) && m.climbing)
-                && ents
-                    .store
-                    .get(id)
-                    .is_some_and(|e| is_position_entity_ticking(chunks, &ents.store, e.pos()))
+                && ents.store.get(id).is_some_and(|e| entity_ticking(e.pos()))
                 && (k != Kind::Creaking || crate::mob::fam::mount::creaking::can_move(m))
                 && (k != Kind::Warden
                     || !crate::mob::boss::warden::is_digging_or_emerging(ents, id))
