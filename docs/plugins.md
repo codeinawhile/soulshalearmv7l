@@ -7,6 +7,12 @@ its dependencies. The Rust SDK [`soulshale-plugin`](../crates/soulshale-plugin) 
 over it; any language that can export a C function can use the ABI directly through the C header
 [`soulshale.h`](../crates/soulshale-abi/include/soulshale.h).
 
+WebAssembly (WASM) plugins use the same plugin API: the optional
+[WASM plugin layer](https://github.com/hthoene/soulshale-wasm) is a native plugin that runs
+plugins built as WebAssembly components in Rust or C, each in its own sandbox with memory and
+time limits, with dangerous permissions only when the operator grants them. Its repository has
+the SDKs, the examples and the guide for operators and authors.
+
 Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spigot-plugins).
 
 | Guide | Contents |
