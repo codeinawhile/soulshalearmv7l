@@ -1130,6 +1130,11 @@ impl EntitiesWrite for LevelView<'_> {
             let id = player_props::any_entity(entities, uuid).map_err(err)?;
             let value = number(value)?;
             if entities.player(id).is_some() {
+                // A player that is not acting (its quit event): what its own data holds is set
+                // live and saved with it; the rest needs its whole world.
+                if !player_props::live_player_key(p) {
+                    return Err(Error::wrong_owner());
+                }
                 return player_props::set_live_player(entities, id, p, value).map_err(err);
             }
             if entities.mob(id).is_none() || (p == prop::HEALTH && value == 0.0) {
@@ -1305,4 +1310,60 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
         level.entities.persistent_data(replacement),
         Some(&Compound::new().with("test:old", Tag::Int(7)))
     );
+}
+
+#[test]
+fn quit_listeners_set_the_players_own_data_and_refuse_world_changes() {
+    use soulshale_game::hooks::HookWorld;
+    use soulshale_game::player::PlayerData;
+    use soulshale_world::entity::Rotation;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let id = level.entities.spawn_player(
+        &ids,
+        1,
+        soulshale_base::Vec3::ZERO,
+        Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    let stacks = crate::items::Stacks::default();
+    let player = Uuid::from_u128(1);
+    {
+        // AuthMe restores the walking speed in PlayerQuitEvent: saved with the player after it.
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.peers = Some(&mut level);
+        let speed = super::entity_gaps::float(0.3);
+        view.set(player, prop::PLAYER_WALK_SPEED, &speed)
+            .expect("walk speed");
+        let game_mode = super::entity_gaps::float(1.0);
+        assert_eq!(
+            view.set(player, prop::PLAYER_GAME_MODE, &game_mode),
+            Err(Error::wrong_owner())
+        );
+    }
+    let p = level.entities.player(id).expect("player");
+    assert!((p.survival.abilities.walking_speed - 0.3).abs() < f32::EPSILON);
+}
+
+#[test]
+fn plugin_teleports_a_player_to_an_unloaded_chunk() {
+    use soulshale_game::player::PlayerData;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let id = level.entities.spawn_player(
+        &ids,
+        1,
+        soulshale_base::Vec3::ZERO,
+        soulshale_world::entity::Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    // Paper's `Player.teleport` succeeds there too; the chunks load around the player after it.
+    let to = soulshale_base::Vec3::new(10_000.5, -60.0, 0.5);
+    assert!(!level.is_loaded(soulshale_base::BlockPos::containing(to.x, to.y, to.z)));
+    assert!(soulshale_command_exec::exec::teleport_local_player(
+        &mut level, id, to, 0.0, 0.0
+    ));
+    assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
 }

@@ -70,7 +70,8 @@ use freeze::{player_can_freeze, tick_freezing};
 mod lend;
 pub(crate) use lend::event_world_if;
 pub use lend::{
-    LendSpares, PlayerLend, event_world, forget_last_hurt_by_mob, lend_player, regain, with_player,
+    LendSpares, PlayerLend, event_world, forget_last_hurt_by_mob, left_world, lend_player, regain,
+    with_player,
 };
 use lend::{apply_item_damage, exhaust_now, fire_stats, item_damage, lend_world};
 mod body;
@@ -86,7 +87,10 @@ mod kept;
 mod totem;
 pub mod velocity;
 use hurt::{HurtStage, HurtTail, is_invulnerable_to};
-pub use hurt::{PlayerHurt, hurt, hurt_with, kill_credit, wants_attackers};
+pub use hurt::{
+    KillCredit, PlayerHurt, hurt, hurt_with, kill_credit, kill_credit_at, kill_credit_name,
+    wants_attackers,
+};
 mod death;
 use death::{DeathDrops, DeathStart, combat_packets, die_drops, die_end, die_start};
 mod tick;

@@ -42,6 +42,7 @@ pub mod generate;
 pub mod golden;
 pub mod packet_class;
 pub mod packet_stream;
+pub mod recorded_version;
 pub mod runner;
 pub mod scenario;
 pub mod server_world;

@@ -433,6 +433,7 @@ fn hurt_apply(
     }
     let cause_name = names.cause.as_ref().map(|a| a.name.clone());
     let (source_ids, cause_uuid) = ((names.cause_id, names.direct_id), names.cause_uuid);
+    let (responsible_uuid, lives) = (names.responsible_uuid, names.lives);
     let responsible_name = names.responsible.clone();
     let s = &mut player.survival;
     let took_full = if s.cooling_down() && !types.is(kind, tag::BYPASSES_COOLDOWN) {
@@ -468,19 +469,24 @@ fn hurt_apply(
     };
     let id = entity.as_ref().id();
     let pos = entity.as_ref().pos();
+    // A projectile's owner in another world (`getEntityInAnyDimension`) is remembered there.
+    let remote = source.remote.filter(|_| source.cause.is_none());
     // `setLastHurtByMob`: the living entity that caused it.
-    if let Some(cause) = source.cause
-        && cause != id
-    {
-        player.survival.last_hurt_by_mob = Some((cause, player.survival.tick_count));
+    let cause = source.cause.filter(|&c| c != id).map(Some);
+    if let Some(by) = cause.or(remote.map(|_| None)) {
+        player.survival.last_hurt_by_mob = Some((by, player.survival.tick_count));
         player.survival.last_hurt_by_mob_uuid = cause_uuid.unwrap_or(0);
+        player.survival.last_hurt_by_lives.0 = lives.0;
+        player.survival.last_hurt_by_elsewhere.0 = remote.map(|r| r.world).filter(|_| by.is_none());
         player.survival.last_hurt_by_names.0 = cause_name;
     }
     // `resolvePlayerResponsibleForDamage`: remembered for 100 ticks.
-    if let Some(by) = source.responsible_player
-        && by != id
-    {
+    let responsible = source.responsible_player.filter(|&b| b != id).map(Some);
+    if let Some(by) = responsible.or(remote.map(|_| None)) {
         player.survival.last_hurt_by_player = Some((by, LAST_HURT_BY_PLAYER_MEMORY));
+        player.survival.last_hurt_by_player_uuid = responsible_uuid.unwrap_or(0);
+        player.survival.last_hurt_by_lives.1 = lives.1;
+        player.survival.last_hurt_by_elsewhere.1 = remote.map(|r| r.world).filter(|_| by.is_none());
         player.survival.last_hurt_by_names.1 = responsible_name;
     }
     if took_full
@@ -581,6 +587,7 @@ fn hurt_tail(
     // `ENTITY_HURT_PLAYER`, `DAMAGE_BLOCKED_BY_SHIELD` and the causing player's
     // `PLAYER_HURT_ENTITY` (resolved with the entities: `view::resolve_combat`).
     if source.cause.is_some()
+        || source.remote.is_some()
         || player
             .advancements
             .listens(crate::state::advancements::trigger::TriggerKind::ENTITY_HURT_PLAYER)
@@ -847,10 +854,53 @@ fn apply_item_blocking(
 /// How long a player remembers the player that hurt it last (`lastHurtByPlayerMemoryTime`).
 const LAST_HURT_BY_PLAYER_MEMORY: i32 = 100;
 
-/// `LivingEntity.getKillCredit`: the player that hurt it last, else the last attacker, while
-/// remembered (`baseTick` forgets them).
-pub fn kill_credit(s: &Survival) -> Option<soulshale_world::entity::EntityId> {
+/// Where `getKillCredit` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KillCredit {
+    /// In the player's world.
+    Here(soulshale_world::entity::EntityId),
+    /// A player in another world: its UUID and world number (an `EntityReference` keeps the
+    /// player that hurt, wherever it went, until it leaves or respawns).
+    Elsewhere(u128, u16),
+}
+
+/// `getKillCredit`: `lastHurtByPlayer` where it is found, else `lastHurtByMob` (`true` for
+/// `lastHurtByPlayer`).
+fn credit_of(s: &Survival) -> Option<(KillCredit, bool)> {
+    let resolve = |by: Option<soulshale_world::entity::EntityId>, uuid, world: Option<u16>| {
+        by.map(KillCredit::Here)
+            .or_else(|| world.map(|w| KillCredit::Elsewhere(uuid, w)))
+    };
+    let (mob_world, player_world) = s.last_hurt_by_elsewhere;
     s.last_hurt_by_player
-        .map(|(by, _)| by)
-        .or(s.last_hurt_by_mob.map(|(by, _)| by))
+        .and_then(|(by, _)| resolve(by, s.last_hurt_by_player_uuid, player_world))
+        .map(|c| (c, true))
+        .or_else(|| {
+            s.last_hurt_by_mob
+                .and_then(|(by, _)| resolve(by, s.last_hurt_by_mob_uuid, mob_world))
+                .map(|c| (c, false))
+        })
+}
+
+/// The display name of `getKillCredit` for the death message, as it was when it hurt the
+/// player (also while it is in another world).
+pub fn kill_credit_name(s: &Survival) -> Option<soulshale_protocol::text::Component> {
+    match credit_of(s)? {
+        (_, true) => s.last_hurt_by_names.1.clone(),
+        (_, false) => s.last_hurt_by_names.0.clone(),
+    }
+}
+
+/// `LivingEntity.getKillCredit`: the player that hurt it last, else the last attacker, while
+/// remembered (`baseTick` forgets them), here or in another world.
+pub fn kill_credit_at(s: &Survival) -> Option<KillCredit> {
+    credit_of(s).map(|(c, _)| c)
+}
+
+/// [`kill_credit_at`] in the player's world: `None` while it is in another world.
+pub fn kill_credit(s: &Survival) -> Option<soulshale_world::entity::EntityId> {
+    match kill_credit_at(s)? {
+        KillCredit::Here(id) => Some(id),
+        KillCredit::Elsewhere(..) => None,
+    }
 }

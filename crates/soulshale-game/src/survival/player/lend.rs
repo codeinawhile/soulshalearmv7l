@@ -2,7 +2,7 @@
 //! entity store and data are out during its tick and go back in while such an event fires.
 
 use crate::hooks::EventKind;
-use soulshale_world::entity::{EntityId, EntityMut};
+use soulshale_world::entity::{EntityId, EntityMut, EntityStore};
 
 use super::Env;
 use crate::hooks::stat_events::StatEventsExt as _;
@@ -375,15 +375,86 @@ pub(super) fn fire_stats(entity: &mut EntityMut<'_>, player: &mut PlayerData, en
     player.stats.apply_new(events);
 }
 
+/// The player leaves its world ([`crate::state::Entities::despawn_player`]): the ids of the
+/// entities it remembers there may belong to others in the next world. Its attackers stay
+/// remembered by UUID (`EntityReference`) and are found again where the player is
+/// ([`forget_last_hurt_by_mob`]). `lastHurtMob` and the spear's hits only matter to entities
+/// that see the player (pets, the spear's targets), so they are forgotten.
+pub fn left_world(s: &mut crate::state::survival::player::Survival, store: &EntityStore) {
+    let uuid_of = |by: Option<EntityId>| by.and_then(|by| store.get(by)).map(|e| e.uuid());
+    if let Some((by, _)) = &mut s.last_hurt_by_mob {
+        if s.last_hurt_by_mob_uuid == 0 {
+            s.last_hurt_by_mob_uuid = uuid_of(*by).unwrap_or(0);
+        }
+        *by = None;
+    }
+    if let Some((by, _)) = &mut s.last_hurt_by_player {
+        if s.last_hurt_by_player_uuid == 0 {
+            s.last_hurt_by_player_uuid = uuid_of(*by).unwrap_or(0);
+        }
+        *by = None;
+    }
+    s.last_hurt_mob = None;
+    s.stabbed.clear();
+}
+
+/// The id in `store` of an attacker remembered as `by` with `uuid`: `by` while it is still
+/// there, else the entity with the UUID (`EntityReference.getEntity` after the entity was
+/// removed, or after the player came from another world).
+fn find_attacker(store: &EntityStore, by: Option<EntityId>, uuid: u128) -> Option<EntityId> {
+    match by {
+        Some(by) if store.contains(by) => Some(by),
+        _ if uuid != 0 => store.by_uuid(uuid),
+        _ => by,
+    }
+}
+
 /// `baseTick`'s check of `getLastHurtByMob` for player `id`, run before its tick: the mob is
-/// forgotten when it is dead or hit more than 100 ticks ago, but only while it is in this world
+/// forgotten when it is dead or hit more than 100 ticks ago, but only while it is found
 /// (Vanilla's reference to a mob that is gone stays, and is saved). `counted` is whether the
-/// tick counts the player's ticks up before Vanilla's check.
+/// tick counts the player's ticks up before Vanilla's check. The remembered attackers are found
+/// first by UUID where their ids no longer hold ([`find_attacker`]), then as the same player in
+/// another world ([`find_elsewhere`]).
 pub fn forget_last_hurt_by_mob(entities: &mut crate::state::Entities, id: EntityId, counted: bool) {
-    let Some((by, at)) = entities
-        .player(id)
-        .and_then(|p| p.survival.last_hurt_by_mob)
-    else {
+    let Some(s) = entities.player(id).map(|p| &p.survival) else {
+        return;
+    };
+    let (mob, player) = (s.last_hurt_by_mob, s.last_hurt_by_player);
+    let (mob_uuid, player_uuid) = (s.last_hurt_by_mob_uuid, s.last_hurt_by_player_uuid);
+    let (mut mob_life, player_life) = s.last_hurt_by_lives;
+    let age = |at: i32| {
+        s.tick_count
+            .wrapping_add(i32::from(counted))
+            .wrapping_sub(at)
+    };
+    let store = &entities.store;
+    let mut mob = mob.map(|(by, at)| (find_attacker(store, by, mob_uuid), at));
+    let player = player.map(|(by, at)| (find_attacker(store, by, player_uuid), at));
+    let elsewhere = &entities.elsewhere;
+    let player_world = player
+        .and_then(|(by, _)| find_elsewhere(elsewhere, by, player_uuid, player_life))
+        .map(|r| r.world);
+    let mut mob_world = None;
+    if let Some((by, at)) = mob {
+        let old = age(at) > 100;
+        match find_elsewhere(elsewhere, by, mob_uuid, mob_life) {
+            // Found, the same check as here.
+            Some(r) if !r.alive || old => mob = None,
+            Some(r) => mob_world = Some(r.world),
+            // Once it could not be forgotten for its age, only its UUID is left to find it
+            // by: not looked for again in other worlds.
+            None if old => mob_life = 0,
+            None => {}
+        }
+    }
+    if let Some(p) = entities.player_mut(id) {
+        let s = &mut p.survival;
+        s.last_hurt_by_mob = mob;
+        s.last_hurt_by_player = player;
+        s.last_hurt_by_lives.0 = mob_life;
+        s.last_hurt_by_elsewhere = (mob_world, player_world);
+    }
+    let Some((Some(by), at)) = mob else {
         return;
     };
     let alive = if let Some(p) = entities.player(by) {
@@ -410,6 +481,21 @@ pub fn forget_last_hurt_by_mob(entities: &mut crate::state::Entities, id: Entity
             s.last_hurt_by_mob = None;
         }
     }
+}
+
+/// An attacker not found in the player's world (`by` is `None`) as the same player object in
+/// another world (`life`, [`crate::state::presence::life`]): `EntityReference.getEntity` still has it
+/// while it neither left the server nor respawned.
+fn find_elsewhere(
+    elsewhere: &crate::state::presence::Elsewhere,
+    by: Option<EntityId>,
+    uuid: u128,
+    life: u64,
+) -> Option<crate::state::presence::RemotePlayer> {
+    if by.is_some() || uuid == 0 || life == 0 {
+        return None;
+    }
+    elsewhere.find(uuid).filter(|r| r.life() == life)
 }
 
 #[cfg(test)]

@@ -328,6 +328,13 @@ final class ScenarioEntities {
     if (spec.has("food")) {
       player.getFoodData().setFoodLevel(spec.get("food").getAsInt());
     }
+    if (spec.has("health")) {
+      player.setHealth(spec.get("health").getAsFloat());
+    }
+    if (spec.has("container_counter")) {
+      setField(ServerPlayer.class, player, "containerCounter",
+          spec.get("container_counter").getAsInt());
+    }
     if (spec.has("client") && spec.get("client").getAsBoolean()) {
       // The join of a client: the server teleports the player where it stands, the client
       // accepts and reports the world loaded.
@@ -371,8 +378,8 @@ final class ScenarioEntities {
 
   /**
    * The state of the client players as a session checkpoint keeps it (#392): per player its
-   * {@code name}, {@code pos}, {@code rot}, {@code game_mode}, {@code food} and {@code inventory}
-   * (slot, item, count), the fields of its spec.
+   * {@code name}, {@code pos}, {@code rot}, {@code game_mode}, {@code food}, {@code health},
+   * {@code container_counter} and {@code inventory} (slot, item, count), the fields of its spec.
    */
   JsonArray clientStates() {
     JsonArray out = new JsonArray();
@@ -391,6 +398,8 @@ final class ScenarioEntities {
       state.add("rot", rot);
       state.addProperty("game_mode", p.gameMode().getName());
       state.addProperty("food", p.getFoodData().getFoodLevel());
+      state.addProperty("health", p.getHealth());
+      state.addProperty("container_counter", (int) field(ServerPlayer.class, p, "containerCounter"));
       JsonArray inventory = new JsonArray();
       for (int slot = 0; slot < p.getInventory().getContainerSize(); slot++) {
         net.minecraft.world.item.ItemStack stack = p.getInventory().getItem(slot);

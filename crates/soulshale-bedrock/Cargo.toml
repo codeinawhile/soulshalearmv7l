@@ -15,6 +15,7 @@ soulshale-base.workspace = true
 soulshale-protocol.workspace = true
 soulshale-net.workspace = true
 soulshale-data.workspace = true
+soulshale-item.workspace = true
 soulshale-nbt.workspace = true
 soulshale-platform.workspace = true
 aes.workspace = true
@@ -24,6 +25,7 @@ flate2.workspace = true
 hmac = "0.13"
 libdeflater.workspace = true
 log.workspace = true
+lz4_flex.workspace = true
 p384 = { version = "0.14", features = ["ecdsa", "ecdh", "getrandom", "pkcs8"] }
 rsa.workspace = true
 rustc-hash.workspace = true

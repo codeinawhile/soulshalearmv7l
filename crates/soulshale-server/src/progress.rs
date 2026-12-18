@@ -302,7 +302,17 @@ pub(crate) fn tick(
             &global.world.level.damage_types,
             id,
         );
+        // Deaths credited to players in other worlds: their `awardKillScore` runs there.
+        let kills = soulshale_game::advancements::take_remote_kills(
+            level_data.as_deref(),
+            &mut level.entities,
+            &global.world.level.damage_types,
+            id,
+        );
+        crate::world::remote_kill::send(kills, global, frame, world);
     }
+    let awards = std::mem::take(&mut level.entities.remote_awards);
+    crate::world::remote_kill::send_awards(awards, global, frame, world);
     let spectators: Vec<EntityId> = level
         .entities
         .all_players()

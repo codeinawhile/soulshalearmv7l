@@ -27,6 +27,7 @@ mod item_components;
 mod nbt;
 mod order;
 mod pass;
+mod runtime;
 mod update;
 pub use item_components::*;
 pub use nbt::*;
@@ -931,9 +932,19 @@ impl Level {
             return false;
         }
         if modelled(state) {
-            let Some(entity) = load(self.game_data(), state, nbt) else {
+            let Some(mut entity) = load(self.game_data(), state, nbt) else {
                 return false;
             };
+            let live = self.block_entities.get(pos);
+            if let Some(live) = live {
+                runtime::keep(live, &mut entity, nbt);
+            }
+            // `JukeboxBlockEntity.loadAdditional` stops the song of a disc taken out.
+            let stop = matches!((live, &entity), (Some(BlockEntity::Jukebox(o)), BlockEntity::Jukebox(n))
+                if !o.item.is_empty() && !o.item.same_item_same_components(&n.item));
+            if stop {
+                crate::block::jukebox::stop_playing(self, pos);
+            }
             self.install_entity(pos, entity, nbt, None, state);
         } else {
             let mut data = nbt.clone();

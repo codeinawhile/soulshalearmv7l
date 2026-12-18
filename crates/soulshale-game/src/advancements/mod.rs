@@ -23,7 +23,10 @@ pub(crate) mod view;
 
 pub use tracking::tick as tracking_tick;
 pub use trigger::{Event, Snapshot, TriggerContext, TriggerKind, WithProgress};
-pub use view::{fire, listens, looked_at, resolve_combat, snapshot};
+pub use view::{
+    RemoteAward, RemoteKill, award_remote_kill, fire, killed_by_remote, listens, looked_at,
+    resolve_combat, snapshot, take_remote_kills,
+};
 
 use std::collections::BTreeMap;
 

@@ -139,12 +139,16 @@ impl Chunks {
         self.level_changes.shrink_to_fit();
     }
 
-    /// Runs [`ChunkGenerator::prepare`] as a background job.
+    /// Runs [`ChunkGenerator::prepare`] as a job a player waits for ([`Executor::spawn_awaited`]):
+    /// it is queued when a player is about to need the generator (after the start, a login, a
+    /// player back in an empty world), and the first generation steps wait for the build. On a
+    /// worker below the normal OS priority a busy host held it, and every step with it, for
+    /// seconds.
     pub fn prepare_generator(&self) {
         let generator = Arc::clone(&self.slots.generator);
         self.slots
             .executor
-            .spawn(0, Box::new(move || generator.prepare()));
+            .spawn_awaited(0, Box::new(move || generator.prepare()));
     }
 
     /// Runs `then` with the running save round's result, at once if none runs.

@@ -429,10 +429,10 @@ rules! {
             /// the interval in ticks of the check whether a villager is trapped; a villager
             /// that is hurt or stands in a raid thinks again at once. Deviation: trapped
             /// villagers do not look at players, sleep, socialise, panic or call iron golems
-            /// (iron golem farms with trapped villagers stop working). "disabled" = Vanilla.
+            /// (iron golem farms with trapped villagers stop working), so it is "disabled"
+            /// (Vanilla) in every profile; only for admins who accept that.
             villager_lobotomy: DisabledOr<u16> = "villager-lobotomy", Performance,
-                range = [1, 6000], vanilla = DisabledOr::Disabled,
-                performance = DisabledOr::Value(100);
+                range = [1, 6000], vanilla = DisabledOr::Disabled;
         }
         /// Activation range: mobs farther from every player than their group's range (in
         /// blocks on the X and Z axes, at any height; spectators do not count) are inactive.
@@ -746,11 +746,11 @@ rules! {
             transfer_cooldown: u8 = "transfer-cooldown", Gameplay, range = [1, 64],
                 vanilla = 8;
             /// Ticks a hopper waits after it found nothing to move (Vanilla 1: it tries every
-            /// tick). Saves the container and item lookups of idle hoppers. Deviation: a hopper
-            /// notices new items up to this many ticks later; item sorters and clocks built on
-            /// hopper timing run differently.
-            check_cooldown: u8 = "check-cooldown", Performance, range = [1, 64],
-                vanilla = 1, performance = 4;
+            /// tick). Above 1 it saves the container and item lookups of idle hoppers, but
+            /// breaks hopper timing: a hopper notices new items up to this many ticks later, so
+            /// item sorters and clocks built on hopper timing run differently. 1 in every
+            /// profile (redstone and farms must work); only for admins who accept that.
+            check_cooldown: u8 = "check-cooldown", Performance, range = [1, 64], vanilla = 1;
             /// A hopper whose last attempt moved nothing sleeps until something it reads
             /// changes: its own stacks or state, the blocks above and in front of it and the
             /// slots of containers there, items in its pick-up area, container entities where

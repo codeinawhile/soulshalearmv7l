@@ -335,8 +335,8 @@ fn voice_plugin_runs_without_interventions() {
     host.enable_all(&mut NoWorlds);
     assert_sleep_safe(&host);
     assert!(host.wants_channel("voicechat:request_secret"));
-    host.plugin_message(1, "voicechat:request_secret", &20i32.to_be_bytes());
-    host.plugin_message(1, "voicechat:update_state", &[1]);
+    host.plugin_message(None, 1, "voicechat:request_secret", &20i32.to_be_bytes());
+    host.plugin_message(None, 1, "voicechat:update_state", &[1]);
     host.disable_all(&mut NoWorlds);
     assert_eq!(host.interventions(), 0, "the voice chat intervened");
     let _ = std::fs::remove_dir_all(&dir);
@@ -418,13 +418,13 @@ fn distant_plugin_runs_without_interventions() {
     for v in [4096i32, 50, 500] {
         config.extend_from_slice(&v.to_be_bytes());
     }
-    host.plugin_message(1, channel, &message(4, &config));
-    host.plugin_message(1, channel, &message(3, b"\0\x13minecraft:overworld"));
+    host.plugin_message(None, 1, channel, &message(4, &config));
+    host.plugin_message(None, 1, channel, &message(3, b"\0\x13minecraft:overworld"));
     let mut request = 1i32.to_be_bytes().to_vec();
     request.extend_from_slice(b"\0\x01x");
     request.extend_from_slice(&6i64.to_be_bytes());
     request.push(0);
-    host.plugin_message(1, channel, &message(7, &request));
+    host.plugin_message(None, 1, channel, &message(7, &request));
     host.disable_all(&mut NoWorlds);
     assert_eq!(
         host.interventions(),

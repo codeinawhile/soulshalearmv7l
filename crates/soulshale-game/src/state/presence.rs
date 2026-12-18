@@ -52,6 +52,10 @@ pub(crate) struct Slots {
 pub trait PlayersElsewhere: Send + Sync {
     /// The player `uuid` when it is online in another world.
     fn find(&self, uuid: u128) -> Option<RemotePlayer>;
+    /// The name of the player `uuid` when it is online in another world.
+    fn name(&self, _uuid: u128) -> Option<String> {
+        None
+    }
     /// The server tick the world runs now (what [`Self::find`] reads is from before it).
     fn set_tick(&self, _tick: u64) {}
 }
@@ -59,3 +63,17 @@ pub trait PlayersElsewhere: Send + Sync {
 /// The [`PlayersElsewhere`] of a world's entities; none without other worlds.
 #[derive(Clone, Default)]
 pub struct Elsewhere(pub Option<Arc<dyn PlayersElsewhere>>);
+
+/// Which player object a player is (`ServerPlayer` identity, kept by an `EntityReference`
+/// across worlds): its network id (new on every join) and its respawns (each makes a new
+/// player, `PlayerList.respawn`). Never 0.
+pub fn life(network_id: i32, respawns: u32) -> u64 {
+    (u64::from(network_id.cast_unsigned()) << 32 | u64::from(respawns)).max(1)
+}
+
+impl RemotePlayer {
+    /// Which player object it is ([`life`]).
+    pub fn life(&self) -> u64 {
+        life(self.network_id, self.lives)
+    }
+}

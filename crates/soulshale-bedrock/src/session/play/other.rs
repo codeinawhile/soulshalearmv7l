@@ -238,6 +238,13 @@ impl Session {
         };
         let own = self.world.as_ref().is_some_and(|w| w.java_id == entity);
         if own
+            && let Some(name) = u16::try_from(effect).ok().and_then(|e| {
+                soulshale_data::registry::Registry::by_name("minecraft:mob_effect")?.name(e)
+            })
+        {
+            self.mining_effect(name, update.map(|(amplifier, _, _)| amplifier));
+        }
+        if own
             && soulshale_data::registry::Registry::by_name("minecraft:mob_effect")
                 .and_then(|r| r.id("minecraft:jump_boost"))
                 .is_some_and(|j| i32::from(j) == effect)
@@ -270,7 +277,7 @@ impl Session {
         let Some(name) = u16::try_from(p.particle.kind)
             .ok()
             .and_then(|k| soulshale_data::registry::PARTICLE_TYPE.name(k))
-            .and_then(crate::data::particle_name)
+            .and_then(|p| crate::data::particle_name(p, self.version))
         else {
             return;
         };
@@ -315,7 +322,7 @@ impl Session {
         if let Some(name) = particle
             .and_then(|p| u16::try_from(p.kind).ok())
             .and_then(|k| soulshale_data::registry::PARTICLE_TYPE.name(k))
-            .and_then(crate::data::particle_name)
+            .and_then(|p| crate::data::particle_name(p, self.version))
         {
             let dimension = self.dimension();
             self.send(
@@ -337,7 +344,7 @@ impl Session {
                 &bp::level_sound_event("explode", pos, -1),
             ),
             Some(java) => {
-                if let Some(bedrock) = crate::data::sound_name(java) {
+                if let Some(bedrock) = crate::data::sound_name(java, self.version) {
                     // `ClientLevel.playLocalSound` of the explosion: volume 4, pitch about 0.7.
                     self.send(
                         id::PLAY_SOUND,
@@ -399,7 +406,7 @@ impl Session {
             .and_then(|i| {
                 soulshale_data::registry::Registry::by_name("minecraft:sound_event")?.name(i)
             })
-            .and_then(crate::data::sound_name)
+            .and_then(|s| crate::data::sound_name(s, self.version))
         else {
             return;
         };
