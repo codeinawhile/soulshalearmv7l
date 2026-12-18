@@ -193,3 +193,39 @@ impl PlayerRecordStore for PlayerFiles {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A damaged `<uuid>.dat` is kept aside and the player loads from `<uuid>.dat_old`.
+    #[test]
+    fn damaged_player_file_reads_the_backup() {
+        let level = soulshale_platform::env::temp_dir().join(format!(
+            "soulshale-player-files-{}",
+            soulshale_platform::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&level);
+        let store = PlayerFiles::new(&level);
+        let uuid = 0x4069_6b26_173b_34d8_a58e_0d8f_da78_8632;
+        let first = Compound::new().with("n", 1);
+        store.write_data(uuid, &first).unwrap();
+        store
+            .write_data(uuid, &Compound::new().with("n", 2))
+            .unwrap();
+        std::fs::write(store.path(uuid), b"garbage").unwrap();
+        assert_eq!(store.read_data(uuid).unwrap(), Some(first));
+        let kept = std::fs::read_dir(store.data_dir())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".dat.corrupted-")
+            })
+            .count();
+        assert_eq!(kept, 1);
+        std::fs::remove_dir_all(&level).unwrap();
+    }
+}
