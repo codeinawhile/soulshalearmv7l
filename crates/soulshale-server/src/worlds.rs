@@ -30,7 +30,9 @@ use soulshale_storage::{
     AnvilCodec, Compression, IoPool, KeepUnreadable, OwnCodec, RegionStoreProvider, StoreSettings,
     WorldFormat,
 };
-use soulshale_world::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor, SaveSettings};
+use soulshale_world::chunks::{
+    ChunkSettings, ChunkSlots, Chunks, Executor, PlayerArea, SaveSettings,
+};
 use soulshale_world::tracking::{CrowdSettings, EntityTrackerProvider, TrackerSettings};
 
 use crate::dimensions::Environment;
@@ -514,7 +516,7 @@ impl WorldFactory {
                 soulshale_config::ColdChunks::Zstd => Some(soulshale_chunk::ColdCodec::Zstd),
             },
             cold_after: u64::from(rules.chunks.cold_after) * 20,
-            player_area: crate::world::player_area(&rules.chunks),
+            player_area: PlayerArea::of(&rules.chunks),
             // Sharing neighbours saves CPU, but large jobs reduce parallel throughput.
             pregen_group_side: if self.executor.parallelism() == 1 {
                 soulshale_world::chunks::PREGEN_GROUP_SIDE

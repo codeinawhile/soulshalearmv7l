@@ -19,7 +19,6 @@ use crate::global::Global;
 use crate::players::{FanOut, WorldBlocks, WorldPlayers};
 use crate::world_updates::WorldUpdates;
 use soulshale_game::level::Fork;
-pub(crate) use tickets::player_area;
 use tickets::{place_player_tickets, release_center};
 
 /// `PrepareSpawnTask.PREPARE_CHUNK_RADIUS`: chunks around the spawn that are full before a
@@ -820,7 +819,7 @@ impl ServerWorld {
             .set_anti_xray(&rules.anti_xray, &self.dimension);
         self.packets.set_rules(&rules.chunks);
         self.load_rates.set_rules(&rules);
-        let area = tickets::player_area(&rules.chunks);
+        let area = PlayerArea::of(&rules.chunks);
         if self.level.chunks.settings().player_area != area {
             self.level.chunks.set_player_area(area);
             self.replace_load_tickets();
@@ -1155,6 +1154,11 @@ impl ServerWorld {
             return;
         }
         chunks.set_simulation_distance(i32::from(distance));
+        if matches!(chunks.settings().player_area, PlayerArea::Circle { .. }) {
+            // The circle's load ticket keeps the new simulation distance's square full.
+            self.replace_load_tickets();
+        }
+        let chunks = &mut self.level.chunks;
         let level = chunks.player_simulation_level();
         for (center, entry) in &mut self.center_tickets {
             // The new ticket first: chunks in both distances keep ticking.
