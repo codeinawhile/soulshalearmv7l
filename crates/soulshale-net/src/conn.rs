@@ -6,7 +6,7 @@ use crate::auth::{AuthResult, is_valid_player_name};
 use crate::connections::{Holds, LoginProfile};
 use crate::limits::{ByteBudget, ConnectionGuard, RateLimiter, admit_bytes, operator_exempt};
 use crate::outbound::{Out, Outbound};
-use crate::player::{Injected, Latency, LoginAnswer, LoginCheck};
+use crate::player::{Injected, Latency};
 use crate::velocity;
 
 mod forwarded;
@@ -177,9 +177,11 @@ mod handshake_tap;
 mod ping;
 use ping::status_hook;
 mod legacy_login;
+mod verdict;
 #[cfg(test)]
 use handshake_tap::handshake_protocol;
 use handshake_tap::tap_handshake;
+use verdict::login_answer;
 
 /// The packet tap's verdict on a received body: one load and branch without listeners.
 #[inline]
@@ -1077,45 +1079,6 @@ impl Conn {
         Ok(profile)
     }
 
-    /// `verifyLoginAndFinishConnectionSetup`: the server thread admits or refuses the player
-    /// (`canPlayerLogin`, plugins) before `LoginFinished`, so a refusal is a login disconnect.
-    /// Returns the profile the player logs in with (as the pre-login plugins left it).
-    async fn verify_login(&mut self, profile: GameProfile) -> Result<(bool, GameProfile)> {
-        let verdict = self.login_check(profile)?;
-        let verdict = match self.deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, verdict)
-                .await
-                .map_err(|_| End::Timeout)?,
-            None => verdict.await,
-        };
-        login_answer(verdict)
-    }
-
-    /// Hands the login of `profile` to the server thread; its answer arrives on the receiver.
-    fn login_check(
-        &self,
-        profile: GameProfile,
-    ) -> Result<tokio::sync::oneshot::Receiver<LoginAnswer>> {
-        let (answer, verdict) = tokio::sync::oneshot::channel();
-        let check = LoginCheck {
-            profile,
-            address: self.addr,
-            is_virtual: self.vouched.is_some(),
-            memory: self.memory,
-            proxy: self.standing,
-            connection: Arc::downgrade(&self.details),
-            answer,
-        };
-        if self.shared.logins.try_send(check).is_err() {
-            return Err(kick(Component::translatable(
-                "multiplayer.disconnect.server_full",
-                vec![],
-            )));
-        }
-        self.shared.wake_server();
-        Ok(verdict)
-    }
-
     async fn authenticate(&mut self, name: String, hash: String) -> Result<GameProfile> {
         let acquire = self.shared.auth_permits.acquire();
         let _permit = match self.deadline {
@@ -1340,25 +1303,6 @@ enum Task {
     Plugins,
     /// `JoinWorldTask`: the client's `finish_configuration`.
     Join,
-}
-
-/// The server thread's answer to a login: whether it overrode its rules to admit it, and the
-/// profile the player logs in with.
-fn login_answer(
-    verdict: std::result::Result<LoginAnswer, tokio::sync::oneshot::error::RecvError>,
-) -> Result<(bool, GameProfile)> {
-    match verdict {
-        Ok(LoginAnswer::Admit {
-            overridden,
-            profile,
-        }) => Ok((overridden, *profile)),
-        Ok(LoginAnswer::Refuse(reason)) => Err(End::Kick(reason)),
-        // The server dropped the check (it is stopping).
-        Err(_) => Err(kick(Component::translatable(
-            "multiplayer.disconnect.generic",
-            vec![],
-        ))),
-    }
 }
 
 /// `ServerboundResourcePackPacket.Action.isTerminal`.
