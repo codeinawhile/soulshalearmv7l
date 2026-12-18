@@ -641,6 +641,10 @@ impl PlayerChunks {
     /// join) grew; the few chunks of a step keep theirs. Only their order of iteration could
     /// differ, and every reader sorts what it takes from them.
     fn release_sent_sets(&mut self) {
+        // Emptied by every readiness check: a join's view need not wait for the last chunk.
+        if self.unchecked.is_empty() && self.unchecked.capacity() > KEPT_SET {
+            self.unchecked = FxHashSet::default();
+        }
         if !self.pending.is_empty() {
             return;
         }
