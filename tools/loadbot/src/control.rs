@@ -4,10 +4,10 @@
 use soulshale_protocol::codec::{Encode, write_str, write_varint};
 use soulshale_protocol::ids;
 use soulshale_protocol::packets::play::serverbound::{
-    Attack, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput, CustomClickAction,
-    CustomPayload, DigAction, Hand, HashedStack, Input, Interact, MoveFlags, MovePlayerPosRot,
-    PickItemFromBlock, PlayerAction, PlayerActionPacket, PlayerCommand, PlayerInput, Punch,
-    SetCarriedItem, UseItem, UseItemOn,
+    Attack, ClientTickEnd, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput,
+    CustomClickAction, CustomPayload, DigAction, Hand, HashedStack, Input, Interact, MoveFlags,
+    MovePlayerPosRot, PickItemFromBlock, PlayerAction, PlayerActionPacket, PlayerCommand,
+    PlayerInput, Punch, SetCarriedItem, UseItem, UseItemOn,
 };
 use soulshale_protocol::types::{BlockPos, Identifier, LpVec3, RawBytes, Vec3};
 
@@ -251,6 +251,9 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
                         horizontal_collision: false,
                     },
                 })?;
+                // The move is a client tick of its own: two positions in one client tick (with
+                // the bot's position reminder) are an invalid movement to the server.
+                conn.queue(&ClientTickEnd)?;
             }
         }
         _ => return Ok(false),
