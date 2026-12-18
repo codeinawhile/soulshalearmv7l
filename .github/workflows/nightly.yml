@@ -83,7 +83,7 @@ jobs:
         with:
           ref: ${{ needs.revision.outputs.sha }}
       - run: rustup toolchain install --profile minimal
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny
       - run: cargo deny --log-level warn --all-features check
@@ -112,7 +112,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
       # Bulk goldens and the Mojang jars are regenerated from the pinned jar when missing,
@@ -198,7 +198,7 @@ jobs:
           echo "WASI_SDK_PATH=$HOME/.cache/wasi-sdk/$WASI_SDK" >> "$GITHUB_ENV"
       # The night's web bundle of dev (as in a release, `cargo xtask web-bundle`), kept for a week
       # as the artifact web-bundle-dev for testing a page against it; the smoke runs reuse its build.
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about
       - run: cargo xtask web-bundle "$RUNNER_TEMP/web-bundle"
@@ -261,7 +261,7 @@ jobs:
           path: ~/.cache/soulshale/vanilla-data
           key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/soulshale-datagen/src/**') }}
           restore-keys: vanilla-data-
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-fuzz
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
