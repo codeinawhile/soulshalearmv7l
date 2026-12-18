@@ -655,6 +655,7 @@ pub fn scenario_from(
     scenario["bedrock_players"] = json!(bedrock);
     let boundary = start.state.as_ref().unwrap_or(&meta);
     recording_state(&mut scenario, boundary, encounters, ticks);
+    spawn_seeds(&mut scenario, settings.spawn_search);
     on_server(&mut scenario, &settings, packs_copied.then_some(&level));
     across_dimensions(&mut scenario, start, &main.0, views)?;
     Ok(scenario)
@@ -685,6 +686,70 @@ fn session_world(meta: &Value, state: &Value, world: &Path, settings: &Settings)
         "features": settings.features,
         "server": settings.server,
     })
+}
+
+/// `PlayerSpawnFinder.findSpawn` (not in spectator or adventure mode): the square it searches.
+fn spawn_search(
+    x: i32,
+    z: i32,
+    rules: &serde_json::Map<String, Value>,
+    (cx, cz, size): (f64, f64, f64),
+) -> SpawnSearch {
+    let rule = rules.get("respawn_radius");
+    let radius = rule
+        .and_then(Value::as_str)
+        .and_then(|r| r.parse::<i32>().ok())
+        .or_else(|| {
+            rule.and_then(Value::as_i64)
+                .and_then(|r| i32::try_from(r).ok())
+        })
+        .unwrap_or(10)
+        .max(0);
+    // `WorldBorder.getDistanceToBorder`.
+    let edge = |c: f64, sign: f64| (c + sign * size / 2.0).clamp(-BORDER_MAX_EDGE, BORDER_MAX_EDGE);
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let to_border = (fx - edge(cx, -1.0))
+        .min(edge(cx, 1.0) - fx)
+        .min(fz - edge(cz, -1.0))
+        .min(edge(cz, 1.0) - fz);
+    let to_border = jcast::d2i(to_border.floor());
+    let radius = if to_border <= 1 {
+        1
+    } else {
+        radius.min(to_border)
+    };
+    SpawnSearch { x, z, radius }
+}
+
+/// `world.spawn_seeds`: a respawn around the world spawn tries the columns of its square from a
+/// random index on, drawn from a random of its own that a session does not record. For every
+/// recorded respawn in the square, the seed whose first index is the recorded column, so both
+/// replays try it first (a column the session skipped would not have been its spawn).
+fn spawn_seeds(scenario: &mut Value, search: Option<SpawnSearch>) {
+    use soulshale_base::random::{LegacyRandom, RandomSource as _};
+    let Some(search) = search else {
+        return;
+    };
+    let side = search.radius * 2 + 1;
+    let count = i32::try_from((i64::from(side) * i64::from(side)).min(1024)).unwrap_or(1024);
+    let seeds: Vec<i64> = scenario["encounters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| vec3(&e["pos"]))
+        .filter_map(|[x, _, z]| {
+            let dx = jcast::d2i(x.floor()) - search.x + search.radius;
+            let dz = jcast::d2i(z.floor()) - search.z + search.radius;
+            let index = dz * side + dx;
+            ((0..side).contains(&dx) && (0..side).contains(&dz) && index < count).then_some(index)
+        })
+        .filter_map(|index| {
+            (0..1 << 24).find(|&seed| LegacyRandom::new(seed).next_int_bounded(count) == index)
+        })
+        .collect();
+    if !seeds.is_empty() {
+        scenario["world"]["spawn_seeds"] = json!(seeds);
+    }
 }
 
 fn recording_state(scenario: &mut Value, boundary: &Value, mut encounters: Vec<Value>, ticks: u32) {
@@ -1229,6 +1294,7 @@ const REPLAYED_RULES: &[&str] = &[
     "players_sleeping_percentage",
     "natural_health_regeneration",
     "max_minecart_speed",
+    "respawn_radius",
 ];
 
 /// The default world border (`WorldBorder.Settings.DEFAULT`): size and centre.
@@ -1248,7 +1314,21 @@ struct Settings {
     actions: Vec<Value>,
     /// What the description says about the rest.
     notes: Vec<String>,
+    /// Where a respawn around the world spawn searches.
+    spawn_search: Option<SpawnSearch>,
 }
+
+/// `PlayerSpawnFinder` around the world spawn: the square of columns within `radius` (the
+/// `respawn_radius` rule, clamped to the world border) around `x`, `z`.
+#[derive(Clone, Copy)]
+struct SpawnSearch {
+    x: i32,
+    z: i32,
+    radius: i32,
+}
+
+/// `WorldBorder.MAX_SIZE` / 2: the border's edges never lie further out.
+const BORDER_MAX_EDGE: f64 = 29_999_984.0;
 
 impl Settings {
     fn of(meta: &Value, state: &Value, packs_copied: bool) -> Settings {
@@ -1284,11 +1364,12 @@ impl Settings {
                 .push(command(format!("setworldspawn {x} {y} {z} {yaw} {pitch}")));
         }
         let border = &now["border"];
-        if let (Some(cx), Some(cz), Some(size)) = (
+        let (cx, cz, size) = (
             border["center"][0].as_f64(),
             border["center"][1].as_f64(),
             border["size"].as_f64(),
-        ) {
+        );
+        if let (Some(cx), Some(cz), Some(size)) = (cx, cz, size) {
             if cx != 0.0 || cz != 0.0 {
                 out.actions
                     .push(command(format!("worldborder center {cx} {cz}")));
@@ -1313,6 +1394,19 @@ impl Settings {
                 skipped.push(format!("{rule}={}", value.as_str().unwrap_or("?")));
             }
         }
+        out.spawn_search = spawn_pos.and_then(|[x, _, z]| {
+            let border = (
+                cx.unwrap_or(0.0),
+                cz.unwrap_or(0.0),
+                size.unwrap_or(BORDER_SIZE),
+            );
+            Some(spawn_search(
+                i32::try_from(x).ok()?,
+                i32::try_from(z).ok()?,
+                &out.rules,
+                border,
+            ))
+        });
         out.features = now["features"]
             .as_array()
             .into_iter()
