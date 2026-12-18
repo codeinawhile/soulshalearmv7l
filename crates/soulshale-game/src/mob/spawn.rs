@@ -376,7 +376,7 @@ pub struct Spawner {
     pub structures: super::structures::StructureIndex,
     /// Chunks that passed the spawn step and wait for their animals.
     pub generated: Vec<ChunkPos>,
-    /// What each busy tile keeps between ticks in tile region mode ([`tick_tiled`]).
+    /// What each busy tile keeps between ticks with parallel chunk ticks ([`tick_tiled`]).
     tiles: FxHashMap<TilePos, TileSpawner>,
     /// The chunks around the players and their flags ([`collect_spawning_chunks`]).
     candidates: Vec<ChunkPos>,
@@ -453,7 +453,7 @@ impl SpawnFlags {
     }
 }
 
-/// A tile's own caches in tile region mode.
+/// A tile's own caches with parallel chunk ticks.
 #[derive(Debug, Default)]
 struct TileSpawner {
     structures: super::structures::StructureIndex,
@@ -484,7 +484,7 @@ enum Placed {
 }
 
 /// Where a spawn round reads, draws its random numbers and puts its mobs: the world itself in
-/// Vanilla's order ([`WorldRound`]) or one tile of the tile region mode ([`TileRound`]). The
+/// Vanilla's order ([`WorldRound`]) or one tile of the parallel chunk ticks ([`TileRound`]). The
 /// spawn logic ([`spawn_category_for_chunk`]) is the same for both.
 trait Round {
     /// The level, for reads.
@@ -601,7 +601,7 @@ impl Round for WorldRound<'_> {
     }
 }
 
-/// A spawn round of one tile in tile region mode: it only reads the level, draws from the
+/// A spawn round of one tile with parallel chunk ticks: it only reads the level, draws from the
 /// tile's random and collects its mobs; [`tick_tiled`] adds them afterwards. What other tiles
 /// spawn in the same tick is not seen, so each tile only fills its share of every player's
 /// headroom below the local cap (`natural::split_headroom`).

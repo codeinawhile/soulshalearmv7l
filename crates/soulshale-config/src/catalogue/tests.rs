@@ -95,11 +95,11 @@ fn performance_falls_back_to_paper() {
         ]
     };
     assert_eq!(caps(&performance.spawning), [VanillaOr::Vanilla; 7]);
-    assert!(balanced.region_threading.enabled && performance.region_threading.enabled);
-    assert!(!vanilla.region_threading.enabled);
+    assert!(balanced.parallel_chunk_ticks.enabled && performance.parallel_chunk_ticks.enabled);
+    assert!(!vanilla.parallel_chunk_ticks.enabled);
     assert!(
         !WorldRules::for_profile(Profile::Spigot)
-            .region_threading
+            .parallel_chunk_ticks
             .enabled
     );
     // `crowd` builds on `performance`, so on `balanced` as well.

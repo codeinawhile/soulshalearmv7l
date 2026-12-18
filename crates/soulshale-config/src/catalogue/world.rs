@@ -339,13 +339,13 @@ rules! {
             full_ring_shape: FullRingShape = "full-ring-shape", Performance,
                 vanilla = FullRingShape::Square, performance = FullRingShape::Circle;
         }
-        /// Tile region mode: one world on several cores. The world is cut into fixed square
-        /// tiles; the tiles' natural mob spawning and random ticks are worked out in parallel
-        /// on the world as it is at the start of the phase, each tile with its own random
+        /// Parallel chunk ticks: the chunk-tick phase of one world on several cores. The world
+        /// is cut into fixed square tiles; the tiles' natural mob spawning and random ticks are
+        /// worked out in parallel on the world as it is at the start of the phase, each tile with its own random
         /// numbers, and then applied tile by tile. Helps when players are spread out (every
         /// player loads own chunks); a crowd in one place lies in one tile and gains nothing.
         /// The result is deterministic: it does not depend on the number of threads.
-        /// Deviations (see `docs/architecture/region-threading.md`): random ticks, spawn
+        /// Deviations (see `docs/architecture/parallel-chunk-ticks.md`): random ticks, spawn
         /// attempts and the shuffled chunk order draw from a random stream per tile and tick
         /// instead of the world's one stream (same rates, other positions than a seeded
         /// Vanilla run); tiles tick in tile order instead of the world's chunk order; a tile
@@ -356,8 +356,8 @@ rules! {
         /// tile's chunks run after its spawn attempts. While all ticking chunks lie in one
         /// tile or are fewer than 512, or a tick phase has one thread (one core,
         /// `performance.threads.tick-phases = 1`), the world ticks in Vanilla's exact order.
-        region_threading: RegionThreadingRules = "performance.region-threading" {
-            /// Turns the tile region mode on: natural mob spawning and random ticks of a world
+        parallel_chunk_ticks: ParallelChunkTicksRules = "performance.parallel-chunk-ticks" {
+            /// Turns parallel chunk ticks on: natural mob spawning and random ticks of a world
             /// are worked out per tile (a fixed square of chunks) on several cores. Faster when
             /// players are spread out; no gain for a crowd in one place or on one core, where
             /// the world ticks in Vanilla's exact order. Deviation: these phases draw their
@@ -369,7 +369,8 @@ rules! {
             /// spawns in the next ticks. On in
             /// the balanced, performance and crowd profiles; `false` (vanilla, spigot)
             /// keeps Vanilla's exact serial order at no cost. A `soulshale.toml` that sets
-            /// the key keeps its value.
+            /// the key keeps its value; the former name `performance.region-threading` (file
+            /// and variables) is still read.
             enabled: bool = "enabled", Performance, vanilla = false, balanced = true;
             /// Edge of a tile in chunks. Smaller tiles balance better over the cores, larger
             /// ones cost less bookkeeping.

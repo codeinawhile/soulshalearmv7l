@@ -174,7 +174,7 @@ pub struct ServerWorld {
     /// The load tickets ahead of fast players in the circle shape.
     leads: lead::Leads,
     scratch: Vec<ChunkPos>,
-    /// `performance.region-threading`: the busy tiles' measured costs (empty while it is off).
+    /// `performance.parallel-chunk-ticks`: the busy tiles' measured costs (empty while it is off).
     tile_costs: soulshale_game::level::TileCosts,
     /// Weather, lightning and the players' survival.
     pub(crate) survival: crate::survival::WorldSurvival,

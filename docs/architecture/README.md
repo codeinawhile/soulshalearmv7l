@@ -8,7 +8,7 @@ blurring the structure. The pages next to it go into detail:
 - [Server, configuration and tick loop](server-and-config.md)
 - [Embedding the server](embedding.md)
 - [World access: reads, writes and chunk loads](world-access.md)
-- [Tile region mode](region-threading.md): parallel work inside one world's tick
+- [Parallel chunk ticks](parallel-chunk-ticks.md): parallel work inside one world's tick
 - [Worlds: formats, layouts, saving and backups](../worlds.md)
 - [Plugin development](../plugins.md) and [plugin concepts](../plugins-concepts.md)
 
@@ -159,7 +159,7 @@ change.
 
 One thread owns a world at a time: its world thread when the worlds tick in parallel, the server
 thread when they tick one after another. Parallel work inside a world's tick (tick phase helpers,
-the tile region mode, path searches) is fork-join under that owner: the jobs read
+parallel chunk ticks, path searches) is fork-join under that owner: the jobs read
 the world or work on parts the owner lends them, and the owner applies the results. A world is
 never split between owning threads.
 
@@ -248,7 +248,7 @@ on the world's owner thread:
    raids.
 3. **Chunk source**: player tickets, ticket timeouts, plugin chunk work, post-processing of new
    chunks, natural spawning and random ticks (read-only parts on the tick phase helpers; per
-   tile on the compute pool in the tile region mode), custom spawners.
+   tile on the compute pool with parallel chunk ticks), custom spawners.
 4. **Entities**: tracker pairing, block events, the entities in Vanilla's tick order (each
    entity's world changes are applied right after its tick; path searches of the parallel path
    phase run on the compute pool), block entities.
