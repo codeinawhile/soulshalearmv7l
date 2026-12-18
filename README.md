@@ -62,7 +62,8 @@ Or get your own free Soulshale test server at [megapanel.cloud](https://megapane
 - **Plays like Vanilla.** Minecraft 26.4.1 with Vanilla world generation, mobs, redstone, commands and survival.
 - **Every player joins.** Java clients from 1.20 to 26.4.1, and Bedrock players (built in).
 - **Native and WebAssembly (WASM) plugins.** Native plugins in Rust or C load directly with a
-  stable API; WASM plugins load through an optional layer.
+  stable API; WASM plugins in Rust or C use the same API, each sandboxed, through the optional
+  [WASM plugin layer](https://github.com/hthoene/soulshale-wasm).
 - **Paper and Spigot plugins (beta).** Put the jars into `plugins/`.
   The [Open Bukkit Layer](https://github.com/hthoene/open-bukkit-layer) can also be used by other
   servers; its interface is still being reworked for that, so expect changes.
