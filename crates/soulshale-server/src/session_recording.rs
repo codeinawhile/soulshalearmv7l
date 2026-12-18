@@ -41,9 +41,9 @@
 //!   whether the server has `operators`; a checkpoint's `state.json` has its own);
 //! - `packets.jsonl`, one entry per line, `tick` counting from 0 at the snapshot:
 //!   - `{"tick":0,"join":"p0","pos":[x,y,z],"rot":[yaw,pitch],"game_mode":"survival",
-//!     "food":20,"inventory":[[slot,"minecraft:stone",64],...],"edition":"java",
+//!     "food":20,"health":20.0,"inventory":[[slot,"minecraft:stone",64],...],"edition":"java",
 //!     "dimension":"minecraft:overworld"}` (Vanilla `Inventory` slots; item components are not
-//!     kept; `random_state`: the player random at join; `edition` is `bedrock` for a player of the Bedrock frontend or with a Floodgate
+//!     kept; `health`: the player's health then, missing in older recordings; `random_state`: the player random at join; `edition` is `bedrock` for a player of the Bedrock frontend or with a Floodgate
 //!     UUID; `op`: an operator, exempt from spawn protection; `dimension`: where it joined);
 //!   - `{"tick":4,"dimension":"minecraft:the_nether","player":"p0","cause":"portal",
 //!     "pos":[x,y,z],"rot":[yaw,pitch]}`: the player changed dimension or respawned
@@ -495,7 +495,7 @@ pub fn bedrock_players(packets: &str) -> Vec<String> {
 }
 
 /// The state of a player as a join entry and a checkpoint keep it: `"pos"`, `"rot"`,
-/// `"game_mode"`, `"food"`, `"inventory"`, `"edition"` (`java` or `bedrock`) and
+/// `"game_mode"`, `"food"`, `"health"`, `"inventory"`, `"edition"` (`java` or `bedrock`) and
 /// `"dimension"`.
 fn player_fields(
     pos: soulshale_base::Vec3,
@@ -519,7 +519,7 @@ fn player_fields(
     }
     format!(
         "\"random_state\":{},\"pos\":[{},{},{}],\"rot\":[{},{}],\"game_mode\":\"{}\",\"food\":{},\
-         \"inventory\":[{inventory}],\"edition\":\"{}\",\"dimension\":\"{dimension}\"",
+         \"health\":{},\"inventory\":[{inventory}],\"edition\":\"{}\",\"dimension\":\"{dimension}\"",
         player.survival.random.state(),
         json_f64(pos.x),
         json_f64(pos.y),
@@ -528,6 +528,7 @@ fn player_fields(
         json_f64(f64::from(rot.x_rot)),
         player.game_mode.name(),
         player.survival.food.food_level,
+        json_f64(f64::from(player.survival.health)),
         if bedrock { "bedrock" } else { "java" },
     )
 }

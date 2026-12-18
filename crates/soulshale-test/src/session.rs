@@ -1087,6 +1087,10 @@ fn client_player(name: &str, v: &Value) -> Value {
     if let Some(random) = v["random_state"].as_i64() {
         player["random_state"] = json!(random);
     }
+    // Older recordings have no health: the player keeps its full health.
+    if let Some(health) = v["health"].as_f64() {
+        player["health"] = json!(health);
+    }
     if let Some(dimension) = v["dimension"].as_str().filter(|d| *d != OVERWORLD) {
         player["dimension"] = json!(dimension);
     }

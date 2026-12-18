@@ -243,7 +243,12 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
                 .is_some_and(|e| e.flags().contains(EntityFlags::POSE_FIXED)),
         ),
         prop::KILLER => match ents.player(id) {
-            Some(p) => uuid_of(ents, p.survival.last_hurt_by_player.map(|(k, _)| k)),
+            // `lastHurtByPlayer` also while that player is in another world.
+            Some(p) => match p.survival.last_hurt_by_player {
+                Some((Some(k), _)) => uuid_of(ents, Some(k)),
+                Some((None, _)) => uuid(p.survival.last_hurt_by_player_uuid),
+                None => uuid(0),
+            },
             None => uuid_of(ents, mob(ents, id)?.last_hurt_by_player),
         },
         _ => read_kind(w, ents, id, p)?,
@@ -478,10 +483,11 @@ fn set_killer(ents: &mut Entities, id: EntityId, v: &Value) -> Result<()> {
     // Paper's `setKiller`: `setLastHurtByMob` of a killer first, then the player.
     if let Some(p) = ents.player_mut(id) {
         if let Some(k) = killer {
-            p.survival.last_hurt_by_mob = Some((k, p.survival.tick_count));
+            p.survival.last_hurt_by_mob = Some((Some(k), p.survival.tick_count));
             p.survival.last_hurt_by_mob_uuid = v.uuid.to_u128();
         }
-        p.survival.last_hurt_by_player = killer.map(|k| (k, KILLER_MEMORY));
+        p.survival.last_hurt_by_player = killer.map(|k| (Some(k), KILLER_MEMORY));
+        p.survival.last_hurt_by_player_uuid = v.uuid.to_u128();
         return Ok(());
     }
     let m = ents.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
