@@ -2,18 +2,17 @@ use super::*;
 use crate::rule::{AntiXrayMode, GeneratorEngine};
 use crate::{Profile, RuleSet};
 
-/// Only `performance` (and `crowd`, which builds on it) gives up the tick-exact redstone
-/// wire: `balanced` and `spigot` keep Vanilla's update order.
+/// Every profile keeps the tick-exact redstone wire: Alternate Current changes what piston
+/// doors, comparator circuits and update-order races end in, so it is opt-in only.
 #[test]
 fn redstone_wire_by_profile() {
     for profile in Profile::ALL {
-        let expected = if matches!(profile, Profile::Performance | Profile::Crowd) {
-            RedstoneImplementation::AlternateCurrent
-        } else {
-            RedstoneImplementation::Vanilla
-        };
         let rules = ServerRules::for_profile(profile);
-        assert_eq!(rules.redstone.implementation, expected, "{profile}");
+        assert_eq!(
+            rules.redstone.implementation,
+            RedstoneImplementation::Vanilla,
+            "{profile}"
+        );
     }
 }
 
