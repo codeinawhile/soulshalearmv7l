@@ -39,10 +39,10 @@ const RING_SHARE: f64 = 0.8;
 /// [`Chunks::set_pregen_hold`]: soulshale_world::chunks::Chunks::set_pregen_hold
 const HOLD_MARGIN: f64 = 2.0;
 
-/// The pace of the order: positions per second, measured over a second at least.
+/// The pace of the run: chunks done per second, measured over a second at least.
 #[derive(Debug)]
 struct Pace {
-    /// `next` when the measurement started.
+    /// Chunks done when the measurement started.
     from: u64,
     since: Instant,
 }
@@ -116,6 +116,7 @@ impl std::fmt::Debug for Run {
 
 impl Run {
     pub(super) fn new(job: Arc<Job>, next: u64, order: Order, open: bool) -> Run {
+        let done = job.done.load(Ordering::Relaxed);
         Run {
             job,
             next,
@@ -129,7 +130,7 @@ impl Run {
             admitted: FxHashMap::default(),
             room: false,
             pace: Pace {
-                from: next,
+                from: done,
                 since: soulshale_platform::time::now(),
             },
         }
@@ -279,13 +280,15 @@ impl Run {
     /// the spiral, else the next tile. Without progress (paused, no room) the unload delay.
     fn hold(&mut self, world: &mut ServerWorld) {
         let elapsed = self.pace.since.elapsed();
-        // Past the end of the order the last pace holds the chunks still being generated.
-        if elapsed < Duration::from_secs(1) || self.next >= self.order.len() {
+        if elapsed < Duration::from_secs(1) {
             return;
         }
-        let positions = self.next.saturating_sub(self.pace.from);
+        // Chunks done, not `next`: that runs ahead by the lookahead first and stops at the end
+        // of the order while the chunks before it are still being generated.
+        let done = self.job.done.load(Ordering::Relaxed);
+        let chunks = done.saturating_sub(self.pace.from);
         self.pace = Pace {
-            from: self.next,
+            from: done,
             since: soulshale_platform::time::now(),
         };
         let back = self
@@ -298,8 +301,8 @@ impl Run {
             clippy::cast_sign_loss,
             reason = "positions stay far below 2^52, the cast saturates"
         )]
-        let ticks = (positions > 0).then(|| {
-            let seconds = elapsed.as_secs_f64() * back as f64 / positions as f64;
+        let ticks = (chunks > 0).then(|| {
+            let seconds = elapsed.as_secs_f64() * back as f64 / chunks as f64;
             (seconds * HOLD_MARGIN * 20.0).ceil() as u64
         });
         world.chunks_mut().set_pregen_hold(ticks);
