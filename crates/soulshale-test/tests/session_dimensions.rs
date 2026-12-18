@@ -352,6 +352,7 @@ fn check_respawn(setup: &Path) {
     )
     .unwrap();
     assert_eq!(state["players"][0]["pos"], respawn["pos"]);
+    assert_eq!(state["players"][0]["health"], 20.0);
 }
 
 #[test]
@@ -448,6 +449,7 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     let joins: Vec<_> = e.iter().filter(|e| e["join"].is_string()).collect();
     assert_eq!(joins.len(), 1, "{joins:?}");
     assert_eq!(joins[0]["dimension"], "minecraft:overworld");
+    assert_eq!(joins[0]["health"], 20.0);
     let changes: Vec<(&str, &str)> = e
         .iter()
         .filter(|e| e["player"] == "p0" && e["dimension"].is_string())
