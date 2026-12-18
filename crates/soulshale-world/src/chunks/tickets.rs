@@ -373,6 +373,10 @@ impl Chunks {
         if visibility_of_level(old) != visibility_of_level(new) {
             self.visibility_check.push(pos);
         }
+        if self.requests_open && self.player_tickets == 0 {
+            let tick = self.tick;
+            self.revisits.level_changed(pos, old, new, MAX_LEVEL, tick);
+        }
         let unload_at = self.unload_at();
         let Some(holder) = self.holders.map_mut().get_mut(&pos) else {
             system.apply_level(pos, ticket, old, new, self);

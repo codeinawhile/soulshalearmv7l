@@ -60,6 +60,7 @@ mod random_ticking;
 mod ready;
 #[cfg(test)]
 mod refused_tests;
+mod revisits;
 mod save;
 mod save_pipeline;
 mod scheduled;
@@ -464,6 +465,9 @@ pub struct Chunks {
     pregen_hold: Option<u64>,
     /// Whether plugins' chunk requests are open ([`Chunks::set_requests_open`]).
     requests_open: bool,
+    /// While they are open and no player ticket is in the world: how long the chunks they
+    /// release are held.
+    revisits: revisits::Revisits,
     /// The shape of the players' load tickets ([`ChunkSettings::player_area`] at the view
     /// distance).
     player_shape: TicketShape,
@@ -696,6 +700,7 @@ impl Chunks {
             player_tickets: 0,
             pregen_hold: None,
             requests_open: false,
+            revisits: revisits::Revisits::default(),
             player_shape: player_shape(&settings),
             generation: TicketLevels::default(),
             generation_tickets: FxHashMap::default(),
@@ -882,19 +887,33 @@ impl Chunks {
         self.pregen_hold = ticks;
     }
 
-    /// Whether plugins' chunk requests are open (a plugin's pregeneration): while no player
-    /// ticket is in the world, the saves of unloaded chunks are encoded before generation, as
-    /// during a pregeneration, so they do not pile up in memory behind the requested work.
+    /// Whether plugins' chunk requests are open (a plugin's pregeneration), set every tick:
+    /// while no player ticket is in the world, the saves of unloaded chunks are encoded before
+    /// generation, as during a pregeneration, so they do not pile up in memory behind the
+    /// requested work, and the chunks the requests release are held only as long as the
+    /// requests take to come back to them ([`revisits`]).
     pub fn set_requests_open(&mut self, open: bool) {
         self.requests_open = open;
+        if open {
+            self.revisits.tick(self.tick, self.settings.unload_delay);
+        } else {
+            self.revisits.clear();
+        }
     }
 
     /// The tick a chunk that leaves the loaded levels now unloads at.
     pub(super) fn unload_at(&self) -> u64 {
-        let delay = match self.pregen_hold {
-            Some(hold) if self.player_tickets == 0 => hold.min(self.settings.unload_delay),
-            _ => self.settings.unload_delay,
-        };
+        let mut delay = self.settings.unload_delay;
+        if self.player_tickets == 0 {
+            if let Some(hold) = self.pregen_hold {
+                delay = delay.min(hold);
+            }
+            if self.requests_open
+                && let Some(hold) = self.revisits.hold()
+            {
+                delay = delay.min(hold);
+            }
+        }
         self.tick + delay.max(1)
     }
 

@@ -18,7 +18,6 @@ fn area_index(center: ChunkPos, at: ChunkPos) -> usize {
     jcast::index((at.z - center.z + 1) * 3 + (at.x - center.x + 1))
 }
 
-/// The 3 × 3 area around `center`, x fastest.
 /// The fewest changed chunks a light update takes while most of the updates before it were
 /// thrown away. Changed chunks lie close together where chunks are generated, so a large update
 /// is one group whose light is thrown away when any chunk it writes gets busy or lit meanwhile,
@@ -27,6 +26,7 @@ fn area_index(center: ChunkPos, at: ChunkPos) -> usize {
 /// the queued ones could not unload.
 const MIN_RELIGHTS: usize = 32;
 
+/// The 3 × 3 area around `center`, x fastest.
 fn around(center: ChunkPos) -> impl Iterator<Item = ChunkPos> {
     (0..9).map(move |i: i32| ChunkPos::new(center.x + i % 3 - 1, center.z + i / 3 - 1))
 }
