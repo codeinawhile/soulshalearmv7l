@@ -1322,24 +1322,6 @@ impl PluginHost {
         self.inner.tasks.run_global(&self.inner, tick, worlds);
     }
 
-    /// Sets how the server thread is woken when a plugin schedules a task to run between ticks
-    /// (`task_flag::BETWEEN_TICKS`); the server then calls [`Self::run_between_ticks`].
-    pub fn set_between_ticks_waker(&self, wake: Box<dyn Fn() + Send + Sync>) {
-        self.inner.tasks.set_between_waker(wake);
-    }
-
-    /// Whether tasks wait to run between ticks ([`Self::run_between_ticks`]).
-    #[inline]
-    pub fn between_ticks_pending(&self) -> bool {
-        self.inner.tasks.between_pending()
-    }
-
-    /// Runs the tasks waiting to run between ticks (call while no world ticks: in the wait for
-    /// the next tick, and before the global tasks of a tick).
-    pub fn run_between_ticks(&self, worlds: &mut dyn GlobalWorlds) {
-        self.inner.tasks.run_between(&self.inner, worlds);
-    }
-
     /// How many tasks due at once the calling thread has put on world queues so far: a value
     /// that changed while a player's packet was handled means a plugin deferred a change to
     /// the end of the packets, so the player's next packets wait for it (as on Paper, where

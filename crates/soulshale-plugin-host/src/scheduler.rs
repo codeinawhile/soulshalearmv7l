@@ -318,6 +318,22 @@ impl Drop for Closing {
 }
 
 impl crate::PluginHost {
+    /// Wakes the server thread for [`Self::run_between_ticks`] (`task_flag::BETWEEN_TICKS`).
+    pub fn set_between_ticks_waker(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        self.inner.tasks.set_between_waker(wake);
+    }
+
+    /// Whether tasks wait to run between ticks ([`Self::run_between_ticks`]).
+    #[inline]
+    pub fn between_ticks_pending(&self) -> bool {
+        self.inner.tasks.between_pending()
+    }
+
+    /// Runs the between-tick tasks: in the wait for the next tick and before a tick's globals.
+    pub fn run_between_ticks(&self, worlds: &mut dyn GlobalWorlds) {
+        self.inner.tasks.run_between(&self.inner, worlds);
+    }
+
     /// Reserve an empty world queue for unloading without holding a lock across plugin calls.
     pub fn close_world_queue(&self, index: u32) -> Result<impl Drop + use<>, Status> {
         let queue = self.inner.tasks.queue(Queue::World(index));

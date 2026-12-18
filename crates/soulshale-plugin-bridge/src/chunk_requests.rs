@@ -397,10 +397,10 @@ impl ChunkRequests {
 pub fn tick_chunk_runtime(world: &mut dyn PluginPorts, global: &dyn PluginFrame) {
     let open = !world.plugin_tickets().requests.is_empty();
     world.level_mut().chunks.set_requests_open(open);
-    if !open {
-        world.level_mut().tick_chunk_runtime();
-    } else {
+    if open {
         tick_with_requests(world, global);
+    } else {
+        world.level_mut().tick_chunk_runtime();
     }
 }
 
