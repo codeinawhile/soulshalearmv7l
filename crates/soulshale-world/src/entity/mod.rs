@@ -15,6 +15,7 @@
 //! dirty flags stay consistent with the columns.
 
 mod dense;
+pub(crate) use dense::push_grown;
 mod locator;
 mod sections;
 mod store;

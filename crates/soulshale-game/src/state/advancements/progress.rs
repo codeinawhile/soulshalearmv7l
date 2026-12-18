@@ -13,9 +13,17 @@ pub struct GrantGate(pub Arc<GrantFn>);
 /// The function of a [`GrantGate`].
 pub type GrantFn = dyn Fn(&str, &str) -> bool + Send + Sync;
 
-/// The unfinished criteria (advancement, criterion) of one trigger type, sorted; shared with
-/// [`Advancements::fresh_listeners`] until they differ.
-pub(crate) type Listeners = Arc<Vec<(u32, u16)>>;
+/// The unfinished criteria (advancement, criterion) of one trigger type, sorted: a list shared
+/// with [`Advancements::fresh_listeners`] and the player's few differences to it, so an award
+/// does not copy thousands of criteria per player.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Listeners {
+    pub(crate) shared: Arc<Vec<(u32, u16)>>,
+    /// Entries of `shared` the player no longer listens with, sorted.
+    pub(crate) removed: Vec<(u32, u16)>,
+    /// Entries the player listens with that `shared` lacks, sorted.
+    pub(crate) added: Vec<(u32, u16)>,
+}
 
 /// A player's advancement progress.
 #[derive(Debug)]

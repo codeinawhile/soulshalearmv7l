@@ -584,7 +584,7 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
     let movement = sent
         .find(|m| matches!(m.update, EntityUpdate::Pos { .. }))
         .expect("move");
-    assert_eq!(out.viewers_of(movement), &[observer]);
+    assert_eq!(out.viewers_of(movement, &tracker), &[observer]);
     assert!(matches!(
         movement.update,
         EntityUpdate::Pos {
@@ -602,7 +602,7 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
         .find(|m| m.update == EntityUpdate::Data)
         .expect("sleep data");
     for id in [player, observer] {
-        assert!(out.viewers_of(data).contains(&id));
+        assert!(out.viewers_of(data, &tracker).contains(&id));
     }
     let packet = sync
         .changes(&world.entities, player, entity.network_id().0)

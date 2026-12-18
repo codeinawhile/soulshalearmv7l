@@ -67,11 +67,9 @@ impl PlayerAdvancements {
             .get_or_init(|| Self::load_unshared(Arc::clone(&me.set), None).listeners);
         // Thousands of criteria per player: the triggers nothing changed for are shared.
         for (mine, fresh) in me.listeners.iter_mut().zip(fresh) {
-            if mine == fresh {
-                *mine = Arc::clone(fresh);
-            } else {
-                Arc::make_mut(mine).shrink_to_fit();
-            }
+            let own = Arc::try_unwrap(std::mem::take(&mut mine.shared))
+                .unwrap_or_else(|shared| (*shared).clone());
+            *mine = Listeners::rebased(own, &fresh.shared);
         }
         me
     }
@@ -355,9 +353,7 @@ impl PlayerAdvancements {
             if !self.criterion_done(index, c)
                 && let Some(l) = self.listeners.get_mut(kind)
             {
-                if let Err(at) = l.binary_search(&(index, c)) {
-                    Arc::make_mut(l).insert(at, (index, c));
-                }
+                l.insert((index, c));
                 if let Some(peak) = self.listener_peak.get_mut(kind) {
                     *peak = (*peak).max(l.len());
                 }
@@ -376,9 +372,7 @@ impl PlayerAdvancements {
             if (done || self.criterion_done(index, c))
                 && let Some(l) = self.listeners.get_mut(kind)
             {
-                if let Ok(at) = l.binary_search(&(index, c)) {
-                    Arc::make_mut(l).remove(at);
-                }
+                l.remove((index, c));
                 // `removeListener` drops the emptied map; the next one starts small.
                 if l.is_empty()
                     && let Some(peak) = self.listener_peak.get_mut(kind)
@@ -497,7 +491,6 @@ impl PlayerAdvancements {
         let ctx = ctx.with_world(&world);
         let mut matched: Vec<(u32, u16)> = listeners
             .iter()
-            .copied()
             .filter(|&(a, c)| {
                 set.get(a)
                     .and_then(|a| a.criteria.get(usize::from(c)))
@@ -733,8 +726,8 @@ mod tests {
         let b = PlayerAdvancements::load(Arc::clone(&set), None);
         let tick = TriggerKind::TICK.index();
         assert!(Arc::ptr_eq(
-            a.listeners.get(tick).unwrap(),
-            b.listeners.get(tick).unwrap()
+            &a.listeners.get(tick).unwrap().shared,
+            &b.listeners.get(tick).unwrap().shared
         ));
         assert!(a.award(root, 0));
         assert!(!a.listens(TriggerKind::TICK) && b.listens(TriggerKind::TICK));
@@ -743,8 +736,8 @@ mod tests {
         assert!(!back.listens(TriggerKind::TICK));
         let impossible = TriggerKind::IMPOSSIBLE.index();
         assert!(Arc::ptr_eq(
-            back.listeners.get(impossible).unwrap(),
-            b.listeners.get(impossible).unwrap()
+            &back.listeners.get(impossible).unwrap().shared,
+            &b.listeners.get(impossible).unwrap().shared
         ));
     }
 

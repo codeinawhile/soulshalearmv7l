@@ -150,7 +150,7 @@ impl FanOut {
             return;
         }
         let workers = compute.phase_threads();
-        let jobs = self.fill_batches(updates, compute, workers, viewers_n, pairs);
+        let jobs = self.fill_batches(updates, tracker, compute, workers, viewers_n, pairs);
 
         // Queue each viewer's batches in job order, in parallel over ranges of viewers.
         let send_jobs = workers
@@ -280,7 +280,7 @@ impl FanOut {
             ) else {
                 break;
             };
-            let viewers = updates.viewers_of(message);
+            let viewers = updates.viewers_of(message, tracker);
             // `PosRot` + `HeadRot` and the like share one viewer list: one copy per viewer.
             if let (Some(prev), Some(run)) = (last, self.runs.last_mut())
                 && std::ptr::eq(prev, viewers)
@@ -321,6 +321,7 @@ impl FanOut {
     fn fill_batches(
         &mut self,
         updates: &TrackerOutput,
+        tracker: &dyn EntityTracker,
         compute: &Compute,
         workers: usize,
         viewers_n: usize,
@@ -338,7 +339,7 @@ impl FanOut {
         let arena = &self.arena;
         let riders = &self.riders;
         let viewers_of = |run: &(u32, u32, u32)| match messages.get(run.2 as usize) {
-            Some(message) => updates.viewers_of(message),
+            Some(message) => updates.viewers_of(message, tracker),
             None => riders
                 .get((run.2 as usize).wrapping_sub(messages.len()))
                 .map_or(&[][..], Vec::as_slice),
@@ -379,7 +380,7 @@ impl FanOut {
                             let hint = sizes.get(s).copied().unwrap_or(0);
                             batch.reserve(hint + hint / 4);
                         }
-                        batch.extend_from_slice(bytes);
+                        extend_grown(batch, bytes);
                     }
                 }
             }
@@ -403,6 +404,22 @@ impl FanOut {
         }
         jobs
     }
+}
+
+/// Batches above this grow in quarter steps of a power of two instead of doubling.
+const GROWN_BATCH: usize = 8 * 1024;
+
+/// Appends `bytes` to a viewer's batch. A batch waits in its connection's queue until written:
+/// past [`GROWN_BATCH`] it grows in quarter steps, so at most a quarter of it stands empty
+/// instead of half.
+fn extend_grown(batch: &mut Vec<u8>, bytes: &[u8]) {
+    let need = batch.len().saturating_add(bytes.len());
+    if need > batch.capacity() && need > GROWN_BATCH {
+        let step = (1usize << need.ilog2()) / 4;
+        let grown = need.div_ceil(step).saturating_mul(step);
+        batch.reserve_exact(grown.saturating_sub(batch.len()));
+    }
+    batch.extend_from_slice(bytes);
 }
 
 /// A player on the way into a world.
