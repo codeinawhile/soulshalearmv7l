@@ -1278,8 +1278,9 @@ impl ServerWorld {
     /// else whether the point may be published as far as this world knows now.
     /// The block entities and entities are serialized on `compute`'s threads.
     pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> Option<bool> {
-        self.prepare_group(global, &|n, job| compute.for_each(n, job))
-            .then(|| self.level.chunks.begin_group())
+        let fork = |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
+        self.prepare_group(global, &fork)
+            .then(|| self.level.chunks.begin_group(&fork))
     }
 
     /// The players' checkpoints and the live state written into the chunks of a joint cut.
