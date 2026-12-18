@@ -106,6 +106,8 @@ impl Default for Survival {
             at_server_step: false,
             supporting: crate::state::motion::SupportingBlock::default(),
             keep_inventory_override: None,
+            invulnerable: false,
+            silent: false,
             last_known_pos: None,
             known_speed: Vec3::ZERO,
             first_tick: true,

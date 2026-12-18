@@ -521,6 +521,20 @@ impl WorldPlayers {
         Ok(true)
     }
 
+    /// [`Self::save_data_now`] deferred to the next joint world save: the data it will take
+    /// now becomes the player's reload point (`loadData` reads it back), nothing is written.
+    pub(crate) fn stage_reload(
+        &self,
+        level: &Level,
+        global: &Global,
+        id: EntityId,
+    ) -> std::io::Result<()> {
+        let Some((uuid, change)) = self.data_change(level, Some(global), id, None) else {
+            return Ok(());
+        };
+        self.store.stage_reload(uuid, change)
+    }
+
     /// Keep the inventory private until the writer confirms the snapshot and receipt.
     pub(crate) fn restore_saved(
         &self,
@@ -677,16 +691,12 @@ impl WorldPlayers {
             };
             data.other
                 .insert("abilities", Tag::Compound(abilities.save(flying, saved)));
-            // `LivingEntity` writes the brain (a player's has no memories) and `Entity` its
-            // permanent invulnerability: a new player's file has them from its first save, a
-            // loaded file keeps its own.
+            // `LivingEntity` writes the brain (a player's has no memories): a new player's file
+            // has it from its first save, a loaded file keeps its own.
             if data.other.get("Brain").is_none() {
                 let mut brain = soulshale_nbt::Compound::new();
                 brain.insert("memories", soulshale_nbt::Compound::new());
                 data.other.insert("Brain", Tag::Compound(brain));
-            }
-            if data.other.get("Invulnerable").is_none() {
-                data.other.insert("Invulnerable", Tag::Byte(0));
             }
             // The pearls live in their worlds while the player is online.
             data.other.remove(PEARLS_TAG);

@@ -794,7 +794,8 @@ impl WorldPlayers {
 
 /// The keys of a player data file that only exist for some live states: dropped before the
 /// live state is written, so a stale value never stays.
-const LIVE_KEYS: [&str; 18] = [
+const LIVE_KEYS: [&str; 19] = [
+    "Silent",
     "soulshale:menu_items",
     "Tags",
     "equipment",
