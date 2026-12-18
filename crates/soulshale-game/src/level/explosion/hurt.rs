@@ -210,6 +210,8 @@ impl Level {
         let mob = self.entities.mob(id);
         let eye = match mob {
             Some(mob) => Game::eye_height(mob),
+            // `getEyeY()`: a player's from its pose (crouching 1.27).
+            None if player.is_some() => crate::player_size::player_eye_height(&self.entities, id),
             None => f64::from(kind.info().eye_height),
         };
         let origin = if kind == entity_ids::TNT {

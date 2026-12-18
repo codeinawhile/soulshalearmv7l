@@ -734,6 +734,7 @@ fn legacy_golem_can_spawn_on(state: BlockState, above: BlockState) -> bool {
             | "frosted_ice"
             | "tinted_glass"
             | "glass"
+            | "brittle_ice"
     ) || name.ends_with("stained_glass_pane")
         || name.ends_with("stained_glass")
         || name.ends_with("leaves");

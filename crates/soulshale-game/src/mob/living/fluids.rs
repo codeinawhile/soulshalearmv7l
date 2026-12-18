@@ -323,10 +323,10 @@ pub fn fluid_flow(
             if same(f) {
                 return false;
             }
-            // `IceBlock` (ice, frosted ice) never counts.
+            // `IceBlock` (ice, frosted ice, brittle ice) never counts.
             if matches!(
                 state.block().name(),
-                "minecraft:ice" | "minecraft:frosted_ice"
+                "minecraft:ice" | "minecraft:frosted_ice" | "minecraft:brittle_ice"
             ) {
                 return false;
             }

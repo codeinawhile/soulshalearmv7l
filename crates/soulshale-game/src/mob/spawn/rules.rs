@@ -321,7 +321,7 @@ pub fn valid_spawn_floor(state: BlockState, type_id: EntityTypeId) -> bool {
     if name.ends_with("leaves") {
         return type_id == entity_ids::OCELOT || type_id == entity_ids::PARROT;
     }
-    if name == "ice" || name == "frosted_ice" {
+    if matches!(name, "ice" | "frosted_ice" | "brittle_ice") {
         return type_id == entity_ids::POLAR_BEAR;
     }
     if state.block() == ids::MAGMA_BLOCK {

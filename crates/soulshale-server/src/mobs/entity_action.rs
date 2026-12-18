@@ -421,9 +421,10 @@ fn entity_or_part(ents: &Entities, player: EntityId, network_id: i32) -> Option<
 /// `getEyePosition` of a player.
 fn eye_of(ents: &Entities, player: EntityId) -> Option<Vec3> {
     let pe = ents.store.get(player)?;
+    // `getEyePosition()`: the pose's eye height (crouching 1.27, not 1.5 / 1.8 * 1.62).
     Some(Vec3::new(
         pe.pos().x,
-        pe.pos().y + f64::from(pe.kind().info().eye_height) * f64::from(pe.dims().height / 1.8),
+        pe.pos().y + soulshale_game::player::player_eye_height(ents, player),
         pe.pos().z,
     ))
 }
