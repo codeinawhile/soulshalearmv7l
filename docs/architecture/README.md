@@ -217,18 +217,25 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    (`server/idle.rs`: it stops, the process becomes a small listener, a login starts it again)
    unless a loaded plugin does not declare `sleep-safe` in its `plugin.toml` or one holds it
    awake for running work (`lifecycle.keep_awake`, read through the plugin host).
-2. **Global pre-phase** (server thread, `&mut Server`): console commands, global tasks, the
-   plugins' global tasks.
-3. **Clocks and joins**: game time advances; logins that finished configuration join their
+2. **Global pre-phase** (server thread, `&mut Server`): console commands, global tasks.
+3. **Joint input, then plugin tasks** (`Server::input_and_plugin_tasks`): the joint input
+   phase when the tick has one (below), then the plugins' global tasks, always at this place,
+   before the clocks: as Paper's scheduler runs after the packets that came between ticks and
+   before `tickChildren` advances the time, a task a packet's handler scheduled for the next
+   tick runs in this one, before the worlds tick, and sees the time the packet saw. Held ticks
+   (pause, plugin reload) run the tasks without input; a reload started in step 2 still runs
+   this tick's tasks before it holds, as the held ticks after it do. The joint input's
+   cross-world work goes to the world phase as its outboxes.
+4. **Clocks and joins**: game time advances; logins that finished configuration join their
    world.
-4. **World phase**: every world ticks once, in Vanilla's order (overworld, nether, end) on the
+5. **World phase**: every world ticks once, in Vanilla's order (overworld, nether, end) on the
    server thread, or each on its own thread at the same time
    (`performance.tick.parallel-dimensions`). What a world asks of another world is collected
    and runs after the phase, in world order.
-   **Joint input** (`server/input.rs`, `server/joint_input.rs`): when plugins listen to the
-   events of player input, the server thread first runs every world's network in (stage 1
-   below) with all worlds lent at once (`LentWorlds`), world by world, before the worlds tick
-   in parallel. Each world's input runs in two parts, chat and commands ahead of the other
+   **Joint input** (`server/input.rs`, `server/joint_input.rs`, run in step 3): when plugins
+   listen to the events of player input, the server thread runs every world's network in
+   (stage 1 below) with all worlds lent at once (`LentWorlds`), world by world, before the
+   worlds tick in parallel. Each world's input runs in two parts, chat and commands ahead of the other
    packets as in Vanilla; after each part the server runs what the world queued for it: joins,
    chat, commands, plugin messages and leaves of players whose events have listeners
    (`players/joint.rs`). Their events see every world (`EventWorlds::All`), so a handler reads
@@ -237,7 +244,7 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    listeners exist and, for chat, commands and plugin messages, a request is waiting
    (`ServerWorld::decide_shared_input`); otherwise the worlds handle their input in their own
    tick and fire these events with their own world only.
-5. **Global post-phase**: player list and server list data, autosave countdown, backups,
+6. **Global post-phase**: player list and server list data, autosave countdown, backups,
    scheduled operator tasks.
 
 One world tick (`ServerWorld::tick`, the phases in `soulshale-server/src/world/tick_phases.rs`),
