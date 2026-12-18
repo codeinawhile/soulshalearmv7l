@@ -261,6 +261,10 @@ decl! {
             pub yaw: f32,
             /// Since 1.6. Pitch of the command source in degrees.
             pub pitch: f32,
+            /// Since 1.7. Where the suggestions begin: the provider may set the byte offset into
+            /// `remaining` (a character boundary, at most its length) from which its suggestions
+            /// replace the typed text; 0 = the argument's start. Other values are ignored.
+            pub start: *mut u32,
         }
     }
 }
@@ -269,7 +273,7 @@ output_by_pointer!(CommandResult);
 
 interface! {
     /// Command trees, running commands and permissions.
-    pub interface Commands = "soulshale.commands" (1, 6), export soulshale_commands {
+    pub interface Commands = "soulshale.commands" (1, 7), export soulshale_commands {
         /// Adds a command tree, also after `load`: the server adds the trees registered during
         /// a tick at its next tick and sends every player its command tree again. A top-level
         /// name of a server command replaces it (the server's stays as `minecraft:<name>`), one
