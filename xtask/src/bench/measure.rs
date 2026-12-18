@@ -279,7 +279,6 @@ pub(super) fn unreliable_result(r: &Value) -> bool {
 
 /// Builds and installs what the scenarios need.
 pub(super) fn prepare(ctx: &Ctx, scenarios: &[&Scenario], deploy: bool) -> Result<()> {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut build = vec![
         "build",
         "--locked",
@@ -291,10 +290,10 @@ pub(super) fn prepare(ctx: &Ctx, scenarios: &[&Scenario], deploy: bool) -> Resul
     if deploy {
         build.extend(["-p", "soulshale", "-p", "soulshale-proxy"]);
     }
-    crate::devenv::run(Command::new(&cargo).current_dir(ctx.root).args(&build))?;
+    crate::devenv::run(crate::devenv::cargo(ctx.root).args(&build))?;
     install(&ctx.host, "loadbot", &ctx.bin_dir.join("loadbot"))?;
     if deploy && scenarios.iter().any(|s| matches!(s.kind, Kind::Pregen)) {
-        crate::devenv::run(Command::new(&cargo).current_dir(ctx.root).args([
+        crate::devenv::run(crate::devenv::cargo(ctx.root).args([
             "build",
             "--locked",
             "--profile",
