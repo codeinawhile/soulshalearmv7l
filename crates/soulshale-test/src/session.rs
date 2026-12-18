@@ -886,7 +886,7 @@ fn checkpoint_players(
     Ok(())
 }
 
-/// Checkpoints omit unfinished digs. Only resume a start followed by a stop at the
+/// Older checkpoints omit unfinished digs. Only resume a start followed by a stop at the
 /// same block across the boundary. Replaying the start would attack the block twice.
 #[derive(Default)]
 struct PendingDig {
@@ -987,19 +987,29 @@ fn resume_digs(
 ) {
     let mut ground = Vec::new();
     for player in players {
-        let Some(name) = player["name"].as_str() else {
+        let Some(name) = player["name"].as_str().map(str::to_owned) else {
             continue;
         };
-        let Some(dig) = digs.remove(name) else {
+        let Some(dig) = digs.remove(&name) else {
             continue;
         };
-        if let Some(state) = dig.matched {
-            // Accepting the harness's join teleport clears onGround before the stop.
-            if dig.grounded {
-                ground.push(json!({"tick":1,"op":"packet","entity":name,
-                    "packet":"move_player_status_only","data":"01"}));
+        match player.get("dig") {
+            Some(Value::Null) => {
+                if let Some(p) = player.as_object_mut() {
+                    p.remove("dig");
+                }
+                continue;
             }
-            player["dig"] = state;
+            Some(_) => {}
+            None => match dig.matched {
+                Some(state) => player["dig"] = state,
+                None => continue,
+            },
+        }
+        // Accepting the harness's join teleport clears onGround before the stop.
+        if dig.grounded {
+            ground.push(json!({"tick":1,"op":"packet","entity":name,
+                "packet":"move_player_status_only","data":"01"}));
         }
     }
     actions.splice(0..0, ground);
@@ -1097,6 +1107,10 @@ fn client_player(name: &str, v: &Value) -> Value {
     }
     if let Some(dimension) = v["dimension"].as_str().filter(|d| *d != OVERWORLD) {
         player["dimension"] = json!(dimension);
+    }
+    // A checkpoint's own dig (`null`: none); older ones are inferred from the packets.
+    if let Some(dig) = v.get("dig") {
+        player["dig"] = dig.clone();
     }
     player
 }

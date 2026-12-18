@@ -667,6 +667,25 @@ pub fn equipment_attribute(
     attribute.map_or(value, |a| a.sanitize(value))
 }
 
+/// A player's dig between two ticks, relative to its game ticks: the target of the last start,
+/// its face, the ticks since that start, whether it still runs (no stop or abort yet), the
+/// crack stage last sent, and a delayed destroy with the ticks since its dig started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DigState {
+    /// `destroyPos`.
+    pub pos: BlockPos,
+    /// `destroyDirection`.
+    pub face: u8,
+    /// `gameTicks - destroyProgressStart`.
+    pub elapsed: i32,
+    /// `isDestroyingBlock`.
+    pub active: bool,
+    /// `lastSentState`.
+    pub crack: i32,
+    /// `delayedDestroyPos` and `gameTicks - delayedTickStart` while `hasDelayedDestroy`.
+    pub delayed: Option<(BlockPos, i32)>,
+}
+
 /// Ticks beyond the dig time seen so far within which a delayed destroy must complete under
 /// the fast-break check (network jitter between the start and the stop packet).
 const FAST_BREAK_GRACE_TICKS: i32 = 20;
@@ -696,13 +715,38 @@ impl Digging {
         }
     }
 
+    /// The dig a session checkpoint keeps: the last start's target and its delayed destroy,
+    /// if any.
+    pub fn dig_state(&self) -> Option<DigState> {
+        let pos = self.destroy_pos?;
+        Some(DigState {
+            pos,
+            face: self.destroy_direction,
+            elapsed: self.game_ticks.wrapping_sub(self.destroy_progress_start),
+            active: self.is_destroying,
+            crack: self.last_sent_state,
+            delayed: self.has_delayed_destroy.then(|| {
+                (
+                    self.delayed_destroy_pos,
+                    self.game_ticks.wrapping_sub(self.delayed_tick_start),
+                )
+            }),
+        })
+    }
+
     /// Resume a session dig without repeating the hit, its effects or the packet ack.
     #[cfg(feature = "test-support")]
-    pub fn resume_dig(&mut self, pos: BlockPos, face: u8, elapsed: i32) {
-        self.is_destroying = true;
-        self.destroy_pos = Some(pos);
-        self.destroy_direction = face % 6;
-        self.destroy_progress_start = self.game_ticks.wrapping_sub(elapsed);
+    pub fn resume_dig(&mut self, dig: &DigState) {
+        self.is_destroying = dig.active;
+        self.destroy_pos = Some(dig.pos);
+        self.destroy_direction = dig.face % 6;
+        self.destroy_progress_start = self.game_ticks.wrapping_sub(dig.elapsed);
+        self.last_sent_state = dig.crack;
+        if let Some((pos, elapsed)) = dig.delayed {
+            self.has_delayed_destroy = true;
+            self.delayed_destroy_pos = pos;
+            self.delayed_tick_start = self.game_ticks.wrapping_sub(elapsed);
+        }
     }
 
     /// A new `ServerPlayerGameMode` (a respawned player): no dig in progress or delayed.
