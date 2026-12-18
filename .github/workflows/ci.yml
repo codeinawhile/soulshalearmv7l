@@ -6,7 +6,7 @@ name: CI
 # configuration schema and checked, so it still counts as a change to check.
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, "release/**"]
   pull_request:
   workflow_dispatch:
 
