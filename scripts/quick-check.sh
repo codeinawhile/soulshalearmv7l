@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The fast checks of .github/workflows/ci.yml: formatting, the provenance scan, the package
-# check, the generated-file checks (codegen, egg with the configuration reference, parity
+# check, the check for commits that silently undo landed ones (scripts/revert-guard.py), the
+# generated-file checks (codegen, egg with the configuration reference, parity
 # goldens, the ABI snapshots with the C header and the plugin SDK's event views) and clippy with
 # the clean-code rules over the packages the change can affect (`cargo xtask lints --since`,
 # see `cargo xtask affected`): what the change since its merge base with origin/dev touches and
@@ -301,6 +302,8 @@ fmt_log=$(mktemp)
     step bash scripts/names.sh
     step bash scripts/release-guard.sh
     step python3 scripts/ci-lint.py
+    # shellcheck disable=SC2086
+    step python3 scripts/revert-guard.py ${QUICK_CHECK_BASE:-}
     [ $late = 1 ] && exit 124
     [ $status = 0 ] && [ $infra = 1 ] && exit 75
     exit $status
