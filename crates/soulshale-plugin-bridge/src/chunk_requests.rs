@@ -395,7 +395,9 @@ impl ChunkRequests {
 /// the requests that finished in the last tick and their tickets go, waiting requests get
 /// theirs; after the runtime ticked, the requested chunks that became full are finished.
 pub fn tick_chunk_runtime(world: &mut dyn PluginPorts, global: &dyn PluginFrame) {
-    if world.plugin_tickets().requests.is_empty() {
+    let open = !world.plugin_tickets().requests.is_empty();
+    world.level_mut().chunks.set_requests_open(open);
+    if !open {
         world.level_mut().tick_chunk_runtime();
     } else {
         tick_with_requests(world, global);

@@ -461,6 +461,8 @@ pub struct Chunks {
     /// While a pregeneration runs: the ticks a chunk that leaves the loaded levels waits before
     /// it unloads while no player ticket is in the world ([`Chunks::set_pregen_hold`]).
     pregen_hold: Option<u64>,
+    /// Whether plugins' chunk requests are open ([`Chunks::set_requests_open`]).
+    requests_open: bool,
     /// The shape of the players' load tickets ([`ChunkSettings::player_area`] at the view
     /// distance).
     player_shape: TicketShape,
@@ -692,6 +694,7 @@ impl Chunks {
             pregen: TicketLevels::default(),
             player_tickets: 0,
             pregen_hold: None,
+            requests_open: false,
             player_shape: player_shape(&settings),
             generation: TicketLevels::default(),
             generation_tickets: FxHashMap::default(),
@@ -872,11 +875,17 @@ impl Chunks {
     /// While a pregeneration runs (`None` when it ends): chunks that leave the loaded levels
     /// while no player ticket is in the world unload after `ticks` instead of the unload delay
     /// (at most that, at least one tick): the pregeneration releases them faster than players
-    /// do, and holds them only until its order comes back to their neighbours.
     /// do, and holds them only until its order comes back to their neighbours. Their saves are
     /// encoded before generation then.
     pub fn set_pregen_hold(&mut self, ticks: Option<u64>) {
         self.pregen_hold = ticks;
+    }
+
+    /// Whether plugins' chunk requests are open (a plugin's pregeneration): while no player
+    /// ticket is in the world, the saves of unloaded chunks are encoded before generation, as
+    /// during a pregeneration, so they do not pile up in memory behind the requested work.
+    pub fn set_requests_open(&mut self, open: bool) {
+        self.requests_open = open;
     }
 
     /// The tick a chunk that leaves the loaded levels now unloads at.
