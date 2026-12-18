@@ -128,7 +128,7 @@ impl Chunks {
         source: Source,
     ) -> TicketId {
         match source {
-            Source::Player => self.player_tickets += 1,
+            Source::Player => self.player_centers.push(pos),
             Source::Pregen => self.pregen.add(pos, level, &shape, &mut Vec::new()),
             Source::Other => {}
         }
@@ -143,7 +143,11 @@ impl Chunks {
     pub fn remove_ticket(&mut self, id: TicketId) {
         if let Some((pos, level, shape, source)) = self.tickets.remove(&id) {
             match source {
-                Source::Player => self.player_tickets -= 1,
+                Source::Player => {
+                    if let Some(i) = self.player_centers.iter().position(|&p| p == pos) {
+                        self.player_centers.swap_remove(i);
+                    }
+                }
                 Source::Pregen => self.pregen.remove(pos, level, &shape, &mut Vec::new()),
                 Source::Other => {}
             }
@@ -156,9 +160,16 @@ impl Chunks {
     /// are touched.
     pub fn move_ticket(&mut self, id: TicketId, pos: ChunkPos) {
         if let Some((from, level, shape, source)) = self.tickets.get_mut(&id) {
-            if matches!(source, Source::Pregen) {
-                self.pregen
-                    .shift(*from, pos, *level, shape, &mut Vec::new());
+            match source {
+                Source::Pregen => self
+                    .pregen
+                    .shift(*from, pos, *level, shape, &mut Vec::new()),
+                Source::Player => {
+                    if let Some(center) = self.player_centers.iter_mut().find(|p| **p == *from) {
+                        *center = pos;
+                    }
+                }
+                Source::Other => {}
             }
             self.levels
                 .shift(*from, pos, *level, shape, &mut self.level_changes);
