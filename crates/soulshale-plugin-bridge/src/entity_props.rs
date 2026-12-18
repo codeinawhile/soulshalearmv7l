@@ -224,8 +224,29 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
             .primed_tnt(id)
             .map(|t| f64::from(t.tick_count))
             .ok_or(status::INVALID_ARGUMENT),
+        (_, None) => object_base(w, entities, id, prop),
         _ => Err(status::INVALID_ARGUMENT),
     }
+}
+
+/// The `Entity` fields every other entity (items, vehicles, projectiles ...) has, as its
+/// saved data shows them (`Entity.saveWithoutId`: the values the server keeps for it).
+fn object_base(w: &impl ReadWorld, entities: &Entities, id: EntityId, prop: u32) -> Result<f64> {
+    let key = match prop {
+        p::FIRE_TICKS => "Fire",
+        p::FREEZE_TICKS => "TicksFrozen",
+        p::FALL_DISTANCE => "fall_distance",
+        p::SILENT => "Silent",
+        p::INVULNERABLE => "Invulnerable",
+        p::CUSTOM_NAME_VISIBLE => "CustomNameVisible",
+        _ => return Err(status::INVALID_ARGUMENT),
+    };
+    let data = soulshale_command_exec::entity_nbt(crate::game_data_of(w).as_deref(), entities, id)
+        .ok_or(status::NOT_FOUND)?;
+    Ok(data
+        .get(key)
+        .and_then(soulshale_nbt::Tag::as_f64)
+        .unwrap_or(0.0))
 }
 
 pub(super) fn set_glowing(entities: &mut Entities, id: EntityId, on: bool) -> Result<()> {
@@ -300,6 +321,36 @@ fn glowing_tag_and_effect_control_the_client_outline() {
             assert_eq!(data[2] & 0x40 != 0, on || effect, "{kind}");
         }
     }
+}
+
+#[test]
+fn items_and_vehicles_answer_their_entity_fields() {
+    use soulshale_game::hooks::HookWorld;
+    use soulshale_nbt::Tag;
+
+    let stacks = crate::items::Stacks::default();
+    let mut level = crate::test_level::flat_level();
+    for (uuid, snbt) in [
+        (1, "{id:\"minecraft:item\",Pos:[0.5d,-59.0d,0.5d],Item:{id:\"minecraft:stone\",count:2},Fire:5s,Invulnerable:1b}"),
+        (2, "{id:\"minecraft:minecart\",Pos:[0.5d,-59.0d,2.5d],CustomNameVisible:1b,fall_distance:2.5d}"),
+    ] {
+        let tag = crate::entities::parse_snbt(snbt)
+            .expect("entity")
+            .with("UUID", Tag::uuid(uuid));
+        assert!(level.load_entity(tag), "{snbt}");
+    }
+    let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let read = |uuid, prop| entity_get(&view, uuid, prop);
+    assert_eq!(read(1, p::FIRE_TICKS), Ok(5.0));
+    assert_eq!(read(1, p::INVULNERABLE), Ok(1.0));
+    assert_eq!(read(1, p::SILENT), Ok(0.0));
+    assert_eq!(read(1, p::FREEZE_TICKS), Ok(0.0));
+    assert_eq!(read(2, p::SILENT), Ok(0.0));
+    assert_eq!(read(2, p::CUSTOM_NAME_VISIBLE), Ok(1.0));
+    assert_eq!(read(2, p::FALL_DISTANCE), Ok(2.5));
+    assert_eq!(read(2, p::FIRE_TICKS), Ok(0.0));
+    assert_eq!(read(2, p::INVULNERABLE), Ok(0.0));
+    assert_eq!(read(2, p::HEALTH), Err(status::INVALID_ARGUMENT));
 }
 
 /// Sets a property. Health 0 kills as `/kill` does (as `player_set`); flags take 0 or 1;
@@ -466,6 +517,11 @@ fn set_player(
             s.fall_distance = value;
             return Ok(());
         }
+        // `Entity.tickCount` (`setTicksLived`)
+        p::TICKS_LIVED => {
+            s.tick_count = whole(value, 0..=i32::MAX)?;
+            return Ok(());
+        }
         p::SILENT | p::INVULNERABLE => return Err(status::UNSUPPORTED),
         _ => return Err(status::INVALID_ARGUMENT),
     }
@@ -488,7 +544,8 @@ fn set_item_use(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64) ->
     let entities = w.0.entities_mut();
     if entities.player(id).is_none() {
         let m = entities.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
-        if prop != p::ITEM_USE_END || code != item_use_end::STOP {
+        // A release or completion without an item in use only stops (nothing).
+        if prop != p::ITEM_USE_END || (code != item_use_end::STOP && m.using_item >= 0) {
             return Err(status::UNSUPPORTED);
         }
         // `stopUsingItem` (`projectile::stop_using_item`).

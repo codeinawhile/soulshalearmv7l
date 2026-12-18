@@ -798,7 +798,13 @@ fn open_with(
             extra: i64::from(request.block != soulshale_data::block::ids::AIR),
             ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryOpen)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        // The opener's inventory is out of the level while its packets are handled: its
+        // handlers read the main hand (`BlockLockCheckEvent.getKeyItem`) from here.
+        let world = crate::hooks::HookWorld {
+            player: (player != 0).then_some((player, &*inv)),
+            ..crate::hooks::HookWorld::of(level)
+        };
+        hooks.event(world, &mut ev);
         if ev.cancelled {
             return;
         }
