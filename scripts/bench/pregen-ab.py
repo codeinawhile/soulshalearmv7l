@@ -13,6 +13,9 @@ pregen`, default) and chunky (the same areas with the Bukkit plugin Chunky, `Chu
 this script, through the Open Bukkit Layer the server sets up itself; its RSS includes the JVM),
 chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount). With <layer dir>
 the Chunky runs install that layer build into plugins/openbukkit/ instead of the released one.
+With PREGEN_AB_TRACE=1 each line also has "trace": one sample a second (`soulshale memory` and
+`soulshale status`: RSS, the memory parts, loaded chunks and entities, the chunk work counters,
+and in Chunky runs the JVM heap after the last collection and its committed size).
 """
 import json, os, queue, re, shutil, subprocess, sys, threading, time
 
@@ -24,6 +27,13 @@ CHUNKY_DONE = re.compile(r"Task finished for \S+\. Processed: ([\d,.]+) chunks")
 LAYER = None
 CHUNKY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Chunky.jar")
 READY = re.compile(r"Done \(|[Rr]eady|Listening|listening")
+TRACE = os.environ.get("PREGEN_AB_TRACE") == "1"
+PART = re.compile(r"• ([A-Za-z ]+): ([\d.]+) (B|KiB|MiB|GiB)$")
+UNIT = {"B": 1 / 2**20, "KiB": 1 / 1024, "MiB": 1, "GiB": 1024}
+WORLD = re.compile(r"• overworld: ([\d,]+) chunks, ([\d,]+) entities")
+WORK = re.compile(r"Chunk work since start: ([\d,]+) made full, .* ([\d,]+) unloaded before full, "
+                  r"([\d,]+) full unload")
+GC = re.compile(r"(\d+)M->(\d+)M\((\d+)M\)")
 
 
 def auto_cpus():
@@ -78,6 +88,31 @@ def rss_peak_mib(pid):
     return best
 
 
+def rss_mib(pid):
+    total = 0
+    for q in tree(pid):
+        try:
+            with open(f"/proc/{q}/status") as f:
+                total += next((int(l.split()[1]) for l in f if l.startswith("VmRSS:")), 0)
+        except OSError:
+            pass
+    return total // 1024
+
+
+def trace_line(sample, line):
+    """Adds what a line of the sampled commands' output (or the JVM's GC log) says."""
+    if m := PART.search(line):
+        key = m.group(1).strip().lower().replace(" ", "_")
+        sample[key] = round(float(m.group(2)) * UNIT[m.group(3)], 1)
+    elif m := WORLD.search(line):
+        sample["loaded"], sample["live_entities"] = (int(g.replace(",", "")) for g in m.groups())
+    elif m := WORK.search(line):
+        sample["full"], sample["unloaded_early"], sample["unloaded_full"] = (
+            int(g.replace(",", "")) for g in m.groups())
+    elif m := GC.search(line):
+        sample["jvm_heap"], sample["jvm_committed"] = int(m.group(2)), int(m.group(3))
+
+
 def setup(folder, mode):
     plugins, kept = os.path.join(folder, "plugins"), os.path.join(folder, "plugins.chunky")
     if os.path.isdir(plugins):
@@ -119,16 +154,24 @@ def run(folder, cpus, threads, radius, mode):
     setup(folder, mode)
     env = dict(os.environ, SOULSHALE_EULA="true", SOULSHALE_COLOR="never",
                SOULSHALE_PERFORMANCE__THREADS__COMPUTE=str(threads))
+    jvm = []
     if mode.startswith("chunky") and mode != "chunky":
-        env["OPENBUKKIT_JVM_OPTIONS"] = f"-Dchunky.maxWorkingCount={int(mode[6:])}"
+        jvm.append(f"-Dchunky.maxWorkingCount={int(mode[6:])}")
+    if TRACE and mode.startswith("chunky"):
+        jvm.append("-Xlog:gc:stdout")
+    if jvm:
+        env["OPENBUKKIT_JVM_OPTIONS"] = " ".join(jvm)
     p = subprocess.Popen(["taskset", "-c", cpus, "./soulshale"], cwd=folder, env=env,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, bufsize=1)
     lines = queue.Queue()
     tail = []
+    samples, phase = [{}], ["start"]
 
     def reader():
         for line in p.stdout:
+            if TRACE:
+                trace_line(samples[-1], line.rstrip())
             lines.put((time.monotonic(), line.rstrip()))
         lines.put((time.monotonic(), None))
     threading.Thread(target=reader, daemon=True).start()
@@ -156,10 +199,26 @@ def run(folder, cpus, threads, radius, mode):
     time.sleep(3)
     res = {"mode": mode, "threads": threads, "radius": radius, "cpus": cpus,
            "ready_s": round(time.monotonic() - t0, 1)}
+    sampling = threading.Event()
+
+    def sampler():
+        # One sample a second; the output of its commands fills it until the next one starts.
+        while not sampling.wait(1.0):
+            heap = {k: samples[-1][k] for k in ("jvm_heap", "jvm_committed") if k in samples[-1]}
+            samples.append(dict(heap, t=round(time.monotonic() - t0, 1), phase=phase[0],
+                                rss=rss_mib(p.pid)))
+            try:
+                p.stdin.write("soulshale memory\nsoulshale status\n")
+                p.stdin.flush()
+            except (OSError, ValueError):
+                return
+    if TRACE:
+        threading.Thread(target=sampler, daemon=True).start()
     for name, (x, z, r) in (("warmup", (0, 0, 512)), ("measured", (1000000, 1000000, radius))):
         c0 = cpu_s(p.pid)
         s = time.monotonic()
         cmds, done = commands(mode, x, z, r)
+        phase[0] = name
         for c in cmds:
             p.stdin.write(c + "\n")
             p.stdin.flush()
@@ -171,7 +230,10 @@ def run(folder, cpus, threads, radius, mode):
         res[name] = {"chunks": n, "seconds": round(secs, 2), "chunks_per_s": round(n / secs, 1),
                      "cpu_s": round(used, 1), "cpu_ms_per_chunk": round(used * 1000 / n, 2)}
         time.sleep(2)
+    sampling.set()
     res["peak_rss_mib"] = round(rss_peak_mib(p.pid))
+    if TRACE:
+        res["trace"] = [x for x in samples if "t" in x]
     p.stdin.write("stop\n")
     p.stdin.flush()
     try:

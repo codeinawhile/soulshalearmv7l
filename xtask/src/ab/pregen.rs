@@ -8,6 +8,8 @@
 //! `--chunky-working <n,...>` also with that many chunks in flight (Chunky's
 //! `chunky.maxWorkingCount`). `--b-layer <dir>` gives side B's Chunky runs a layer build of its
 //! own (the files of `plugins/openbukkit/`) instead of the released one, for layer changes.
+//! `--trace` adds each run's memory over time to its line (one sample a second; the samples'
+//! commands cost the server a little, so compare traced runs only with traced runs).
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -38,10 +40,12 @@ pub(super) struct Args {
     pub(super) b_layer: Option<std::path::PathBuf>,
     /// The `--b-layer` files as a tar archive, staged in the run directory by the caller.
     pub(super) layer_tar: Option<std::path::PathBuf>,
+    /// `--trace`: memory samples over time in each run's line.
+    trace: bool,
 }
 
 /// Reads `pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
-/// [--chunky-working <n,...>] [--b-layer <dir>]`.
+/// [--chunky-working <n,...>] [--b-layer <dir>] [--trace]`.
 pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     let mut a = Args {
         workers: "1,4".into(),
@@ -52,6 +56,7 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
         working: Vec::new(),
         b_layer: None,
         layer_tar: None,
+        trace: false,
     };
     let numbers = |arg: &str, v: &str| -> Result<String> {
         let ok = v.split(',').all(|n| n.parse::<u32>().is_ok_and(|n| n >= 1));
@@ -67,6 +72,10 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     while let Some(arg) = it.next() {
         if *arg == "--chunky" {
             a.wants_chunky = true;
+            continue;
+        }
+        if *arg == "--trace" {
+            a.trace = true;
             continue;
         }
         let value = it
@@ -105,7 +114,7 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
             other => {
                 return Err(format!(
                     "pregen: unknown argument {other} (--workers, --radius, --cpus, --chunky, \
-                     --chunky-working, --b-layer)"
+                     --chunky-working, --b-layer, --trace)"
                 ));
             }
         }
@@ -190,8 +199,9 @@ pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
     } else {
         String::new()
     };
+    let trace = if a.trace { "PREGEN_AB_TRACE=1 " } else { "" };
     let cmd = format!(
-        "cd {REMOTE}/run && python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
+        "cd {REMOTE}/run && {trace}python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
          '{modes}'{layer}",
         a.cpus, a.workers, a.radius
     );
