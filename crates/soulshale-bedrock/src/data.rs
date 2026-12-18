@@ -311,10 +311,6 @@ const CLOSEST_SOUNDS: &[(&str, &str)] = &[
         "minecraft:entity.boat.paddle_water",
         "minecraft:entity.generic.swim",
     ),
-    (
-        "minecraft:entity.chicken_picky.step",
-        "minecraft:entity.chicken.step",
-    ),
     ("minecraft:entity.cod.ambient", "minecraft:entity.fish.swim"),
     (
         "minecraft:entity.salmon.ambient",
@@ -323,50 +319,6 @@ const CLOSEST_SOUNDS: &[(&str, &str)] = &[
     (
         "minecraft:entity.tropical_fish.ambient",
         "minecraft:entity.fish.swim",
-    ),
-    (
-        "minecraft:entity.drowned.converted_to_zombie",
-        "minecraft:entity.zombie.converted_to_drowned",
-    ),
-    (
-        "minecraft:entity.zombie.converted_to_frostbite",
-        "minecraft:entity.zombie.converted_to_drowned",
-    ),
-    (
-        "minecraft:entity.frostbite.converted_to_zombie",
-        "minecraft:entity.zombie.converted_to_drowned",
-    ),
-    (
-        "minecraft:entity.frostbite.ambient",
-        "minecraft:entity.stray.ambient",
-    ),
-    (
-        "minecraft:entity.frostbite.death",
-        "minecraft:entity.stray.death",
-    ),
-    (
-        "minecraft:entity.frostbite.hurt",
-        "minecraft:entity.stray.hurt",
-    ),
-    (
-        "minecraft:entity.frostbite.step",
-        "minecraft:entity.stray.step",
-    ),
-    (
-        "minecraft:entity.frostbite.throw",
-        "minecraft:entity.snowball.throw",
-    ),
-    (
-        "minecraft:entity.parrot.imitate.frostbite",
-        "minecraft:entity.parrot.imitate.stray",
-    ),
-    (
-        "minecraft:entity.ice_ball.break",
-        "minecraft:block.glass.break",
-    ),
-    (
-        "minecraft:entity.ice_ball.throw",
-        "minecraft:entity.snowball.throw",
     ),
     (
         "minecraft:entity.illusioner.mirror_move",
@@ -455,7 +407,6 @@ const CLOSEST_PARTICLES: &[(&str, &str)] = &[
     ("minecraft:enchanted_hit", "minecraft:crit"),
     ("minecraft:damage_indicator", "minecraft:crit"),
     ("minecraft:sweep_attack", "minecraft:crit"),
-    ("minecraft:freezing", "minecraft:snowflake"),
     ("minecraft:landing_honey", "minecraft:falling_honey"),
     ("minecraft:landing_lava", "minecraft:falling_lava"),
     (
@@ -554,15 +505,15 @@ mod tests {
             sound_name("minecraft:entity.puffer_fish.sting"),
             Some("mob.bee.sting")
         );
+        // Bedrock has ice sounds of its own since 1.26.70.
         assert_eq!(
             sound_name("minecraft:block.packed_ice.break"),
-            Some("random.glass")
+            Some("block.packed_ice.break")
         );
         assert_eq!(
             sound_name("minecraft:block.icicle.land"),
-            sound_name("minecraft:block.glass.fall")
+            Some("block.icicle.land")
         );
-        assert_eq!(sound_name("minecraft:block.ice.ambient"), None);
         // The generated table wins.
         assert_eq!(sound_name("minecraft:block.stone.break"), Some("dig.stone"));
     }

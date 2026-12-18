@@ -127,6 +127,7 @@ impl Session {
                         self.dig_breaking(DigAction::StartDestroyBlock, a.pos, a.face);
                     } else {
                         self.dig(DigAction::StartDestroyBlock, a.pos, a.face);
+                        self.dig_started(a.pos);
                     }
                 }
                 action::CONTINUE_DESTROY_BLOCK | action::CRACK_BREAK => {
@@ -138,12 +139,14 @@ impl Session {
                             w.breaking = Some(a.pos);
                         }
                         self.dig(DigAction::StartDestroyBlock, a.pos, a.face);
+                        self.dig_started(a.pos);
                     }
                 }
                 action::ABORT_BREAK => {
                     if let Some(w) = &mut self.world {
                         w.breaking = None;
                     }
+                    self.dig_stopped();
                     if !creative {
                         self.dig(DigAction::AbortDestroyBlock, a.pos, a.face);
                     }
@@ -159,6 +162,10 @@ impl Session {
                         }
                     } else {
                         self.dig_breaking(DigAction::StopDestroyBlock, a.pos, a.face);
+                        if let Some(ticks) = self.dig_finished(a.pos) {
+                            let deadline = self.mining.clock.wrapping_add(ticks);
+                            self.predictions.late(a.pos, deadline);
+                        }
                     }
                 }
                 _ => {}
@@ -478,31 +485,6 @@ impl Session {
                 sz.wrapping_mul(16).wrapping_add(local.wrapping_shr(4) & 15),
             ];
             self.block_update(pos, state);
-        }
-    }
-
-    pub(super) fn java_block_destruction(&mut self, d: &pcb::BlockDestruction) {
-        let pos = block_center(d.pos);
-        if d.progress <= 9 {
-            let known = self
-                .world
-                .as_mut()
-                .is_some_and(|w| w.cracking.insert(d.id, d.progress).is_some());
-            if !known {
-                // Bedrock animates on its own: about one second for a full crack.
-                self.send(
-                    id::LEVEL_EVENT,
-                    &bp::level_event(level_event::START_BLOCK_CRACKING, pos, 65_535 / 20),
-                );
-            }
-        } else {
-            if let Some(w) = &mut self.world {
-                w.cracking.remove(&d.id);
-            }
-            self.send(
-                id::LEVEL_EVENT,
-                &bp::level_event(level_event::STOP_BLOCK_CRACKING, pos, 0),
-            );
         }
     }
 
