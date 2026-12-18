@@ -1515,7 +1515,7 @@
     },
     {
       "name": "Performance: Items › Idle Interval",
-      "description": "Items lying still on the ground (not moving, not burning, not in a fluid) run their movement, fluid and fire checks only every this many ticks; in between they only age, so they despawn and can be picked up at Vanilla's times, and merging keeps Vanilla's rhythm. Deviation: an item falls up to this many ticks late when the block below it goes, and notices fire or lava that late. 1 = Vanilla. Applies to every world. Range: 1 to 20. Empty: soulshale.toml decides, else the profile (balanced profile: 4). soulshale.toml: performance.items.idle-interval.",
+      "description": "Items lying still on the ground (not moving, not burning, not in a fluid) run their movement, fluid and fire checks only every this many ticks; in between they only age, so they despawn and can be picked up at Vanilla's times, and merging keeps Vanilla's rhythm. Deviation: an item falls up to this many ticks late when the block below it goes, and notices water, fire or lava that late: in a flush farm the resting items fall behind the water front and stay on the floor (a 10-tick flush brought none of six to the hopper, Vanilla all), and items survive lava that is gone again within that time, so it is 1 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 1 to 20. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.items.idle-interval.",
       "env_variable": "SOULSHALE_PERFORMANCE__ITEMS__IDLE_INTERVAL",
       "default_value": "",
       "user_viewable": true,
