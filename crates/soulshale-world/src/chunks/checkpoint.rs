@@ -47,7 +47,28 @@ impl Chunks {
     /// [`Chunks::autosave_step`] from the remaining time of the next ticks. A round that is
     /// still running takes the new changes over. `then` runs with the round's result.
     pub fn start_save_round(&mut self, then: Option<SavedCallback>) {
-        let mut retry = self.save.start_round(self.changed.drain(..), then);
+        let retry = self.save.start_round(self.changed.drain(..), then);
+        self.retry_unloaded(retry);
+    }
+
+    /// [`Chunks::start_save_round`] ahead of a joint save point: the changed full chunks are
+    /// captured first, ahead of chunks still being generated, which the point leaves to a
+    /// later round anyway ([`Chunks::begin_group`]); the point then captures fewer.
+    pub fn start_save_round_full_first(&mut self) {
+        if self.changed.is_empty() {
+            return;
+        }
+        let holders = &self.holders;
+        let (full, rest): (Vec<ChunkPos>, Vec<ChunkPos>) = self
+            .changed
+            .drain(..)
+            .partition(|pos| holders.contains_key(pos));
+        let retry = self.save.start_round_first(full, rest);
+        self.retry_unloaded(retry);
+    }
+
+    /// Submits again the unloaded chunks a round got back, unless they were loaded again.
+    fn retry_unloaded(&mut self, mut retry: Vec<Snapshot>) {
         // A chunk loaded again took the kept snapshot and is saved from its holder.
         retry.retain(|s| {
             let pos = s.chunk.pos;
@@ -204,17 +225,18 @@ impl Chunks {
     /// cut, so the tick does not pack their dense blocks. The caller then holds the
     /// [`SaveFence`] until the writer took the records and calls [`Chunks::finish_group`].
     /// Returns whether the point may be published as far as this world knows now.
-    pub fn begin_group(&mut self) -> bool {
+    /// `fork` runs the check for chunks still being generated on several threads.
+    pub fn begin_group(&mut self, fork: &Fork<'_>) -> bool {
         self.wait_for_fence();
         let pending = self.save.take_round();
+        let generating = match &self.system {
+            Some(system) => generation_only(&system.protos, &pending, fork),
+            None => vec![false; pending.len()],
+        };
         let mut captured = Vec::with_capacity(pending.len());
         self.with_system(|system, world| {
-            for pos in pending {
-                if system
-                    .protos
-                    .get(&pos)
-                    .is_some_and(system::ProtoHolder::unsaved_generation)
-                {
+            for (pos, generating) in pending.into_iter().zip(generating) {
+                if generating {
                     world.changed.push(pos);
                 } else {
                     captured.extend(world.capture(pos, system));
@@ -306,4 +328,46 @@ impl Chunks {
     }
 
     // --- Chunk and block access ----------------------------------------------------------
+}
+
+/// Runs `job(0)`, …, `job(n - 1)`, possibly on several threads, and returns when all are done.
+pub type Fork<'a> = dyn Fn(usize, &(dyn Fn(usize) + Sync)) + Sync + 'a;
+
+/// Chunks per job of [`generation_only`].
+const GENERATION_PART: usize = 2048;
+
+/// Whether each of `pending` is a chunk still being generated with nothing else unsaved
+/// ([`system::ProtoHolder::unsaved_generation`]), worked out on `fork`'s threads.
+fn generation_only(
+    protos: &FxHashMap<ChunkPos, system::ProtoHolder>,
+    pending: &[ChunkPos],
+    fork: &Fork<'_>,
+) -> Vec<bool> {
+    let parts: Vec<std::sync::Mutex<Vec<bool>>> = pending
+        .chunks(GENERATION_PART)
+        .map(|_| std::sync::Mutex::default())
+        .collect();
+    fork(parts.len(), &|i| {
+        let part = pending
+            .chunks(GENERATION_PART)
+            .nth(i)
+            .unwrap_or_default()
+            .iter()
+            .map(|pos| {
+                protos
+                    .get(pos)
+                    .is_some_and(system::ProtoHolder::unsaved_generation)
+            })
+            .collect();
+        *parts[i]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = part;
+    });
+    parts
+        .into_iter()
+        .flat_map(|part| {
+            part.into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+        .collect()
 }

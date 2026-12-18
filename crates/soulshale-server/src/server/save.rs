@@ -165,11 +165,59 @@ impl Server {
         if !level.auto_save.load(Ordering::Relaxed) {
             return;
         }
-        let due = self
-            .tick_count
-            .is_multiple_of(u64::from(self.config.server.storage.commit_interval).max(1) * 20);
-        if j.take_request() || (advanced && due && j.pending()) {
+        let interval = u64::from(self.config.server.storage.commit_interval).max(1) * 20;
+        if j.take_request() || (advanced && self.tick_count.is_multiple_of(interval) && j.pending())
+        {
             self.publish_worlds(None);
+        } else if advanced && pre_round_due(self.tick_count, interval) {
+            self.start_pre_rounds();
         }
+    }
+
+    /// Starts a save round in every loaded world ahead of the next cut, full chunks first: the
+    /// ticks' remaining time captures what changed so far, and the cut captures only what
+    /// changed since. Their records join the cut's group like every record written before it.
+    fn start_pre_rounds(&mut self) {
+        for id in self.loaded_worlds() {
+            self.run_in_world(
+                id,
+                Box::new(|w| w.level_mut().chunks.start_save_round_full_first()),
+            );
+        }
+    }
+}
+
+/// Ticks between the save rounds ahead of a cut ([`Server::start_pre_rounds`]), and in the
+/// last [`PRE_ROUND_TICKS`] before it.
+const PRE_ROUND_TICKS: u64 = 100;
+const LAST_PRE_ROUND_TICKS: u64 = 20;
+
+/// Whether a save round starts ahead of the cut due every `interval` ticks: every
+/// [`PRE_ROUND_TICKS`] in the half of the interval before it, every [`LAST_PRE_ROUND_TICKS`]
+/// close to it, so the cut captures about one second of changes.
+fn pre_round_due(tick: u64, interval: u64) -> bool {
+    let left = interval - tick % interval;
+    let step = if left <= PRE_ROUND_TICKS {
+        LAST_PRE_ROUND_TICKS
+    } else {
+        PRE_ROUND_TICKS
+    };
+    left < interval && left <= interval / 2 && left.is_multiple_of(step)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pre_rounds_run_in_the_half_interval_before_a_cut() {
+        let due: Vec<u64> = (0..1200)
+            .filter(|&t| super::pre_round_due(t, 600))
+            .collect();
+        assert_eq!(
+            due,
+            [
+                300, 400, 500, 520, 540, 560, 580, 900, 1000, 1100, 1120, 1140, 1160, 1180
+            ]
+        );
+        assert!(!(0..100).any(|t| super::pre_round_due(t, 20)));
     }
 }
