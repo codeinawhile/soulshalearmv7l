@@ -976,9 +976,15 @@ impl TickWalk {
                     if player.is_none() && !ents.store.is_ticking(id) {
                         continue;
                     }
-                    // `Player.rideTick`: `wantsToStopRiding` (the client's shift input) gets
-                    // off instead; the key stays down until the client lets go of it.
-                    if player.is_some_and(|p| p.connection.vehicle.input.shift) {
+                    // `Player.rideTick`: `wantsToStopRiding` (`isShiftKeyDown`: the last
+                    // input packet or the interact packet's secondary action) gets off
+                    // instead; the key stays down until a packet lets go of it.
+                    if player.is_some()
+                        && ents
+                            .store
+                            .get(id)
+                            .is_some_and(|e| e.flags().contains(EntityFlags::CROUCHING))
+                    {
                         self.stack.push(Step::Passengers(id));
                         return Some(Walk::StopRiding(id));
                     }
