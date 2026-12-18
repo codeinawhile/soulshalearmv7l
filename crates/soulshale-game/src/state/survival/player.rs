@@ -196,6 +196,13 @@ pub struct Survival {
     pub last_hurt_by_player: Option<(Option<EntityId>, i32)>,
     /// The UUID of `lastHurtByPlayer` (its `EntityReference`).
     pub last_hurt_by_player_uuid: u128,
+    /// Which player objects `lastHurtByMob` and `lastHurtByPlayer` are
+    /// ([`crate::state::presence::life`]; 0: not a player, or only known by UUID): an
+    /// `EntityReference` keeps the player itself, also in another world.
+    pub last_hurt_by_lives: (u64, u64),
+    /// The worlds `lastHurtByMob` and `lastHurtByPlayer` are in while they are not in the
+    /// player's ([`crate::survival::player::forget_last_hurt_by_mob`] finds them there).
+    pub last_hurt_by_elsewhere: (Option<u16>, Option<u16>),
     /// The display names of `lastHurtByMob` and `lastHurtByPlayer` (`getKillCredit` of the
     /// death message).
     pub last_hurt_by_names: (Option<Component>, Option<Component>),

@@ -317,7 +317,7 @@ impl Session {
         };
         match s.sound {
             Some(sound) => {
-                if let Some(name) = crate::data::sound_name(sound.as_str()) {
+                if let Some(name) = crate::data::sound_name(sound.as_str(), self.version) {
                     self.send(id::STOP_SOUND, &bp::stop_sound(name, false));
                 }
             }

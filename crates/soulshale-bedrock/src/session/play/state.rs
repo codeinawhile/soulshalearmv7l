@@ -267,7 +267,7 @@ impl Session {
 
     /// A Java sound event at the own player.
     fn own_sound(&mut self, java: &str, volume: f32, pitch: f32) {
-        let Some(name) = crate::data::sound_name(java) else {
+        let Some(name) = crate::data::sound_name(java, self.version) else {
             return;
         };
         let Some(w) = &self.world else {

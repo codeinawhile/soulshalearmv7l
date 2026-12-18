@@ -12591,7 +12591,8 @@ struct SoulWorlds {
     SoulStatus (*create)(SoulPluginId plugin, const SoulWorldCreate *spec, SoulWorldHandle *out);
     /**
      * `create` that opens the world before it returns: an exclusive context can use it at
-     * once. Its `WORLD_LOAD` follows in the next global phase.
+     * once. Its `WORLD_LOAD` follows in the next global phase. Elsewhere (a world's
+     * callback) it is `create`.
      */
     SoulStatus (*open)(SoulContext *ctx, const SoulWorldCreate *spec, SoulWorldHandle *out);
     /**

@@ -61,6 +61,7 @@ mod profile;
 mod raids;
 mod recording;
 mod refresh;
+pub(crate) mod remote_kill;
 mod tickets;
 mod tracker_overload;
 mod travel;

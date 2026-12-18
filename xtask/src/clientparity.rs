@@ -133,7 +133,8 @@ fn parse(args: &[&str]) -> Result<Options> {
 pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let mut o = parse(args)?;
     // The tags of every version are classified against the current version's: it always runs.
-    let current_id = cache::current_pin(root)?.id;
+    let pin = cache::current_pin(root)?;
+    let current_id = pin.id.clone();
     if !o.versions.contains(&current_id) {
         o.versions.push(current_id.clone());
     }
@@ -167,6 +168,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         println!("{version}: preparing client and server");
         let client = realclients::prepare(&cache_dir, &manifest, version)?;
         let jar = server_jar(&cache_dir, version)?;
+        if *version == current_id {
+            pinned_jar(&jar, &pin)?;
+        }
         let list = names.get(version).cloned().ok_or(format!(
             "{version}: no packet list in the data cache (not a kept version)"
         ))?;
@@ -181,6 +185,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let newest_java = java_for(legs.iter().map(|l| l.0.java_major).max().unwrap_or(21))?;
 
     let binary = realclients::soulshale_binary(root, o.binary.as_deref(), &o.profile)?;
+    binary_version(&binary, &current_id)?;
     let queue = Mutex::new(legs.iter().enumerate().rev().collect::<Vec<_>>());
     let results = Mutex::new(Vec::new());
     std::thread::scope(|s| {
@@ -384,6 +389,48 @@ fn server_jar(cache: &Path, version: &str) -> Result<PathBuf> {
         meta["downloads"]["server"]["sha1"].as_str(),
     )?;
     Ok(jar)
+}
+
+/// The current version's server is the pinned jar (`data/vanilla/version.toml`), not whatever
+/// Mojang's manifest names under that id: a comparison against another jar fails the run.
+fn pinned_jar(jar: &Path, pin: &cache::Pin) -> Result<()> {
+    let sha1 = vanilla::sha1_file(jar)?;
+    if sha1 != pin.jar_sha1 {
+        return Err(format!(
+            "version mismatch: {} has SHA-1 {sha1}, the pinned server jar of {} is {}",
+            jar.display(),
+            pin.id,
+            pin.jar_sha1
+        ));
+    }
+    Ok(())
+}
+
+/// The Soulshale binary (`--binary` may name another build) speaks the pinned version: its
+/// `--version` line names it (`Soulshale 0.1.0 (Minecraft 26.4, 1ca222f)`).
+fn binary_version(binary: &Path, id: &str) -> Result<()> {
+    let out = Command::new(binary)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("{}: {e}", binary.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next().unwrap_or_default();
+    if names_version(line, id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "version mismatch: {} reports `{line}`, the pinned version is Minecraft {id}",
+            binary.display()
+        ))
+    }
+}
+
+/// Whether a `--version` line names Minecraft `id` exactly (26.4 is not 26.4.1).
+fn names_version(line: &str, id: &str) -> bool {
+    line.split("(Minecraft ")
+        .nth(1)
+        .and_then(|rest| rest.split([',', ')']).next())
+        .is_some_and(|v| v.trim() == id)
 }
 
 /// One version: the session against Vanilla, then against Soulshale; each server serves only
@@ -960,4 +1007,19 @@ fn markdown(known: &Known, results: &[VersionDiff]) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_line_names_the_exact_version() {
+        let line = "Soulshale 0.1.0-beta.34 (Minecraft 26.4, 1ca222f)";
+        assert!(super::names_version(line, "26.4"));
+        assert!(!super::names_version(line, "26.4.1"));
+        assert!(!super::names_version(
+            "Soulshale 0.1.0 (Minecraft 26.4.1, 1)",
+            "26.4"
+        ));
+        assert!(!super::names_version("soulshale", "26.4"));
+    }
 }

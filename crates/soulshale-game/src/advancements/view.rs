@@ -313,8 +313,11 @@ pub fn resolve_combat(
         _ => return,
     };
     let is_player = |ents: &Entities, id: EntityId| ents.player(id).is_some();
+    let mut remote = Vec::new();
     for p in pending {
         match p {
+            // Its killer's world takes it ([`take_remote_kills`]).
+            PendingCombat::DiedElsewhere { .. } => remote.push(p),
             PendingCombat::EffectsChanged { source } => {
                 fire(ents, player, TriggerKind::EFFECTS_CHANGED, |ents| {
                     Event::EffectsChanged(snapshot(data, ents, source))
@@ -374,6 +377,121 @@ pub fn resolve_combat(
                 }
             }
         }
+    }
+    if !remote.is_empty()
+        && let Some(p) = ents.player_mut(player)
+    {
+        p.advancements.combat.append(&mut remote);
+    }
+}
+
+/// A player's death credited to a player in another world ([`PendingCombat::DiedElsewhere`]):
+/// what that world needs of the victim's for the killer's `awardKillScore`.
+#[derive(Debug)]
+pub struct RemoteKill {
+    /// The killer's UUID and world number.
+    pub killer: u128,
+    pub world: u16,
+    /// The victim's UUID, name and view (`PLAYER_KILLED_ENTITY`).
+    pub victim: u128,
+    pub victim_name: String,
+    pub victim_view: Option<Snapshot>,
+    /// The killing blow as the victim's world sees it.
+    pub damage: DamageView,
+    /// Whether the victim listens for `ENTITY_KILLED_PLAYER` (which needs the killer's view).
+    pub victim_listens: bool,
+}
+
+/// Takes the deaths of `player` whose kill credit is in another world, with its view as it is
+/// now (after [`resolve_combat`], at the end of the tick that killed it).
+pub fn take_remote_kills(
+    data: Option<&soulshale_gamedata::GameData>,
+    ents: &mut Entities,
+    types: &DamageTypes,
+    player: EntityId,
+) -> Vec<RemoteKill> {
+    let Some(p) = ents.player_mut(player) else {
+        return Vec::new();
+    };
+    if !p
+        .advancements
+        .combat
+        .iter()
+        .any(|c| matches!(c, PendingCombat::DiedElsewhere { .. }))
+    {
+        return Vec::new();
+    }
+    let mut kills = Vec::new();
+    p.advancements.combat.retain(|c| match *c {
+        PendingCombat::DiedElsewhere {
+            source,
+            killer,
+            world,
+        } => {
+            kills.push((source, killer, world));
+            false
+        }
+        _ => true,
+    });
+    let (Some(e), Some(p)) = (ents.store.get(player), ents.player(player)) else {
+        return Vec::new();
+    };
+    let (uuid, name) = (e.uuid(), p.profile.name.clone());
+    let victim_listens = listens(ents, player, TriggerKind::ENTITY_KILLED_PLAYER);
+    kills
+        .into_iter()
+        .map(|(source, killer, world)| RemoteKill {
+            killer,
+            world,
+            victim: uuid,
+            victim_name: name.clone(),
+            victim_view: snapshot(data, ents, player),
+            damage: damage_view(data, ents, types, &source),
+            victim_listens,
+        })
+        .collect()
+}
+
+/// The killer's part of a [`RemoteKill`] in its world (`ServerPlayer.awardKillScore`'s
+/// `PLAYER_KILLED_ENTITY`): the killer's view for the victim's `ENTITY_KILLED_PLAYER`
+/// ([`killed_by_remote`]) when it listens.
+pub fn award_remote_kill(
+    data: Option<&soulshale_gamedata::GameData>,
+    ents: &mut Entities,
+    killer: EntityId,
+    kill: &RemoteKill,
+) -> Option<Snapshot> {
+    if listens(ents, killer, TriggerKind::PLAYER_KILLED_ENTITY)
+        && let Some(victim) = kill.victim_view.clone()
+    {
+        let event = Event::Killed(
+            TriggerKind::PLAYER_KILLED_ENTITY,
+            victim,
+            Box::new(kill.damage.clone()),
+        );
+        if let Some(p) = ents.player_mut(killer) {
+            p.advancements.trigger(event);
+        }
+    }
+    kill.victim_listens
+        .then(|| snapshot(data, ents, killer))
+        .flatten()
+}
+
+/// `Entity.awardKillScore`'s `ENTITY_KILLED_PLAYER` of the victim `player` with the view of its
+/// killer from another world ([`award_remote_kill`]).
+pub fn killed_by_remote(
+    ents: &mut Entities,
+    player: EntityId,
+    killer: Snapshot,
+    damage: DamageView,
+) {
+    if let Some(p) = ents.player_mut(player) {
+        p.advancements.trigger(Event::Killed(
+            TriggerKind::ENTITY_KILLED_PLAYER,
+            killer,
+            Box::new(damage),
+        ));
     }
 }
 

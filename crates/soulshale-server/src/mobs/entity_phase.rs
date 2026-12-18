@@ -177,7 +177,8 @@ impl WorldMobs {
             return;
         }
         let chunk = BlockPos::containing(pos.x, pos.y, pos.z).chunk();
-        if !level.is_block_ticking(chunk) {
+        // `inEntityTickingRange`: simulation level 31, not the block ticking ring at 32.
+        if !level.chunks.in_entity_ticking_range(chunk) || !level.is_block_ticking(chunk) {
             // `checkDespawn` runs for the whole tick list, also outside the simulation distance.
             if is_mob && level.chunks.visibility(chunk) == Visibility::Ticking {
                 self.despawn_idle(ents, state.difficulty(), id);

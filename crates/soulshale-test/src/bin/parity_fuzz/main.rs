@@ -18,7 +18,7 @@
 //! ```
 //!
 //! `--generate` writes the scenarios of a generated family ([`soulshale_test::generate`]:
-//! `blocks`, `items`, `mobs`, `vehicles`, and the game systems `recipes`, `menus`, `loot`,
+//! `blocks`, `items`, `mobs`, `vehicles`, `redstone`, and the game systems `recipes`, `menus`, `loot`,
 //! `advancements`, `scoreboard`; `--shard k/n` a part of each) to `<out>/generated/` and compares them like
 //! `--replay` ones; `--replay` also takes a folder (its `*.json`). Vanilla rejecting a
 //! generated scenario fails the run like a side that does not run: its generator is broken.
@@ -56,8 +56,10 @@
 //! the rest of the segment replays from that state in both (up to N times per segment); what
 //! diverges after a resync says so. One JSON line per replayed scenario goes to
 //! `<out>/sessions.jsonl` (`session`, `scenario`, `segment`, `start`, `end`, `resyncs`,
-//! `result`: equal, diverges, vanilla-error, soulshale-error, bedrock-only or not-comparable
-//! (it starts at an untracked change), `divergence_tick`, `signature`, `text`, `diff`: the first
+//! `result`: equal, diverges, vanilla-error, soulshale-error, bedrock-only, not-comparable
+//! (it starts at an untracked change) or version-mismatch (recorded under another Minecraft
+//! version without a registered adapter, [`soulshale_test::recorded_version`]; not replayed,
+//! the run fails), `divergence_tick`, `signature`, `text`, `diff`: the first
 //! lines of the divergence, `bedrock_players`, `not_comparable`: the ticks it leaves out from
 //! an untracked change on, see [`soulshale_test::session::NotComparable::json`], or null).
 //! `--progress <file>` makes a long replay resumable: the `sessions.jsonl` lines so far go to the
@@ -105,6 +107,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use soulshale_test::fluid_fuzz;
 use soulshale_test::fuzz;
+use soulshale_test::recorded_version::Check;
 use soulshale_test::runner;
 use soulshale_test::scenario::Scenario;
 use soulshale_test::session::NotComparable;
@@ -116,6 +119,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod determinism;
 mod progress;
 mod recorder;
+mod skipped;
 mod stall;
 mod verdict;
 
@@ -937,30 +941,26 @@ fn queue_session(
         .unwrap_or("session");
     let base = format!("session_{}", slug(stem));
     let bedrock = soulshale_test::session::bedrock_players(dir);
-    if !bedrock.is_empty() && soulshale_test::session::players(dir).is_empty() {
-        let text = format!(
-            "not replayed: only Bedrock players ({}), not compared with Java \
-             Vanilla",
-            bedrock.join(", ")
-        );
+    let skip = match soulshale_test::recorded_version::check(dir) {
+        Check::Mismatch(why) => Some(("version-mismatch", format!("not replayed: {why}"))),
+        Check::Adapter(note) => {
+            println!("{base}: {note}");
+            sessions.push((format!("{base} (version)"), note));
+            None
+        }
+        Check::Same => None,
+    }
+    .or_else(|| {
+        let only = !bedrock.is_empty() && soulshale_test::session::players(dir).is_empty();
+        only.then(|| ("bedrock-only", skipped::bedrock_text(&bedrock)))
+    });
+    if let Some((result, text)) = skip {
         println!("{base}: {text}");
-        results.push_str(
-            &serde_json::json!({
-                "session": dir.display().to_string(),
-                "scenario": base,
-                "segment": 0,
-                "start": 0,
-                "end": null,
-                "resyncs": 0,
-                "result": "bedrock-only",
-                "divergence_tick": null,
-                "signature": null,
-                "text": text,
-                "bedrock_players": bedrock,
-            })
-            .to_string(),
-        );
+        results.push_str(&skipped::line(dir, &base, result, &text, &bedrock));
         results.push('\n');
+        if result == "version-mismatch" {
+            Stats::add(&args.stats.skipped_inputs, 1);
+        }
         sessions.push((base, text));
         return;
     }
