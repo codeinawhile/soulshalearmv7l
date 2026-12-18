@@ -13275,7 +13275,7 @@ struct SoulChunks {
 /* Tier: common. */
 #define SOUL_ITEMS_NAME "soulshale.items"
 #define SOUL_ITEMS_MAJOR 1
-#define SOUL_ITEMS_MINOR 2
+#define SOUL_ITEMS_MINOR 3
 struct SoulItems {
     uint32_t size;
     uint16_t major;
@@ -13391,6 +13391,21 @@ struct SoulItems {
      * before); `set_component` with an empty text removes it instead.
      */
     SoulStatus (*reset_component)(SoulPluginId plugin, SoulItemStack stack, SoulStr name);
+    /**
+     * Since 1.3. The length in bytes of the stack at the start of `wire` in the network
+     * form the server sends (`ItemStack.OPTIONAL_STREAM_CODEC`: count, item, component
+     * patch); `status::INVALID` when `wire` starts with no such stack.
+     */
+    SoulStatus (*wire_len)(SoulPluginId plugin, SoulBytes wire, uint32_t *out);
+    /**
+     * Since 1.3. A stack from its network form (`wire` holds exactly one stack, as
+     * `wire_len` measures it); the empty stack for count 0.
+     */
+    SoulStatus (*from_wire)(SoulPluginId plugin, SoulBytes wire, SoulItemStack *out);
+    /**
+     * Since 1.3. A stack in the network form the server sends.
+     */
+    SoulStatus (*to_wire)(SoulPluginId plugin, SoulItemStack stack, const SoulByteSink *out);
 };
 
 /**

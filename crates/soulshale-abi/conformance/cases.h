@@ -5083,6 +5083,34 @@ static SoulStatus conf_call_Items_reset_component(ConfCall *c, const void *table
     return conf_done(c, t->reset_component(c->plugin, a1, a2));
 }
 
+static SoulStatus conf_call_Items_wire_len(ConfCall *c, const void *table) {
+    const SoulItems *t = (const SoulItems *)table;
+    SoulBytes a1;
+    a1 = conf_bytes(c);
+    struct { uint32_t v; uint8_t canary[CONF_CANARY]; } o;
+    uint32_t *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->wire_len(c->plugin, a1, out));
+}
+
+static SoulStatus conf_call_Items_from_wire(ConfCall *c, const void *table) {
+    const SoulItems *t = (const SoulItems *)table;
+    SoulBytes a1;
+    a1 = conf_bytes(c);
+    struct { SoulItemStack v; uint8_t canary[CONF_CANARY]; } o;
+    SoulItemStack *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_STACK);
+    return conf_done(c, t->from_wire(c->plugin, a1, out));
+}
+
+static SoulStatus conf_call_Items_to_wire(ConfCall *c, const void *table) {
+    const SoulItems *t = (const SoulItems *)table;
+    SoulItemStack a1;
+    a1 = conf_stack(c);
+    const SoulByteSink *out = conf_bytesink(c);
+    return conf_done(c, t->to_wire(c->plugin, a1, out));
+}
+
 static SoulStatus conf_call_Inventories_slot(ConfCall *c, const void *table) {
     const SoulInventories *t = (const SoulInventories *)table;
     SoulUuid a1;
@@ -7005,7 +7033,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.trim", SOUL_TRIM_MAJOR, SOUL_TRIM_MINOR, sizeof(SoulTrim), CONF_TIER_EXTENSION},
 };
 
-#define CONF_FUNCTIONS 557
+#define CONF_FUNCTIONS 560
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -7389,6 +7417,9 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {13, "components", offsetof(SoulItems, components), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STACK_IN | CONF_F_BYTES_OUT, conf_call_Items_components},
     {13, "set_components", offsetof(SoulItems, set_components), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STACK_IN, conf_call_Items_set_components},
     {13, "reset_component", offsetof(SoulItems, reset_component), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN | CONF_F_STACK_IN, conf_call_Items_reset_component},
+    {13, "wire_len", offsetof(SoulItems, wire_len), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_Items_wire_len},
+    {13, "from_wire", offsetof(SoulItems, from_wire), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_Items_from_wire},
+    {13, "to_wire", offsetof(SoulItems, to_wire), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STACK_IN | CONF_F_BYTES_OUT, conf_call_Items_to_wire},
     {14, "slot", offsetof(SoulInventories, slot), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX | CONF_F_STR_IN, conf_call_Inventories_slot},
     {14, "set_slot", offsetof(SoulInventories, set_slot), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX | CONF_F_STR_IN | CONF_F_STACK_IN, conf_call_Inventories_set_slot},
     {14, "give", offsetof(SoulInventories, give), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX | CONF_F_STACK_IN, conf_call_Inventories_give},

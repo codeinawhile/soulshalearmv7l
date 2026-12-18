@@ -611,6 +611,28 @@ impl ItemsGlobal for Services {
             Ok(())
         })?
     }
+
+    fn wire_len(&self, _caller: &Caller<'_>, wire: &[u8]) -> Result<u32> {
+        let mut r = soulshale_protocol::codec::Reader::new(wire);
+        ItemStack::decode_plain(&mut r).map_err(|e| Error::invalid(format!("item stack: {e}")))?;
+        u32::try_from(wire.len() - r.remaining()).map_err(|_| Error::invalid("item stack too long"))
+    }
+
+    fn from_wire(&self, _caller: &Caller<'_>, wire: &[u8]) -> Result<Handle> {
+        let mut r = soulshale_protocol::codec::Reader::new(wire);
+        let stack = ItemStack::decode_plain(&mut r)
+            .map_err(|e| Error::invalid(format!("item stack: {e}")))?;
+        if r.remaining() != 0 {
+            return Err(Error::invalid("bytes after the item stack"));
+        }
+        self.stacks.insert(stack)
+    }
+
+    fn to_wire(&self, _caller: &Caller<'_>, stack: Handle) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        soulshale_protocol::codec::Encode::encode(&self.stacks.get(stack)?, &mut out);
+        Ok(out)
+    }
 }
 
 /// A compound as uncompressed binary NBT with an empty name.
