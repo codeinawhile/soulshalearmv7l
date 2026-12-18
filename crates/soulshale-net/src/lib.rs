@@ -14,6 +14,7 @@ mod config;
 mod configuration;
 mod conn;
 mod connections;
+mod ending;
 pub mod handover;
 mod limits;
 mod outbound;
@@ -85,6 +86,9 @@ use tokio::sync::{Semaphore, mpsc};
 /// Transfers to the new tunnel relay let in at once at most.
 const MAX_RELAY_TRANSFERS: usize = 4096;
 
+/// The longest [`Network::shutdown`] waits for the players' connections to end.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// State shared by all connections.
 pub(crate) struct Shared {
     pub(crate) config: NetConfig,
@@ -114,6 +118,8 @@ pub(crate) struct Shared {
     pub(crate) adopting: std::sync::atomic::AtomicUsize,
     /// Connections in play (their [`Conn`](conn::Conn) has not ended yet).
     pub(crate) in_play: std::sync::atomic::AtomicUsize,
+    /// Connections in play and those still ending, for [`Network::shutdown`].
+    pub(crate) ending: Arc<ending::Ending>,
     /// Addresses of players the server transferred to its new tunnel relay, until when their
     /// transfer is let in ([`StreamAcceptor::expect_transfer`]).
     relay_transfers: std::sync::Mutex<Vec<(std::net::IpAddr, soulshale_platform::time::Instant)>>,
@@ -500,6 +506,7 @@ impl Network {
             handed: std::sync::Mutex::new(Vec::new()),
             adopting: std::sync::atomic::AtomicUsize::new(0),
             in_play: std::sync::atomic::AtomicUsize::new(0),
+            ending: Arc::default(),
             relay_transfers: std::sync::Mutex::default(),
             config,
         });
@@ -740,8 +747,15 @@ impl Network {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    /// Stops accepting and closes all connections.
+    /// Stops accepting and closes all connections. Waits up to [`SHUTDOWN_GRACE`] for the
+    /// players' connections to end: a player kicked just before reads the disconnect message
+    /// and the end of the stream, not a reset of a connection cut while it was written.
     pub fn shutdown(self) {
+        self.accept.abort();
+        let ending = Arc::clone(&self.shared.ending);
+        self.runtime.block_on(async move {
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE, ending.idle()).await;
+        });
         self.runtime
             .shutdown_timeout(std::time::Duration::from_secs(1));
     }
