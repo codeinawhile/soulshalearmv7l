@@ -34,7 +34,7 @@
 {"tick":18,"changes":[],"block_ticks":[],"fluid_ticks":[[16,-61,3,"minecraft:water",2,0],[16,-60,3,"minecraft:water",2,0],[14,-60,10,"minecraft:lava",12,0]],"entities":[]},
 {"tick":19,"changes":[],"block_ticks":[],"fluid_ticks":[[16,-61,3,"minecraft:water",1,0],[16,-60,3,"minecraft:water",1,0],[14,-60,10,"minecraft:lava",11,0]],"entities":[]},
 {"tick":20,"changes":[],"block_ticks":[],"fluid_ticks":[[16,-61,3,"minecraft:water",0,0],[16,-60,3,"minecraft:water",0,0],[14,-60,10,"minecraft:lava",10,0]],"entities":[]},
-{"tick":21,"changes":[],"block_ticks":[],"fluid_ticks":[[14,-60,10,"minecraft:lava",9,0]],"entities":[]},
+{"tick":21,"changes":[],"block_ticks":[],"fluid_ticks":[[16,-61,3,"minecraft:water",-1,0],[16,-60,3,"minecraft:water",-1,0],[14,-60,10,"minecraft:lava",9,0]],"entities":[]},
 {"tick":22,"changes":[],"block_ticks":[],"fluid_ticks":[[14,-60,10,"minecraft:lava",8,0]],"entities":[]},
 {"tick":23,"changes":[],"block_ticks":[],"fluid_ticks":[[14,-60,10,"minecraft:lava",7,0]],"entities":[]},
 {"tick":24,"changes":[],"block_ticks":[],"fluid_ticks":[[14,-60,10,"minecraft:lava",6,0]],"entities":[]},
