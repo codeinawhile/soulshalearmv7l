@@ -520,6 +520,25 @@ impl ProtoChunk {
         if self.is_outside(y) {
             return BlockState::AIR;
         }
+        self.block_inside(x, y, z)
+    }
+
+    /// [`Self::block`] of a block within the height: the dense blocks of the features stage
+    /// are read in place, the other storages through a call (the features stage reads blocks
+    /// of its region one by one, mostly from dense chunks).
+    #[inline(always)]
+    pub(crate) fn block_inside(&self, x: i32, y: i32, z: i32) -> BlockState {
+        if self.columns.is_none()
+            && let Some(dense) = &self.dense
+        {
+            return BlockState(dense.get(dense.index(x, jcast::index(y - self.min_y), z)));
+        }
+        self.stored_block(x, y, z)
+    }
+
+    /// [`Self::block_inside`] from the column blocks of the terrain stage or the sections.
+    #[inline(never)]
+    fn stored_block(&self, x: i32, y: i32, z: i32) -> BlockState {
         if let Some(dense) = &self.columns {
             return BlockState(dense.states[dense.index(x, jcast::index(y - self.min_y), z)]);
         }

@@ -10,7 +10,7 @@ use soulshale_nbt::{Compound, Tag};
 
 use crate::anchor::WorldGenerationContext;
 use crate::biome::BiomeManager;
-use crate::proto::{FluidTickKind, ProtoChunk};
+use crate::proto::{FluidTickKind, ProtoChunk, void_air};
 use crate::random::AnyRandom;
 use crate::random_state::RandomState;
 use crate::structure::ReferencedStarts;
@@ -395,14 +395,19 @@ impl<'a> WorldGenRegion<'a> {
     /// `getBlockState(pos)`.
     #[inline]
     pub fn block(&self, pos: BlockPos) -> BlockState {
-        match self.slot(pos.x >> 4, pos.z >> 4) {
+        let Some(index) = self.slot(pos.x >> 4, pos.z >> 4) else {
+            return self.far_block(pos);
+        };
+        let chunk = &self.chunks[index];
+        if chunk.is_outside(pos.y) {
             // A read-only chunk is a `LevelChunk`: air outside the build height.
-            Some(index) if self.read_only != 0 && self.is_read_only_slot(index) => {
-                self.chunks[index].block(pos.x, pos.y, pos.z)
-            }
-            Some(index) => self.chunks[index].block_or_void(pos.x, pos.y, pos.z),
-            None => self.far_block(pos),
+            return if self.is_read_only_slot(index) {
+                BlockState::AIR
+            } else {
+                void_air()
+            };
         }
+        chunk.block_inside(pos.x, pos.y, pos.z)
     }
 
     /// `getFluidState(pos)`.
