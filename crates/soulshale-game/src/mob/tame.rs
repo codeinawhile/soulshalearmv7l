@@ -1219,9 +1219,12 @@ fn leash_step(
         .copied()
         .unwrap_or(0.0);
     let (snap, elastic) = leash_distances(ents, id);
-    // `whenLeashedTo`: `PathfinderMob` homes at the holder; a happy ghast holding a
-    // four-point leash shows it (`notifyLeashHolder`).
-    if let Some(m) = ents.mob_mut(id) {
+    // `whenLeashedTo`: `PathfinderMob` homes at the holder (bats, ghasts, slimes, phantoms
+    // leashed by data do not); a happy ghast holding a four-point leash shows it
+    // (`notifyLeashHolder`).
+    if let Some(m) = ents.mob_mut(id)
+        && super::is_pathfinder_mob(m.kind)
+    {
         m.restrict_center = BlockPos::containing(hpos.x, hpos.y, hpos.z);
         m.restrict_radius = elastic as i32 - 1;
     }
@@ -1313,7 +1316,8 @@ pub fn tick_leash(t: &mut Tick<'_, '_>) {
         LeashStep::Close(holder) => {
             // `PathfinderMob.closeRangeLeashBehaviour`: walk to 2 blocks from the holder.
             let kind = t.mob_ref().kind;
-            let stays = !matches!(kind, Kind::Allay | Kind::HappyGhast);
+            let stays =
+                super::is_pathfinder_mob(kind) && !matches!(kind, Kind::Allay | Kind::HappyGhast);
             if stays && !super::animal::is_panicking(t.mob_ref()) {
                 let Some(hpos) = t.ents.store.get(holder).map(|e| e.pos()) else {
                     return;
@@ -1397,3 +1401,6 @@ pub fn tick_boat_leash(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id
         b.fall_distance = 1.0;
     }
 }
+
+#[cfg(test)]
+mod tests;
