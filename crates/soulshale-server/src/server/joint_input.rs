@@ -14,7 +14,10 @@ use crate::players::{JointInput, Leave};
 impl LentWorlds<'_> {
     /// Runs what world `index` queued for the server's part of the joint input phase.
     pub(super) fn run_joint(&mut self, index: usize) {
-        while let Some(input) = self.visit_world(index, crate::world::ServerWorld::take_joint).flatten() {
+        while let Some(input) = self
+            .visit_world(index, crate::world::ServerWorld::take_joint)
+            .flatten()
+        {
             match input {
                 JointInput::Join { uuid, name, back } => self.joint_join(index, uuid, &name, back),
                 JointInput::Requests(uuid) => self.joint_requests(uuid),

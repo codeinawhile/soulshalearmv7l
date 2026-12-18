@@ -517,10 +517,12 @@ impl WorldPlayers {
             return;
         }
         let dimension_name = self.level.dimension.clone();
-        global
-            .diagnostics
-            .session
-            .begin_tick(world, dimension_name.as_str(), &mut level.entities, global);
+        global.diagnostics.session.begin_tick(
+            world,
+            dimension_name.as_str(),
+            &mut level.entities,
+            global,
+        );
         self.chat_ahead(level, global, frame, world);
     }
 
