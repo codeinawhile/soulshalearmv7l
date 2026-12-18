@@ -3,6 +3,110 @@
 The changes of each Soulshale release for players and server owners; the GitHub release of a
 version shows its section.
 
+## Unreleased
+
+### Minecraft 26.4.1
+
+- Soulshale now runs Minecraft 26.4.1. Clients on 26.4 can still join.
+
+### Worlds
+
+- Saving a chunk before it starts ticking now preserves scheduled block and fluid updates.
+  This fixes cases where water stopped flowing over open air.
+- Save commands and backups now report failures when the server cannot write `level.dat`
+  or save chunks. Pending chunk writes remain queued for retry.
+- If the server cannot read a chunk needed for a player to join, it now disconnects the
+  player with a clear error and leaves the affected world and player data intact.
+
+### Plugins
+
+- Scheduled plugin tasks can access player inventories across worlds.
+  Asynchronous tasks can now read the latest item stack after a player joins.
+  After a player reconnects, plugins can no longer use old inventory references to read
+  or change items in the new session.
+  Plugins can now distinguish empty slots from read failures in player inventories and ender
+  chests.
+- During player actions, plugins can update other players' inventories and teleport them
+  even when they are in another world.
+- Plugins can inspect the original slot contents before allowing a Creative mode inventory
+  change or item drop.
+- When a player picks a block or entity, plugins can update the player's inventory, including
+  the personal crafting grid and the item on the cursor.
+- Plugins can see who is viewing either half of a double chest during open and close events.
+- Custom trades retain their use counts when a player closes the trading window.
+- When a plugin makes a player drop an item, the server now removes it from the original slot
+  and spawns it in the world in one operation, including during right-click events.
+- Fixed cross-world teleports initiated by plugins and block reads during physics events.
+- Tab completion works again for plugin commands. Plugins can use the sender's location
+  and suggest only players the sender can see.
+- Breaking a custom block now gives the drops and experience specified by plugins without
+  also dropping the underlying block, such as a note block.
+- Plugins can change player attributes while mining and check respawn locations during
+  interactions and block breaks. They can also set or clear another player's respawn point
+  during gameplay events.
+- Changing base damage in a plugin no longer counts it twice when recalculating damage.
+  Plugins can remove entities during mob death events without losing kill credit.
+- Plugins can read current player data during disconnects and game mode changes, and check
+  view and simulation distances when players take damage or die.
+- Plugins can update health, hunger and experience during movement, interaction and block
+  break events. Local teleports and status effects take effect immediately during movement
+  and right-click events.
+- Plugins can equip mobs before they appear, write persistent data during spawn events,
+  read it during removal and inspect entity attributes at death.
+- Plugins can make item displays glow when a mob takes damage in the same world.
+  Clearing a plugin's glow setting no longer removes a potion's glow.
+- Plugins can spawn temporary projectiles that disappear when the world reloads.
+- World editing plugins now load server biomes at startup and paste them at the selected
+  height. Copying, cutting, pasting and undoing edits preserve chest contents.
+  Cutting and pasting a selection now preserves armor stands and their equipment, even
+  after reloading a newly saved clipboard.
+- Editing one line of a sign preserves the text and formatting on the other lines.
+- Chests opened by plugins now show their default titles in the player's language.
+  Custom names stay unchanged.
+- The Java plugin layer now releases unused buffers and clears idle caches to reduce memory use.
+- Plugins see world spawn changes immediately during gameplay events. Extra worlds retain
+  their updated spawn points after a restart.
+- Chunks kept loaded by plugins now have their entities and block entities ready when the
+  world opens. Invalid terrain generators are reported before the world opens.
+
+### Fixes
+
+- Mob behaviour matches Vanilla more closely: inactive mobs idle so far monsters despawn,
+  wild axolotls despawn away from players, only walking mobs return to their leash holder,
+  mob paths survive boarding vehicles and block updates, and villagers consider all beds.
+- Player movement matches Vanilla in more places: powder snow falls and sprinting over powder
+  snow, crouching eye height, swimming and gliding next to walls, minecart collisions and
+  mining while partly in water.
+- Combat fixes: arrows keep flying after cancelled damage, crossbows stay charged when the
+  first shot is cancelled, kills count for attackers and projectile owners in another world,
+  and broken equipment no longer reduces damage.
+- Natural spawning in rivers and on Peaceful matches Vanilla.
+- Bundles, firework rockets attached to players, fishing hooks, item frames, paintings and bed
+  entry behave like Vanilla.
+- `execute if loaded` only accepts chunks that tick entities, as in Vanilla.
+- Selectors only select living entities where Vanilla does, and deprecated translation keys
+  show the same text as in Vanilla.
+- Tab completion places suggestions where the command expects them.
+
+### Server settings and connections
+
+- `performance.region-threading` is now called `performance.parallel-chunk-ticks`.
+- The `performance` profile keeps Vanilla's simulation distance, spawn rates and caps, hopper
+  checks, villager AI, redstone wire timing and item handling, so mob farms and item streams
+  work there as in Vanilla. The `crowd` profile keeps Vanilla's simulation distance.
+- Stopping the server lets kicked players' connections finish first.
+- Large packets from players no longer hold memory after bursts.
+- The tunnel client checks the relay more strictly.
+- WebAssembly plugins are documented next to native plugins.
+
+### Performance
+
+- Players see each other with less memory: entity trackers share viewer lists and release
+  idle send buffers.
+- World generation and light updates take less time, and saving chunks takes less time on
+  the tick.
+- Spawn chunks are no longer kept loaded between joins.
+
 ## 0.1.0-beta.34
 
 ### Downloads
@@ -15,10 +119,6 @@ version shows its section.
 
 ### Worlds
 
-- Saving a chunk before it starts ticking now preserves scheduled block and fluid updates.
-  This fixes cases where water stopped flowing over open air.
-- Save commands and backups now report failures when the server cannot write `level.dat`
-  or save chunks. Pending chunk writes remain queued for retry.
 - Imported dimensions now load terrain, entities and points of interest together even when a
   dimension folder contains a complete world save. If both locations contain conflicting data,
   the server stops before opening either one.
@@ -28,8 +128,6 @@ version shows its section.
   for the same region.
 - Unreadable chunks no longer stall startup. They and any neighbouring chunks that depend on
   them stay unloaded.
-- If the server cannot read a chunk needed for a player to join, it now disconnects the
-  player with a clear error and leaves the affected world and player data intact.
 - When resuming an interrupted world conversion, the server checks file contents before
   removing the originals.
 - Fixed lighting gaps in newly generated chunks, including chunks saved and reloaded before
@@ -76,58 +174,15 @@ version shows its section.
 
 ### Plugins
 
-- Scheduled plugin tasks can access player inventories across worlds.
-  Asynchronous tasks can now read the latest item stack after a player joins.
-  After a player reconnects, plugins can no longer use old inventory references to read
-  or change items in the new session.
+- Open Bukkit Layer 0.1.39 lets scheduled plugin tasks access player inventories across worlds.
   Plugins can now distinguish empty slots from read failures in player inventories and ender
   chests.
-- During player actions, plugins can update other players' inventories and teleport them
-  even when they are in another world.
-- Plugins can inspect the original slot contents before allowing a Creative mode inventory
-  change or item drop.
-- When a player picks a block or entity, plugins can update the player's inventory, including
-  the personal crafting grid and the item on the cursor.
-- Plugins can see who is viewing either half of a double chest during open and close events.
-- Custom trades retain their use counts when a player closes the trading window.
 - When a plugin makes a player drop an item, the server now removes it from the original slot
-  and spawns it in the world in one operation, including during right-click events.
+  and spawns it in the world in one operation.
 - If the server stops while returning items from a plugin's virtual inventory, it can resume
   the return at the next login without giving the player the same items twice.
 - Asynchronous teleports now report failure to plugins if the destination chunk fails to load.
-- Fixed cross-world teleports initiated by plugins and block reads during physics events.
-- Tab completion works again for plugin commands. Plugins can use the sender's location
-  and suggest only players the sender can see.
-- Breaking a custom block now gives the drops and experience specified by plugins without
-  also dropping the underlying block, such as a note block.
-- Plugins can change player attributes while mining and check respawn locations during
-  interactions and block breaks. They can also set or clear another player's respawn point
-  during gameplay events.
-- Changing base damage in a plugin no longer counts it twice when recalculating damage.
-  Plugins can remove entities during mob death events without losing kill credit.
-- Plugins can read current player data during disconnects and game mode changes, and check
-  view and simulation distances when players take damage or die.
-- Plugins can update health, hunger and experience during movement, interaction and block
-  break events. Local teleports and status effects take effect immediately during movement
-  and right-click events.
-- Plugins can equip mobs before they appear, write persistent data during spawn events,
-  read it during removal and inspect entity attributes at death.
-- Plugins can make item displays glow when a mob takes damage in the same world.
-  Clearing a plugin's glow setting no longer removes a potion's glow.
-- Plugins can spawn temporary projectiles that disappear when the world reloads.
-- World editing plugins now load server biomes at startup and paste them at the selected
-  height. Copying, cutting, pasting and undoing edits preserve chest contents.
-  Cutting and pasting a selection now preserves armor stands and their equipment, even
-  after reloading a newly saved clipboard.
-- Editing one line of a sign preserves the text and formatting on the other lines.
-- Chests opened by plugins now show their default titles in the player's language.
-  Custom names stay unchanged.
-- The Java plugin layer now releases unused buffers and clears idle caches to reduce memory use.
 - Fixed a hang on Windows when plugins create worlds.
-- Plugins see world spawn changes immediately during gameplay events. Extra worlds retain
-  their updated spawn points after a restart.
-- Chunks kept loaded by plugins now have their entities and block entities ready when the
-  world opens. Invalid terrain generators are reported before the world opens.
 - The server now reports save failures to plugins and keeps extra worlds loaded if a write fails.
 - Copies of entities now retain their persistent plugin data.
 - World generation plugins can read existing block entities and write new ones to the correct
