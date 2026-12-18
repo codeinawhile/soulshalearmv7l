@@ -108,9 +108,9 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   the next deadline (Vanilla's `waitUntilNextTick`).
 - **Server tick**: G1 (console commands and global tasks, `&mut Server`) → world phase →
   cross-world hand-offs in world order → G2 (player list, autosave).
-- **Tile region mode** (`performance.region-threading`, on in the `balanced`, `performance` and
+- **Parallel chunk ticks** (`performance.parallel-chunk-ticks`, on in the `balanced`, `performance` and
   `crowd` profiles): natural spawning and random ticks of one world run per tile on the
-  compute pool; see `region-threading.md`.
+  compute pool; see `parallel-chunk-ticks.md`.
 - **Sequential mode**: the server thread ticks the worlds in Vanilla order (overworld, nether,
   end). `TickContext::in_world` runs on the other world immediately.
 - **Parallel mode** (`performance.tick.parallel-dimensions`, on in the `balanced`, `spigot` and

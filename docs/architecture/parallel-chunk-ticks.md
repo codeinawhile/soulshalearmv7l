@@ -1,18 +1,22 @@
-# Tile region mode: one world on several cores
+# Parallel chunk ticks: one world's chunk-tick phase on several cores
 
 Crates: `soulshale-game` (`level::tiles`, `mob::spawn`), `soulshale-server` (`world`, `compute`),
-`soulshale-config` (`performance.region-threading`).
+`soulshale-config` (`performance.parallel-chunk-ticks`).
 
 A world ticks on one thread. With players spread out, most of that tick is work per simulated
-chunk: natural mob spawning and random ticks. The tile region mode spreads this work over the
-compute pool. It is a rule because it cannot be tick-exact with Vanilla: Vanilla draws one
-random stream in one world-wide order, and any parallel split changes who draws which number.
+chunk: natural mob spawning and random ticks (Vanilla's `tickChunks` phase). Parallel chunk
+ticks spread this work over the compute pool, tile by tile, and apply the results serially;
+everything else in the tick stays on the world's thread. It is a rule because it cannot be
+tick-exact with Vanilla: Vanilla draws one random stream in one world-wide order, and any
+parallel split changes who draws which number.
 It is on in the `balanced` profile (the default) and in `performance` and `crowd`; `vanilla`
 and `spigot` keep it off. A `soulshale.toml` that sets the key keeps its value
-whatever the profile says.
+whatever the profile says. The former name `[performance.region-threading]` (and its
+`SOULSHALE_PERFORMANCE__REGION_THREADING__*` variables) is still read: the server rewrites
+it to the new name in `soulshale.toml` on start, with a note in the log.
 
 ```toml
-[performance.region-threading]
+[performance.parallel-chunk-ticks]
 enabled = true   # on in balanced, performance and crowd; off in vanilla, spigot
 tile-size = 16   # edge of a tile in chunks, 8 to 32
 ```
@@ -73,7 +77,7 @@ These rules hold for this mode now and for any later extension of it:
   percent with many spread players), so little is given up for it.
 - **Entities never run per tile.** The entity phase walks the world's tick order serially, in
   every profile.
-- Tile mode stays opt-in and off in the `vanilla` profile.
+- Parallel chunk ticks stay opt-in and off in the `vanilla` profile.
 
 ## Deviations from Vanilla
 

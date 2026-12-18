@@ -675,7 +675,7 @@
     },
     {
       "name": "Performance: Threads › Tick Phases",
-      "description": "Threads that share a parallel phase of a world's tick (in crowds: the entity packets, the delivery of sounds and particles, the advancement checks; with players spread out: the ticking checks of the chunks for natural spawning and random ticks; the tiles of `region-threading`), the tick thread included. 0 = one per core the server may use; 1 = the tick thread alone. The other threads are tick helpers at the tick threads' OS priority (not the compute workers, which run below it). The result is the same with any number, only the speed differs. Range: 0 to 1024. Empty: soulshale.toml decides, else the profile (balanced profile: 0). soulshale.toml: performance.threads.tick-phases.",
+      "description": "Threads that share a parallel phase of a world's tick (in crowds: the entity packets, the delivery of sounds and particles, the advancement checks; with players spread out: the ticking checks of the chunks for natural spawning and random ticks; the tiles of `parallel-chunk-ticks`), the tick thread included. 0 = one per core the server may use; 1 = the tick thread alone. The other threads are tick helpers at the tick threads' OS priority (not the compute workers, which run below it). The result is the same with any number, only the speed differs. Range: 0 to 1024. Empty: soulshale.toml decides, else the profile (balanced profile: 0). soulshale.toml: performance.threads.tick-phases.",
       "env_variable": "SOULSHALE_PERFORMANCE__THREADS__TICK_PHASES",
       "default_value": "",
       "user_viewable": true,
@@ -1104,9 +1104,9 @@
       "field_type": "text"
     },
     {
-      "name": "Performance: Region Threading › Enabled",
-      "description": "Turns the tile region mode on: natural mob spawning and random ticks of a world are worked out per tile (a fixed square of chunks) on several cores. Faster when players are spread out; no gain for a crowd in one place or on one core, where the world ticks in Vanilla's exact order. Deviation: these phases draw their random numbers per tile, so a seeded world gets other spawn and random tick positions than Vanilla (same rates); each tile fills only its share of a player's room below the mob cap (by the player's spawning chunks in the tile, in lots of 4 mobs), so the cap can be exceeded by one pack per tile with a share instead of one pack, and what a tile's share finds no place for this tick spawns in the next ticks. On in the balanced, performance and crowd profiles; `false` (vanilla, spigot) keeps Vanilla's exact serial order at no cost. A `soulshale.toml` that sets the key keeps its value. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.region-threading.enabled.",
-      "env_variable": "SOULSHALE_PERFORMANCE__REGION_THREADING__ENABLED",
+      "name": "Performance: Parallel Chunk Ticks › Enabled",
+      "description": "Turns parallel chunk ticks on: natural mob spawning and random ticks of a world are worked out per tile (a fixed square of chunks) on several cores. Faster when players are spread out; no gain for a crowd in one place or on one core, where the world ticks in Vanilla's exact order. Deviation: these phases draw their random numbers per tile, so a seeded world gets other spawn and random tick positions than Vanilla (same rates); each tile fills only its share of a player's room below the mob cap (by the player's spawning chunks in the tile, in lots of 4 mobs), so the cap can be exceeded by one pack per tile with a share instead of one pack, and what a tile's share finds no place for this tick spawns in the next ticks. On in the balanced, performance and crowd profiles; `false` (vanilla, spigot) keeps Vanilla's exact serial order at no cost. A `soulshale.toml` that sets the key keeps its value; the former name `performance.region-threading` (file and variables) is still read. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: performance.parallel-chunk-ticks.enabled.",
+      "env_variable": "SOULSHALE_PERFORMANCE__PARALLEL_CHUNK_TICKS__ENABLED",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
@@ -1114,9 +1114,9 @@
       "field_type": "text"
     },
     {
-      "name": "Performance: Region Threading › Tile Size",
-      "description": "Edge of a tile in chunks. Smaller tiles balance better over the cores, larger ones cost less bookkeeping. Applies to every world. Range: 8 to 32. Empty: soulshale.toml decides, else the profile (balanced profile: 16). soulshale.toml: performance.region-threading.tile-size.",
-      "env_variable": "SOULSHALE_PERFORMANCE__REGION_THREADING__TILE_SIZE",
+      "name": "Performance: Parallel Chunk Ticks › Tile Size",
+      "description": "Edge of a tile in chunks. Smaller tiles balance better over the cores, larger ones cost less bookkeeping. Applies to every world. Range: 8 to 32. Empty: soulshale.toml decides, else the profile (balanced profile: 16). soulshale.toml: performance.parallel-chunk-ticks.tile-size.",
+      "env_variable": "SOULSHALE_PERFORMANCE__PARALLEL_CHUNK_TICKS__TILE_SIZE",
       "default_value": "",
       "user_viewable": true,
       "user_editable": true,

@@ -418,7 +418,7 @@ pub const USAGE: &str = "usage:
       fails when p95 MSPT or RSS per player of a step is more than 10 % above the median of
       the last 5 runs with the same start mode, hardware and limits (--no-gate skips the
       check). --rule sets a rule of soulshale.toml for
-      the Soulshale instance of this run (e.g. performance.region-threading.enabled=true);
+      the Soulshale instance of this run (e.g. performance.parallel-chunk-ticks.enabled=true);
       such runs are experiments: no regression check, not kept as a baseline.
       --binary deploys that server binary instead of building one (before/after comparisons).
       --plugin installs a plugin folder on soulshale@30901 for the run and removes it
