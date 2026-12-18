@@ -264,7 +264,7 @@ impl Chunks {
     /// Whether a chunk's full status is entity ticking and its entities are live
     /// (`ExecuteCommand.isChunkLoaded`): `getFullStatus` follows the holder's ticket level, so
     /// level 32 around a level 31 ticket is block ticking only.
-    pub fn is_entity_ticking_with_entities(&self, pos: ChunkPos) -> bool {
+    pub fn is_entity_ticking_loaded(&self, pos: ChunkPos) -> bool {
         self.holders
             .get(&pos)
             .is_some_and(|h| h.level <= ENTITY_TICKING_LEVEL && h.entities_loaded)

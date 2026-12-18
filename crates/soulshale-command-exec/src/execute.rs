@@ -1181,10 +1181,7 @@ pub(super) fn test(
             }
             let loaded = source.world == env.world
                 && env.level.is_loaded(pos)
-                && env
-                    .level
-                    .chunks
-                    .is_entity_ticking_with_entities(pos.chunk());
+                && env.level.chunks.is_entity_ticking_loaded(pos.chunk());
             i32::from(loaded)
         }
         ExecuteCondition::Dimension => {

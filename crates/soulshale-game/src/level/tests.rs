@@ -1487,8 +1487,8 @@ fn entity_ticking_status_ends_at_the_forced_chunk() {
     level.apply_visibility();
     level.tick_entity_manager();
     let (ring1, ring2) = (ChunkPos::new(20, 1), ChunkPos::new(20, 2));
-    assert!(level.chunks.is_entity_ticking_with_entities(forced));
+    assert!(level.chunks.is_entity_ticking_loaded(forced));
     assert!(level.is_block_ticking(ring1));
-    assert!(!level.chunks.is_entity_ticking_with_entities(ring1));
-    assert!(!level.chunks.is_entity_ticking_with_entities(ring2));
+    assert!(!level.chunks.is_entity_ticking_loaded(ring1));
+    assert!(!level.chunks.is_entity_ticking_loaded(ring2));
 }
