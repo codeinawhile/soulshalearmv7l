@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use soulshale_base::ChunkPos;
@@ -29,6 +29,60 @@ struct Submitted {
     blocks: AtomicU64,
     entities: AtomicU64,
     poi: AtomicU64,
+}
+
+/// Orders the records of a joint save point ahead of later ones while the point completes in
+/// the background (one per server, shared by its worlds). The global owner captures the point
+/// between ticks and holds the fence; until the storage writer took every record of the jobs
+/// already running and releases it, the worlds keep their new encode jobs back.
+#[derive(Debug, Default)]
+pub struct SaveFence {
+    holding: AtomicBool,
+    in_flight: AtomicUsize,
+    failed: AtomicBool,
+}
+
+impl SaveFence {
+    /// Keeps new encode jobs back from now on.
+    pub fn hold(&self) {
+        self.holding.store(true, Ordering::Release);
+    }
+
+    /// Lets the worlds start their kept jobs again (after their records may go to the next point).
+    pub fn release(&self) {
+        self.holding.store(false, Ordering::Release);
+    }
+
+    /// Whether new encode jobs are kept back.
+    pub fn holding(&self) -> bool {
+        self.holding.load(Ordering::Acquire)
+    }
+
+    /// Whether every started encode job has submitted its records.
+    pub fn drained(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) == 0
+    }
+
+    /// Whether an encode job failed since the last call: a point must not be published then.
+    pub fn take_failed(&self) -> bool {
+        self.failed.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// A started encode job, counted until it ends (also when it is dropped unrun).
+struct InFlight(Arc<SaveFence>);
+
+impl InFlight {
+    fn new(fence: &Arc<SaveFence>) -> Self {
+        fence.in_flight.fetch_add(1, Ordering::AcqRel);
+        InFlight(Arc::clone(fence))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// A save round: chunks changed before it started, captured from the ticks' remaining time.
@@ -79,6 +133,10 @@ pub(super) struct SavePipeline {
     uncommitted: bool,
     /// Tick of the last commit.
     last_commit: u64,
+    /// See [`SaveFence`].
+    fence: Arc<SaveFence>,
+    /// Encode jobs kept back by the fence, in the order they were queued.
+    held: Vec<(u32, EncodeJob)>,
 }
 
 impl SavePipeline {
@@ -114,7 +172,41 @@ impl SavePipeline {
             committing: false,
             uncommitted: false,
             last_commit: 0,
+            fence: Arc::default(),
+            held: Vec::new(),
         }
+    }
+
+    /// Shares the server's [`SaveFence`] (before the first save).
+    pub(super) fn share_fence(&mut self, fence: Arc<SaveFence>) {
+        self.release_held();
+        self.fence = fence;
+    }
+
+    /// Whether the fence keeps this world's new encode jobs back.
+    pub(super) fn fenced(&self) -> bool {
+        self.fence.holding()
+    }
+
+    /// Starts the jobs the fence kept back once it is released.
+    pub(super) fn release_held(&mut self) {
+        if self.held.is_empty() || self.fence.holding() {
+            return;
+        }
+        for (priority, job) in std::mem::take(&mut self.held) {
+            self.start(priority, job);
+        }
+    }
+
+    fn start(&self, priority: u32, job: EncodeJob) {
+        let counted = InFlight::new(&self.fence);
+        self.slots.executor.spawn(
+            priority,
+            Box::new(move || {
+                job.run();
+                drop(counted);
+            }),
+        );
     }
 
     /// The version of a chunk being saved, which a load must take.
@@ -209,6 +301,7 @@ impl SavePipeline {
     /// Seals and commits the round once every chunk is captured and submitted; else commits
     /// the saves of unloaded chunks every commit interval.
     pub(super) fn seal(&mut self, tick: u64) {
+        self.release_held();
         let sealed =
             self.round.as_ref().is_some_and(|r| r.pending.is_empty()) && self.round_jobs == 0;
         if sealed {
@@ -314,16 +407,22 @@ impl SavePipeline {
     /// Encodes snapshots on the pool in jobs of about 1 ms; each job submits its records.
     /// `round`: captured by a save round, else the last version of unloaded chunks.
     pub(super) fn submit(&mut self, chunks: &[Snapshot], round: bool) {
-        self.encode(chunks, round, false);
+        self.encode(chunks, round, false, true);
     }
 
     /// [`SavePipeline::submit`] of unloaded chunks; `first`: their encode jobs run before
     /// generation at once, not only above [`SaveSettings::max_unsaved_unloaded`].
     pub(super) fn submit_unloaded(&mut self, chunks: &[Snapshot], first: bool) {
-        self.encode(chunks, false, first);
+        self.encode(chunks, false, first, true);
     }
 
-    fn encode(&mut self, chunks: &[Snapshot], round: bool, first: bool) {
+    /// [`SavePipeline::submit`] of a joint save point's last changes: before generation, in
+    /// jobs of a fixed number of chunks (sizing them would read every chunk on the tick).
+    pub(super) fn submit_group(&mut self, chunks: &[Snapshot]) {
+        self.encode(chunks, true, true, false);
+    }
+
+    fn encode(&mut self, chunks: &[Snapshot], round: bool, first: bool, sized: bool) {
         if chunks.is_empty() {
             return;
         }
@@ -354,11 +453,16 @@ impl SavePipeline {
         } else {
             job_priority(MAX_LEVEL + 1 + NOT_URGENT, MAX_LEVEL + 1, 0)
         };
+        self.release_held();
         let mut start = 0;
         while start < chunks.len() {
             let mut end = start;
             let mut bytes = 0;
             while end < chunks.len() && end - start < per_job {
+                if !sized {
+                    end += 1;
+                    continue;
+                }
                 let chunk = &chunks[end].chunk;
                 let size = chunk.chunk.heap_bytes()
                     + chunk.extra.as_ref().map_or(0, |b| b.len())
@@ -389,12 +493,15 @@ impl SavePipeline {
                 tx: self.done_tx.clone(),
                 inbox: self.inbox_tx.clone(),
                 token: Token(self.tokens.fetch_add(1, Ordering::Relaxed) + 1),
+                fence: Arc::clone(&self.fence),
             };
             self.encode_jobs += 1;
             self.round_jobs += usize::from(round);
-            self.slots
-                .executor
-                .spawn(priority, Box::new(move || job.run()));
+            if self.fence.holding() {
+                self.held.push((priority, job));
+            } else {
+                self.start(priority, job);
+            }
         }
     }
 }
@@ -411,6 +518,7 @@ struct EncodeJob {
     tx: DoneSender,
     inbox: CompletionTarget,
     token: Token,
+    fence: Arc<SaveFence>,
 }
 
 impl EncodeJob {
@@ -426,6 +534,7 @@ impl EncodeJob {
             tx,
             inbox,
             token,
+            fence,
         } = self;
         let seq = token.0;
         let newer = |written: &AtomicU64| written.load(Ordering::Relaxed) > seq;
@@ -508,6 +617,9 @@ impl EncodeJob {
             if !ops.is_empty() {
                 store.submit(token, ops, Priority::Background, inbox);
             }
+        }
+        if !errors.is_empty() {
+            fence.failed.store(true, Ordering::Release);
         }
         tx.send(Done::Encoded {
             round,

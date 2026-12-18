@@ -61,6 +61,10 @@ impl WriteGroup {
     }
 }
 
+fn lock_gate<T>(gate: &Mutex<T>) -> MutexGuard<'_, T> {
+    gate.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn attempt(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
         .unwrap_or_else(|_| Err(io::Error::other("storage write panicked")))
@@ -129,6 +133,9 @@ impl Kept {
     }
 }
 
+/// A job run on the writer thread.
+type WriterJob = Box<dyn FnOnce() + Send>;
+
 /// The handle of the writer thread. Cloned handles share the thread; it ends when the last
 /// handle is dropped, after the queued jobs ran.
 #[derive(Clone)]
@@ -136,6 +143,8 @@ pub struct FileWriter {
     journal: Option<Arc<crate::journal::Journal>>,
     jobs: Sender<Job>,
     kept: Arc<Kept>,
+    /// Set while [`FileWriter::publish_when`] waits for the records of its cut.
+    gate: Arc<Mutex<Option<mpsc::Sender<WriterJob>>>>,
 }
 
 impl std::fmt::Debug for FileWriter {
@@ -205,6 +214,7 @@ impl FileWriter {
             jobs,
             kept,
             journal: None,
+            gate: Arc::default(),
         })
     }
 
@@ -222,29 +232,83 @@ impl FileWriter {
     pub fn publish(&self, done: impl FnOnce(bool) + Send + 'static) {
         let sequence = self.journal().map_or(0, |j| j.sequence());
         let writer = self.clone();
+        self.submit(move || done(writer.close_group(sequence, true)));
+    }
+
+    /// [`FileWriter::publish`] of a cut whose records are still being encoded: until `drained`
+    /// holds, the records queued with [`FileWriter::submit_record`] run in this group ahead of
+    /// every job queued after this call. Then `complete` (whether every record of the cut was
+    /// encoded) runs, after which records go to the next group again, and the group closes.
+    pub fn publish_when(
+        &self,
+        drained: impl Fn() -> bool + Send + 'static,
+        complete: impl FnOnce() -> bool + Send + 'static,
+        done: impl FnOnce(bool) + Send + 'static,
+    ) {
+        let sequence = self.journal().map_or(0, |j| j.sequence());
+        let (send, records) = mpsc::channel::<WriterJob>();
+        *lock_gate(&self.gate) = Some(send);
+        let writer = self.clone();
         self.submit(move || {
-            if writer.kept.lock().due.is_some() {
-                writer.kept.retry();
-            }
-            let ok = writer.kept.lock().by_key.is_empty()
-                && writer
-                    .journal()
-                    .is_none_or(|j| match attempt(|| j.publish()) {
-                        Ok(()) => true,
-                        Err(e) => {
-                            log::error!("Failed to publish world recovery journal: {e}");
-                            false
-                        }
-                    });
-            if let Some(j) = writer.journal() {
-                if ok {
-                    j.committed(sequence);
-                } else {
-                    log::error!("Incomplete world save, keeping the previous recovery point");
+            let run = |job: WriterJob| {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                    log::error!("A storage write panicked");
+                }
+            };
+            while !drained() {
+                if let Ok(job) = records.recv_timeout(std::time::Duration::from_millis(1)) {
+                    run(job);
                 }
             }
-            done(ok);
+            // Every job of the cut has queued its records: later ones queue behind this job.
+            *lock_gate(&writer.gate) = None;
+            for job in records.try_iter() {
+                run(job);
+            }
+            let complete = complete();
+            done(writer.close_group(sequence, complete));
         });
+    }
+
+    /// Seals and installs the open group on the writer thread if `complete`.
+    fn close_group(&self, sequence: u64, complete: bool) -> bool {
+        if self.kept.lock().due.is_some() {
+            self.kept.retry();
+        }
+        let ok = complete
+            && self.kept.lock().by_key.is_empty()
+            && self
+                .journal()
+                .is_none_or(|j| match attempt(|| j.publish()) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::error!("Failed to publish world recovery journal: {e}");
+                        false
+                    }
+                });
+        if let Some(j) = self.journal() {
+            if ok {
+                j.committed(sequence);
+            } else {
+                log::error!("Incomplete world save, keeping the previous recovery point");
+            }
+        }
+        ok
+    }
+
+    /// Queues a write or read of a staged record like [`FileWriter::submit`]; while
+    /// [`FileWriter::publish_when`] waits for its cut, the record joins that cut.
+    pub fn submit_record(&self, job: impl FnOnce() + Send + 'static) {
+        let gate = lock_gate(&self.gate);
+        let job: WriterJob = match gate.as_ref() {
+            Some(cut) => match cut.send(Box::new(job)) {
+                Ok(()) => return,
+                Err(mpsc::SendError(job)) => job,
+            },
+            None => Box::new(job),
+        };
+        // Under the lock: a cut that starts later always sees this record queued before it.
+        self.enqueue(job);
     }
 
     /// Publish an independent world before a synchronous plugin operation returns.
@@ -397,5 +461,37 @@ mod tests {
         }
         writer.flush();
         assert_eq!(seen.load(Ordering::SeqCst), 100);
+    }
+
+    /// The records of a cut still being encoded close its group ahead of jobs queued after it.
+    #[test]
+    fn records_of_a_pending_cut_join_its_group() {
+        let writer = FileWriter::start().unwrap();
+        let drained = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let log = |name: &'static str| {
+            let order = Arc::clone(&order);
+            move || order.lock().unwrap().push(name)
+        };
+        let ready = Arc::clone(&drained);
+        let publish = log("publish");
+        writer.publish_when(
+            move || ready.load(Ordering::SeqCst),
+            || true,
+            move |ok| {
+                assert!(ok);
+                publish();
+            },
+        );
+        writer.submit(log("later"));
+        writer.submit_record(log("record"));
+        drained.store(true, Ordering::SeqCst);
+        writer.flush();
+        writer.submit_record(log("next"));
+        writer.flush();
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["record", "publish", "later", "next"]
+        );
     }
 }

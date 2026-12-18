@@ -126,7 +126,11 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
 - With the built-in stores, the file writer stages the latest compressed records and
   deletions in a shared redo log. Reads see staged versions. After world save callbacks,
   the global owner captures remaining changes between ticks, including transfers since
-  the first snapshot. A writer queue marker closes the group. The writer syncs and
+  the first snapshot. Only the capture runs on the tick: the chunks are encoded on the
+  pool, and the writer's marker (`FileWriter::publish_when`) takes the records of every
+  encode job started before the cut ahead of later jobs. Until then the shared
+  `SaveFence` keeps the worlds' new encode jobs back, so no later record joins the group;
+  synchronous saves wait for it. The writer syncs and
   publishes the checksummed log before applying targets and retires it after all commits.
   Startup repeats interrupted installs before opening storage. Backups exclude staging
   files and share the publication lock.

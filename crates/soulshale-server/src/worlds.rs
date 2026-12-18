@@ -296,6 +296,8 @@ pub(crate) struct WorldFactory {
     pub(crate) terrains: crate::world_setup::GeneratorsByDimension,
     pub(crate) extra_gens: crate::world_setup::ExtraWorldGens,
     pub(crate) writer: FileWriter,
+    /// Orders the chunk records of every world's joint save points.
+    pub(crate) save_fence: Arc<soulshale_world::chunks::SaveFence>,
     pub(crate) random_sequences:
         Arc<std::sync::Mutex<soulshale_game::random_sequences::RandomSequences>>,
     /// The server's fluid shapes for clips, shared by its worlds when they tick one after
@@ -560,8 +562,8 @@ impl WorldFactory {
         }
     }
 
-    /// Attaches the shared parts (maps, commands, loot, hooks, templates, packs) to the level;
-    /// returns the levels its block commands lend.
+    /// Attaches the shared parts (maps, commands, loot, hooks, templates, packs, save fence) to the
+    /// level; returns the levels its block commands lend.
     fn attach_level(
         &self,
         level: &mut Level,
@@ -569,6 +571,7 @@ impl WorldFactory {
         frame: &Arc<crate::frame::Frame>,
         id: WorldId,
     ) -> Arc<crate::commands::LentLevels> {
+        level.chunks.share_save_fence(Arc::clone(&self.save_fence));
         level.entities.minecart_improvements = global
             .systems
             .packs
