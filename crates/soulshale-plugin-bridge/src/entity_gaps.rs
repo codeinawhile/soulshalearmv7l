@@ -11,6 +11,7 @@ use soulshale_abi::entities::prop;
 use soulshale_abi::status;
 use soulshale_abi::{Str, Uuid, Value, Vec3, key, value_tag};
 use soulshale_base::{BlockPos, Vec3 as GameVec3};
+use soulshale_data::names;
 use soulshale_game::entities::Entities;
 use soulshale_game::mob::{
     self, Kind, MissileKind, MobData, PandaState,
@@ -260,7 +261,8 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
 /// `getDefaultGravity`: the gravity attribute of a living entity, the type's for the others.
 fn default_gravity(w: &impl ReadWorld, ents: &Entities, id: EntityId, entity: u128) -> Result<f64> {
     if ents.mob(id).is_some() || ents.player(id).is_some() {
-        return super::entity_props::attribute(w, entity, "minecraft:gravity").map(|(_, v)| v);
+        return super::entity_props::attribute(w, entity, names::attribute::GRAVITY)
+            .map(|(_, v)| v);
     }
     let kind = ents.store.get(id).ok_or(status::NOT_FOUND)?.kind();
     Ok(soulshale_game::plugin_state::default_gravity(kind))

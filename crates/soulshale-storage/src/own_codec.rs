@@ -21,6 +21,7 @@
     reason = "fixed-width fields of a file format: each length, index or hash is bounded to its field (or cut to it on purpose)"
 )]
 
+use soulshale_data::names;
 use std::io;
 use std::sync::Arc;
 
@@ -192,7 +193,7 @@ impl OwnCodec {
                 .info
                 .biomes
                 .get(usize::from(id))
-                .map_or("minecraft:plains", String::as_str);
+                .map_or(names::worldgen::biome::PLAINS, String::as_str);
             out.extend_from_slice(&id.to_le_bytes());
             out.extend_from_slice(&(name.len() as u16).to_le_bytes());
             out.extend_from_slice(name.as_bytes());
@@ -1021,7 +1022,7 @@ pub(crate) mod tests {
         chunk.entities = (0..5)
             .map(|i| {
                 let mut entity = soulshale_nbt::Compound::new();
-                entity.insert("id", "minecraft:pig");
+                entity.insert("id", soulshale_data::names::entity_type::PIG);
                 entity.insert("Age", i);
                 let mut nbt = Vec::new();
                 soulshale_nbt::write::write_network_compound(&entity, &mut nbt).unwrap();
@@ -1135,7 +1136,11 @@ pub(crate) mod tests {
             crate::upgrade::IdRemap::parse(DATA_VERSION_26_3, &table_with_26_3_fluids()).unwrap();
         let own = own.with_upgrades(Upgrades::new(vec![remap]));
         let back = own.decode_raw(*pos, &raw).unwrap();
-        let [water, lava] = ["minecraft:water", "minecraft:lava"].map(|n| FLUID.id(n).unwrap());
+        let [water, lava] = [
+            soulshale_data::names::fluid::WATER,
+            soulshale_data::names::fluid::LAVA,
+        ]
+        .map(|n| FLUID.id(n).unwrap());
         let upgraded: Vec<_> = [water, water, lava, lava]
             .into_iter()
             .zip(&chunk.fluid_ticks)

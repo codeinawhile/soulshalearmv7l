@@ -1,6 +1,7 @@
 //! The natural spawn round: chunk selection, mob picking and placement per category.
 
 use crate::actions::{Game, LightningActions};
+use soulshale_data::names;
 
 use super::super::MobData;
 use super::super::fam::{ExtraMob, GroupData, Relation, SpawnReason};
@@ -856,10 +857,11 @@ pub(super) fn mobs_at<'t>(
             .get(name)
             .is_some_and(|o| o[category.index()].is_some())
     };
-    let wanted = |name: &str| (monster && name == "minecraft:fortress") || overrides(name);
+    let wanted =
+        |name: &str| (monster && name == names::worldgen::structure::FORTRESS) || overrides(name);
     if monster || table.any_override(category) {
         index.structures_at_of(level, pos, near, wanted, |name, in_piece, in_box| {
-            if monster && in_box && name == "minecraft:fortress" && below_bricks() {
+            if monster && in_box && name == names::worldgen::structure::FORTRESS && below_bricks() {
                 fortress = true;
             }
             if overridden.is_none()

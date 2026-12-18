@@ -23,6 +23,7 @@ pub mod wildlife;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Vec3};
+use soulshale_data::names;
 use soulshale_nbt::Compound;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_protocol::packets::play::serverbound::Hand;
@@ -1091,7 +1092,8 @@ pub(crate) fn bucket_default(
 /// The `bucket_entity_data` component of a filled bucket.
 pub(crate) fn set_bucket_data(stack: &mut ItemStack, data: Compound) {
     if let (Some(id), Some(bytes)) = (
-        soulshale_data::registry::DATA_COMPONENT_TYPE.id("minecraft:bucket_entity_data"),
+        soulshale_data::registry::DATA_COMPONENT_TYPE
+            .id(names::data_component_type::BUCKET_ENTITY_DATA),
         crate::mob::nbt::tag_component(&soulshale_nbt::Tag::Compound(data)),
     ) {
         stack.set_component(id, bytes);
@@ -1103,7 +1105,7 @@ pub(crate) fn set_bucket_data(stack: &mut ItemStack, data: Compound) {
 pub fn load_bucket_flags(ents: &mut crate::state::Entities, id: EntityId, stack: &ItemStack) {
     use soulshale_world::entity::EntityFlags;
     let Some(soulshale_nbt::Tag::Compound(tag)) = soulshale_data::registry::DATA_COMPONENT_TYPE
-        .id("minecraft:bucket_entity_data")
+        .id(names::data_component_type::BUCKET_ENTITY_DATA)
         .and_then(|c| stack.component(c))
         .and_then(crate::mob::nbt::component_tag)
     else {
@@ -1138,7 +1140,7 @@ pub fn load_bucket_flags(ents: &mut crate::state::Entities, id: EntityId, stack:
 /// [`load_bucket_flags`].
 pub fn load_from_bucket(m: &mut MobData, stack: &crate::item::ItemStack) {
     let tag = soulshale_data::registry::DATA_COMPONENT_TYPE
-        .id("minecraft:bucket_entity_data")
+        .id(names::data_component_type::BUCKET_ENTITY_DATA)
         .and_then(|c| stack.component(c))
         .and_then(crate::mob::nbt::component_tag);
     let empty = Compound::new();

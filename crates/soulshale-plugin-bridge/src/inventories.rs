@@ -1,6 +1,7 @@
 //! `soulshale.inventories` for plugins: slots of entities (as `/item` names them),
 //! `/give`, plugin menus and the containers they share.
 
+use soulshale_data::names;
 use soulshale_plugin_host::lockcheck::CheckedMutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -455,7 +456,7 @@ impl InventoriesWrite for PluginWorld<'_> {
                 let title = super::component(title);
                 return menu_extras::open_bound(self, player.to_u128(), &name, title, spec.block);
             }
-            if name == "minecraft:merchant" {
+            if name == names::menu::MERCHANT {
                 let title = super::component(title);
                 return menu_extras::open_merchant(self, player.to_u128(), title, offers);
             }

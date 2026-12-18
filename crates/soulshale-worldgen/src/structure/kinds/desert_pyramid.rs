@@ -5,6 +5,7 @@ use soulshale_base::jcast;
 use soulshale_base::random::{LegacyRandom, PositionalRandomFactory, RandomSource};
 use soulshale_base::{BlockPos, ChunkPos, Direction};
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 
 use soulshale_nbt::Compound;
 
@@ -23,9 +24,9 @@ use crate::template::transform::rotate_state;
 use crate::template::{BoundingBox, Rotation};
 
 /// `BuiltInLootTables.DESERT_PYRAMID`.
-const CHEST_LOOT: &str = "minecraft:chests/desert_pyramid";
+const CHEST_LOOT: &str = names::loot_table::CHESTS_DESERT_PYRAMID;
 /// `BuiltInLootTables.DESERT_PYRAMID_ARCHAEOLOGY`.
-const ARCHAEOLOGY_LOOT: &str = "minecraft:archaeology/desert_pyramid";
+const ARCHAEOLOGY_LOOT: &str = names::loot_table::ARCHAEOLOGY_DESERT_PYRAMID;
 
 /// `DesertPyramidStructure` (a `SinglePieceStructure` of 21×21).
 #[derive(Debug)]
@@ -95,7 +96,7 @@ fn place_suspicious_sand(level: &mut WorldGenRegion<'_>, chunk_bb: &BoundingBox,
         return;
     }
     level.set_block(pos, ids::SUSPICIOUS_SAND.default_state(), 2);
-    if level.block_entity_id(pos) == Some("minecraft:brushable_block") {
+    if level.block_entity_id(pos) == Some(names::block_entity_type::BRUSHABLE_BLOCK) {
         set_loot_table(level, pos, ARCHAEOLOGY_LOOT, pos.as_long());
     }
 }
@@ -118,7 +119,7 @@ impl DesertPyramidPiece {
     pub fn new(west: i32, north: i32, direction: Direction) -> Self {
         Self {
             scattered: ScatteredPiece::new(
-                "minecraft:tedp",
+                names::worldgen::structure_piece::TEDP,
                 west,
                 64,
                 north,

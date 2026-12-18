@@ -8,6 +8,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -202,7 +203,7 @@ pub fn grant_gate(plugin: &PluginParts, player: u128) -> soulshale_game::advance
         let mut event = soulshale_plugin_host::GameEvent {
             kind,
             entity: player,
-            entity_type: "minecraft:player",
+            entity_type: names::entity_type::PLAYER,
             key: advancement,
             text: criterion,
             ..soulshale_plugin_host::GameEvent::default()

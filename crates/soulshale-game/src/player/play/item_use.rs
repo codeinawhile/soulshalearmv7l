@@ -10,6 +10,7 @@ use soulshale_data::block::property::{AGE, CHEST_TYPE, FACING, LIT};
 use soulshale_data::block::values::ChestType;
 use soulshale_data::block::{BlockId, BlockKind, BlockState, ids as blocks};
 use soulshale_data::item::ids as items;
+use soulshale_data::names;
 use soulshale_protocol::components::ids;
 use soulshale_protocol::packets::play::serverbound::Hand;
 
@@ -604,7 +605,7 @@ pub(crate) fn play_fire_charge_sound(level: &mut Level, pos: BlockPos) {
 /// `PotionItem.useOn`: a water bottle turns dirt into mud.
 fn water_bottle_on_mud(ctx: &mut PlayContext<'_>, click: Click) -> Used {
     let stack = held(ctx, click.hand);
-    let water = soulshale_data::registry::POTION.id("minecraft:water");
+    let water = soulshale_data::registry::POTION.id(names::potion::WATER);
     if click.face == Direction::Down || water.is_none() || crate::recipe::potion_of(&stack) != water
     {
         return Used::Pass;
@@ -632,7 +633,7 @@ fn water_bottle_on_mud(ctx: &mut PlayContext<'_>, click: Click) -> Used {
         let x = f64::from(pos.x) + level.random().next_double();
         let z = f64::from(pos.z) + level.random().next_double();
         level.send_particles(
-            crate::level::particles::simple("minecraft:splash"),
+            crate::level::particles::simple(names::particle_type::SPLASH),
             Vec3::new(x, f64::from(pos.y) + 1.0, z),
             1,
             Vec3::ZERO,

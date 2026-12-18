@@ -8,6 +8,7 @@
 use soulshale_abi::Value;
 use soulshale_abi::entities::prop;
 use soulshale_abi::status;
+use soulshale_data::names;
 use soulshale_game::entities::Entities;
 use soulshale_game::mob::{Family, Kind, MobData, StuckArrows};
 use soulshale_world::entity::{EntityFlags, EntityId};
@@ -120,7 +121,7 @@ fn air_drag(w: &impl ReadWorld, ents: &Entities, id: EntityId, entity: u128) -> 
     }
     if ents.player(id).is_some() {
         let (_, modifier) =
-            super::entity_props::attribute(w, entity, "minecraft:air_drag_modifier")?;
+            super::entity_props::attribute(w, entity, names::attribute::AIR_DRAG_MODIFIER)?;
         #[allow(
             clippy::cast_possible_truncation,
             reason = "Vanilla reads the attribute as a float"

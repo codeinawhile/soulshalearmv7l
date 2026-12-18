@@ -3,6 +3,7 @@
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Vec3};
+use soulshale_data::names;
 use soulshale_nbt::Compound;
 use soulshale_world::entity::{Dimensions, EntityId};
 
@@ -214,12 +215,12 @@ pub fn finalize_spawn(
         // `populateDefaultEquipmentSlots`: a stone sword; no enchantments.
         m.equipment.set(
             EquipmentSlot::MainHand,
-            equipment::stack("minecraft:stone_sword"),
+            equipment::stack(names::item::STONE_SWORD),
         );
     } else {
         equipment::populate_default_armor(m, ctx.difficulty, special);
         m.equipment
-            .set(EquipmentSlot::MainHand, equipment::stack("minecraft:bow"));
+            .set(EquipmentSlot::MainHand, equipment::stack(names::item::BOW));
         equipment::populate_default_enchantments(data, m, special);
     }
     reassess_weapon_goal(m, ctx.difficulty);
@@ -283,7 +284,8 @@ fn in_powder_snow(t: &Tick<'_, '_>) -> bool {
     for x in x0..=x1 {
         for y in y0..=y1 {
             for z in z0..=z1 {
-                if t.level.block(BlockPos::new(x, y, z)).block().name() == "minecraft:powder_snow" {
+                if t.level.block(BlockPos::new(x, y, z)).block().name() == names::block::POWDER_SNOW
+                {
                     return true;
                 }
             }
@@ -406,7 +408,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     let Some(m) = ix.ents.mob(ix.target) else {
         return Interaction::Pass;
     };
-    if m.kind != Kind::Bogged || crate::item::item_id(ix.stack).name() != "minecraft:shears" {
+    if m.kind != Kind::Bogged || crate::item::item_id(ix.stack).name() != names::item::SHEARS {
         return Interaction::Pass;
     }
     if ss(m).is_some_and(|s| s.sheared) || !crate::gameplay_actions::shear_ok(ix) {
@@ -456,13 +458,13 @@ pub(crate) fn shear(
         ents,
         None,
         target,
-        "minecraft:entity.bogged.shear",
+        names::sound_event::ENTITY_BOGGED_SHEAR,
         source,
         1.0,
         1.0,
     );
     let params = crate::mob::fam::brainy::InteractionParams::Shearing(tool);
-    let table = "minecraft:shearing/bogged";
+    let table = names::loot_table::SHEARING_BOGGED;
     let drops = crate::mob::fam::brainy::interaction_loot(
         level, ents, env.types, env.random, target, table, &params,
     );

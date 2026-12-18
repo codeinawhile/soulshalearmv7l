@@ -9,6 +9,7 @@
 )]
 
 use crate::actions::{Game, RidingActions, SpearActions};
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Vec3};
@@ -475,7 +476,7 @@ pub fn drop_leash(ents: &mut Entities, env: &mut Env<'_>, mob: EntityId, drop_it
 /// `spawnAtLocation(level, Items.LEAD)`.
 fn spawn_lead(ents: &Entities, env: &mut Env<'_>, mob: EntityId) {
     if let Some(pos) = ents.store.get(mob).map(|e| e.pos())
-        && let Some(lead) = soulshale_data::registry::ITEM.id("minecraft:lead")
+        && let Some(lead) = soulshale_data::registry::ITEM.id(names::item::LEAD)
     {
         let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);
         env.out.push(Effect::DropItem {
@@ -656,7 +657,7 @@ pub fn leash_interact(
                     Some(player),
                 );
             }
-            entity_sound(ents, env, target, "minecraft:item.lead.tied");
+            entity_sound(ents, env, target, names::sound_event::ITEM_LEAD_TIED);
             return Interaction::Success;
         }
     }
@@ -670,13 +671,14 @@ pub fn leash_interact(
             .unwrap_or_default()
     };
     let name = crate::item::item_id(&stack).name();
-    if name == "minecraft:shears"
+    if name == names::item::SHEARS
         && shear_off_all_leash_connections(ents, env, target, Some(player))
     {
         super::animal::hurt_held(ents, env, player, hand, 1);
         return Interaction::Success;
     }
-    if name == "minecraft:shears" && !sneaking && shear_equipment(ents, env, player, target, hand) {
+    if name == names::item::SHEARS && !sneaking && shear_equipment(ents, env, player, target, hand)
+    {
         return Interaction::Success;
     }
     if !leashable {
@@ -699,11 +701,11 @@ pub fn leash_interact(
         drop_leash(ents, env, target, drops);
         let event = crate::game_events::events().entity_interact;
         super::animal::entity_game_event(ents, env, target, event, Some(player));
-        entity_sound(ents, env, target, "minecraft:item.lead.untied");
+        entity_sound(ents, env, target, names::sound_event::ITEM_LEAD_UNTIED);
         return Interaction::Success;
     }
     let held_by_player = leash_holder(ents, target).is_some_and(|h| ents.player(h).is_some());
-    if name == "minecraft:lead" && !held_by_player {
+    if name == names::item::LEAD && !held_by_player {
         let close = match (ents.store.get(target), ents.store.get(player)) {
             (Some(a), Some(b)) => a.pos().distance_to_sqr(b.pos()) <= 144.0,
             _ => false,
@@ -718,7 +720,7 @@ pub fn leash_interact(
                 drop_leash(ents, env, target, true);
             }
             set_leashed_to(ents, env, target, player);
-            entity_sound(ents, env, target, "minecraft:item.lead.tied");
+            entity_sound(ents, env, target, names::sound_event::ITEM_LEAD_TIED);
             let creative = ents
                 .player(player)
                 .is_some_and(|p| p.game_mode == GameMode::Creative);
@@ -875,7 +877,7 @@ pub fn knot_interact(
     sneaking: bool,
 ) -> Interaction {
     let stack = super::animal::held(ents, player, hand);
-    if soulshale_data::registry::ITEM.name(stack.item) == Some("minecraft:shears")
+    if soulshale_data::registry::ITEM.name(stack.item) == Some(names::item::SHEARS)
         && shear_off_all_leash_connections(ents, env, knot, Some(player))
     {
         super::animal::hurt_held(ents, env, player, hand, 1);
@@ -903,7 +905,7 @@ pub fn knot_interact(
         let event = crate::game_events::events().block_attach;
         crate::output::game_event(env.out, event, pos, Some(player));
     }
-    entity_sound(ents, env, knot, "minecraft:item.lead.tied");
+    entity_sound(ents, env, knot, names::sound_event::ITEM_LEAD_TIED);
     discard_if_empty(ents, knot, discarded);
     Interaction::Success
 }
@@ -924,7 +926,7 @@ pub fn break_knot(
     knot: EntityId,
     discarded: &mut Vec<EntityId>,
 ) {
-    entity_sound(ents, env, knot, "minecraft:item.lead.untied");
+    entity_sound(ents, env, knot, names::sound_event::ITEM_LEAD_UNTIED);
     discarded.push(knot);
 }
 
@@ -1238,7 +1240,7 @@ fn leash_step(
             env.out,
             None,
             hpos,
-            "minecraft:item.lead.break",
+            names::sound_event::ITEM_LEAD_BREAK,
             SoundSource::Neutral,
             1.0,
             1.0,

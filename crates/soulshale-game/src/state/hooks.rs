@@ -3,6 +3,7 @@ use crate::event::{EventKind, item_snbt};
 use crate::state::callback::{World, WorldTypes};
 use soulshale_base::BlockPos;
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 
 /// The state a damage site can release while listeners run.
 pub enum DamageWorld<'a, C: WorldTypes = World> {
@@ -370,7 +371,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
             world,
             Event {
                 entity: shooter,
-                entity_type: "minecraft:player".to_owned(),
+                entity_type: names::entity_type::PLAYER.to_owned(),
                 key: projectile_type.to_owned(),
                 ..Event::new(EventKind::PlayerLaunchProjectile)
             },
@@ -424,7 +425,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         }
         let mut ev = Event {
             entity: player,
-            entity_type: "minecraft:player".to_owned(),
+            entity_type: names::entity_type::PLAYER.to_owned(),
             cause,
             other: catch.hook,
             source: catch.caught,
@@ -451,7 +452,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
             world,
             Event {
                 entity: sheep,
-                entity_type: "minecraft:sheep".to_owned(),
+                entity_type: names::entity_type::SHEEP.to_owned(),
                 player,
                 key: color.to_owned(),
                 ..Event::new(EventKind::SheepDyeWool)

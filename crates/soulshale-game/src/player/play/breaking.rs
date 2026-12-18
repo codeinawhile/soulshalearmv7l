@@ -766,7 +766,7 @@ fn player_will_destroy(
         && !crate::block::break_hooks::has_enchantment_tag(
             Some(ctx.data),
             tool,
-            "minecraft:prevents_decorated_pot_shattering",
+            soulshale_data::tags::enchantment::PREVENTS_DECORATED_POT_SHATTERING.name(),
         ) {
         let cracked = state.set(soulshale_data::block::property::CRACKED, true);
         ctx.level.set_block(

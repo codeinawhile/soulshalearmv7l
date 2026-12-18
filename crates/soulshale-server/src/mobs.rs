@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_base::random::LegacyRandom;
@@ -32,7 +33,7 @@ use crate::global::Global;
 use crate::spawn_speed::{PlayerSpeeds, live_players};
 
 /// The End's dimension key.
-const END_DIMENSION: &str = "minecraft:the_end";
+const END_DIMENSION: &str = names::dimension::THE_END;
 use crate::survival::{WorldBlocks, WorldSurvival, raining_at};
 
 /// Block access without blocks, for effects applied after a tick.
@@ -197,7 +198,7 @@ impl WorldMobs {
         data: &soulshale_storage::saved_data::SavedDataStore,
         level: &mut Level,
     ) {
-        match data.read("minecraft:raids") {
+        match data.read(names::debug_subscription::RAIDS) {
             Ok(Some(saved)) => {
                 level.entities.raids = soulshale_game::raid::Raids::load(&level.seeds, &saved);
             }
@@ -259,7 +260,7 @@ impl WorldMobs {
         seeds: &soulshale_game::seeds::Seeds,
     ) {
         use soulshale_game::mob::{TraderData, TraderSpawner};
-        let saved = match data.read("minecraft:wandering_trader") {
+        let saved = match data.read(names::entity_type::WANDERING_TRADER) {
             Ok(saved) => saved,
             Err(e) => {
                 log::error!("Could not read the wandering trader data: {e}");
@@ -533,7 +534,7 @@ impl WorldMobs {
     pub(crate) fn custom_spawn(&mut self, level: &mut Level, global: &Global, dimension: &str) {
         let state = &global.world.level;
         let rules = state.rules().clone();
-        if dimension != "minecraft:overworld" || !rules.bool(Rule::SPAWN_MOBS) {
+        if dimension != names::dimension::OVERWORLD || !rules.bool(Rule::SPAWN_MOBS) {
             return;
         }
         let Some(table) = self.table.clone() else {
@@ -1368,7 +1369,7 @@ pub(crate) fn moon_brightness(global: &Global, dimension: &str) -> f32 {
     }
     let moon = {
         let clocks = global.world.level.clocks();
-        clocks.timeline("minecraft:moon").and_then(|t| {
+        clocks.timeline(names::timeline::MOON).and_then(|t| {
             clocks
                 .clocks
                 .get(t.clock)

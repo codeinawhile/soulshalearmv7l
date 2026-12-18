@@ -5,6 +5,7 @@
 use crate::syntax::{CommandId, TitleOp, TriggerOp};
 use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, GameValue, InlineOrId, Parsed};
+use soulshale_data::names;
 use soulshale_game::player::ChatMessage;
 use soulshale_game::scoreboard::CriteriaKind;
 use soulshale_protocol::chat::ChatTypeBound;
@@ -318,7 +319,7 @@ fn dialog(
                     .global
                     .world
                     .registries
-                    .get("minecraft:dialog")
+                    .get(names::command_argument_type::DIALOG)
                     .and_then(|entries| entries.iter().position(|e| e == id))
                     .and_then(|i| i32::try_from(i).ok())
                     .ok_or_else(|| {

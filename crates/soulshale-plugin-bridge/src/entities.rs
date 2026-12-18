@@ -3,6 +3,7 @@
 //! a call runs on owns the entity (the host checked it); the logic lives in
 //! [`super::world_api`] and [`super::entity_api`].
 
+use soulshale_data::names;
 use std::sync::OnceLock;
 
 use soulshale_abi::entities::{
@@ -698,7 +699,7 @@ fn spawn_data(spec: &SpawnSpec) -> Result<(&'static str, [f64; 3], Compound)> {
 
 fn drop_data(spec: &SpawnSpec) -> Result<([f64; 3], Compound)> {
     let (kind, pos, nbt) = spawn_data(spec)?;
-    if kind != "minecraft:item" || nbt.get("Passengers").is_some() {
+    if kind != names::entity_type::ITEM || nbt.get("Passengers").is_some() {
         return Err(Error::invalid("a drop must be a single item entity"));
     }
     Ok((pos, nbt))
@@ -1066,8 +1067,8 @@ impl EntitiesWrite for LevelView<'_> {
         use soulshale_data::entity::ids;
         let (kind, pos, nbt) = spawn_data(spec)?;
         let kind = match kind {
-            "minecraft:item" => ids::ITEM,
-            "minecraft:armor_stand" => ids::ARMOR_STAND,
+            names::entity_type::ITEM => ids::ITEM,
+            names::entity_type::ARMOR_STAND => ids::ARMOR_STAND,
             _ => return Err(err(soulshale_abi::status::WRONG_OWNER)),
         };
         let level = self.event_level()?;
@@ -1285,9 +1286,12 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
 
     let mut level = crate::test_level::flat_level();
     let pig = |uuid| {
-        parse_snbt(r#"{id:"minecraft:pig",Pos:[0.5d,-59.0d,0.5d],BukkitValues:{"test:old":7}}"#)
-            .expect("pig")
-            .with("UUID", Tag::uuid(uuid))
+        parse_snbt(&format!(
+            r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d],BukkitValues:{{"test:old":7}}}}"#,
+            names::entity_type::PIG
+        ))
+        .expect("pig")
+        .with("UUID", Tag::uuid(uuid))
     };
     assert!(level.load_entity(pig(1)));
     level.set_hooks(std::sync::Arc::new(Listener));

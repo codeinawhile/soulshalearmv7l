@@ -11,6 +11,7 @@
 )]
 
 use crate::actions::{ElytraActions, Game};
+use soulshale_data::names;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{Aabb, BlockPos, Vec3};
@@ -396,7 +397,7 @@ fn run_player_effect(
             let ticks = (seconds.calculate(level) * 20.0).floor() as i32;
             let burning = crate::mob::attack::player_data_attribute(
                 l.player,
-                "minecraft:burning_time",
+                names::attribute::BURNING_TIME,
                 1.0,
                 0.0,
                 1024.0,

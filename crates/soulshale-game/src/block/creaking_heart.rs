@@ -16,6 +16,7 @@
 )]
 
 use crate::actions::{Game, MobFamily, MobKinds, MobMount, Spawn};
+use soulshale_data::names;
 
 use soulshale_data::block::property::{AXIS, CREAKING_HEART_STATE, LEVEL, NATURAL, WATERLOGGED};
 use soulshale_data::block::values::CreakingHeartState;
@@ -368,7 +369,7 @@ fn bind_spawned(level: &mut Level, pos: BlockPos, id: EntityId) {
         });
     }
     level.block_entities.touch(pos.chunk());
-    creaking_sound(level, id, "minecraft:entity.creaking.spawn");
+    creaking_sound(level, id, names::sound_event::ENTITY_CREAKING_SPAWN);
     level.play_block_sound(
         None,
         pos,
@@ -785,7 +786,7 @@ fn emit_particles(level: &mut Level, pos: BlockPos, count: i32, towards_creaking
         let particle = crate::particles::Particle {
             kind: i32::from(
                 soulshale_data::registry::PARTICLE_TYPE
-                    .id("minecraft:trail")
+                    .id(names::particle_type::TRAIL)
                     .unwrap_or(0),
             ),
             options,

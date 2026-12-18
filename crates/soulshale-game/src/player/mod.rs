@@ -12,6 +12,7 @@
 
 pub(crate) mod actor;
 use crate::state::player::admin;
+use soulshale_data::names;
 pub(crate) mod chat;
 pub(crate) mod chorus;
 pub(crate) mod chunks;
@@ -272,7 +273,12 @@ impl PlayerData {
                 .zip(olds)
                 .map(|((slot, now), old)| (*slot, old, now.clone()))
                 .collect();
-            crate::inventory_events::equipment_changed(hooks, uuid, "minecraft:player", &slots);
+            crate::inventory_events::equipment_changed(
+                hooks,
+                uuid,
+                names::entity_type::PLAYER,
+                &slots,
+            );
         }
         changed
     }
@@ -422,7 +428,7 @@ pub fn pick_event(
     }
     let mut event = crate::hooks::Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         player,
         item: crate::hooks::item_snbt(stack),
         flags: u32::from(include_data),

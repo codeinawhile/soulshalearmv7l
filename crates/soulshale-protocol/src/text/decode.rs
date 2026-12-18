@@ -5,6 +5,7 @@ use super::{
     ObjectInfo, OpaqueNbt, Result, Style, TextError, bool_tag,
 };
 use serde_json::Value;
+use soulshale_data::names;
 use soulshale_nbt::{Compound, List, Tag};
 
 /// A read-only view of a decoded value (NBT tag or JSON value).
@@ -791,7 +792,7 @@ fn decode_entity_tooltip<I: Input>(v: &I) -> Result<(String, u128)> {
 fn decode_item_tooltip<I: Input>(v: &I) -> Result<Box<HoverEvent>> {
     let id = identifier(&req_str(v, "id")?)?;
     // `Item.CODEC`: a registered item other than air.
-    if id == "minecraft:air" || soulshale_data::item::ItemId::by_name(&id).is_none() {
+    if id == names::item::AIR || soulshale_data::item::ItemId::by_name(&id).is_none() {
         return Err(TextError::new("unknown item"));
     }
     Ok(Box::new(HoverEvent::ShowItem {

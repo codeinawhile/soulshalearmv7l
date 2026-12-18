@@ -14,6 +14,8 @@
 //! weather, game rules, difficulty and the player data are those of the server, as in Vanilla
 //! for all dimensions.
 
+use soulshale_data::names;
+use soulshale_data::names::dimension::OVERWORLD;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -157,7 +159,7 @@ impl WorldSpec {
             return Ok(self.environment.kind());
         };
         packs
-            .and_then(|p| p.registry("minecraft:dimension_type"))
+            .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
             .and_then(|r| r.get(kind))
             .map(|_| kind)
             .ok_or_else(|| format!("no data pack has the dimension type {kind}"))
@@ -180,7 +182,7 @@ impl WorldSpec {
         let kind = self.environment.kind();
         let preset = |preset: &str| -> Option<serde_json::Value> {
             let entry = packs?
-                .registry("minecraft:worldgen/world_preset")?
+                .registry(names::registry::WORLDGEN_WORLD_PRESET)?
                 .get(preset)?;
             let json: serde_json::Value = serde_json::from_str(entry.json.get()).ok()?;
             json.get("dimensions")?.get(kind)?.get("generator").cloned()
@@ -197,25 +199,27 @@ impl WorldSpec {
         };
         let plugin = base != self.generator.as_str();
         let mut generator = match base {
-            "normal" | "" => preset("minecraft:normal"),
-            "amplified" => preset("minecraft:amplified"),
-            "large_biomes" => preset("minecraft:large_biomes"),
+            "normal" | "" => preset(names::worldgen::world_preset::NORMAL),
+            "amplified" => preset(names::worldgen::world_preset::AMPLIFIED),
+            "large_biomes" => preset(names::worldgen::world_preset::LARGE_BIOMES),
             "flat" => {
                 let flat = packs
-                    .and_then(|p| p.registry("minecraft:worldgen/world_preset"))
-                    .and_then(|r| r.get("minecraft:flat"))
+                    .and_then(|p| p.registry(names::registry::WORLDGEN_WORLD_PRESET))
+                    .and_then(|r| r.get(names::worldgen::world_preset::FLAT))
                     .and_then(|e| serde_json::from_str::<serde_json::Value>(e.json.get()).ok())
                     .and_then(|j| {
                         j.pointer("/dimensions/minecraft:overworld/generator")
                             .cloned()
                     });
-                Some(flat.unwrap_or_else(|| serde_json::json!({ "type": "minecraft:flat" })))
+                Some(flat.unwrap_or_else(
+                    || serde_json::json!({ "type": names::worldgen::chunk_generator::FLAT }),
+                ))
             }
             "void" => Some(serde_json::json!({
-                "type": "minecraft:flat",
+                "type": names::worldgen::chunk_generator::FLAT,
                 "settings": {
                     "layers": [],
-                    "biome": "minecraft:the_void",
+                    "biome": names::worldgen::biome::THE_VOID,
                     "lakes": false,
                     "features": false,
                     "structure_overrides": [],
@@ -463,7 +467,7 @@ impl WorldFactory {
                 .is_some_and(|t| t.has_ender_dragon_fight),
             Arc::clone(frame),
         );
-        if dimension != "minecraft:overworld" && global.world.dimensions.folder(id).is_none() {
+        if dimension != OVERWORLD && global.world.dimensions.folder(id).is_none() {
             world.level_mut().own_spawn =
                 crate::plugins::block_spawn::own_spawn(&world.data, global.world.extra_data)
                     .as_ref()

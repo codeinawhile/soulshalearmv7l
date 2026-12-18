@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use soulshale_data::names;
 
 /// `DyeItem.interactLivingEntity`: a dye colours an alive, unshorn sheep of another colour.
 pub(super) fn dye_sheep(
@@ -42,7 +43,7 @@ pub(super) fn dye_sheep(
         ents,
         Some(player),
         target,
-        "minecraft:item.dye.use",
+        names::sound_event::ITEM_DYE_USE,
         SoundSource::Players,
         1.0,
         1.0,

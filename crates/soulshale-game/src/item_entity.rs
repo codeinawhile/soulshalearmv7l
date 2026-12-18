@@ -10,6 +10,7 @@ use soulshale_base::math::floor;
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_data::block::{BlockState, flags as block_flags};
+use soulshale_data::names;
 
 use soulshale_world::entity::EntityId;
 
@@ -466,7 +467,7 @@ fn splash_effects(level: &mut crate::state::Level, id: EntityId, splash: Splash)
         pos.x,
         pos.y,
         pos.z,
-        crate::block::sound_id("minecraft:entity.generic.splash"),
+        crate::block::sound_id(names::sound_event::ENTITY_GENERIC_SPLASH),
         crate::output::SOUND_NEUTRAL,
         splash.volume,
         splash.pitch,
@@ -537,7 +538,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.burn"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_BURN),
             crate::output::SOUND_NEUTRAL,
             0.4,
             pitch,
@@ -549,7 +550,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.extinguish_fire"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE),
             crate::output::SOUND_NEUTRAL,
             0.7,
             pitch,
@@ -877,7 +878,7 @@ pub(crate) fn block_speed_factor(
     let state = block.state(BlockPos::containing(pos.x, pos.y, pos.z));
     let here = state.block().info().speed_factor;
     let name = state.block().name();
-    if here != 1.0 || name == "minecraft:water" || name == "minecraft:bubble_column" {
+    if here != 1.0 || name == names::block::WATER || name == names::block::BUBBLE_COLUMN {
         return here;
     }
     let below = on_pos(block, pos, supporting, below_offset);

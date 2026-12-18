@@ -12,6 +12,7 @@
 
 use serde_json::Value;
 use soulshale_chunk::{BiomeId, Biomes, PalettedContainer, Strategy};
+use soulshale_data::names;
 use soulshale_data::registry::{HolderSetRef, qualify};
 use soulshale_datapack::LoadedPacks;
 
@@ -27,7 +28,8 @@ use crate::proto::ProtoChunk;
 use crate::volume::DensityVolume;
 
 /// The parameter list registry (`worldgen/multi_noise_biome_source_parameter_list`).
-const PARAMETER_LIST_REGISTRY: &str = "minecraft:worldgen/multi_noise_biome_source_parameter_list";
+const PARAMETER_LIST_REGISTRY: &str =
+    names::registry::WORLDGEN_MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST;
 
 /// `BiomeResolver`: the noise biome at quart coordinates.
 ///
@@ -98,11 +100,11 @@ impl BiomeSource {
                 Ok(Self::Fixed(biomes.require(biome)?))
             }
             "the_end" => Ok(Self::TheEnd(EndBiomes {
-                end: biomes.require("minecraft:the_end")?,
-                highlands: biomes.require("minecraft:end_highlands")?,
-                midlands: biomes.require("minecraft:end_midlands")?,
-                islands: biomes.require("minecraft:small_end_islands")?,
-                barrens: biomes.require("minecraft:end_barrens")?,
+                end: biomes.require(names::worldgen::biome::THE_END)?,
+                highlands: biomes.require(names::worldgen::biome::END_HIGHLANDS)?,
+                midlands: biomes.require(names::worldgen::biome::END_MIDLANDS)?,
+                islands: biomes.require(names::worldgen::biome::SMALL_END_ISLANDS)?,
+                barrens: biomes.require(names::worldgen::biome::END_BARRENS)?,
             })),
             "multi_noise" => {
                 if let Some(preset) = json.get("preset") {
@@ -132,7 +134,7 @@ impl BiomeSource {
                 let names = match json.get("biomes") {
                     Some(Value::String(s)) => match HolderSetRef::parse(s) {
                         HolderSetRef::Tag(tag) => packs
-                            .tags("minecraft:worldgen/biome")
+                            .tags(names::registry::WORLDGEN_BIOME)
                             .and_then(|t| t.get(&*tag))
                             .cloned()
                             .ok_or_else(|| Error::new(format!("unknown biome tag #{tag}")))?,

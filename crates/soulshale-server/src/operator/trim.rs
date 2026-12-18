@@ -6,6 +6,7 @@
 
 mod work;
 
+use soulshale_data::names;
 pub(crate) use work::free_space;
 
 use std::path::{Path, PathBuf};
@@ -251,7 +252,7 @@ impl TrimPorts for Frame {
             }
         }
         let spawn = match target.name.as_str() {
-            "minecraft:overworld" => {
+            names::dimension::OVERWORLD => {
                 let spawn = self.global.systems.game.spawn();
                 Some([
                     soulshale_base::math::floor(spawn.x),
@@ -259,7 +260,7 @@ impl TrimPorts for Frame {
                     soulshale_base::math::floor(spawn.z),
                 ])
             }
-            "minecraft:the_end" => Some([0, 0, 0]),
+            names::dimension::THE_END => Some([0, 0, 0]),
             name => self
                 .global
                 .world

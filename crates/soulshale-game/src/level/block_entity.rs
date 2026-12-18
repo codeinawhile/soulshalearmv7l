@@ -7,6 +7,7 @@
 //! tickers added during a tick run from the next tick on.
 
 use crate::actions::{ExperienceOrbActions, Game};
+use soulshale_data::names;
 
 use soulshale_base::hash::FxHashMap;
 use soulshale_base::{BlockPos, ChunkPos};
@@ -913,7 +914,7 @@ impl Level {
             .unwrap_or_default();
         let id = soulshale_data::registry::BLOCK_ENTITY_TYPE
             .name(kind)
-            .unwrap_or("minecraft:empty");
+            .unwrap_or(names::fluid::EMPTY);
         nbt.insert("id", Tag::String(id.to_owned()));
         nbt.insert("x", Tag::Int(pos.x));
         nbt.insert("y", Tag::Int(pos.y));
@@ -954,7 +955,7 @@ impl Level {
             }
             let id = soulshale_data::registry::BLOCK_ENTITY_TYPE
                 .name(kind)
-                .unwrap_or("minecraft:empty");
+                .unwrap_or(names::fluid::EMPTY);
             data.insert("id", Tag::String(id.to_owned()));
             data.insert("x", Tag::Int(pos.x));
             data.insert("y", Tag::Int(pos.y));

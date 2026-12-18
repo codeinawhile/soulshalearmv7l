@@ -10,6 +10,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -160,7 +161,7 @@ impl Entry {
         entries.iter().any(|e| match e {
             Entry::Id(id) => *id == fluid,
             Entry::Tag(tag) => data.is_some_and(|d| {
-                d.holder_set("minecraft:fluid", &format!("#{tag}"))
+                d.holder_set(names::registry::FLUID, &format!("#{tag}"))
                     .contains(&u32::from(fluid))
             }),
         })

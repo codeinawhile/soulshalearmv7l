@@ -2,6 +2,7 @@
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
+use soulshale_data::names;
 use soulshale_world::entity::EntityId;
 
 use super::{Cond, G, Goal as FamGoal, MeleeKind, SpawnContext, common, fam, guard, st, st_mut};
@@ -115,7 +116,7 @@ pub fn before_tick(t: &mut Tick<'_, '_>) {
                     t.ents,
                     t.env,
                     id,
-                    "minecraft:entity.polar_bear.warning",
+                    names::sound_event::ENTITY_POLAR_BEAR_WARNING,
                 );
                 st_mut(t.mob()).warning_sound_ticks = 40;
             }

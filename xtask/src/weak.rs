@@ -212,7 +212,6 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let (bin_dir, base) = if let Some(dir) = &o.prebuilt {
         (dir.clone(), dir.join("loadtest-weak"))
     } else {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
         let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
         if o.binary.is_none() {
             // The allocator of the release builds: the memory figures and the memory gate
@@ -224,7 +223,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
                 "soulshale/release-allocator",
             ]);
         }
-        crate::devenv::run(Command::new(&cargo).current_dir(root).args(&build))?;
+        crate::devenv::run(crate::devenv::cargo(root).args(&build))?;
         (
             crate::target_dir(root).join(o.profile),
             crate::target_dir(root).join("loadtest-weak"),

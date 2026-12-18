@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use crate::syntax::{
@@ -247,7 +248,12 @@ pub fn block_matches(
     let name = state.block().name();
     let block_ok = match &pred.block {
         ResourceOrTag::Resource(id) => id == name,
-        ResourceOrTag::Tag(tag) => env.global.systems.game.in_tag("minecraft:block", tag, name),
+        ResourceOrTag::Tag(tag) => {
+            env.global
+                .systems
+                .game
+                .in_tag(names::registry::BLOCK, tag, name)
+        }
     };
     block_ok
         && pred
@@ -1155,7 +1161,8 @@ pub(super) fn test(
         ExecuteCondition::Biome => {
             let pos = loaded_block_pos(args, "pos", source, env)?;
             let biome = env.level.biome(pos);
-            let biomes = env.global.world.registries.get("minecraft:worldgen/biome");
+            let registries = &env.global.world.registries;
+            let biomes = registries.get(names::registry::WORLDGEN_BIOME);
             let name = biomes
                 .and_then(|b| b.get(usize::from(biome)))
                 .cloned()
@@ -1169,7 +1176,7 @@ pub(super) fn test(
                     env.global
                         .systems
                         .game
-                        .in_tag("minecraft:worldgen/biome", tag, &name)
+                        .in_tag(names::registry::WORLDGEN_BIOME, tag, &name)
                 }
             })
         }

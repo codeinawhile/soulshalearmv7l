@@ -321,7 +321,7 @@ fn start_with_rcon(
         // Old releases start RCON only after "Done".
         let rcon = server
             .wait_for("RCON running on", super::RUN_LIMIT)
-            .and_then(|()| Rcon::connect(rcon_port, password));
+            .and_then(|()| connect_rcon(&mut server, rcon_port, password));
         match rcon {
             Err(e) if attempt < 3 && e.contains("Connection refused") => {
                 println!("roundtrip: its RCON listener ended at the start ({e}), starting again");
@@ -339,6 +339,21 @@ fn start_with_rcon(
         }
     }
     unreachable!("the attempts end with a return")
+}
+
+// Some releases log "RCON running on" before the socket listens: retry briefly.
+fn connect_rcon(server: &mut Server, rcon_port: u16, password: &str) -> Result<Rcon> {
+    let listening = Instant::now();
+    loop {
+        match Rcon::connect(rcon_port, password) {
+            Ok(r) => return Ok(r),
+            Err(e) if listening.elapsed() > Duration::from_secs(30) => return Err(e),
+            Err(_) => {
+                server.pump();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
 }
 
 pub(super) fn layout_run(dir: &Path) -> bool {

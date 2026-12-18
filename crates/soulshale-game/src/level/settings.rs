@@ -2,6 +2,7 @@
 //! protection.
 
 use soulshale_base::BlockPos;
+use soulshale_data::names;
 use soulshale_world::entity::EntityId;
 
 pub use crate::state::level::settings::{
@@ -164,7 +165,7 @@ impl Default for LevelSettings {
             bed_rule: crate::block::bed::BedRule::can_sleep_when_dark(),
             straw_bed_rule: crate::block::bed::BedRule::destroy_on_leave(),
             respawn_anchor_works: false,
-            dimension: "minecraft:overworld".to_owned(),
+            dimension: names::dimension::OVERWORLD.to_owned(),
         }
     }
 }

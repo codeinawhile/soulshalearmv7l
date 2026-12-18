@@ -1,6 +1,7 @@
 //! Plugin events of a player's attacks and interactions with entities.
 
 use soulshale_base::Vec3;
+use soulshale_data::names;
 use soulshale_game::entities::Entities;
 use soulshale_game::player::EntityAction;
 use soulshale_protocol::packets::play::serverbound::Hand;
@@ -31,7 +32,7 @@ pub(super) fn player_entity_event(
     let stack = soulshale_game::mob::held(ents, player, hand);
     let mut ev = soulshale_game::hooks::Event {
         entity: pe.uuid(),
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         other: te.uuid(),
         other_type: te.kind().name().to_owned(),
         key: soulshale_game::item::item_id(&stack).name().to_owned(),
@@ -76,7 +77,7 @@ pub(super) fn unknown_entity_event(
     };
     let mut ev = soulshale_game::hooks::Event {
         entity: uuid,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         value: i64::from(network_id),
         flags: u32::from(attack),
         cause: match hand {

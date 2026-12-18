@@ -6,6 +6,7 @@
 //! give out until they `release` them; [`item_stack::EMPTY`] is the empty stack and needs no
 //! release.
 
+use soulshale_data::names;
 use soulshale_plugin_host::lockcheck::CheckedMutex;
 use std::cell::Cell;
 use std::sync::PoisonError;
@@ -193,7 +194,7 @@ fn parts(handle: Handle) -> (usize, usize, u32) {
 /// A stack from its compound as `/give` and Vanilla's codec write it (`{}` and air: the empty
 /// stack); [`status::INVALID_ARGUMENT`] for an unknown item.
 pub fn stack_of(item: &Compound) -> Result<ItemStack> {
-    if item.is_empty() || item.get("id").and_then(Tag::as_str) == Some("minecraft:air") {
+    if item.is_empty() || item.get("id").and_then(Tag::as_str) == Some(names::item::AIR) {
         return Ok(ItemStack::EMPTY);
     }
     let stack = soulshale_game::inventory::stack_from_nbt(item);
@@ -214,7 +215,7 @@ pub fn compound_of(stack: &ItemStack) -> Compound {
 
 /// The persistent data of an item as Paper stores it: `components."minecraft:custom_data"
 /// .PublicBukkitValues`.
-const CUSTOM_DATA: &str = "minecraft:custom_data";
+const CUSTOM_DATA: &str = names::data_component_type::CUSTOM_DATA;
 const PUBLIC_VALUES: &str = "PublicBukkitValues";
 
 fn item_values(item: &Compound) -> Option<&Compound> {

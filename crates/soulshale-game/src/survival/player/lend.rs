@@ -2,6 +2,7 @@
 //! entity store and data are out during its tick and go back in while such an event fires.
 
 use crate::hooks::EventKind;
+use soulshale_data::names;
 use soulshale_world::entity::{EntityId, EntityMut, EntityStore};
 
 use super::Env;
@@ -243,7 +244,14 @@ pub fn regain(
     }
     let uuid = entity.as_ref().uuid();
     event_world(env, entity, player, |hooks, world| {
-        crate::hook_events::regain(hooks, world, uuid, "minecraft:player", amount, reason)
+        crate::hook_events::regain(
+            hooks,
+            world,
+            uuid,
+            names::entity_type::PLAYER,
+            amount,
+            reason,
+        )
     })
 }
 

@@ -35,6 +35,7 @@ soulshale-worldgen.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+soulshale-datagen.workspace = true
 microbench.workspace = true
 mimalloc = { version = "0.1", default-features = false }
 tokio.workspace = true

@@ -25,6 +25,7 @@ use crate::actions::{
     ArmorStand, BlockNbt, DecorationActions, Game, LevelActions, MinecartActions, MobActions,
     MobShear, MobUndead, PlayerUse, VehicleActions,
 };
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Direction, Vec3};
@@ -904,7 +905,7 @@ fn glass_bottle(
 /// `PotionContents.createItemStack(Items.POTION, Potions.WATER)`.
 pub(crate) fn water_potion() -> ItemStack {
     let mut stack = ItemStack::new(items::POTION.0, 1);
-    if let Some(water) = soulshale_data::registry::POTION.id("minecraft:water") {
+    if let Some(water) = soulshale_data::registry::POTION.id(names::potion::WATER) {
         stack.set_component(
             soulshale_protocol::components::ids::POTION_CONTENTS,
             crate::recipe::potion_contents(water),

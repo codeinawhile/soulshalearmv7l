@@ -24,6 +24,7 @@ use soulshale_base::jcast;
 use soulshale_base::random::DecorationRandom;
 use soulshale_chunk::BiomeId;
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
 
 use crate::Error;
@@ -302,7 +303,7 @@ impl<'a> FeatureParser<'a> {
             if let Some(&id) = self.feature_ids.get(&name) {
                 return Ok(id);
             }
-            let definition = self.registry_json("minecraft:worldgen/feature", &name)?;
+            let definition = self.registry_json(names::registry::WORLDGEN_FEATURE, &name)?;
             let feature = self
                 .parse_feature(&definition)
                 .map_err(|e| Error::new(format!("feature {name}: {e}")))?;
@@ -334,7 +335,7 @@ impl<'a> FeatureParser<'a> {
 
     /// A `HolderSet<Feature>`: a list of holders, one holder or a `#tag`.
     pub fn feature_list(&mut self, json: &Value) -> Result<Vec<FeatureId>, Error> {
-        self.holder_set(json, "minecraft:worldgen/feature", Self::feature)
+        self.holder_set(json, names::registry::WORLDGEN_FEATURE, Self::feature)
     }
 
     /// A `Holder<PlacedFeature>`: a registry id or an inline definition.
@@ -344,7 +345,7 @@ impl<'a> FeatureParser<'a> {
             if let Some(&id) = self.placed_ids.get(&name) {
                 return Ok(id);
             }
-            let definition = self.registry_json("minecraft:worldgen/placed_feature", &name)?;
+            let definition = self.registry_json(names::registry::WORLDGEN_PLACED_FEATURE, &name)?;
             let placed = self
                 .parse_placed(&definition, Some(name.clone()))
                 .map_err(|e| Error::new(format!("placed feature {name}: {e}")))?;
@@ -361,10 +362,13 @@ impl<'a> FeatureParser<'a> {
     fn pool_placed(&mut self, json: &Value) -> Result<(), Error> {
         match json {
             Value::Object(map) => {
-                let feature_element = map
-                    .get("element_type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|t| qualify(t) == "minecraft:feature_pool_element");
+                let feature_element =
+                    map.get("element_type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| {
+                            qualify(t)
+                                == names::worldgen::structure_pool_element::FEATURE_POOL_ELEMENT
+                        });
                 if let (true, Some(inline @ Value::Object(_))) =
                     (feature_element, map.get("feature"))
                 {
@@ -403,7 +407,7 @@ impl<'a> FeatureParser<'a> {
 
     /// A `HolderSet<PlacedFeature>`.
     pub fn placed_list(&mut self, json: &Value) -> Result<Vec<PlacedFeatureId>, Error> {
-        self.holder_set(json, "minecraft:worldgen/placed_feature", Self::placed)
+        self.holder_set(json, names::registry::WORLDGEN_PLACED_FEATURE, Self::placed)
     }
 
     /// A list of placement modifiers (missing = empty).
@@ -434,12 +438,12 @@ impl<'a> FeatureParser<'a> {
             }
             let exists = self
                 .packs
-                .registry("minecraft:worldgen/block_state_provider")
+                .registry(names::registry::WORLDGEN_BLOCK_STATE_PROVIDER)
                 .and_then(|r| r.get(&name))
                 .is_some();
             if exists {
                 let definition =
-                    self.registry_json("minecraft:worldgen/block_state_provider", &name)?;
+                    self.registry_json(names::registry::WORLDGEN_BLOCK_STATE_PROVIDER, &name)?;
                 let provider = BlockStateProvider::parse(&definition, self)
                     .map_err(|e| Error::new(format!("block state provider {name}: {e}")))?;
                 self.providers.insert(name, provider.clone());
@@ -461,7 +465,7 @@ impl<'a> FeatureParser<'a> {
 
     /// A `HolderSet<Biome>` resolved to biome ids.
     pub fn biome_set(&self, json: &Value) -> Result<Vec<BiomeId>, Error> {
-        let names = self.resolve_set(json, "minecraft:worldgen/biome")?;
+        let names = self.resolve_set(json, names::registry::WORLDGEN_BIOME)?;
         names.iter().map(|n| self.biomes.require(n)).collect()
     }
 
@@ -765,8 +769,8 @@ impl FeatureSet {
             };
             if flat.lakes {
                 for lake in [
-                    "minecraft:lake_lava_underground",
-                    "minecraft:lake_lava_surface",
+                    names::worldgen::placed_feature::LAKE_LAVA_UNDERGROUND,
+                    names::worldgen::placed_feature::LAKE_LAVA_SURFACE,
                 ] {
                     add(LAKES_STEP, parser.placed(&Value::String(lake.to_owned()))?);
                 }
@@ -790,7 +794,7 @@ impl FeatureSet {
                     .collect();
                 let placed = serde_json::json!({
                     "feature": {
-                        "type": "minecraft:fill_layer",
+                        "type": names::worldgen::feature_type::FILL_LAYER,
                         "height": height,
                         "state": {"Name": state.block().name(), "Properties": properties},
                     },
@@ -802,14 +806,14 @@ impl FeatureSet {
         }
         // The placed features no biome lists (placed by other features or structures), so every
         // placed feature of the packs parses and has an id.
-        if let Some(placed) = packs.registry("minecraft:worldgen/placed_feature") {
+        if let Some(placed) = packs.registry(names::registry::WORLDGEN_PLACED_FEATURE) {
             for entry in placed.entries() {
                 parser.placed(&Value::String(entry.id.clone()))?;
             }
         }
         // Inline placed features of jigsaw feature elements (#501), parsed while the registry
         // is open; the structures find them by their JSON.
-        if let Some(pools) = packs.registry("minecraft:worldgen/template_pool") {
+        if let Some(pools) = packs.registry(names::registry::WORLDGEN_TEMPLATE_POOL) {
             for entry in pools.entries() {
                 let json: Value = serde_json::from_str(entry.json.get())
                     .map_err(|e| Error::new(format!("template pool {}: {e}", entry.id)))?;

@@ -23,6 +23,7 @@ mod remainder;
 mod runtime;
 
 pub use remainder::{crafting_remainder, default_remainders};
+use soulshale_data::names;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -346,7 +347,8 @@ impl PotionMatch {
                 .map(PotionMatch::One)
                 .ok_or_else(|| format!("unknown potion {p}"));
         }
-        let json = serde_json::json!({ "predicates": { "minecraft:potion_contents": v } });
+        let json =
+            serde_json::json!({ "predicates": { names::data_component_type::POTION_CONTENTS: v } });
         crate::advancements::predicate::ItemPredicate::parse(&json)
             .map(|p| PotionMatch::Predicate(Box::new(p)))
             .map_err(|e| format!("bad potion_contents: {e}"))
@@ -569,7 +571,7 @@ impl Recipes {
                 Ok(v) => Some((id, v)),
                 Err(e) => {
                     broken.push(crate::registry_errors::ElementError::new(
-                        "minecraft:recipe",
+                        names::registry::RECIPE,
                         &id,
                         e,
                     ));
@@ -595,7 +597,7 @@ impl Recipes {
                     recipes
                         .broken
                         .push(crate::registry_errors::ElementError::new(
-                            "minecraft:recipe",
+                            names::registry::RECIPE,
                             &id,
                             e,
                         ));
@@ -661,7 +663,7 @@ impl Recipes {
                 };
                 let burn_time = ctx.int(&Value::String((*provider).to_owned()), 0);
                 let speed = ctx.float(
-                    &Value::String("minecraft:cooking/speed_default".to_owned()),
+                    &Value::String(names::context_float_provider::COOKING_SPEED_DEFAULT.to_owned()),
                     0,
                 );
                 for name in *items {

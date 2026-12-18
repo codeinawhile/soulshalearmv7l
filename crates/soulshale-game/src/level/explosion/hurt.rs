@@ -1,6 +1,7 @@
 //! Entity damage and knockback of explosions, with the exposure raycasts.
 
 use crate::actions::{DecorationActions, Game, ItemEntityActions, MobActions, MobBoss};
+use soulshale_data::names;
 
 use super::super::Level;
 use super::{ExplosionHurt, ExplosionStyle, Shapes};
@@ -253,7 +254,7 @@ impl Level {
         }
         // `EXPLOSION_KNOCKBACK_RESISTANCE` of any living entity, with its equipment (Blast
         // Protection).
-        let name = "minecraft:explosion_knockback_resistance";
+        let name = names::attribute::EXPLOSION_KNOCKBACK_RESISTANCE;
         let resistance = match mob {
             Some(m) => Game::attribute(
                 self.game_data(),
@@ -332,7 +333,9 @@ impl Level {
         let destroyed = self.entities.item_mut(id).is_some_and(|d| {
             // `ItemStack.canBeHurtBy`: the nether star resists explosions
             // (`damage_resistant` with `#is_explosion`).
-            if crate::item::damage_resistant(&d.stack) == Some("minecraft:is_explosion") {
+            if crate::item::damage_resistant(&d.stack)
+                == Some(soulshale_data::tags::damage_type::IS_EXPLOSION.name())
+            {
                 return false;
             }
             let health = (f32::from(d.health) - amount) as i16;
@@ -340,7 +343,8 @@ impl Level {
             health <= 0
         });
         if self.entities.item(id).is_some_and(|d| {
-            crate::item::damage_resistant(&d.stack) != Some("minecraft:is_explosion")
+            crate::item::damage_resistant(&d.stack)
+                != Some(soulshale_data::tags::damage_type::IS_EXPLOSION.name())
         }) {
             // `gameEvent(ENTITY_DAMAGE, source.getEntity())`.
             self.game_event(

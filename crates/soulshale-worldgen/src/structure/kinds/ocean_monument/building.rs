@@ -10,6 +10,7 @@ use crate::structure::{PieceBase, StructurePiece, make_bounding_box};
 use crate::template::BoundingBox;
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, ChunkPos, Direction};
+use soulshale_data::names;
 use soulshale_nbt::Compound;
 use std::sync::Arc;
 
@@ -30,7 +31,7 @@ impl MonumentBuilding {
         direction: Direction,
     ) -> Self {
         let mut base = PieceBase::new(
-            "minecraft:omb",
+            names::worldgen::structure_piece::OMB,
             0,
             make_bounding_box(west, 39, north, direction, 58, 23, 58),
         );

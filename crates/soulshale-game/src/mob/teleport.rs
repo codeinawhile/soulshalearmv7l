@@ -2,6 +2,7 @@
 //! of `#entities_can_teleport_to`, avoiding blocks a predicate rejects.
 
 use crate::actions::{Game, RidingActions};
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
@@ -147,9 +148,15 @@ pub fn consume_teleport(
             Some(id),
         );
         let (sound, source) = if fox {
-            ("minecraft:entity.fox.teleport", SoundSource::Neutral)
+            (
+                names::sound_event::ENTITY_FOX_TELEPORT,
+                SoundSource::Neutral,
+            )
         } else {
-            ("minecraft:item.chorus_fruit.teleport", SoundSource::Players)
+            (
+                names::sound_event::ITEM_CHORUS_FRUIT_TELEPORT,
+                SoundSource::Players,
+            )
         };
         crate::output::play_sound(
             env.out,

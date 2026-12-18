@@ -7,6 +7,7 @@
 )]
 
 use crate::actions::{Game, MobActions, MobMount, MobWildlife, Spawn};
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
@@ -112,7 +113,7 @@ fn dried_ghast_tick(level: &mut Level, state: BlockState, pos: BlockPos) {
     }
     level.play_entity_sound(
         id,
-        "minecraft:entity.ghastling.spawn",
+        names::sound_event::ENTITY_GHASTLING_SPAWN,
         soulshale_protocol::packets::play::clientbound::SoundSource::Blocks,
         1.0,
         1.0,

@@ -5,6 +5,7 @@
 use soulshale_base::jcast;
 use soulshale_data::block::property::{AGE, CHEST_TYPE, DOUBLE_BLOCK_HALF, LAYERS, LEVEL, LIT};
 use soulshale_data::block::values::{ChestType, DoubleBlockHalf};
+use soulshale_data::names;
 use std::sync::OnceLock;
 
 use crate::hooks::EventKind;
@@ -240,7 +241,7 @@ pub(super) fn frosted_ice_tick(level: &mut Level, state: BlockState, pos: BlockP
     let block = state.block();
     if level.random().next_int_bounded(3) == 0 || fewer_frosted_neighbours(level, pos, block, 4) {
         // `getMaxLocalRawBrightness`; block light only in the End.
-        let brightness = if level.settings.dimension == "minecraft:the_end" {
+        let brightness = if level.settings.dimension == names::dimension::THE_END {
             level.light(pos).1
         } else {
             level.max_local_raw_brightness(pos)

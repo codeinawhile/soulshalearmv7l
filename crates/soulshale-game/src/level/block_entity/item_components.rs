@@ -6,6 +6,7 @@ use crate::item::ItemStack;
 use soulshale_base::BlockPos;
 use soulshale_block::StateExt;
 use soulshale_data::block::property::{COPPER_GOLEM_POSE, HONEY_LEVEL, LEVEL, TEST_BLOCK_MODE};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::components::ids as components;
 use soulshale_protocol::text::Component;
@@ -549,7 +550,7 @@ pub fn pick_stack(level: &Level, pos: BlockPos, item: u16, include_data: bool) -
         }
         _ => {}
     }
-    if name == "minecraft:test_block" {
+    if name == names::item::TEST_BLOCK {
         // `TestBlock.getCloneItemStack`: `setModeOnStack`.
         if let Some(mode) = state.get(TEST_BLOCK_MODE) {
             stack.set_component(
@@ -557,7 +558,7 @@ pub fn pick_stack(level: &Level, pos: BlockPos, item: u16, include_data: bool) -
                 block_state_property("mode", mode.name()),
             );
         }
-    } else if name == "minecraft:light" {
+    } else if name == names::block::LIGHT {
         if let Some(l) = state.get(LEVEL) {
             stack.set_component(
                 components::BLOCK_STATE,
@@ -565,7 +566,7 @@ pub fn pick_stack(level: &Level, pos: BlockPos, item: u16, include_data: bool) -
             );
         }
     } else if include_data
-        && matches!(name, "minecraft:beehive" | "minecraft:bee_nest")
+        && matches!(name, names::block::BEEHIVE | names::block::BEE_NEST)
         && let Some(h) = state.get(HONEY_LEVEL)
     {
         stack.set_component(

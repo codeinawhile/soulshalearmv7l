@@ -1,5 +1,6 @@
 //! The connection tick of a world's players (`ServerGamePacketListenerImpl.tick`).
 
+use soulshale_data::names;
 use soulshale_game::level::Level;
 use soulshale_game::player::{self, Body};
 use soulshale_world::entity::{EntityFlags, EntityId};
@@ -83,7 +84,7 @@ impl WorldPlayers {
             .tick(entities, global, compute, &global.plugin.packet_tap, tick);
         // `PlayerList.tick`: latencies for the tab list. The first world sends them for all.
         if tick.is_multiple_of(LATENCY_UPDATE_TICKS)
-            && self.level.dimension.as_str() == "minecraft:overworld"
+            && self.level.dimension.as_str() == names::dimension::OVERWORLD
         {
             let entries = global.roster.players.info_entries();
             if !entries.is_empty() {

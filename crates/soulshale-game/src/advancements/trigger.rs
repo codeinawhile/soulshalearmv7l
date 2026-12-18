@@ -4,6 +4,7 @@
 use serde_json::{Map, Value};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 use soulshale_data::registry::{MINECRAFT, qualify, split_identifier};
 
 use super::predicate::{
@@ -748,7 +749,7 @@ impl Conditions {
                 Event::EnterBlock(s) | Event::SlideDownBlock(s),
             ) => block_matches(blocks.as_ref(), state.as_ref(), *s, world),
             (Data::Recipes { recipes, .. }, Event::RecipeUnlocked(id)) => {
-                recipes.contains("minecraft:recipe", id, world)
+                recipes.contains(names::registry::RECIPE, id, world)
             }
             (
                 Data::Recipes {
@@ -757,7 +758,7 @@ impl Conditions {
                 },
                 Event::RecipeCrafted(id, used) | Event::CrafterRecipeCrafted(id, used),
             ) => {
-                recipes.contains("minecraft:recipe", id, world)
+                recipes.contains(names::registry::RECIPE, id, world)
                     && ingredients_match(ingredients, used)
             }
             (Data::Dimension { from, to }, Event::ChangedDimension(f, t)) => {
@@ -793,7 +794,7 @@ impl Conditions {
                     && potions.as_ref().is_none_or(|set| {
                         potion
                             .as_ref()
-                            .is_some_and(|p| set.contains("minecraft:potion", p, world))
+                            .is_some_and(|p| set.contains(names::item::POTION, p, world))
                     })
             }
             (Data::Bounds(levels), Event::ConstructBeacon(n)) => levels.matches(f64::from(*n)),
@@ -976,7 +977,7 @@ impl Conditions {
                 signal.matches(f64::from(*strength)) && entity(projectile, Some(p))
             }
             (Data::Loot(tables), Event::GenerateLoot(id)) => {
-                tables.contains("minecraft:loot_table", id, world)
+                tables.contains(names::registry::LOOT_TABLE, id, world)
             }
             (
                 Data::Lightning {

@@ -1,6 +1,7 @@
 //! Damage taken by a player: invulnerability, the hurt pipeline, armour, blocking and kill credit.
 
 use crate::actions::{EffectActions, Game, MobActions, MobCombat};
+use soulshale_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
@@ -14,7 +15,7 @@ pub(super) fn is_invulnerable_to(player: &PlayerData, env: &Env<'_>, kind: Damag
         return true;
     }
     let t = env.types;
-    if movement.is_changing_dimension() && t.get(kind).id != "minecraft:ender_pearl" {
+    if movement.is_changing_dimension() && t.get(kind).id != names::damage_type::ENDER_PEARL {
         return true;
     }
     let rules = env.rules;
@@ -243,7 +244,7 @@ impl PlayerHurt {
                     }
                     if took_full {
                         let (id, pos) = (entity.as_ref().id(), entity.as_ref().pos());
-                        player_sound(env, id, pos, "minecraft:entity.player.death");
+                        player_sound(env, id, pos, names::sound_event::ENTITY_PLAYER_DEATH);
                     }
                     let death = Box::new(die_start(entity, player, env));
                     self.stage = HurtStage::Death { tail, death };
@@ -284,7 +285,7 @@ impl PlayerHurt {
                     *damage = hooks.entity_damage(
                         world,
                         uuid,
-                        "minecraft:player",
+                        names::entity_type::PLAYER,
                         damage_type,
                         amount,
                         protection,
@@ -294,8 +295,12 @@ impl PlayerHurt {
                 }
             }
             HurtStage::Totem { hand, revive, .. } => {
-                let saved =
-                    hooks.entity_resurrect(world.read(), uuid, "minecraft:player", hand.is_none());
+                let saved = hooks.entity_resurrect(
+                    world.read(),
+                    uuid,
+                    names::entity_type::PLAYER,
+                    hand.is_none(),
+                );
                 if !saved {
                     *hand = None;
                 }
@@ -715,8 +720,9 @@ fn actually_hurt(
 /// except that broken items lose their modifiers immediately.
 pub fn armor_values(player: &PlayerData) -> (f32, f32) {
     (
-        Game::player_data_attribute(player, "minecraft:armor", 0.0, 0.0, 30.0).floor() as f32,
-        Game::player_data_attribute(player, "minecraft:armor_toughness", 0.0, 0.0, 20.0) as f32,
+        Game::player_data_attribute(player, names::attribute::ARMOR, 0.0, 0.0, 30.0).floor() as f32,
+        Game::player_data_attribute(player, names::attribute::ARMOR_TOUGHNESS, 0.0, 0.0, 20.0)
+            as f32,
     )
 }
 

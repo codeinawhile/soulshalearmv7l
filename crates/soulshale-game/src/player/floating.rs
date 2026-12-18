@@ -6,6 +6,7 @@
 
 use soulshale_base::math::ceil;
 use soulshale_base::{Aabb, BlockPos};
+use soulshale_data::names;
 use soulshale_world::entity::{EntityFlags, EntityId};
 
 use super::movement::Kick;
@@ -199,7 +200,7 @@ pub fn float_tick(level: &Level, id: EntityId) -> Option<FloatTick> {
     } else {
         crate::mob::attack::player_data_attribute(
             player,
-            "minecraft:gravity",
+            names::attribute::GRAVITY,
             PLAYER_GRAVITY,
             -1.0,
             1.0,

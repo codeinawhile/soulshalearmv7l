@@ -7,6 +7,7 @@ use soulshale_data::block::property::{AGE, EXTENDED, LIT, THICKNESS, VERTICAL_DI
 use soulshale_data::block::values::DripstoneThickness;
 use soulshale_data::block::{BlockId, BlockState, flags};
 use soulshale_data::fluid::FluidState;
+use soulshale_data::names;
 
 pub use crate::state::survival::blocks::{
     BlockAccess, BlockFacts, FluidContact, Inside, InsideAhead, InsidePortals, StepEffects,
@@ -91,8 +92,8 @@ impl BlockFacts {
         causes_suffocation: &[u32],
         climbable: &[u32],
         trapdoors: &[u32],
-        water: [u16; 2],
-        lava: [u16; 2],
+        water: u16,
+        lava: u16,
     ) -> BlockFacts {
         let set = |ids: &[u32]| {
             let mut v = vec![false; soulshale_data::block::BLOCK_COUNT];
@@ -119,8 +120,8 @@ impl BlockFacts {
             &[],
             &[],
             &[],
-            [fluid("minecraft:water"), fluid("minecraft:flowing_water")],
-            [fluid("minecraft:lava"), fluid("minecraft:flowing_lava")],
+            fluid(names::fluid::WATER),
+            fluid(names::fluid::LAVA),
         )
     }
 
@@ -152,12 +153,12 @@ impl BlockFacts {
 
     /// Whether a fluid state is water (`FluidTags.WATER`).
     pub fn is_water(&self, fluid: FluidState) -> bool {
-        !fluid.is_empty() && self.water.contains(&fluid.info().fluid)
+        !fluid.is_empty() && fluid.info().fluid == self.water
     }
 
     /// Whether a fluid state is lava (`FluidTags.LAVA`).
     pub fn is_lava(&self, fluid: FluidState) -> bool {
-        !fluid.is_empty() && self.lava.contains(&fluid.info().fluid)
+        !fluid.is_empty() && fluid.info().fluid == self.lava
     }
 
     /// `BlockState.isSuffocating`: in `#causes_suffocation` with a full collision cube, or one

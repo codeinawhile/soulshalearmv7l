@@ -110,6 +110,7 @@ mod recorder;
 
 pub(crate) use recorder::Recorder;
 pub(crate) use recorder::players::Cause;
+use soulshale_data::names;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -122,7 +123,7 @@ pub const FORMAT: u32 = 2;
 /// (as in recordings of format 1), else `dimensions/<namespace>/<path>`.
 #[must_use]
 pub fn dimension_folder(dimension: &str) -> String {
-    if dimension == "minecraft:overworld" {
+    if dimension == names::dimension::OVERWORLD {
         return "world".to_owned();
     }
     let (namespace, path) = soulshale_data::registry::split_identifier(dimension);

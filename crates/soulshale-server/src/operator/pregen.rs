@@ -10,6 +10,7 @@
 //! `pregen.idle` (off by default) pregenerates the overworld around its spawn while nobody is
 //! online and pauses it while someone is.
 
+use soulshale_data::names;
 use soulshale_platform::time::{Duration, Instant};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -857,7 +858,7 @@ pub(crate) fn idle(server: &mut Server) {
     if !empty {
         return;
     }
-    let dimension = "minecraft:overworld";
+    let dimension = names::dimension::OVERWORLD;
     let Some(world) = global.world.dimensions.world(dimension) else {
         return;
     };

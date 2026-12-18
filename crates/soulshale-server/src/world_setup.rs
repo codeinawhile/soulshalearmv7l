@@ -9,6 +9,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,15 +38,15 @@ pub(crate) fn install_facts(packs: Option<&LoadedPacks>) -> Result<(), StartErro
     };
     let tag = |name: &str| {
         packs
-            .tag_ids("minecraft:block", name)
+            .tag_ids(names::registry::BLOCK, name)
             .map_err(|e| StartError::Io(format!("data packs: {e:?}")))
     };
     let biomes = packs
-        .registry("minecraft:worldgen/biome")
+        .registry(names::registry::WORLDGEN_BIOME)
         .map_or(0, |r| r.entries().len());
     soulshale_chunk::facts::install_vanilla(
-        &tag("minecraft:blocks_motion_in_heightmap")?,
-        &tag("minecraft:blocks_motion_in_heightmap_no_leaves")?,
+        &tag(soulshale_data::tags::block::BLOCKS_MOTION_IN_HEIGHTMAP.name())?,
+        &tag(soulshale_data::tags::block::BLOCKS_MOTION_IN_HEIGHTMAP_NO_LEAVES.name())?,
         u32::try_from(biomes).unwrap_or(u32::MAX),
     );
     Ok(())
@@ -128,7 +129,7 @@ impl WorldGen {
     /// Reads the world's `data/minecraft/world_gen_settings.dat` (Paper keeps it in the
     /// overworld's folder); `None` if there is none.
     pub(crate) fn load(level_dir: &Path) -> Result<Option<Self>, StartError> {
-        let overworld = soulshale_storage::dimension_dir(level_dir, "minecraft:overworld");
+        let overworld = soulshale_storage::dimension_dir(level_dir, names::dimension::OVERWORLD);
         for dir in [level_dir, overworld.as_path()] {
             let data = soulshale_storage::read_saved_data(dir, WORLD_GEN_SETTINGS)
                 .map_err(|e| StartError::io(dir, &e))?;
@@ -153,7 +154,7 @@ impl WorldGen {
     /// over the saved ones, and orders them like `WorldDimensions.bake`: the overworld, the
     /// nether and the end first (always present here), then the others by key.
     pub(crate) fn bake(mut self, packs: Option<&LoadedPacks>) -> Self {
-        if let Some(registry) = packs.and_then(|p| p.registry("minecraft:dimension")) {
+        if let Some(registry) = packs.and_then(|p| p.registry(names::registry::DIMENSION)) {
             for entry in registry.entries() {
                 let Ok(json) = serde_json::from_str::<serde_json::Value>(entry.json.get()) else {
                     log::warn!("dimension {}: invalid JSON, skipped", entry.id);
@@ -215,11 +216,13 @@ impl WorldGen {
         }
         let seed = crate::world_format::new_world_seed(level_dir, &properties.level_seed);
         let preset = match properties.level_type.trim().to_lowercase().as_str() {
-            "" | "default" | "minecraft:default" => "minecraft:normal".to_owned(),
+            "" | "default" | names::dispense_behavior::DEFAULT => {
+                names::worldgen::world_preset::NORMAL.to_owned()
+            }
             name => soulshale_data::registry::qualify(name).into_owned(),
         };
         let dimensions = packs
-            .and_then(|p| p.registry("minecraft:worldgen/world_preset"))
+            .and_then(|p| p.registry(names::registry::WORLDGEN_WORLD_PRESET))
             .and_then(|r| r.get(&preset))
             .and_then(|entry| serde_json::from_str::<serde_json::Value>(entry.json.get()).ok())
             .and_then(|json| json.get("dimensions").cloned());
@@ -234,12 +237,12 @@ impl WorldGen {
             .bake(packs));
         };
         let mut dimensions = dimensions;
-        if preset == "minecraft:flat"
+        if preset == names::worldgen::world_preset::FLAT
             && let Some(generator) = flat_settings::flat_generator(&generator_settings, &|r, id| {
                 flat_settings::registry_has(packs, r, id)
             })
             && let Some(serde_json::Value::Object(overworld)) =
-                dimensions.get_mut("minecraft:overworld")
+                dimensions.get_mut(names::dimension::OVERWORLD)
         {
             overworld.insert("generator".to_owned(), generator);
         }
@@ -379,13 +382,15 @@ impl WorldGen {
     /// The total height of the overworld's flat layers (`FlatLevelSource.getSpawnHeight` takes
     /// it); `None` for other generators.
     pub(crate) fn flat_spawn_height(&self) -> Option<i32> {
-        self.flat_spawn_height_of("minecraft:overworld")
+        self.flat_spawn_height_of(names::dimension::OVERWORLD)
     }
 
     /// The total height of a dimension's flat layers; `None` for other generators.
     pub(crate) fn flat_spawn_height_of(&self, dimension: &str) -> Option<i32> {
         let generator = self.generator(dimension)?;
-        if generator.get("type").and_then(|t| t.as_str()) != Some("minecraft:flat") {
+        if generator.get("type").and_then(|t| t.as_str())
+            != Some(names::worldgen::world_preset::FLAT)
+        {
             return None;
         }
         let layers = generator.get("settings")?.get("layers")?.as_array()?;
@@ -404,7 +409,7 @@ impl WorldGen {
         self.generator(dimension)
             .and_then(|g| match g.get("settings")? {
                 serde_json::Value::String(id) => packs?
-                    .registry("minecraft:worldgen/noise_settings")?
+                    .registry(names::registry::WORLDGEN_NOISE_SETTINGS)?
                     .get(id)
                     .and_then(|entry| serde_json::from_str(entry.json.get()).ok()),
                 inline => Some(inline.clone()),
@@ -416,13 +421,14 @@ impl WorldGen {
 
     /// Whether the overworld uses the flat generator (`is_flat` of the login packet).
     pub(crate) fn is_flat(&self) -> bool {
-        self.is_flat_of("minecraft:overworld")
+        self.is_flat_of(names::dimension::OVERWORLD)
     }
 
     /// Whether a dimension uses no noise generator (`is_flat` of the login packet).
     pub(crate) fn is_flat_of(&self, dimension: &str) -> bool {
-        self.generator(dimension)
-            .is_none_or(|g| g.get("type").and_then(|t| t.as_str()) != Some("minecraft:noise"))
+        self.generator(dimension).is_none_or(|g| {
+            g.get("type").and_then(|t| t.as_str()) != Some(names::worldgen::chunk_generator::NOISE)
+        })
     }
 }
 
@@ -472,29 +478,33 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             .and_then(|g| g.get("type"))
             .and_then(|t| t.as_str());
         match kind {
-            Some("minecraft:flat") if self.packs.is_none() => {
+            Some(names::worldgen::chunk_generator::FLAT) if self.packs.is_none() => {
                 return Ok(Arc::new(flat_generator(
                     world,
                     generator.and_then(|g| g.get("settings")),
                 )));
             }
-            Some("minecraft:debug") => return Ok(Arc::new(DebugGenerator::new(world))),
+            Some(names::worldgen::chunk_generator::DEBUG) => {
+                return Ok(Arc::new(DebugGenerator::new(world)));
+            }
             _ => {}
         }
         // `FlatLevelSource`: layers, the flat biome's adjusted features and the structure
         // overrides, through the same pipeline as the noise generator.
         let flat = match kind {
-            Some("minecraft:flat") => Some(match generator.and_then(|g| g.get("settings")) {
-                Some(settings) => soulshale_worldgen::FlatSettings::from_json(settings)
-                    .map_err(|e| format!("{}: {e}", world.dimension))?,
-                None => soulshale_worldgen::FlatSettings::classic(),
-            }),
+            Some(names::worldgen::chunk_generator::FLAT) => {
+                Some(match generator.and_then(|g| g.get("settings")) {
+                    Some(settings) => soulshale_worldgen::FlatSettings::from_json(settings)
+                        .map_err(|e| format!("{}: {e}", world.dimension))?,
+                    None => soulshale_worldgen::FlatSettings::classic(),
+                })
+            }
             _ => None,
         };
         let (Some(packs), Some(generator), true) = (
             self.packs.as_ref(),
             generator,
-            flat.is_some() || kind == Some("minecraft:noise"),
+            flat.is_some() || kind == Some(names::worldgen::chunk_generator::NOISE),
         ) else {
             if let Some(kind) = kind {
                 log::warn!(
@@ -654,7 +664,7 @@ pub(crate) fn world_info(
     let json: serde_json::Value = match packs {
         Some(packs) => {
             let entry = packs
-                .registry("minecraft:dimension_type")
+                .registry(names::registry::DIMENSION_TYPE)
                 .and_then(|r| r.get(kind))
                 .ok_or_else(|| {
                     StartError::Io(format!("{dimension}: unknown dimension type {kind}"))
@@ -677,14 +687,14 @@ pub(crate) fn world_info(
         .get("has_skylight")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let biome_registry = packs.and_then(|p| p.registry("minecraft:worldgen/biome"));
+    let biome_registry = packs.and_then(|p| p.registry(names::registry::WORLDGEN_BIOME));
     let biomes: Arc<[String]> = biome_registry.map_or_else(
-        || Arc::from(["minecraft:plains".to_owned()]),
+        || Arc::from([names::worldgen::biome::PLAINS.to_owned()]),
         |r| r.entries().iter().map(|e| e.id.clone()).collect(),
     );
     let default_biome = biomes
         .iter()
-        .position(|b| b == "minecraft:plains")
+        .position(|b| b == names::worldgen::biome::PLAINS)
         .and_then(|i| u16::try_from(i).ok())
         .unwrap_or(0);
     Ok(WorldInfo {
@@ -746,14 +756,14 @@ pub(crate) fn level_settings(
 ) -> soulshale_game::level::LevelSettings {
     let attribute = |name: &str| {
         packs
-            .and_then(|p| p.registry("minecraft:dimension_type"))
+            .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
             .and_then(|r| r.get(kind))
             .and_then(|entry| serde_json::from_str::<serde_json::Value>(entry.json.get()).ok())
             .and_then(|json| json.get("attributes")?.get(name)?.as_bool())
             .unwrap_or(false)
     };
     let infiniburn = packs
-        .and_then(|p| p.registry("minecraft:dimension_type"))
+        .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
         .and_then(|r| r.get(kind))
         .and_then(|entry| serde_json::from_str::<serde_json::Value>(entry.json.get()).ok())
         .and_then(|json| Some(json.get("infiniburn")?.as_str()?.to_owned()))
@@ -762,7 +772,7 @@ pub(crate) fn level_settings(
         });
     let attribute_value = |name: &str| {
         packs
-            .and_then(|p| p.registry("minecraft:dimension_type"))
+            .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
             .and_then(|r| r.get(kind))
             .and_then(|entry| serde_json::from_str::<serde_json::Value>(entry.json.get()).ok())
             .and_then(|json| json.get("attributes")?.get(name).cloned())
@@ -774,33 +784,37 @@ pub(crate) fn level_settings(
     };
     let mut settings = soulshale_game::level::LevelSettings {
         bed_rule: bed_rule(
-            "minecraft:gameplay/bed_rule",
+            names::environment_attribute::GAMEPLAY_BED_RULE,
             soulshale_game::block::BedRule::can_sleep_when_dark(),
         ),
         straw_bed_rule: bed_rule(
-            "minecraft:gameplay/straw_bed_rule",
+            names::environment_attribute::GAMEPLAY_STRAW_BED_RULE,
             soulshale_game::block::BedRule::destroy_on_leave(),
         ),
-        respawn_anchor_works: attribute("minecraft:gameplay/respawn_anchor_works"),
+        respawn_anchor_works: attribute(
+            names::environment_attribute::GAMEPLAY_RESPAWN_ANCHOR_WORKS,
+        ),
         dimension: info.dimension.clone(),
         infiniburn,
-        fast_lava: attribute("minecraft:gameplay/fast_lava"),
-        piglins_zombify: attribute_value("minecraft:gameplay/piglins_zombify")
+        fast_lava: attribute(names::environment_attribute::GAMEPLAY_FAST_LAVA),
+        piglins_zombify: attribute_value(names::environment_attribute::GAMEPLAY_PIGLINS_ZOMBIFY)
             .and_then(|v| v.as_bool())
-            .unwrap_or(packs.is_some() || info.dimension != "minecraft:the_nether"),
-        water_evaporates: attribute("minecraft:gameplay/water_evaporates"),
-        snow_golem_melts: attribute("minecraft:gameplay/snow_golem_melts"),
+            .unwrap_or(packs.is_some() || info.dimension != names::dimension::THE_NETHER),
+        water_evaporates: attribute(names::environment_attribute::GAMEPLAY_WATER_EVAPORATES),
+        snow_golem_melts: attribute(names::environment_attribute::GAMEPLAY_SNOW_GOLEM_MELTS),
         cloud_height: cloud_height(
-            attribute_value("minecraft:visual/cloud_color").as_ref(),
-            attribute_value("minecraft:visual/cloud_height").as_ref(),
-            packs.is_none() && info.dimension == "minecraft:overworld",
+            attribute_value(names::environment_attribute::VISUAL_CLOUD_COLOR).as_ref(),
+            attribute_value(names::environment_attribute::VISUAL_CLOUD_HEIGHT).as_ref(),
+            packs.is_none() && info.dimension == names::dimension::OVERWORLD,
         ),
-        increased_fire_burnout: attribute("minecraft:gameplay/increased_fire_burnout"),
+        increased_fire_burnout: attribute(
+            names::environment_attribute::GAMEPLAY_INCREASED_FIRE_BURNOUT,
+        ),
         has_sky_light: info.has_sky_light,
         // `BaseFireBlock.inPortalDimension`.
         portal_dimension: matches!(
             info.dimension.as_str(),
-            "minecraft:overworld" | "minecraft:the_nether"
+            names::dimension::OVERWORLD | names::dimension::THE_NETHER
         ),
         ..soulshale_game::level::LevelSettings::default()
     };

@@ -29,6 +29,7 @@ pub(crate) mod movement;
 pub(crate) mod nav;
 pub(crate) mod nbt;
 use crate::actions::{ArmorStand, Game, RidingActions};
+use soulshale_data::names;
 
 pub(crate) use crate::nearby;
 pub(crate) mod path;
@@ -203,25 +204,25 @@ impl Attrs {
     pub fn of(kind: EntityTypeId) -> Attrs {
         let value = |name: &str| type_attribute(kind, name);
         Attrs {
-            max_health: value("minecraft:max_health"),
-            movement_speed: value("minecraft:movement_speed"),
-            flying_speed: value("minecraft:flying_speed"),
-            follow_range: value("minecraft:follow_range"),
-            attack_damage: value("minecraft:attack_damage"),
-            attack_knockback: value("minecraft:attack_knockback"),
-            armor: value("minecraft:armor"),
-            armor_toughness: value("minecraft:armor_toughness"),
-            knockback_resistance: value("minecraft:knockback_resistance"),
-            step_height: value("minecraft:step_height"),
-            jump_strength: value("minecraft:jump_strength"),
-            gravity: value("minecraft:gravity"),
-            safe_fall_distance: value("minecraft:safe_fall_distance"),
-            fall_damage_multiplier: value("minecraft:fall_damage_multiplier"),
-            water_movement_efficiency: value("minecraft:water_movement_efficiency"),
-            movement_efficiency: value("minecraft:movement_efficiency"),
-            friction_modifier: value("minecraft:friction_modifier"),
-            air_drag_modifier: value("minecraft:air_drag_modifier"),
-            explosion_knockback_resistance: value("minecraft:explosion_knockback_resistance"),
+            max_health: value(names::attribute::MAX_HEALTH),
+            movement_speed: value(names::attribute::MOVEMENT_SPEED),
+            flying_speed: value(names::attribute::FLYING_SPEED),
+            follow_range: value(names::attribute::FOLLOW_RANGE),
+            attack_damage: value(names::attribute::ATTACK_DAMAGE),
+            attack_knockback: value(names::attribute::ATTACK_KNOCKBACK),
+            armor: value(names::attribute::ARMOR),
+            armor_toughness: value(names::attribute::ARMOR_TOUGHNESS),
+            knockback_resistance: value(names::attribute::KNOCKBACK_RESISTANCE),
+            step_height: value(names::attribute::STEP_HEIGHT),
+            jump_strength: value(names::attribute::JUMP_STRENGTH),
+            gravity: value(names::attribute::GRAVITY),
+            safe_fall_distance: value(names::attribute::SAFE_FALL_DISTANCE),
+            fall_damage_multiplier: value(names::attribute::FALL_DAMAGE_MULTIPLIER),
+            water_movement_efficiency: value(names::attribute::WATER_MOVEMENT_EFFICIENCY),
+            movement_efficiency: value(names::attribute::MOVEMENT_EFFICIENCY),
+            friction_modifier: value(names::attribute::FRICTION_MODIFIER),
+            air_drag_modifier: value(names::attribute::AIR_DRAG_MODIFIER),
+            explosion_knockback_resistance: value(names::attribute::EXPLOSION_KNOCKBACK_RESISTANCE),
         }
     }
 }
@@ -247,7 +248,7 @@ pub fn tempt_range(kind: EntityTypeId) -> f64 {
         (0..soulshale_data::entity::ENTITY_TYPES.len())
             .map(|i| {
                 let id = EntityTypeId(u16::try_from(i).unwrap_or(u16::MAX));
-                type_attribute(id, "minecraft:tempt_range")
+                type_attribute(id, names::attribute::TEMPT_RANGE)
             })
             .collect()
     });

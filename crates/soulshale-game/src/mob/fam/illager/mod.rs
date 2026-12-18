@@ -19,6 +19,7 @@ pub mod vex;
 pub mod witch;
 
 use crate::actions::{Game, RaidActions};
+use soulshale_data::names;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Vec3};
@@ -275,7 +276,7 @@ impl FamilyHooks for Hooks {
 
     fn hurt_sound(_data: Option<&soulshale_gamedata::GameData>, m: &MobData) -> &'static str {
         match m.kind {
-            Kind::Shulker if st(m).peek == 0 => "minecraft:entity.shulker.hurt_closed",
+            Kind::Shulker if st(m).peek == 0 => names::sound_event::ENTITY_SHULKER_HURT_CLOSED,
             _ => m.kind.default_sound(DefaultSound::Hurt),
         }
     }
@@ -387,7 +388,7 @@ impl FamilyHooks for Hooks {
             Kind::Illusioner => {
                 m.equipment.set(
                     EquipmentSlot::MainHand,
-                    super::super::equipment::stack("minecraft:bow"),
+                    super::super::equipment::stack(names::item::BOW),
                 );
                 raider::finalize_spawn(data, m, ctx);
             }

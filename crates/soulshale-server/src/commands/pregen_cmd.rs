@@ -2,6 +2,7 @@
 //! area, its chunks and the disk space it may take and waits for `confirm`; `status` shows the
 //! progress with buttons to pause, continue and cancel.
 
+use soulshale_data::names;
 use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 
@@ -201,7 +202,7 @@ fn start(
     let has = |word: &str| words.contains(&word);
     let dimension = global.world.dimensions.name_or_overworld(world).to_owned();
     let spawn = || {
-        if dimension == "minecraft:overworld" {
+        if dimension == names::dimension::OVERWORLD {
             let spawn = global.systems.game.spawn();
             (
                 soulshale_base::math::floor(spawn.x),

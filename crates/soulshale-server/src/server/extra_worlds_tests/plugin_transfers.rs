@@ -1,4 +1,5 @@
 use super::*;
+use soulshale_data::names;
 
 #[test]
 fn plugin_transfers_recover_both_worlds_together() {
@@ -22,7 +23,7 @@ fn plugin_transfers_recover_both_worlds_together() {
             2,
             None,
             2,
-            ("minecraft:the_nether", [0.5, 95., 0.5], [0., 0.]),
+            (names::dimension::THE_NETHER, [0.5, 95., 0.5], [0., 0.]),
         );
         server.step_until_held(WorldId(0), 1);
         server.step_until_held(WorldId(1), 2);
@@ -166,7 +167,7 @@ fn player_moved_while_quitting_is_saved_once_where_it_ends() {
         2,
         None,
         2,
-        ("minecraft:the_nether", [0.5, 95., 0.5], [0., 0.]),
+        (names::dimension::THE_NETHER, [0.5, 95., 0.5], [0., 0.]),
     );
     server.step_until_held(WorldId(0), 1);
     server.step_until_held(WorldId(1), 2);
@@ -228,7 +229,7 @@ fn player_moved_while_quitting_is_saved_once_where_it_ends() {
     assert_eq!(logs, 5);
     assert_eq!(
         data.get("Dimension").and_then(soulshale_nbt::Tag::as_str),
-        Some("minecraft:the_nether")
+        Some(names::dimension::THE_NETHER)
     );
     drop(worlds);
     server.shutdown();

@@ -6,6 +6,7 @@ mod delta;
 mod spike;
 
 use soulshale_data::block::property::FACING;
+use soulshale_data::names;
 use std::sync::LazyLock;
 
 use serde_json::Value;
@@ -27,7 +28,7 @@ use crate::feature::{FeatureContext, FeatureParser, FeatureType, bool_or, field}
 use soulshale_block::can_survive;
 
 /// `BuiltInLootTables.SPAWN_BONUS_CHEST`.
-const SPAWN_BONUS_CHEST: &str = "minecraft:chests/spawn_bonus_chest";
+const SPAWN_BONUS_CHEST: &str = names::loot_table::CHESTS_SPAWN_BONUS_CHEST;
 
 /// `bonus_chest`: a chest with the spawn bonus loot table and torches on a random free
 /// surface position of the chunk.
