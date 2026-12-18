@@ -310,8 +310,17 @@ fn result(
     let note = r["note"].as_str().unwrap_or("");
     let status = r["status"].as_str().unwrap_or("?");
     let old_status = old["status"].as_str();
+    // A reference JVM that ended under the load of a 1c1g ramp reached its capacity at that
+    // step (`reference_stopped`, oom-kill or watchdog); only the steps before it are measured.
+    let stopped = &r["reference_stopped"];
+    let stopped = (small && status == "failed" && matches!(server, "paper" | "vanilla"))
+        .then(|| stopped.as_object().map(|_| stopped))
+        .flatten();
     match status {
         "ok" => {}
+        "failed" if stopped.is_some() => {
+            println!("gate: {at}: {note}");
+        }
         // A capacity scenario's limit (`failed at N players`) or an unsupported command is
         // normal outside 1c1g when the published run had the same.
         "failed" | "unsupported" if !small && old_status == Some(status) => {}
@@ -346,10 +355,17 @@ fn result(
     if CHUNK_SCENARIOS.contains(&name) && server.starts_with("soulshale") {
         chunk_steps(limits, &at, r, old, findings);
     }
-    let measured = r["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut measured = r["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    if let Some(stopped) = stopped {
+        let at = measured
+            .iter()
+            .position(|s| s["target"] == stopped["target"] && s["movement"] == stopped["movement"]);
+        measured = &measured[..at.unwrap_or(measured.len())];
+    }
     if small
         && let super::Kind::Players { steps, .. } | super::Kind::Weak { steps, .. } = &scenario.kind
-        && (measured.len() != steps.len()
+        && (measured.len() > steps.len()
+            || (stopped.is_none() && measured.len() != steps.len())
             || measured
                 .iter()
                 .zip(*steps)
@@ -618,6 +634,29 @@ fn incomplete_small_comparisons_block_publication() {
     assert_eq!(check_result("flight", &r).len(), 1);
     r["steps"].as_array_mut().unwrap().remove(1);
     assert_eq!(check_result("flight", &r).len(), 1);
+    // A reference killed under load is a capacity limit at its step, not a broken comparison.
+    r["status"] = json!("failed");
+    r["steps"] = json!([
+        {"target": 50, "players": 50, "movement": "straight:21.6"},
+        {"target": 50, "players": 0, "movement": "straight:elytra", "server_stopped": true}
+    ]);
+    assert_eq!(check_result("flight", &r).len(), 3);
+    r["reference_stopped"] =
+        json!({"reason": "oom-kill", "target": 50, "movement": "straight:elytra"});
+    assert_eq!(check_result("flight", &r), Vec::<String>::new());
+    r["steps"][0]["movement"] = json!("random");
+    assert_eq!(check_result("flight", &r).len(), 1);
+    let scenario = SCENARIOS.iter().find(|s| s.name == "flight").unwrap();
+    let mut findings = Vec::new();
+    result(
+        &limits,
+        scenario,
+        "soulshale",
+        (&r, &r),
+        (None, None),
+        &mut findings,
+    );
+    assert_eq!(findings.len(), 3);
 }
 
 #[test]
