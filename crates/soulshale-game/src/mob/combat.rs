@@ -623,7 +623,7 @@ fn apply_hit(
         // the attacker before (no mob of this world can reach it).
         m.last_hurt_by_player = None;
         m.last_hurt_by_player_time = 100;
-        m.last_hurt_by_remote = Some(remote);
+        m.last_hurt_by_remote = Some(Box::new(remote));
         if angers(env.data, ents, env.types, target, &source)
             && let Some(m) = ents.mob_mut(target)
         {
