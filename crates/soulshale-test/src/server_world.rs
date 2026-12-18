@@ -214,7 +214,7 @@ impl ServerWorld {
             .vanilla_pack(soulshale_server::VanillaPack::Download)
             .network(false)
             .harness()
-            .parity_seeds(parity_seeds());
+            .parity_seeds(parity_seeds(&spec.spawn_seeds));
         builder
             .scheduler(scheduler)
             .and_then(|b| b.chunk_storage(Box::new(MemoryStores::of(spec))))

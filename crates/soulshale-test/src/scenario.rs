@@ -251,6 +251,10 @@
 //!   (`PostProcessing`, or not full yet), which Vanilla runs in the order its worker threads
 //!   finish them; the ticks it schedules, and the ticks those schedule, drain in a different
 //!   order from run to run.
+//! - `world.spawn_seeds` (session replays): the seeds of the players' spawn searches' randoms
+//!   (`PlayerSpawnFinder`, around the world spawn), in order; later searches take the shuffle
+//!   seed. A session's search draws from an unseeded random: the seed makes a replay start
+//!   where the session found its spawn.
 //! - `world.level` (with `dimensions`, the command and data pack worlds of the corpus, #352):
 //!   the snapshot's world folder (with `level.dat`). Its data packs (`datapacks/`) are in the
 //!   scenario world from the start (enabled like new packs), and so is its saved data that
@@ -310,6 +314,8 @@ pub struct WorldSpec {
     pub game_time: i64,
     /// Overworld random at a recorded session boundary.
     pub overworld_random_state: Option<i64>,
+    /// The seeds of the players' spawn searches, in order (`world.spawn_seeds`).
+    pub spawn_seeds: Vec<i64>,
     pub seed: i64,
     /// A recorded world (`world.snapshot`) instead of the flat layers.
     pub snapshot: Option<std::path::PathBuf>,
@@ -938,6 +944,7 @@ impl Scenario {
             world: WorldSpec {
                 game_time: world_number("game_time").unwrap_or(0),
                 overworld_random_state: world_number("overworld_random_state"),
+                spawn_seeds: spawn_seeds(world),
                 seed: world_number("seed").unwrap_or(0),
                 snapshot: snapshot(world),
                 snapshot_entities: world_flag(world, "entities"),
@@ -1006,6 +1013,14 @@ impl Scenario {
                 .unwrap_or(0),
         })
     }
+}
+
+/// `world.spawn_seeds`.
+fn spawn_seeds(world: Option<&Value>) -> Vec<i64> {
+    world
+        .and_then(|w| w.get("spawn_seeds"))
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_i64).collect())
 }
 
 /// The scenario's `"ticks"`.
