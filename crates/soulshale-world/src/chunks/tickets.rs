@@ -373,6 +373,7 @@ impl Chunks {
         if visibility_of_level(old) != visibility_of_level(new) {
             self.visibility_check.push(pos);
         }
+        let unload_at = self.unload_at();
         let Some(holder) = self.holders.map_mut().get_mut(&pos) else {
             system.apply_level(pos, ticket, old, new, self);
             return;
@@ -384,7 +385,7 @@ impl Chunks {
             self.unload_candidates.remove(&pos);
         } else {
             // At least one tick later: the game writes back what the chunk holds first.
-            holder.unload_at = Some(self.tick + self.settings.unload_delay.max(1));
+            holder.unload_at = Some(unload_at);
             self.unload_candidates.insert(pos);
         }
         system.level_moved(pos, old, new, self);

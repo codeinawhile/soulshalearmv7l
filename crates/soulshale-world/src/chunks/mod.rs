@@ -458,6 +458,9 @@ pub struct Chunks {
     /// This index never changes a chunk's level or keeps one loaded.
     pregen: TicketLevels,
     player_tickets: usize,
+    /// While a pregeneration runs: the ticks a chunk that leaves the loaded levels waits before
+    /// it unloads while no player ticket is in the world ([`Chunks::set_pregen_hold`]).
+    pregen_hold: Option<u64>,
     /// The shape of the players' load tickets ([`ChunkSettings::player_area`] at the view
     /// distance).
     player_shape: TicketShape,
@@ -688,6 +691,7 @@ impl Chunks {
             tickets: FxHashMap::default(),
             pregen: TicketLevels::default(),
             player_tickets: 0,
+            pregen_hold: None,
             player_shape: player_shape(&settings),
             generation: TicketLevels::default(),
             generation_tickets: FxHashMap::default(),
@@ -863,6 +867,24 @@ impl Chunks {
     /// level (`DistanceManager.updateSimulationDistance`).
     pub fn set_simulation_distance(&mut self, distance: i32) {
         self.settings.simulation_distance = distance.clamp(2, 32);
+    }
+
+    /// While a pregeneration runs (`None` when it ends): chunks that leave the loaded levels
+    /// while no player ticket is in the world unload after `ticks` instead of the unload delay
+    /// (at most that, at least one tick): the pregeneration releases them faster than players
+    /// do, and holds them only until its order comes back to their neighbours. Their saves are
+    /// encoded before generation then.
+    pub fn set_pregen_hold(&mut self, ticks: Option<u64>) {
+        self.pregen_hold = ticks;
+    }
+
+    /// The tick a chunk that leaves the loaded levels now unloads at.
+    pub(super) fn unload_at(&self) -> u64 {
+        let delay = match self.pregen_hold {
+            Some(hold) if self.player_tickets == 0 => hold.min(self.settings.unload_delay),
+            _ => self.settings.unload_delay,
+        };
+        self.tick + delay.max(1)
     }
 
     /// The settings.

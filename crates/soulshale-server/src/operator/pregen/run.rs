@@ -33,6 +33,20 @@ const LOOKAHEAD: usize = 2048;
 /// the chunks of the ring before must still be loaded when the next ring needs them.
 const RING_SHARE: f64 = 0.8;
 
+/// How much longer than the order needs to come back to a chunk's neighbours a chunk it
+/// released stays loaded ([`Chunks::set_pregen_hold`]).
+///
+/// [`Chunks::set_pregen_hold`]: soulshale_world::chunks::Chunks::set_pregen_hold
+const HOLD_MARGIN: f64 = 2.0;
+
+/// The pace of the run: chunks done per second, measured over a second at least.
+#[derive(Debug)]
+struct Pace {
+    /// Chunks done when the measurement started.
+    from: u64,
+    since: Instant,
+}
+
 /// The ring of the spiral `next` is in while the run still measures whether the spiral goes on.
 #[derive(Debug)]
 struct Ring {
@@ -85,6 +99,7 @@ pub(crate) struct Run {
     admitted: FxHashMap<ChunkPos, (u64, TicketId)>,
     /// Whether the last tick let the run give tickets ([`admit`]); between ticks it follows.
     room: bool,
+    pace: Pace,
 }
 
 impl std::fmt::Debug for Run {
@@ -101,6 +116,7 @@ impl std::fmt::Debug for Run {
 
 impl Run {
     pub(super) fn new(job: Arc<Job>, next: u64, order: Order, open: bool) -> Run {
+        let done = job.done.load(Ordering::Relaxed);
         Run {
             job,
             next,
@@ -113,6 +129,10 @@ impl Run {
             queue: VecDeque::new(),
             admitted: FxHashMap::default(),
             room: false,
+            pace: Pace {
+                from: done,
+                since: soulshale_platform::time::now(),
+            },
         }
     }
 
@@ -255,6 +275,39 @@ impl Run {
         );
     }
 
+    /// Once a second: how long the chunks the run releases stay loaded, [`HOLD_MARGIN`] times
+    /// the time the order needs at its pace to come back to their neighbours: the next ring of
+    /// the spiral, else the next tile. Without progress (paused, no room) the unload delay.
+    fn hold(&mut self, world: &mut ServerWorld) {
+        let elapsed = self.pace.since.elapsed();
+        if elapsed < Duration::from_secs(1) {
+            return;
+        }
+        // Chunks done, not `next`: that runs ahead by the lookahead first and stops at the end
+        // of the order while the chunks before it are still being generated.
+        let done = self.job.done.load(Ordering::Relaxed);
+        let chunks = done.saturating_sub(self.pace.from);
+        self.pace = Pace {
+            from: done,
+            since: soulshale_platform::time::now(),
+        };
+        let back = self
+            .ring
+            .as_ref()
+            .map_or(super::TILE_LEN, |ring| 8 * (ring.k + 1));
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positions stay far below 2^52, the cast saturates"
+        )]
+        let ticks = (chunks > 0).then(|| {
+            let seconds = elapsed.as_secs_f64() * back as f64 / chunks as f64;
+            (seconds * HOLD_MARGIN * 20.0).ceil() as u64
+        });
+        world.chunks_mut().set_pregen_hold(ticks);
+    }
+
     /// Gives the waiting chunks their tickets while fewer than `max_in_flight` have one;
     /// whether it gave any.
     fn give_tickets(&mut self, world: &mut ServerWorld) -> bool {
@@ -346,12 +399,14 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
         for (_, (_, ticket)) in run.admitted.drain() {
             world.chunks_mut().remove_ticket(ticket);
         }
+        world.chunks_mut().set_pregen_hold(None);
         finish(world.frame(), job, false);
         return;
     }
     job.measure_disk(|| world.data.dir().join("region"));
     run.apply_lookups();
     run.room = !job.paused.load(Ordering::Relaxed) && ticks_have_room(global);
+    run.hold(world);
     if run.room {
         run.give_tickets(world);
         run.look_up(world);
@@ -407,6 +462,7 @@ pub(crate) fn between_ticks(world: &mut ServerWorld, promoted: &[ChunkPos]) -> b
 fn end_or_keep(world: &mut ServerWorld, run: Box<Run>, job: &Arc<Job>) {
     job.resume_at.store(run.resume_at(), Ordering::Relaxed);
     if run.finished() {
+        world.chunks_mut().set_pregen_hold(None);
         finish(world.frame(), Arc::clone(job), true);
         return;
     }
