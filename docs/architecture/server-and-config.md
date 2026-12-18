@@ -101,7 +101,9 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   mailbox (`soulshale_platform::thread::mailbox`): a std channel polled with `try_recv` plus an
   `Event`, so a send (the chunk wake-up from a worker, a plugin task) never takes the channel's
   waker lock that a sleeping receiver would hold. `compute/pool_tests.rs` checks that every tick-side pool call returns
-  while the workers' locks are held.
+  while the workers' locks are held. Encode jobs stage their records without a lock: the
+  staging index takes new versions through an inbox, and the writer thread alone decides which
+  records join a pending cut (`journal/stage.rs` tests this).
 - **Server thread** runs a port of Vanilla's `runServer`: 50 ms deadline per tick from the tick
   rate manager (rate, freeze, step, sprint), catch-up and "Can't keep up!" after 1 s + 20 ticks,
   pause when empty (`pause-when-empty-seconds`), and between ticks it handles messages until
