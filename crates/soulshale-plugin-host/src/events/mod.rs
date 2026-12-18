@@ -122,15 +122,22 @@ impl PluginHost {
                 .any(|(_, c)| c == channel)
     }
 
-    /// A player sent a plugin message on a registered channel.
-    pub fn plugin_message(&self, player: u128, channel: &str, data: &[u8]) {
+    /// A player sent a plugin message on a registered channel; `world` is its world, read-only
+    /// for the handlers.
+    pub fn plugin_message(
+        &self,
+        world: Option<&mut dyn crate::api::World>,
+        player: u128,
+        channel: &str,
+        data: &[u8],
+    ) {
         if !self.wants_channel(channel) {
             return;
         }
         let kind = event::PLAYER_PLUGIN_MESSAGE;
         self.inner.fire_kind(
             kind,
-            None,
+            world,
             false,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
