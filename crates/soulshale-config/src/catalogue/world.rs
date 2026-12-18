@@ -438,7 +438,8 @@ rules! {
         /// Activation range: mobs farther from every player than their group's range (in
         /// blocks on the X and Z axes, at any height; spectators do not count) are inactive.
         /// An inactive mob gets a full tick only every 20th tick; in between it only ages
-        /// (babies grow up and breeding cooldowns end in time). Saves most of the mob tick on
+        /// (babies grow up and breeding cooldowns end in time) and idles (far idle mobs
+        /// despawn by chance as in Vanilla, freeing the mob cap). Saves most of the mob tick on
         /// servers with many mobs away from players. Deviation: inactive mobs move,
         /// path-find and breed at about 1/20 of Vanilla's speed. Mobs stay active while
         /// they are new (10 seconds), leashed, burning, hurt, in water, falling, riding or

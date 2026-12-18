@@ -508,7 +508,9 @@ impl WorldMobs {
         let input = SpawnInput {
             players: &players,
             spawn_point,
-            spawn_enemies: difficulty != Difficulty::Peaceful && rules.bool(Rule::SPAWN_MONSTERS),
+            // `ServerChunkCache.spawnEnemies` (`isSpawningMonsters`): the game rules only; in
+            // peaceful the monster attempts still run (and draw) and fail on the spawn rules.
+            spawn_enemies: rules.bool(Rule::SPAWN_MONSTERS),
             difficulty,
             env,
             limits: self.plugin.limits(self.limits),

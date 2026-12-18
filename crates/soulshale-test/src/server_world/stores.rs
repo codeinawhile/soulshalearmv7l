@@ -39,6 +39,8 @@ pub(super) type PackDimensions = Vec<(String, Vec<(String, u32)>)>;
 /// (`ParityServer.NETHER_LAYERS`, `END_LAYERS`), the data pack's own.
 pub(super) struct ScenarioGenerators {
     pub(super) overworld: Vec<(String, u32)>,
+    /// The biome of the flat overworld (`world.biome`).
+    pub(super) overworld_biome: String,
     /// The flat layers of the scenario data pack's dimensions, by dimension key.
     pub(super) pack_dimensions: PackDimensions,
     /// The server's own generators, for the End of `"end": "normal"` and recorded dimensions.
@@ -96,6 +98,7 @@ impl ChunkGeneratorProvider for ScenarioGenerators {
         let biome = match world.dimension.as_str() {
             NETHER => Some("minecraft:nether_wastes"),
             END => Some("minecraft:the_end"),
+            OVERWORLD => Some(self.overworld_biome.as_str()),
             _ => None,
         };
         let mut info = world.clone();

@@ -137,9 +137,9 @@ pub fn apply_evil(m: &mut MobData) {
 /// black.
 pub fn random_variant(ctx: &SpawnContext<'_>, r: &mut LegacyRandom) -> i32 {
     let roll = r.next_int_bounded(100);
-    if ctx.biome_is("minecraft:spawns_white_rabbits") {
+    if ctx.biome_is(soulshale_data::tags::biome::SPAWNS_WHITE_RABBITS) {
         if roll < 80 { 1 } else { 3 }
-    } else if ctx.biome_is("minecraft:spawns_gold_rabbits") {
+    } else if ctx.biome_is(soulshale_data::tags::biome::SPAWNS_GOLD_RABBITS) {
         4
     } else if roll < 50 {
         0

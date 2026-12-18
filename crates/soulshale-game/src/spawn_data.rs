@@ -9,6 +9,7 @@ use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::entity::EntityTypeId;
 use soulshale_data::registry::qualify;
+use soulshale_data::tags::BiomeTag;
 use soulshale_world::entity::EntityId;
 use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,8 +236,14 @@ pub struct BiomeSpawns {
 }
 
 impl BiomeSpawns {
-    /// `biome.is(tag)`, with or without the `minecraft:` namespace.
-    pub fn is(&self, tag: &str) -> bool {
+    /// `biome.is(tag)` (`BiomeTags`).
+    pub fn is(&self, tag: BiomeTag) -> bool {
+        self.is_named(tag.name())
+    }
+
+    /// `biome.is(tag)` of a tag named by data (with or without `#` and the `minecraft:`
+    /// namespace); code names built-in tags with [`BiomeSpawns::is`].
+    pub fn is_named(&self, tag: &str) -> bool {
         let tag = qualify(tag.strip_prefix('#').unwrap_or(tag));
         self.tags.binary_search_by(|t| (**t).cmp(&*tag)).is_ok()
     }

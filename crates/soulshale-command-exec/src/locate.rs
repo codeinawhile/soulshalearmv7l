@@ -687,7 +687,7 @@ impl soulshale_game::map::Explorer for MapExplorer {
         let watery = self
             .tags
             .get("minecraft:worldgen/biome")
-            .and_then(|t| t.get("minecraft:water_on_map_outlines"));
+            .and_then(|t| t.get(soulshale_data::tags::biome::WATER_ON_MAP_OUTLINES.name()));
         let mut resolver = terrain
             .biome_source()
             .create_caching_resolver(terrain.program(), terrain.climate());
