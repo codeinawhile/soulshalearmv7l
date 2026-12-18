@@ -183,12 +183,6 @@ impl Chunks {
         self.no_save = no_save;
     }
 
-    /// Whether the saves waiting for the disk are above the backlog limit: changed chunks then
-    /// stay loaded until the IO threads caught up.
-    pub fn saves_backlogged(&self) -> bool {
-        self.slots.store.backlog() > self.settings.save.max_backlog
-    }
-
     pub(super) fn ready_to_unload(
         &self,
         system: &system::ChunkSystem,
@@ -197,7 +191,8 @@ impl Chunks {
             return None;
         }
         let now = self.tick;
-        let save_allowed = !self.saves_backlogged();
+        // Above the backlog limit changed chunks stay loaded until the IO threads caught up.
+        let save_allowed = self.slots.store.backlog() <= self.settings.save.max_backlog;
         let mut ready = Vec::new();
         for &pos in &self.unload_candidates {
             if let Some(holder) = self.holders.get(&pos)
