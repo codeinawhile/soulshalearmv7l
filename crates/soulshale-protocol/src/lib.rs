@@ -117,3 +117,13 @@ pub trait Packet: Encode + Decode {
     /// Rate-limit bucket.
     const BUCKET: Bucket;
 }
+
+/// A boxed packet keeps rare large packets out of the size of a packet set.
+impl<T: Packet> Packet for Box<T> {
+    const ID: i32 = T::ID;
+    const NAME: &'static str = T::NAME;
+    const STATE: State = T::STATE;
+    const DIRECTION: Direction = T::DIRECTION;
+    const COST: u16 = T::COST;
+    const BUCKET: Bucket = T::BUCKET;
+}

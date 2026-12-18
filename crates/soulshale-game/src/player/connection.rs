@@ -897,10 +897,10 @@ impl Connection {
                 });
             }
             ServerboundPlay::SetStructureBlock(p) => {
-                self.technical(play, |l, e| technical::structure_block::handle(l, p, e));
+                self.technical(play, |l, e| technical::structure_block::handle(l, *p, e));
             }
             ServerboundPlay::SetJigsawBlock(p) => {
-                self.technical(play, |l, e| technical::jigsaw::handle(l, p, e));
+                self.technical(play, |l, e| technical::jigsaw::handle(l, *p, e));
             }
             ServerboundPlay::JigsawGenerate(p) => {
                 self.technical(play, |l, e| technical::jigsaw::handle_generate(l, &p, e));
@@ -909,7 +909,7 @@ impl Connection {
                 self.technical(play, |l, e| technical::test_block::handle(l, p, e));
             }
             ServerboundPlay::TestInstanceBlockAction(p) => {
-                self.technical(play, |l, e| technical::test_instance::handle(l, p, e));
+                self.technical(play, |l, e| technical::test_instance::handle(l, *p, e));
             }
             // `handlePlayerAbilities`.
             ServerboundPlay::PlayerAbilities(p) => {

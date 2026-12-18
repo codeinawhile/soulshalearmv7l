@@ -1434,7 +1434,7 @@ fn idle_remote_menu_allows_saved_return_after_joint_save() {
     menu.remote
         .as_mut()
         .unwrap()
-        .push(ServerboundPlay::ContainerClick(ContainerClick {
+        .push(ServerboundPlay::ContainerClick(Box::new(ContainerClick {
             container_id: i32::try_from(window).unwrap(),
             state_id: 0,
             slot: 0,
@@ -1442,7 +1442,7 @@ fn idle_remote_menu_allows_saved_return_after_joint_save() {
             input: ContainerInput::Pickup,
             changed: Vec::new(),
             carried: HashedStack { item: None },
-        }));
+        })));
     worlds.save_players_now().unwrap();
     worlds.tick_menus();
     let home = worlds.world(0).unwrap();

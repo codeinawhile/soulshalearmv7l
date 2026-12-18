@@ -19,6 +19,9 @@ use crate::player::play::PlayContext;
 /// all players' actions without bound).
 pub const RESUME_ROUNDS: usize = 4;
 
+/// Packets of one tick the buffer of a player's taken packets keeps after a burst.
+const TAKEN_KEEP: usize = 16;
+
 impl Connection {
     /// Handles the packets of `taken` in order ([`Connection::handle_packets`]).
     pub(super) fn handle_taken(
@@ -116,6 +119,11 @@ impl Connection {
             self.put_back_waiting();
             self.taken.clear();
             let result = self.inbound.take_with_drops(budget, &mut self.taken);
+            // A burst (a lag spike's backlog) left a large buffer: a quiet tick releases it,
+            // so idle players do not keep a full tick budget each and a busy one keeps it.
+            if self.taken.len() <= TAKEN_KEEP && self.taken.capacity() > 2 * TAKEN_KEEP {
+                self.taken.shrink_to(TAKEN_KEEP);
+            }
             self.taken_ahead = Some(result.is_err());
             let ticks = &mut self.movement.dropped_position_ticks;
             *ticks = if result == Ok(true) {
