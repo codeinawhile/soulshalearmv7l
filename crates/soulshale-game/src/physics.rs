@@ -295,18 +295,8 @@ pub fn block_boxes_for(
 }
 
 /// `findSupportingBlock(entity, box)`: of the blocks whose collision boxes (for an entity with
-/// its feet at `bottom`) meet `area`, the one whose centre is nearest to `at`, the greater
-/// position on a tie.
-pub fn supporting_block(
-    blocks: &dyn Blocks,
-    area: &Aabb,
-    at: Vec3,
-    bottom: f64,
-) -> Option<BlockPos> {
-    supporting_block_in_context(blocks, area, at, bottom, None, SnowCollision::None)
-}
-
-/// [`supporting_block`] with the lava and powder snow collisions of the entity's context.
+/// its feet at `bottom`, with the lava and powder snow collisions of its context) meet `area`,
+/// the one whose centre is nearest to `at`, the greater position on a tie.
 pub fn supporting_block_in_context(
     blocks: &dyn Blocks,
     area: &Aabb,

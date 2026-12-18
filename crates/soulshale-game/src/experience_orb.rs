@@ -658,7 +658,15 @@ fn move_and_collide(
     let below = hit_y && delta.y < 0.0;
     if check {
         let moved_box = aabb.offset(new_pos.x - pos.x, new_pos.y - pos.y, new_pos.z - pos.z);
-        support.check(&level.view(), below, &moved_box, new_pos, Some(movement));
+        let snow = crate::physics::SnowCollision::None;
+        support.check(
+            &level.view(),
+            below,
+            &moved_box,
+            new_pos,
+            Some(movement),
+            snow,
+        );
     }
     // `restituteMovementAfterCollisions` without bounciness: `-v * 0.0` keeps the sign bit.
     if hit_x {
