@@ -61,18 +61,81 @@ impl WriteGroup {
     }
 }
 
-fn lock_gate<T>(gate: &Mutex<T>) -> MutexGuard<'_, T> {
-    gate.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn attempt(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
         .unwrap_or_else(|_| Err(io::Error::other("storage write panicked")))
 }
 
 enum Job {
-    Run(Box<dyn FnOnce() + Send>),
+    Run(WriterJob),
+    /// A write or read of a staged record: joins the cut the writer waits for.
+    Record(WriterJob),
+    /// [`FileWriter::publish_when`]: waits until the first holds, then runs the second.
+    Cut(Box<dyn Fn() -> bool + Send>, WriterJob),
     Barrier(mpsc::Sender<()>),
+}
+
+fn run(job: WriterJob) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+        log::error!("A storage write panicked");
+    }
+}
+
+/// The writer thread: runs the jobs in queue order. While a cut waits for its records, they
+/// run as they come and every other job waits in `later` until the cut is complete.
+fn serve(rx: &mailbox::Receiver<Job>, kept: &Kept) {
+    let mut later = std::collections::VecDeque::new();
+    loop {
+        let job = if let Some(job) = later.pop_front() {
+            job
+        } else {
+            let due = kept.lock().due;
+            match due {
+                None => match rx.recv() {
+                    Ok(job) => job,
+                    Err(mpsc::RecvError) => break,
+                },
+                Some(at) => {
+                    let wait = at.saturating_duration_since(soulshale_platform::time::now());
+                    match rx.recv_timeout(wait) {
+                        Ok(job) => job,
+                        Err(RecvTimeoutError::Timeout) => {
+                            kept.retry();
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            }
+        };
+        match job {
+            Job::Run(job) | Job::Record(job) => run(job),
+            Job::Barrier(done) => {
+                let _ = done.send(());
+            }
+            Job::Cut(drained, finish) => {
+                let mut take = |job| match job {
+                    Job::Record(job) => run(job),
+                    job => later.push_back(job),
+                };
+                while !drained() {
+                    match rx.recv_timeout(std::time::Duration::from_millis(1)) {
+                        Ok(job) => take(job),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        // Not while `finish` holds a handle.
+                        Err(RecvTimeoutError::Disconnected) => {
+                            soulshale_platform::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                    }
+                }
+                // Every job of the cut has queued its records: later ones run after it.
+                while let Ok(job) = rx.try_recv() {
+                    take(job);
+                }
+                run(finish);
+            }
+        }
+    }
 }
 
 /// A kept write: run again until it returns `Ok`.
@@ -136,6 +199,16 @@ impl Kept {
 /// A job run on the writer thread.
 type WriterJob = Box<dyn FnOnce() + Send>;
 
+/// Runs a job of a stopped writer (it panicked) on the calling thread.
+fn on_caller(job: WriterJob) {
+    let previous = ON_WRITER.replace(true);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+    ON_WRITER.set(previous);
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// The handle of the writer thread. Cloned handles share the thread; it ends when the last
 /// handle is dropped, after the queued jobs ran.
 #[derive(Clone)]
@@ -143,8 +216,6 @@ pub struct FileWriter {
     journal: Option<Arc<crate::journal::Journal>>,
     jobs: Sender<Job>,
     kept: Arc<Kept>,
-    /// Set while [`FileWriter::publish_when`] waits for the records of its cut.
-    gate: Arc<Mutex<Option<mpsc::Sender<WriterJob>>>>,
 }
 
 impl std::fmt::Debug for FileWriter {
@@ -171,36 +242,7 @@ impl FileWriter {
         let thread_kept = Arc::clone(&kept);
         soulshale_platform::thread::named("Storage writer".to_owned()).spawn(move || {
             ON_WRITER.with(|on| on.set(true));
-            loop {
-                let due = thread_kept.lock().due;
-                let job = match due {
-                    None => match rx.recv() {
-                        Ok(job) => job,
-                        Err(mpsc::RecvError) => break,
-                    },
-                    Some(at) => {
-                        let wait = at.saturating_duration_since(soulshale_platform::time::now());
-                        match rx.recv_timeout(wait) {
-                            Ok(job) => job,
-                            Err(RecvTimeoutError::Timeout) => {
-                                thread_kept.retry();
-                                continue;
-                            }
-                            Err(RecvTimeoutError::Disconnected) => break,
-                        }
-                    }
-                };
-                match job {
-                    Job::Run(job) => {
-                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
-                            log::error!("A storage write panicked");
-                        }
-                    }
-                    Job::Barrier(done) => {
-                        let _ = done.send(());
-                    }
-                }
-            }
+            serve(&rx, &thread_kept);
             // Every handle is gone: one last try for what is kept.
             if thread_kept.lock().due.is_some() {
                 thread_kept.retry();
@@ -214,7 +256,6 @@ impl FileWriter {
             jobs,
             kept,
             journal: None,
-            gate: Arc::default(),
         })
     }
 
@@ -246,28 +287,22 @@ impl FileWriter {
         done: impl FnOnce(bool) + Send + 'static,
     ) {
         let sequence = self.journal().map_or(0, |j| j.sequence());
-        let (send, records) = mpsc::channel::<WriterJob>();
-        *lock_gate(&self.gate) = Some(send);
         let writer = self.clone();
-        self.submit(move || {
-            let run = |job: WriterJob| {
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
-                    log::error!("A storage write panicked");
-                }
-            };
-            while !drained() {
-                if let Ok(job) = records.recv_timeout(std::time::Duration::from_millis(1)) {
-                    run(job);
-                }
-            }
-            // Every job of the cut has queued its records: later ones queue behind this job.
-            *lock_gate(&writer.gate) = None;
-            for job in records.try_iter() {
-                run(job);
-            }
+        let finish = Box::new(move || {
             let complete = complete();
             done(writer.close_group(sequence, complete));
         });
+        // No lock: the writer thread alone decides which records join the cut, in queue order.
+        if let Err(mpsc::SendError(job)) = self.jobs.send(Job::Cut(Box::new(drained), finish)) {
+            let Job::Cut(drained, finish) = job else {
+                return;
+            };
+            // Without the thread the records ran on their callers.
+            while !drained() {
+                soulshale_platform::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            on_caller(finish);
+        }
     }
 
     /// Seals and installs the open group on the writer thread if `complete`.
@@ -298,17 +333,11 @@ impl FileWriter {
 
     /// Queues a write or read of a staged record like [`FileWriter::submit`]; while
     /// [`FileWriter::publish_when`] waits for its cut, the record joins that cut.
+    /// Never takes a lock: idle-priority encoders submit records, and a tick waits for none of them.
     pub fn submit_record(&self, job: impl FnOnce() + Send + 'static) {
-        let gate = lock_gate(&self.gate);
-        let job: WriterJob = match gate.as_ref() {
-            Some(cut) => match cut.send(Box::new(job)) {
-                Ok(()) => return,
-                Err(mpsc::SendError(job)) => job,
-            },
-            None => Box::new(job),
-        };
-        // Under the lock: a cut that starts later always sees this record queued before it.
-        self.enqueue(job);
+        if let Err(mpsc::SendError(Job::Record(job))) = self.jobs.send(Job::Record(Box::new(job))) {
+            on_caller(job);
+        }
     }
 
     /// Publish an independent world before a synchronous plugin operation returns.
@@ -378,12 +407,7 @@ impl FileWriter {
 
     fn enqueue(&self, job: impl FnOnce() + Send + 'static) -> bool {
         if let Err(mpsc::SendError(Job::Run(job))) = self.jobs.send(Job::Run(Box::new(job))) {
-            let previous = ON_WRITER.replace(true);
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-            ON_WRITER.set(previous);
-            if let Err(panic) = result {
-                std::panic::resume_unwind(panic);
-            }
+            on_caller(job);
             return false;
         }
         true
