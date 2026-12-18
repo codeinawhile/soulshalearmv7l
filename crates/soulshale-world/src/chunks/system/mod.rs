@@ -51,6 +51,8 @@ pub(super) trait LivePort {
     fn unload_at(&self) -> u64;
     /// The level of a chunk: the lower of its ticket and generation level.
     fn level(&self, pos: ChunkPos) -> u8;
+    /// The chunks of the players' load tickets.
+    fn player_centers(&self) -> &[ChunkPos];
     /// Gives a chunk with a ticket that is being generated its generation ticket.
     fn add_generation_ticket(&mut self, pos: ChunkPos);
     /// Places, moves or (`None`) removes the generation ticket of a chunk.

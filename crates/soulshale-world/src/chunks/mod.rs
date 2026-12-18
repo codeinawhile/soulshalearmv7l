@@ -461,7 +461,8 @@ pub struct Chunks {
     /// Only the pregeneration tickets, including the steps their full chunks depend on.
     /// This index never changes a chunk's level or keeps one loaded.
     pregen: TicketLevels,
-    player_tickets: usize,
+    /// The chunks of the players' load tickets, one entry per ticket.
+    player_centers: Vec<ChunkPos>,
     /// While a pregeneration runs: the ticks a chunk that leaves the loaded levels waits before
     /// it unloads while no player ticket is in the world ([`Chunks::set_pregen_hold`]).
     pregen_hold: Option<u64>,
@@ -702,7 +703,7 @@ impl Chunks {
             levels: TicketLevels::with_max(MAX_TICKET_LEVEL),
             tickets: FxHashMap::default(),
             pregen: TicketLevels::default(),
-            player_tickets: 0,
+            player_centers: Vec::new(),
             pregen_hold: None,
             requests_open: false,
             revisits: revisits::Revisits::default(),
@@ -911,7 +912,7 @@ impl Chunks {
     /// The tick a chunk that leaves the loaded levels now unloads at.
     pub(super) fn unload_at(&self) -> u64 {
         let mut delay = self.settings.unload_delay;
-        if self.player_tickets == 0 {
+        if self.player_centers.is_empty() {
             if let Some(hold) = self.pregen_hold {
                 delay = delay.min(hold);
             }
