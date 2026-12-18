@@ -52,14 +52,17 @@ pub(super) fn valid_position_for_type(
     if !check_spawn_rules(level, &input.env, kind, pos, random, SpawnReason::Natural) {
         return false;
     }
-    let dims = super::super::Dimensions::of(entry.type_id);
-    let aabb = dims.bounding_box(Vec3::new(
-        f64::from(pos.x) + 0.5,
-        f64::from(pos.y),
-        f64::from(pos.z) + 0.5,
-    ));
-    let mut scratch = Vec::new();
-    physics::no_collision(&level.view(), &aabb, &mut scratch)
+    // `level.noCollision(type.getSpawnAABB(x + 0.5, y, z + 0.5))`: cubes need room for the
+    // largest of their sizes.
+    crate::block::spawner::no_collision_at(
+        level,
+        entry.type_id,
+        Vec3::new(
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y),
+            f64::from(pos.z) + 0.5,
+        ),
+    )
 }
 
 /// `Mob.checkSpawnRules` of a fresh mob: pathfinder mobs need a walk target value of at
