@@ -695,6 +695,116 @@ fn named_and_inline_predicates_modifiers_and_tables() {
     assert_eq!(summary(&out), vec![("minecraft:stone", 5)]);
 }
 
+/// `set_contents` and `modify_contents` of a bundle fail as Vanilla's `ArithmeticException`
+/// once the weight's fraction overflows: the bundle keeps its contents, a table drops nothing.
+#[test]
+fn bundle_contents_overflow_fails_without_changes() {
+    let parse = |t: &str| serde_json::from_str::<Value>(t).expect("json");
+    let stones = |sizes: &[(&str, i32)]| {
+        sizes
+            .iter()
+            .map(|(item, n)| {
+                format!(
+                    r#"{{"type": "minecraft:item", "name": "minecraft:{item}", "modifier": [
+                        {{"type": "minecraft:set_components",
+                          "components": {{"minecraft:max_stack_size": {n}}}}}]}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let set = |sizes: &[(&str, i32)]| {
+        parse(&format!(
+            r#"{{"type": "minecraft:set_contents", "component": "minecraft:bundle_contents",
+                "entries": [{}]}}"#,
+            stones(sizes)
+        ))
+    };
+    let tables = LootTables::empty();
+    let ctx = LootContext::empty();
+    let mut rng = XoroshiroRandom::new(1);
+    let mut bundle = ItemStack::new(
+        soulshale_data::registry::ITEM
+            .id("minecraft:bundle")
+            .expect("bundle"),
+        1,
+    );
+    tables
+        .modify(
+            None,
+            None,
+            Some(&set(&[
+                ("dirt", 61),
+                ("stone", 59),
+                ("stone", 53),
+                ("stone", 47),
+                ("stone", 43),
+            ])),
+            &mut bundle,
+            &ctx,
+            &mut rng,
+        )
+        .expect("five fit");
+    let before = bundle.clone();
+    assert_eq!(
+        soulshale_item::bundle::items(&before).map(|i| i.len()),
+        Some(5)
+    );
+    let six = set(&[
+        ("stone", 61),
+        ("stone", 59),
+        ("stone", 53),
+        ("stone", 47),
+        ("stone", 43),
+        ("stone", 41),
+    ]);
+    assert_eq!(
+        tables.modify(None, None, Some(&six), &mut bundle, &ctx, &mut rng),
+        Err(CONTENTS_OVERFLOW.to_owned())
+    );
+    assert_eq!(bundle, before);
+    // `modify_contents` rebuilds through the same insert: with a stone of 61 added, a dirt
+    // of 41 for the one of 61 overflows.
+    let mut stone = ItemStack::new(items::STONE.0, 1);
+    tables
+        .modify(
+            None,
+            None,
+            Some(&set(&[("stone", 61)])),
+            &mut stone,
+            &ctx,
+            &mut rng,
+        )
+        .expect("stone");
+    let mut items = soulshale_item::bundle::items(&before).expect("bundle");
+    items.extend(soulshale_item::bundle::items(&stone).into_iter().flatten());
+    soulshale_item::bundle::set_items(&mut bundle, &items);
+    let before = bundle.clone();
+    let modify = parse(
+        r#"{"type": "minecraft:modify_contents", "component": "minecraft:bundle_contents",
+            "modifier": {"type": "minecraft:filtered", "item_filter": {"items": "minecraft:dirt"},
+                         "on_pass": {"type": "minecraft:set_components",
+                                     "components": {"minecraft:max_stack_size": 41}}}}"#,
+    );
+    assert_eq!(
+        tables.modify(None, None, Some(&modify), &mut bundle, &ctx, &mut rng),
+        Err(CONTENTS_OVERFLOW.to_owned())
+    );
+    assert_eq!(bundle, before);
+    let table = parse(&format!(
+        r#"{{"pools": [{{"rolls": 1, "entries": [{{"type": "minecraft:item",
+            "name": "minecraft:bundle", "modifier": [{}]}}]}}]}}"#,
+        six
+    ));
+    let mut out = vec![ItemStack::new(items::STONE.0, 1)];
+    assert!(
+        tables
+            .roll_inline(None, &table, &ctx, &mut rng, &mut out)
+            .is_err()
+    );
+    assert_eq!(summary(&out), vec![("minecraft:stone", 1)]);
+}
+
 /// The filter of the enchanted villager trades: `[{}]` is "any enchantment".
 #[test]
 fn filtered_any_enchantment() {

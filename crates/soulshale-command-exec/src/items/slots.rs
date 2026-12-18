@@ -112,10 +112,31 @@ pub fn slot_get(entities: &Entities, id: EntityId, slot: EntitySlot) -> ItemStac
 /// `SlotAccess.set`: armour slots below the head take only their own armour; a player's
 /// equipment slot set through `setItemSlot` runs `onEquipItem` ([`soulshale_game::equip`]).
 pub fn slot_set(level: &mut Level, id: EntityId, slot: EntitySlot, stack: ItemStack) -> bool {
+    slot_set_with(level, id, slot, stack, true)
+}
+
+/// [`slot_set`] of the slot's own stack edited in place (Vanilla's `contents` slot sources
+/// change the live stack), so the armour restriction does not apply.
+pub fn slot_set_in_place(
+    level: &mut Level,
+    id: EntityId,
+    slot: EntitySlot,
+    stack: ItemStack,
+) -> bool {
+    slot_set_with(level, id, slot, stack, false)
+}
+
+fn slot_set_with(
+    level: &mut Level,
+    id: EntityId,
+    slot: EntitySlot,
+    stack: ItemStack,
+    armour_only: bool,
+) -> bool {
     let equipment = equipment_slot(slot).filter(|_| level.entities.player(id).is_some());
     let old = equipment.map(|_| slot_get(&level.entities, id, slot));
     let new = equipment.map(|_| stack.clone());
-    if !slot_put(level, id, slot, stack, true) {
+    if !slot_put(level, id, slot, stack, armour_only) {
         return false;
     }
     if let (Some(e), Some(old), Some(new)) = (equipment, old, new) {
@@ -372,6 +393,10 @@ impl slot_source::Supply for Provider {
         Provider::next(self)
     }
 
+    fn peek(&self) -> ItemStack {
+        Provider::peek(self)
+    }
+
     fn find_next_non_empty(&mut self) -> bool {
         if self.op == ItemOp::Fill {
             if !self.items.iter().any(|s| !s.is_empty()) {
@@ -467,7 +492,7 @@ pub fn item_with_source(
         let mut ctx = Ctx::new(h, this);
         let count = slot_source::replace(env, &mut ctx, src, &mut provider, &sel);
         ctx.finish(env);
-        let count = i32::try_from(count).unwrap_or(i32::MAX);
+        let count = i32::try_from(count?).unwrap_or(i32::MAX);
         match (h, target) {
             (Holder::Entity(_), Some(t)) => tracker.track(&t.display(env.global), count),
             _ => block_changed = count,
@@ -831,6 +856,15 @@ impl Provider {
             _ => self.index,
         };
         self.index = self.index.saturating_add(1);
+        self.items.get(i).cloned().unwrap_or_default()
+    }
+
+    /// `peek`: the stack [`Self::next`] gives next.
+    pub(crate) fn peek(&self) -> ItemStack {
+        let i = match self.op {
+            ItemOp::Fill => self.index.checked_rem(self.items.len()).unwrap_or(0),
+            _ => self.index,
+        };
         self.items.get(i).cloned().unwrap_or_default()
     }
 }
