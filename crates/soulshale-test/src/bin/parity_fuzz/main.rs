@@ -18,7 +18,7 @@
 //! ```
 //!
 //! `--generate` writes the scenarios of a generated family ([`soulshale_test::generate`]:
-//! `blocks`, `items`, `mobs`, `vehicles`, and the game systems `recipes`, `menus`, `loot`,
+//! `blocks`, `items`, `mobs`, `vehicles`, `redstone`, and the game systems `recipes`, `menus`, `loot`,
 //! `advancements`, `scoreboard`; `--shard k/n` a part of each) to `<out>/generated/` and compares them like
 //! `--replay` ones; `--replay` also takes a folder (its `*.json`). Vanilla rejecting a
 //! generated scenario fails the run like a side that does not run: its generator is broken.
