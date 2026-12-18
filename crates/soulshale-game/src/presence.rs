@@ -91,6 +91,22 @@ impl Elsewhere {
         self.0.as_ref()?.find(uuid)
     }
 
+    /// The name of the player `uuid` online in another world.
+    pub fn name(&self, uuid: u128) -> Option<String> {
+        self.0.as_ref()?.name(uuid)
+    }
+
+    /// `getEntityInAnyDimension` of a projectile's owner `uuid` that is not in this world: a
+    /// player online in another world, the player object it is now.
+    pub fn cause(&self, uuid: Option<u128>) -> Option<crate::state::damage::RemoteCause> {
+        let uuid = uuid?;
+        self.find(uuid).map(|r| crate::state::damage::RemoteCause {
+            uuid,
+            world: r.world,
+            life: r.life(),
+        })
+    }
+
     /// [`PlayersElsewhere::set_tick`].
     pub fn set_tick(&self, tick: u64) {
         if let Some(e) = &self.0 {

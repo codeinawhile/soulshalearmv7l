@@ -358,6 +358,7 @@ impl MobData {
             last_damage_cause: None,
             last_hurt_by_player: None,
             last_hurt_by_player_time: 0,
+            last_hurt_by_remote: None,
             last_hurt_by_mob: None,
             last_hurt_by_mob_time: 0,
             last_hurt_mob: None,
