@@ -264,6 +264,15 @@ pub(crate) fn decide_shared_input(global: &Global) -> bool {
     joint
 }
 
+/// A tick without input (held, or a plugin reload began): no joint input phase this tick. A
+/// waiting chat, command or plugin message keeps waiting for the next tick with input.
+pub(crate) fn clear_shared_input(global: &Global) {
+    global
+        .plugin
+        .joint_input
+        .store(false, std::sync::atomic::Ordering::Release);
+}
+
 /// Whether the players' input of this tick runs in the joint input phase.
 pub(crate) fn shared_input(global: &Global) -> bool {
     global

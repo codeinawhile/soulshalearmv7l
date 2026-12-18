@@ -52,6 +52,7 @@ pub fn tick_arrow(
     let mut velocity = e.velocity();
     let mut rot = e.rot();
     let (kind, network_id) = (e.kind(), e.network_id().0);
+    let no_gravity = e.flags().contains(EntityFlags::NO_GRAVITY);
     let mut random = LegacyRandom::from_state(a.random_state);
     a.tick_count += 1;
     let block_pos = BlockPos::containing(pos.x, pos.y, pos.z);
@@ -146,7 +147,13 @@ pub fn tick_arrow(
         } else if flies_on {
             h.pos = to;
         }
-        after_step(level, env, &mut h, (start_box, start), in_water);
+        after_step(
+            level,
+            env,
+            &mut h,
+            (start_box, start),
+            (in_water, no_gravity),
+        );
         pos = h.pos;
     }
     a.random_state = random.state();
@@ -495,7 +502,7 @@ fn after_step(
     env: &mut Env<'_>,
     h: &mut ArrowHit<'_>,
     (start_box, start): (Aabb, Vec3),
-    in_water: bool,
+    (in_water, no_gravity): (bool, bool),
 ) {
     let pos = h.pos;
     let a = &mut *h.a;
@@ -504,8 +511,9 @@ fn after_step(
         // `applyInertia(0.99F)`.
         *velocity = *velocity * f64::from(0.99_f32);
     }
-    if !a.in_ground {
-        // `applyGravity`: `movement.add(0, -gravity, 0)` (turns -0.0 into 0.0).
+    if !a.in_ground && !no_gravity {
+        // `applyGravity`: `movement.add(0, -gravity, 0)` (turns -0.0 into 0.0); nothing with
+        // `NoGravity` (gravity 0).
         *velocity = *velocity + Vec3::new(0.0, -0.05, 0.0);
     }
     // `super.tick()` (only in the air, after the move and the hits): the first tick posts
