@@ -52,28 +52,50 @@ impl crate::Inner {
 
 impl PluginHost {
     /// A player who authenticated is about to log in, before the server's checks
-    /// (`PLAYER_PRE_LOGIN`, Bukkit's `AsyncPlayerPreLoginEvent`). Runs on the calling login
+    /// (`PLAYER_PRE_LOGIN`, Bukkit's `AsyncPlayerPreLoginEvent`); `properties` are its
+    /// profile's properties as the session server's JSON array. Runs on the calling login
     /// thread; handlers may block. `None` when no plugin listens.
     pub fn player_pre_login(
         &self,
         player: u128,
         name: &str,
         (address, hostname): (&str, &str),
+        properties: &str,
     ) -> Option<LoginOutcome> {
-        let mut event = crate::GameEvent {
-            kind: event::PLAYER_PRE_LOGIN,
-            player,
-            key: name,
-            text: address,
-            state: hostname,
-            ..crate::GameEvent::default()
-        };
-        if !self.game_event(None, &mut event) {
+        let kind = event::PLAYER_PRE_LOGIN;
+        if !self.wants(kind) {
             return None;
         }
+        let (message, profile) = (TextSlot::new(), TextSlot::new());
+        let refused = self.inner.fire_kind(
+            kind,
+            None,
+            false,
+            &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::LoginEvent {
+                        player: id(player),
+                        name: abi::Str::new(name),
+                        address: abi::Str::new(address),
+                        reason: ev::login_reason::ALLOWED,
+                        message: abi::Str::new(""),
+                        message_out: message.out(),
+                        hostname: abi::Str::new(hostname),
+                        properties: abi::Str::new(properties),
+                        profile_out: profile.out(),
+                    }
+                );
+            },
+        );
         Some(LoginOutcome {
-            refused: event.cancelled,
-            message: event.text_out,
+            refused,
+            message: message.take(),
+            profile: profile.take().map(|t| match t {
+                super::NewText::Plain(t) | super::NewText::Json(t) => t,
+            }),
         })
     }
 
@@ -115,6 +137,8 @@ impl PluginHost {
                         message,
                         message_out: slot.out(),
                         hostname: abi::Str::new(hostname),
+                        properties: abi::Str::new(""),
+                        profile_out: std::ptr::null(),
                     }
                 );
             },
@@ -122,6 +146,7 @@ impl PluginHost {
         Some(LoginOutcome {
             refused,
             message: slot.take(),
+            profile: None,
         })
     }
 

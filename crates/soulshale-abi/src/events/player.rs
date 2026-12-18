@@ -153,6 +153,17 @@ decl! {
             /// Since 1.18. The address and port the client connected to, from its handshake
             /// (e.g. `mc.example.org:25565`); empty when unknown.
             pub hostname: Str,
+            /// Since 1.35. `PLAYER_PRE_LOGIN`: the properties of the profile the player logs in
+            /// with (its skin and cape), as the session server's JSON array
+            /// (`[{"name":…,"value":…,"signature":…}]`). Empty on `PLAYER_LOGIN`.
+            pub properties: Str,
+            /// Since 1.35. `PLAYER_PRE_LOGIN` only (null on `PLAYER_LOGIN`): replaces the profile
+            /// this connection logs in with, as the session server's JSON object
+            /// (`{"id":…,"name":…,"properties":[…]}`, any text format). The player, its own
+            /// client and everyone who sees it get that profile; it is not stored. A missing
+            /// `id` or `name` keeps the player's; a profile with an invalid name or more than
+            /// the protocol allows is ignored.
+            pub profile_out: *const TextOut,
         }
         /// `PLAYER_CHAT` and `PLAYER_COMMAND`.
         pub struct PlayerTextEvent {
