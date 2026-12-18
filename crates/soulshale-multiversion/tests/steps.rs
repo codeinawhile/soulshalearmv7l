@@ -1,7 +1,7 @@
 //! Golden translations of the steps below 26.2: for each step, packets whose format changed in
-//! it, from what the server (26.4) sends down to a client of the step's older version. The
-//! server's side is written from `data/vanilla/`, the expected bytes by hand from the older wire
-//! format with ids from `data/multiversion/<version>/`.
+//! it, from what the server (its pinned version) sends down to a client of the step's older
+//! version. The server's side is written from `data/vanilla/`, the expected bytes by hand from
+//! the older wire format with ids from `data/multiversion/<version>/`.
 
 #![allow(
     clippy::unwrap_used,

@@ -314,6 +314,16 @@ impl SavePipeline {
     /// Encodes snapshots on the pool in jobs of about 1 ms; each job submits its records.
     /// `round`: captured by a save round, else the last version of unloaded chunks.
     pub(super) fn submit(&mut self, chunks: &[Snapshot], round: bool) {
+        self.encode(chunks, round, false);
+    }
+
+    /// [`SavePipeline::submit`] of unloaded chunks; `first`: their encode jobs run before
+    /// generation at once, not only above [`SaveSettings::max_unsaved_unloaded`].
+    pub(super) fn submit_unloaded(&mut self, chunks: &[Snapshot], first: bool) {
+        self.encode(chunks, false, first);
+    }
+
+    fn encode(&mut self, chunks: &[Snapshot], round: bool, first: bool) {
         if chunks.is_empty() {
             return;
         }
@@ -337,7 +347,7 @@ impl SavePipeline {
             }
         }
         // Saving is due anyway; above the limit it goes first, so memory stays bounded.
-        let urgent = !round && self.unloaded_bytes > self.settings.max_unsaved_unloaded;
+        let urgent = first || (!round && self.unloaded_bytes > self.settings.max_unsaved_unloaded);
         let per_job = self.slots.codec.chunks_per_job().max(1);
         let priority = if urgent {
             job_priority(0, 0, 0)

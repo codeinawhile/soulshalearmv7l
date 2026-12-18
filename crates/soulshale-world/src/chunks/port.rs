@@ -22,6 +22,10 @@ impl LivePort for Chunks {
         self.tick
     }
 
+    fn unload_at(&self) -> u64 {
+        Chunks::unload_at(self)
+    }
+
     fn level(&self, pos: ChunkPos) -> u8 {
         self.levels.level(pos).min(self.generation.level(pos))
     }
