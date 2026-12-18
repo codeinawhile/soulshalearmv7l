@@ -11,6 +11,7 @@ use select::Target;
 use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, ArgValue, Args, GameValue, SlotSourceArg};
 use soulshale_data::entity::ids as entity_ids;
+use soulshale_data::item::ItemId;
 use soulshale_game::block::ContainerRef;
 use soulshale_game::entities::Entities;
 use soulshale_game::equip::MobEquipped;
@@ -507,18 +508,29 @@ pub fn item_with_source(
     replace_feedback(&tracker, known, source, env)
 }
 
+/// The `item` argument of `/item replace|fill|override`: its name for the success messages and
+/// `ItemStack.toString()` ("<count> <id>") for the failure, which Vanilla formats as a string.
+#[derive(Clone, Debug)]
+pub struct Known {
+    pub display: Component,
+    pub text: String,
+}
+
 /// The stacks `/item replace|fill|override` puts: the `item` argument or the copies of the
 /// source slots (through the modifier, if any).
 pub fn source_items(
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
-) -> Result<(Vec<ItemStack>, Option<Component>), CommandError> {
+) -> Result<(Vec<ItemStack>, Option<Known>), CommandError> {
     if args.has("item") {
         let input = ItemInput::of(args, "item", env)?;
         let stack = input.create(args.int("count").copied().unwrap_or(1))?;
-        let display = input.display(&stack);
-        return Ok((vec![stack], Some(display)));
+        let known = Known {
+            display: input.display(&stack),
+            text: format!("{} {}", stack.count, ItemId(stack.item).name()),
+        };
+        return Ok((vec![stack], Some(known)));
     }
     let items = match slots_arg(args, "sourceSlots", env)? {
         SlotsArg::Range => {
@@ -559,7 +571,7 @@ pub fn source_items(
 /// The feedback of `/item` on a block (`BlockItemAccessor`'s messages; no change fails).
 fn block_feedback(
     op: ItemOp,
-    known: Option<Component>,
+    known: Option<Known>,
     changed: i32,
     args: &Args,
     source: &CommandSource,
@@ -570,7 +582,7 @@ fn block_feedback(
         return Err(match known {
             Some(item) => error(
                 "commands.item.target.failed.known_item",
-                vec![ErrArg::Component(Box::new(item))],
+                vec![ErrArg::Str(item.text)],
             ),
             None => error("commands.item.target.failed", vec![]),
         });
@@ -585,7 +597,7 @@ fn block_feedback(
             "commands.item.block.replace.success.known_item",
             std::iter::once(Arg::Int(changed))
                 .chain(xyz())
-                .chain(std::iter::once(Arg::from(item)))
+                .chain(std::iter::once(Arg::from(item.display)))
                 .collect(),
         ),
         (_, None) => Component::translatable_args(
@@ -723,7 +735,7 @@ pub fn item_entities(
 pub fn item_block(
     op: ItemOp,
     provider: Option<Provider>,
-    known: Option<Component>,
+    known: Option<Known>,
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
@@ -781,7 +793,7 @@ pub fn item_block(
             "commands.item.block.replace.success.known_item",
             std::iter::once(Arg::Int(changed))
                 .chain(xyz())
-                .chain(std::iter::once(Arg::from(item)))
+                .chain(std::iter::once(Arg::from(item.display)))
                 .collect(),
         ),
         (_, None) => Component::translatable_args(

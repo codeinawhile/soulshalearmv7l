@@ -502,7 +502,8 @@ impl Contents {
         let adjusted = if current.is_empty() {
             self.weight
         } else {
-            self.weight.checked_sub(stacked_weight(current).ok_or(Overflow)?)?
+            self.weight
+                .checked_sub(stacked_weight(current).ok_or(Overflow)?)?
         };
         let new = if stack.is_empty() {
             Some(adjusted)
