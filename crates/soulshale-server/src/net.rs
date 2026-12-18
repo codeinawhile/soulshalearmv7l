@@ -374,18 +374,27 @@ pub(crate) fn prepare(
     })
 }
 
-/// Vanilla's `en_us.json` (`Language.loadDefault`), for texts of the console and RCON. Without
-/// it, translation keys are shown.
+/// Vanilla's `en_us.json` with its `deprecated.json` applied (`Language.loadDefault`), for texts
+/// of the console and RCON. Without it, translation keys are shown.
 fn load_language(root: &Path, pack: &VanillaPack) -> soulshale_protocol::text::Language {
     let jar = match pack {
         VanillaPack::Jar(jar) => Some(jar.as_path()),
         VanillaPack::Download | VanillaPack::None => None,
     };
+    let read =
+        |path: &Path| soulshale_platform::fs::read_to_string(path).map_err(|e| e.to_string());
     let text = soulshale_datapack::vanilla::ensure_language(root, jar)
         .map_err(|e| e.to_string())
-        .and_then(|path| soulshale_platform::fs::read_to_string(&path).map_err(|e| e.to_string()))
-        .and_then(|text| {
-            soulshale_protocol::text::Language::from_json(&text).map_err(|e| e.to_string())
+        .and_then(|(en_us, deprecated)| {
+            let deprecated = read(&deprecated).unwrap_or_else(|e| {
+                log::warn!("Vanilla's deprecated translation keys unavailable: {e}");
+                "{}".to_owned()
+            });
+            Ok((read(&en_us)?, deprecated))
+        })
+        .and_then(|(en_us, deprecated)| {
+            soulshale_protocol::text::Language::from_json_with_deprecated(&en_us, &deprecated)
+                .map_err(|e| e.to_string())
         });
     match text {
         Ok(language) => language,
