@@ -456,11 +456,11 @@ mod tests {
         run(&mut a, &mut ents, &ids, 1000);
         // The villager works again only after 100 inactive ticks: 14 + its full tick.
         assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 15]);
-        // Two far animals inactive for longer than `every` with the same phase: one wake-up
-        // per tick.
+        // Two far animals inactive for longer than `every` with the same beat (full tick at
+        // 2417): one wake-up per tick, so the cow wakes for 2417..2420 and the pig only ticks.
         let pig = spawn(&mut ents, Kind::Pig, 22, 240.0);
-        assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [2, 1]);
-        assert_eq!(ents.mob(far).unwrap().active_until, 2418 + 99);
+        assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [3, 1]);
+        assert_eq!(ents.mob(far).unwrap().active_until, 2417 + 99);
         assert_eq!(ents.mob(pig).unwrap().active_until, 0);
     }
 
