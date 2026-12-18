@@ -502,7 +502,8 @@ impl WorldSurvival {
                 | Effect::RespawnShoulder { .. }
                 | Effect::DyingPose(_)
                 | Effect::DeathStats(_)
-                | Effect::DyingVelocity { .. } => {}
+                | Effect::DyingVelocity { .. }
+                | Effect::RocketElsewhere(_) => {}
             }
         }
     }
@@ -644,7 +645,8 @@ pub(super) fn deliver_simple(
             | Effect::RespawnShoulder { .. }
             | Effect::DyingPose(_)
             | Effect::DeathStats(_)
-            | Effect::DyingVelocity { .. } => {}
+            | Effect::DyingVelocity { .. }
+            | Effect::RocketElsewhere(_) => {}
         }
     }
     spawn_drops(

@@ -30,8 +30,8 @@ pub use player::velocity::dying_velocity;
 pub use player::{
     AheadWorld, Env, LendSpares, MAX_AIR, PlayerAhead, PlayerHurt, PlayerLend, PlayerTime,
     RespawnConfig, Survival, TickResult, apply_moves, base_tick_after_portal, do_tick_ai,
-    do_tick_base, do_tick_end, event_world, forget_last_hurt_by_mob, kill_credit, kill_credit_name,
-    lend_player, start_swing, tick_entity, with_player,
+    do_tick_base, do_tick_end, event_world, forget_last_hurt_by_mob, kill_credit, lend_player,
+    start_swing, tick_entity, with_player,
 };
 pub use respawn::{find_respawn_and_use_spawn_block, find_spawn, spawn_pos_in_chunk};
 pub use rules::{Difficulty, GameRules, RULES, Rule, RuleType};

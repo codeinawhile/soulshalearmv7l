@@ -27,7 +27,7 @@ use crate::world::WorldId;
 
 mod run;
 
-pub(crate) use run::{Run, admit, between_ticks, collect};
+pub(crate) use run::{Run, admit, collect};
 
 /// The file of the unfinished pregenerations, in the server folder.
 pub(crate) const STATE_FILE: &str = "soulshale-pregen.json";

@@ -76,7 +76,6 @@ impl Default for Survival {
             last_hurt_by_mob: None,
             last_hurt_by_mob_uuid: 0,
             last_hurt_by_player: None,
-            last_hurt_by_player_uuid: 0,
             last_hurt_by_names: (None, None),
             using_item: None,
             stabbed: Vec::new(),

@@ -1211,13 +1211,14 @@ impl WorldMobs {
         dimension: &str,
     ) {
         let level_data = level.game_data_arc().cloned();
-        if level.output().magic_hurts.is_empty() {
+        if level.output().magic_hurts.is_empty() && level.output().rocket_hurts.is_empty() {
             return;
         }
         let state = &global.world.level;
         let hooks = crate::plugins::hooks(global, dimension);
         let rules = state.rules().clone();
         let hurts = std::mem::take(&mut level.output().magic_hurts);
+        let rockets = std::mem::take(&mut level.output().rocket_hurts);
         let no_blocks = NoBlocks;
         let raining = |_| false;
         let mut no_gateway = |_| false;
@@ -1249,6 +1250,20 @@ impl WorldMobs {
                 target,
                 source,
                 amount,
+            );
+        }
+        // `dealExplosionDamage` of rockets in other worlds on the players they follow.
+        for (target, hurt) in rockets {
+            let source =
+                soulshale_game::firework::source_from_elsewhere(&ents, env.types.fireworks, &hurt);
+            mob::combat_hurt(
+                level,
+                &mut ents,
+                &mut env,
+                &mut self.cx,
+                target,
+                source,
+                hurt.amount,
             );
         }
         level.entities = ents;

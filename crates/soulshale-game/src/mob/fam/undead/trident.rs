@@ -726,6 +726,11 @@ mod tests {
                     alive: true,
                     spectator: false,
                     world: 1,
+                    velocity: Vec3::ZERO,
+                    fall_flying: false,
+                    rocket_hand: Vec3::ZERO,
+                    network_id: 0,
+                    lives: 0,
                 })
             }
         }
