@@ -27,6 +27,10 @@ pub struct Movement {
     pub(crate) changing_dimension: bool,
     pub(crate) client_loaded_timeout: i32,
     pub(crate) waiting_for_respawn: bool,
+    /// The ticks plugins still wait for the client to load its world: Paper's
+    /// `clientLoadedTimeoutTimer`, which also restarts when the player changes dimension
+    /// (Vanilla's `client_loaded_timeout` does not, so `hasClientLoaded` stays as in Vanilla).
+    pub(crate) load_event_timeout: i32,
     /// The client loaded its world (`false`) or the wait for it ended (`true`) since the
     /// plugins heard of it last (Paper's `PlayerClientLoadedWorldEvent`).
     pub(crate) loaded_event: Option<bool>,
