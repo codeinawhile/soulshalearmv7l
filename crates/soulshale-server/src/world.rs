@@ -18,6 +18,7 @@ use crate::compute::Compute;
 use crate::global::Global;
 use crate::players::{FanOut, WorldBlocks, WorldPlayers};
 use crate::world_updates::WorldUpdates;
+use soulshale_game::level::Fork;
 pub(crate) use tickets::player_area;
 use tickets::{place_player_tickets, release_center};
 
@@ -1268,25 +1269,27 @@ impl ServerWorld {
 
     /// All world-save callbacks ran before the cut. Only refresh persistence state here.
     pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
-        self.prepare_group(global) && self.level.chunks.capture_group()
+        self.prepare_group(global, &soulshale_game::level::inline_fork)
+            && self.level.chunks.capture_group()
     }
 
     /// [`ServerWorld::capture_group`] whose chunk records are encoded in the background
     /// ([`soulshale_world::chunks::Chunks::begin_group`]): `None` if nothing was captured,
     /// else whether the point may be published as far as this world knows now.
-    pub(crate) fn begin_group(&mut self, global: &Global) -> Option<bool> {
-        self.prepare_group(global)
+    /// The block entities and entities are serialized on `compute`'s threads.
+    pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> Option<bool> {
+        self.prepare_group(global, &|n, job| compute.for_each(n, job))
             .then(|| self.level.chunks.begin_group())
     }
 
     /// The players' checkpoints and the live state written into the chunks of a joint cut.
-    fn prepare_group(&mut self, global: &Global) -> bool {
+    fn prepare_group(&mut self, global: &Global, fork: &Fork<'_>) -> bool {
         for (id, _) in self.level.entities.all_players() {
             if !self.players.checkpoint(&self.level, global, id) {
                 return false;
             }
         }
-        self.level.save(false);
+        self.level.save_on(false, fork);
         // Pending chunks keep their disk entities. Wait for the normal load before
         // committing, or a stack moved into such a chunk would be missing.
         let store = &self.level.entities.store;

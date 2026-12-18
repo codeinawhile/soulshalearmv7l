@@ -536,6 +536,8 @@ fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
     assert!(queued > 0 && !fence.drained(), "{queued} encode jobs");
     fence.hold();
     chunks.finish_group();
+    // The generated chunks around it are no part of the point: a round after it saves them.
+    assert!(chunks.save_round_running());
 
     chunks.set_stored_poi(pos, Some(Arc::from(&[1_u8][..])));
     chunks.save_all(false);
@@ -549,9 +551,8 @@ fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
     assert!(fence.drained());
     fence.release();
     chunks.autosave_step(std::time::Duration::from_secs(1));
-    assert_eq!(
-        pool.queued(),
-        1,
-        "the kept job starts once the fence is released"
+    assert!(
+        pool.queued() > 0,
+        "the kept jobs start once the fence is released"
     );
 }

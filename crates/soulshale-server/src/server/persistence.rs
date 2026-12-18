@@ -90,10 +90,14 @@ impl LentWorlds<'_> {
             return (Vec::new(), false);
         };
         let global = Arc::clone(&self.global);
+        let compute = self.server.compute.clone();
         let mut ok = true;
         let mut begun = Vec::with_capacity(ids.len());
         for id in ids {
-            match self.world(id.index()).map(|w| w.begin_group(&global)) {
+            match self
+                .world(id.index())
+                .map(|w| w.begin_group(&global, &compute))
+            {
                 Some(Some(ready)) => {
                     ok &= ready;
                     begun.push(id);
