@@ -28,6 +28,7 @@ mod builds;
 mod random;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
@@ -305,7 +306,7 @@ pub fn scenario(build: &Build, orient: Orient, position: &Position, seed: Option
         position.name
     );
     if let Some(seed) = seed {
-        description.push_str(&format!(" Seed {seed}."));
+        let _ = write!(description, " Seed {seed}.");
     }
     let mut v = json!({
         "description": description,
@@ -340,11 +341,11 @@ fn act_json(act: &Act, orient: Orient, shift: &dyn Fn(Pos) -> Pos) -> Value {
         Act::Summon(tick, p, dy, item, count) => {
             let [x, y, z] = at(p);
             let command = format!(
-                "summon minecraft:item {}.5 {} {}.5 {{Item:{{id:\"{item}\",count:{count}}},\
+                "summon minecraft:item {} {} {} {{Item:{{id:\"{item}\",count:{count}}},\
                  Motion:[0.0d,0.0d,0.0d]}}",
-                x,
+                f64::from(x) + 0.5,
                 f64::from(y) + dy,
-                z
+                f64::from(z) + 0.5
             );
             json!({"tick": tick, "op": "command", "command": command})
         }
@@ -556,6 +557,18 @@ mod tests {
         assert!(
             wire_state(&world, [0, 0, 1])
                 .contains("east=none,north=side,power=0,south=side,west=none")
+        );
+        // Items land on the block's centre at negative coordinates too.
+        let summon = act_json(
+            &Act::Summon(1, [-3, 0, -2], 0.2, "minecraft:stone", 1),
+            Orient::ALL[0],
+            &|p| p,
+        );
+        assert!(
+            summon["command"]
+                .as_str()
+                .unwrap()
+                .starts_with("summon minecraft:item -2.5 0.2 -1.5 ")
         );
         assert_eq!(Orient::ALL[5].dir("east"), "north");
         assert_eq!(Orient::ALL[5].pos([1, 0, 0]), [0, 0, -1]);

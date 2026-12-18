@@ -1,4 +1,9 @@
 //! The machines of the `redstone` family, in their own coordinates (they work towards +x).
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "indices of the machines' few parts (under 10) as coordinates and ticks"
+)]
 
 use super::{Act, Build, Pos, Shape};
 
@@ -202,12 +207,12 @@ fn extender(up: bool) -> Build {
             (false, false) => "minecraft:piston[extended=false,facing=east]",
         }
     };
-    if !up {
+    if up {
+        block(&mut s, [0, 0, 0], STONE);
+    } else {
         for x in 0..=9 {
             block(&mut s, [x, 0, 0], STONE);
         }
-    } else {
-        block(&mut s, [0, 0, 0], STONE);
     }
     block(&mut s, at(0), piston(true));
     block(&mut s, at(1), piston(true));
