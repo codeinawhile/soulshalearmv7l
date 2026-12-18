@@ -13,6 +13,7 @@
 )]
 
 use crate::actions::{ExperienceOrbActions, Game, MenuActions};
+use soulshale_data::names;
 
 use soulshale_base::Vec3;
 use soulshale_base::random::{LegacyRandom, RandomSource};
@@ -123,15 +124,15 @@ fn trade_sets(m: &MobData) -> Vec<String> {
     // `WanderingTrader.updateTrades`.
     if m.kind == Kind::WanderingTrader {
         return vec![
-            "minecraft:wandering_trader/buying".into(),
-            "minecraft:wandering_trader/uncommon".into(),
-            "minecraft:wandering_trader/common".into(),
+            names::trade_set::WANDERING_TRADER_BUYING.into(),
+            names::trade_set::WANDERING_TRADER_UNCOMMON.into(),
+            names::trade_set::WANDERING_TRADER_COMMON.into(),
         ];
     }
     let v = &state(m).villager;
     let profession = soulshale_data::registry::VILLAGER_PROFESSION
         .name(v.profession)
-        .unwrap_or("minecraft:none");
+        .unwrap_or(names::villager_profession::NONE);
     let path = profession.strip_prefix("minecraft:").unwrap_or(profession);
     if matches!(path, "none" | "nitwit") || !(1..=5).contains(&v.level) {
         Vec::new()
@@ -692,10 +693,10 @@ fn sound_in_level(level: &mut Level, id: EntityId, sound: &str) {
 /// `getTradeUpdatedSound(valid)`.
 fn trade_updated_sound(kind: Kind, valid: bool) -> &'static str {
     match (kind, valid) {
-        (Kind::WanderingTrader, true) => "minecraft:entity.wandering_trader.yes",
-        (Kind::WanderingTrader, false) => "minecraft:entity.wandering_trader.no",
-        (_, true) => "minecraft:entity.villager.yes",
-        (_, false) => "minecraft:entity.villager.no",
+        (Kind::WanderingTrader, true) => names::sound_event::ENTITY_WANDERING_TRADER_YES,
+        (Kind::WanderingTrader, false) => names::sound_event::ENTITY_WANDERING_TRADER_NO,
+        (_, true) => names::sound_event::ENTITY_VILLAGER_YES,
+        (_, false) => names::sound_event::ENTITY_VILLAGER_NO,
     }
 }
 
@@ -848,7 +849,7 @@ pub fn set_unhappy(ents: &mut Entities, env: &mut Env<'_>, id: EntityId) {
     if let Some(m) = ents.mob_mut(id) {
         state_mut(m).merchant.unhappy_counter = 40;
     }
-    crate::mob::combat::mob_sound(ents, env, id, "minecraft:entity.villager.no");
+    crate::mob::combat::mob_sound(ents, env, id, names::sound_event::ENTITY_VILLAGER_NO);
 }
 
 /// `Villager.mobInteract` / `WanderingTrader.mobInteract`: opens the trading screen.
@@ -1016,10 +1017,10 @@ pub fn ambient_sound(m: &MobData) -> &'static str {
     let trading =
         state(m).merchant.trading_player.is_some() || state(m).merchant.remote_trade.is_some();
     match (m.kind, trading) {
-        (Kind::WanderingTrader, true) => "minecraft:entity.wandering_trader.trade",
-        (Kind::WanderingTrader, false) => "minecraft:entity.wandering_trader.ambient",
-        (_, true) => "minecraft:entity.villager.trade",
-        (_, false) => "minecraft:entity.villager.ambient",
+        (Kind::WanderingTrader, true) => names::sound_event::ENTITY_WANDERING_TRADER_TRADE,
+        (Kind::WanderingTrader, false) => names::sound_event::ENTITY_WANDERING_TRADER_AMBIENT,
+        (_, true) => names::sound_event::ENTITY_VILLAGER_TRADE,
+        (_, false) => names::sound_event::ENTITY_VILLAGER_AMBIENT,
     }
 }
 

@@ -12,6 +12,7 @@
 use soulshale_base::BlockPos;
 use soulshale_config::GameMode;
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 use std::cell::{OnceCell, RefCell};
 
 use soulshale_game::advancements::{
@@ -83,7 +84,7 @@ impl World for LevelWorld<'_> {
             self.level,
             pos,
             None,
-            |name| structures.contains("minecraft:worldgen/structure", name, self),
+            |name| structures.contains(names::registry::WORLDGEN_STRUCTURE, name, self),
             |_, in_piece, _| found |= in_piece,
         );
         found
@@ -185,7 +186,7 @@ fn player_view<'a>(
     use std::borrow::Cow;
     let flags = e.flags();
     let [feet, legs, chest, head] = &inv.armor;
-    let mut v = EntityView::new("minecraft:player", e.pos());
+    let mut v = EntityView::new(names::entity_type::PLAYER, e.pos());
     v.on_ground = flags.contains(EntityFlags::ON_GROUND);
     v.on_fire = flags.contains(EntityFlags::ON_FIRE);
     v.crouching = e.pose() == Pose::Crouching;
@@ -278,7 +279,7 @@ pub(crate) fn tick(
     let biomes = global
         .world
         .registries
-        .get("minecraft:worldgen/biome")
+        .get(names::registry::WORLDGEN_BIOME)
         .unwrap_or(&no_biomes);
     // Statistics, triggers and recipes block code awarded during the tick.
     for (id, award) in level.take_player_awards() {
@@ -474,7 +475,7 @@ pub(crate) fn tick_location(
     let biomes = global
         .world
         .registries
-        .get("minecraft:worldgen/biome")
+        .get(names::registry::WORLDGEN_BIOME)
         .unwrap_or(&no_biomes);
     let spectators: Vec<EntityId> = level
         .entities
@@ -565,7 +566,7 @@ pub(crate) fn settle(global: &Global, env: &mut Env<'_>, dimension: &str) {
         let biomes = global
             .world
             .registries
-            .get("minecraft:worldgen/biome")
+            .get(names::registry::WORLDGEN_BIOME)
             .unwrap_or(&no_biomes);
         let spectators: Vec<EntityId> = env
             .level
@@ -907,7 +908,7 @@ fn give_loot(env: &mut Env<'_>, id: EntityId, tables: &[String]) {
             let r = &mut player.survival.random;
             let pitch = ((r.next_float() - r.next_float()) * 0.7 + 1.0) * 2.0;
             if let Some(sound) =
-                soulshale_data::registry::SOUND_EVENT.id("minecraft:entity.item.pickup")
+                soulshale_data::registry::SOUND_EVENT.id(names::sound_event::ENTITY_ITEM_PICKUP)
             {
                 level.play_sound(
                     None,
@@ -1344,7 +1345,7 @@ pub(crate) fn with_loot_world<R>(
     let biomes = global
         .world
         .registries
-        .get("minecraft:worldgen/biome")
+        .get(names::registry::WORLDGEN_BIOME)
         .unwrap_or(&no_biomes);
     let structures = RefCell::new(StructureIndex::default());
     let seed = entities.game_time

@@ -9,6 +9,7 @@
 //! `removeOne` does.
 
 use soulshale_data::block::BlockKind;
+use soulshale_data::names;
 use soulshale_protocol::codec::{Reader, write_len};
 use soulshale_protocol::components::ids;
 
@@ -214,7 +215,7 @@ impl Fraction {
 /// Whether the item is a bundle (its prototype has `bundle_contents`).
 fn is_bundle_item(stack: &ItemStack) -> bool {
     let name = item::item_id(stack).name();
-    name == "minecraft:bundle" || name.ends_with("_bundle")
+    name == names::item::BUNDLE || name.ends_with("_bundle")
 }
 
 /// `get(BUNDLE_CONTENTS) != null`.
@@ -595,9 +596,9 @@ impl Sound {
     /// Sound event name, volume and whether the pitch is random.
     pub fn params(self) -> (&'static str, f32, bool) {
         match self {
-            Sound::Insert => ("minecraft:item.bundle.insert", 0.8, true),
-            Sound::InsertFail => ("minecraft:item.bundle.insert_fail", 1.0, false),
-            Sound::RemoveOne => ("minecraft:item.bundle.remove_one", 0.8, true),
+            Sound::Insert => (names::sound_event::ITEM_BUNDLE_INSERT, 0.8, true),
+            Sound::InsertFail => (names::sound_event::ITEM_BUNDLE_INSERT_FAIL, 1.0, false),
+            Sound::RemoveOne => (names::sound_event::ITEM_BUNDLE_REMOVE_ONE, 0.8, true),
         }
     }
 }

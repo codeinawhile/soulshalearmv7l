@@ -15,6 +15,7 @@
 )]
 
 use crate::actions::{Game, MobActions, MobVillage, RidingActions};
+use soulshale_data::names;
 
 use soulshale_data::block::property::{EXTENDED, OCCUPIED, PART};
 use soulshale_data::block::values::BedPart;
@@ -219,40 +220,40 @@ fn kick_villager_out_of_bed(level: &mut Level, pos: BlockPos) -> bool {
 
 /// The entity types of class `Monster`.
 const MONSTERS: [&str; 34] = [
-    "minecraft:blaze",
-    "minecraft:bogged",
-    "minecraft:breeze",
-    "minecraft:cave_spider",
-    "minecraft:creaking",
-    "minecraft:creeper",
-    "minecraft:drowned",
-    "minecraft:elder_guardian",
-    "minecraft:enderman",
-    "minecraft:endermite",
-    "minecraft:evoker",
-    "minecraft:giant",
-    "minecraft:guardian",
-    "minecraft:husk",
-    "minecraft:illusioner",
-    "minecraft:parched",
-    "minecraft:piglin",
-    "minecraft:piglin_brute",
-    "minecraft:pillager",
-    "minecraft:ravager",
-    "minecraft:silverfish",
-    "minecraft:skeleton",
-    "minecraft:spider",
-    "minecraft:stray",
-    "minecraft:vex",
-    "minecraft:vindicator",
-    "minecraft:warden",
-    "minecraft:witch",
-    "minecraft:wither",
-    "minecraft:wither_skeleton",
-    "minecraft:zoglin",
-    "minecraft:zombie",
-    "minecraft:zombie_villager",
-    "minecraft:zombified_piglin",
+    names::entity_type::BLAZE,
+    names::entity_type::BOGGED,
+    names::entity_type::BREEZE,
+    names::entity_type::CAVE_SPIDER,
+    names::entity_type::CREAKING,
+    names::entity_type::CREEPER,
+    names::entity_type::DROWNED,
+    names::entity_type::ELDER_GUARDIAN,
+    names::entity_type::ENDERMAN,
+    names::entity_type::ENDERMITE,
+    names::entity_type::EVOKER,
+    names::entity_type::GIANT,
+    names::entity_type::GUARDIAN,
+    names::entity_type::HUSK,
+    names::entity_type::ILLUSIONER,
+    names::entity_type::PARCHED,
+    names::entity_type::PIGLIN,
+    names::entity_type::PIGLIN_BRUTE,
+    names::entity_type::PILLAGER,
+    names::entity_type::RAVAGER,
+    names::entity_type::SILVERFISH,
+    names::entity_type::SKELETON,
+    names::entity_type::SPIDER,
+    names::entity_type::STRAY,
+    names::entity_type::VEX,
+    names::entity_type::VINDICATOR,
+    names::entity_type::WARDEN,
+    names::entity_type::WITCH,
+    names::entity_type::WITHER,
+    names::entity_type::WITHER_SKELETON,
+    names::entity_type::ZOGLIN,
+    names::entity_type::ZOMBIE,
+    names::entity_type::ZOMBIE_VILLAGER,
+    names::entity_type::ZOMBIFIED_PIGLIN,
 ];
 
 /// `Monster.isPreventingPlayerRest` of a monster within 8 blocks around (5 up and down) the
@@ -288,7 +289,7 @@ fn monsters_near(level: &Level, player: EntityId, pos: BlockPos) -> bool {
         // `ZombifiedPiglin.isPreventingPlayerRest` → `isAngryAt(player)`: angry at it, or
         // with `universal_anger` angry without a target (the player can be attacked: it is
         // in survival here).
-        found = name != "minecraft:zombified_piglin"
+        found = name != names::entity_type::ZOMBIFIED_PIGLIN
             || level.entities.mob(id).is_some_and(|m| {
                 (m.anger_target.is_some() && m.anger_target == uuid)
                     || (level.settings.universal_anger

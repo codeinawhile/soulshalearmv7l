@@ -1,6 +1,7 @@
 //! The plugins' say on player events the server decides: join and leave messages, kicks,
 //! game mode changes and logins.
 
+use soulshale_data::names;
 use soulshale_plugin_host::{NewText, PluginHost, Text};
 use soulshale_protocol::text::Component;
 
@@ -65,7 +66,7 @@ pub fn player_kick(
         kind: soulshale_abi::events::event::PLAYER_KICK,
         world,
         entity: player,
-        entity_type: "minecraft:player",
+        entity_type: names::entity_type::PLAYER,
         text: &text,
         ..soulshale_plugin_host::GameEvent::default()
     };

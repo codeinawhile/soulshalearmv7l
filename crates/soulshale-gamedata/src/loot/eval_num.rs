@@ -7,6 +7,7 @@ use super::{
 };
 use soulshale_data::block::BlockState;
 use soulshale_data::item::ids as items;
+use soulshale_data::names;
 use soulshale_protocol::codec::{Reader, write_len, write_str};
 use soulshale_protocol::components::ids;
 use soulshale_protocol::item::ItemStack;
@@ -596,8 +597,8 @@ fn decode_block_state(data: &[u8]) -> Option<Vec<(String, String)>> {
 
 /// `DataComponents.ADDITIONAL_TRADE_COST` (a var int) on a stack.
 pub(super) fn set_additional_trade_cost(stack: &mut ItemStack, cost: i32) {
-    let Some(id) =
-        soulshale_data::registry::DATA_COMPONENT_TYPE.id("minecraft:additional_trade_cost")
+    let Some(id) = soulshale_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::ADDITIONAL_TRADE_COST)
     else {
         return;
     };

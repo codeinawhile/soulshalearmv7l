@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use soulshale_data::names;
 use soulshale_game::advancements;
 use soulshale_world::entity::Rotation;
 
@@ -542,11 +543,11 @@ fn pick_result(ents: &Entities, target: EntityId) -> Option<ItemStack> {
     }
     let name = kind.name();
     let item = match name.strip_prefix("minecraft:").unwrap_or(name) {
-        "end_crystal" => "minecraft:end_crystal".to_owned(),
-        "leash_knot" => "minecraft:lead".to_owned(),
-        "painting" => "minecraft:painting".to_owned(),
-        "armor_stand" => "minecraft:armor_stand".to_owned(),
-        "spawner_minecart" => "minecraft:minecart".to_owned(),
+        "end_crystal" => names::item::END_CRYSTAL.to_owned(),
+        "leash_knot" => names::item::LEAD.to_owned(),
+        "painting" => names::item::PAINTING.to_owned(),
+        "armor_stand" => names::item::ARMOR_STAND.to_owned(),
+        "spawner_minecart" => names::entity_type::MINECART.to_owned(),
         "item_frame" | "glow_item_frame" => name.to_owned(),
         other => {
             let egg = format!("minecraft:{other}_spawn_egg");

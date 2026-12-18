@@ -3,6 +3,7 @@
 use super::{EnchantContext, FloatRandom, LevelBased, Target};
 use crate::predicate::{DamageSourcePredicate, EntityPredicate};
 use serde_json::Value;
+use soulshale_data::names;
 use soulshale_data::registry::{HolderSetRef, qualify, qualify_entry};
 use soulshale_item::item::ItemStack;
 
@@ -291,7 +292,7 @@ impl Requirement {
                 blocks.as_ref().is_none_or(|entries| {
                     game_data.is_some_and(|d| {
                         entries.iter().any(|e| {
-                            d.holder_set("minecraft:block", e)
+                            d.holder_set(names::registry::BLOCK, e)
                                 .contains(&u32::from(s.block().0))
                         })
                     })

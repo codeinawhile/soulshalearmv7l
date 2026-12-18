@@ -1,6 +1,7 @@
 //! The world as the player handlers see it ([`PlayLevel`] over the world's [`Level`]), sounds
 //! and crack progress of the tick, and the item entity tick.
 
+use soulshale_data::names;
 use std::collections::{HashMap, HashSet};
 
 use soulshale_base::hash::FxHashSet;
@@ -44,10 +45,10 @@ fn game_data_of<'scope, 'env>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
 ) -> GameData {
     let loot = scope.spawn(|| LootTables::load(packs.roots()));
-    let mut tools = ToolTable::new(&|tag| tag_ids(packs, "minecraft:block", tag));
+    let mut tools = ToolTable::new(&|tag| tag_ids(packs, names::registry::BLOCK, tag));
     let registry_tags = registry_tags(packs);
     let tags = soulshale_game::tags::GameTags::build(&registry_tags);
-    let item_tags: HashMap<String, Vec<u16>> = tag_map(packs, "minecraft:item");
+    let item_tags: HashMap<String, Vec<u16>> = tag_map(packs, names::registry::ITEM);
     let recipe_tags = item_tags.clone();
     let recipes = scope.spawn(move || {
         soulshale_game::recipe::Recipes::load_with(
@@ -73,34 +74,34 @@ fn game_data_of<'scope, 'env>(
         recipes.stonecutting.len(),
         recipes.smithing.len()
     );
-    let entries: Vec<(String, serde_json::Value)> = json_entries(packs, "minecraft:enchantment");
+    let entries: Vec<(String, serde_json::Value)> = json_entries(packs, names::menu::ENCHANTMENT);
     let mut enchanting = soulshale_game::enchant::Enchanting::load(
         &entries,
         &|tag| item_tags.get(tag).cloned().unwrap_or_default(),
         &|tag| {
             packs
-                .tag_ids("minecraft:enchantment", tag)
+                .tag_ids(names::registry::ENCHANTMENT, tag)
                 .unwrap_or_default()
         },
     );
     enchanting.set_trims(
-        &registry_names(packs, "minecraft:trim_material"),
-        &registry_names(packs, "minecraft:trim_pattern"),
+        &registry_names(packs, names::registry::TRIM_MATERIAL),
+        &registry_names(packs, names::registry::TRIM_PATTERN),
     );
     let jukebox_songs = jukebox_songs(packs);
     let banner_patterns = banner_patterns(packs);
     enchanting.set_providers(
-        &json_entries(packs, "minecraft:enchantment_provider"),
+        &json_entries(packs, names::registry::ENCHANTMENT_PROVIDER),
         &|tag| {
             packs
-                .tag_ids("minecraft:enchantment", tag)
+                .tag_ids(names::registry::ENCHANTMENT, tag)
                 .unwrap_or_default()
         },
     );
     let variants =
         soulshale_game::mob::Variants::load(&|registry| json_entries(packs, registry), &|tag| {
             packs
-                .tags("minecraft:worldgen/structure")
+                .tags(names::registry::WORLDGEN_STRUCTURE)
                 .and_then(|t| t.get(tag))
                 .cloned()
                 .unwrap_or_default()
@@ -134,7 +135,7 @@ fn game_data_of<'scope, 'env>(
         variants: std::sync::Arc::new(variants),
         environment: std::sync::Arc::new(environment),
         sulfur_archetypes: std::sync::Arc::new(soulshale_game::mob::SulfurArchetypes::load(
-            &json_entries(packs, "minecraft:sulfur_cube_archetype"),
+            &json_entries(packs, names::registry::SULFUR_CUBE_ARCHETYPE),
         )),
     }
 }
@@ -165,7 +166,7 @@ fn tag_map(packs: &LoadedPacks, registry: &str) -> HashMap<String, Vec<u16>> {
 fn enchantments_of(packs: &LoadedPacks) -> soulshale_game::enchant::Enchantments {
     soulshale_game::enchant::Enchantments {
         list: packs
-            .registry("minecraft:enchantment")
+            .registry(names::registry::ENCHANTMENT)
             .map(|r| {
                 r.entries()
                     .iter()
@@ -203,7 +204,7 @@ fn install_registry_info(packs: &LoadedPacks) {
 fn block_transformers(
     packs: &LoadedPacks,
 ) -> soulshale_game::block::transformer::BlockTransformers {
-    let providers = packs.registry("minecraft:worldgen/block_state_provider");
+    let providers = packs.registry(names::registry::WORLDGEN_BLOCK_STATE_PROVIDER);
     let resolve = |id: &str| -> Option<serde_json::Value> {
         let id = qualify(id);
         let e = providers?.entries().iter().find(|e| e.id == *id)?;
@@ -211,7 +212,7 @@ fn block_transformers(
     };
     soulshale_game::block::transformer::BlockTransformers::parse(
         packs
-            .registry("minecraft:block_transformer")
+            .registry(names::registry::BLOCK_TRANSFORMER)
             .into_iter()
             .flat_map(soulshale_datapack::DynamicRegistry::entries)
             .filter_map(|e| Some((e.id.as_str(), serde_json::from_str(e.json.get()).ok()?))),
@@ -222,7 +223,7 @@ fn block_transformers(
 /// The trial spawner configurations by id.
 fn trial_spawner_configs(packs: &LoadedPacks) -> soulshale_game::block::TrialConfigs {
     packs
-        .registry("minecraft:trial_spawner")
+        .registry(names::registry::TRIAL_SPAWNER)
         .map(|r| {
             r.entries()
                 .iter()
@@ -241,7 +242,7 @@ fn trial_spawner_configs(packs: &LoadedPacks) -> soulshale_game::block::TrialCon
 /// The instruments in registry order.
 fn instruments(packs: &LoadedPacks) -> Vec<soulshale_game::player::Instrument> {
     packs
-        .registry("minecraft:instrument")
+        .registry(names::registry::INSTRUMENT)
         .map(|r| {
             r.entries()
                 .iter()
@@ -264,7 +265,7 @@ fn instruments(packs: &LoadedPacks) -> Vec<soulshale_game::player::Instrument> {
 /// Width and height of each painting variant in registry order.
 fn painting_variants(packs: &LoadedPacks) -> Vec<(i32, i32)> {
     packs
-        .registry("minecraft:painting_variant")
+        .registry(names::registry::PAINTING_VARIANT)
         .map(|r| {
             r.entries()
                 .iter()
@@ -295,7 +296,7 @@ fn registry_names(packs: &LoadedPacks, registry: &str) -> Vec<String> {
 /// The jukebox songs in registry order.
 fn jukebox_songs(packs: &LoadedPacks) -> Vec<soulshale_game::block::JukeboxSong> {
     packs
-        .registry("minecraft:jukebox_song")
+        .registry(names::registry::JUKEBOX_SONG)
         .map(|r| {
             r.entries()
                 .iter()
@@ -312,14 +313,14 @@ fn jukebox_songs(packs: &LoadedPacks) -> Vec<soulshale_game::block::JukeboxSong>
 /// The banner pattern names and tags.
 fn banner_patterns(packs: &LoadedPacks) -> soulshale_game::menu::BannerPatterns {
     soulshale_game::menu::BannerPatterns {
-        names: registry_names(packs, "minecraft:banner_pattern"),
+        names: registry_names(packs, names::registry::BANNER_PATTERN),
         tags: packs
-            .tags("minecraft:banner_pattern")
+            .tags(names::registry::BANNER_PATTERN)
             .map(|tags| {
                 tags.keys()
                     .map(|t| {
                         let ids = packs
-                            .tag_ids("minecraft:banner_pattern", t)
+                            .tag_ids(names::registry::BANNER_PATTERN, t)
                             .unwrap_or_default();
                         (t.clone(), ids)
                     })
@@ -365,11 +366,11 @@ fn json_entries(packs: &LoadedPacks, registry: &str) -> Vec<(String, serde_json:
 
 /// The environment attributes of the dimension types, biomes and timelines.
 fn environment(packs: &LoadedPacks) -> soulshale_gamedata::environment::EnvironmentAttributes {
-    let clocks = json_entries(packs, "minecraft:world_clock");
+    let clocks = json_entries(packs, names::registry::WORLD_CLOCK);
     let (dimension_types, biomes, timelines) = (
-        json_entries(packs, "minecraft:dimension_type"),
-        json_entries(packs, "minecraft:worldgen/biome"),
-        json_entries(packs, "minecraft:timeline"),
+        json_entries(packs, names::registry::DIMENSION_TYPE),
+        json_entries(packs, names::registry::WORLDGEN_BIOME),
+        json_entries(packs, names::registry::TIMELINE),
     );
     soulshale_gamedata::environment::EnvironmentAttributes::load(
         dimension_types.iter().map(|(id, v)| (id.as_str(), v)),
@@ -381,7 +382,7 @@ fn environment(packs: &LoadedPacks) -> soulshale_gamedata::environment::Environm
         }),
         &|tag| {
             packs
-                .tags("minecraft:timeline")
+                .tags(names::registry::TIMELINE)
                 .and_then(|t| t.get(tag))
                 .cloned()
                 .unwrap_or_default()
@@ -392,16 +393,16 @@ fn environment(packs: &LoadedPacks) -> soulshale_gamedata::environment::Environm
 /// The villager trades and trade sets.
 fn trades(packs: &LoadedPacks, loot: &LootTables) -> soulshale_gamedata::trading::data::TradeData {
     soulshale_gamedata::trading::data::TradeData::load(
-        &json_entries(packs, "minecraft:villager_trade"),
-        &json_entries(packs, "minecraft:trade_set"),
+        &json_entries(packs, names::registry::VILLAGER_TRADE),
+        &json_entries(packs, names::registry::TRADE_SET),
         &|tag| {
             packs
-                .tag_ids("minecraft:villager_trade", tag)
+                .tag_ids(names::registry::VILLAGER_TRADE, tag)
                 .unwrap_or_default()
         },
         &|id| {
             packs
-                .registry("minecraft:villager_trade")
+                .registry(names::registry::VILLAGER_TRADE)
                 .and_then(|r| r.id_of(id))
                 .and_then(|i| u32::try_from(i).ok())
         },

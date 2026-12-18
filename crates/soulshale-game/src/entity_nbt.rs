@@ -13,6 +13,7 @@
 use crate::actions::{
     BlockActions, BlockNbt, DecorationActions, Game, MobMissile, MobNbt, MobProjectile,
 };
+use soulshale_data::names;
 use soulshale_item::effect::attribute::Attribute;
 
 use soulshale_base::Vec3;
@@ -334,10 +335,10 @@ pub fn save_full(
 /// the player's own list lacks them.
 fn add_player_attributes(out: &mut Compound, kind: EntityTypeId) {
     const CREATED: [&str; 4] = [
-        "minecraft:entity_interaction_range",
-        "minecraft:movement_speed",
-        "minecraft:waypoint_transmit_range",
-        "minecraft:block_interaction_range",
+        names::attribute::ENTITY_INTERACTION_RANGE,
+        names::attribute::MOVEMENT_SPEED,
+        names::attribute::WAYPOINT_TRANSMIT_RANGE,
+        names::attribute::BLOCK_INTERACTION_RANGE,
     ];
     let mut list = match out.remove("attributes") {
         Some(Tag::List(List(l))) => l,

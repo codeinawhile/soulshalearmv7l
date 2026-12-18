@@ -47,7 +47,7 @@ pub struct ChorusPlantFeature {
 impl FeatureType for ChorusPlantFeature {
     fn parse(_json: &Value, parser: &mut FeatureParser<'_>) -> Result<Self, Error> {
         Ok(Self {
-            supports: parser.block_tag("minecraft:supports_chorus_plant"),
+            supports: parser.block_tag(soulshale_data::tags::block::SUPPORTS_CHORUS_PLANT.name()),
         })
     }
 

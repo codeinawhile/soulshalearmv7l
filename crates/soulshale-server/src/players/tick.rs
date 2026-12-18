@@ -13,6 +13,7 @@ use pearls::PEARLS_TAG;
 use soulshale_base::hash::FxHashSet;
 use soulshale_base::{Aabb, BlockPos};
 use soulshale_config::GameMode;
+use soulshale_data::names;
 use soulshale_game::entities::{Entities, PERSISTENT_DATA};
 use soulshale_game::gameplay_actions::remove_cause::PICKUP as PICKED_UP;
 use soulshale_game::hooks::{GameHooks, StatEventsExt as _};
@@ -1105,7 +1106,7 @@ fn pick_up_items(
                     uuid,
                     |e| {
                         e.other = item_uuid;
-                        "minecraft:item".clone_into(&mut e.other_type);
+                        names::entity_type::ITEM.clone_into(&mut e.other_type);
                         e.item = snbt;
                         e.value = i64::from(room);
                     },

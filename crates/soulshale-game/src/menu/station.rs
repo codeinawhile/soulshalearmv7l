@@ -152,7 +152,7 @@ impl ContainerView<'_> {
                 .and_then(|d| {
                     d.banner_patterns
                         .tags
-                        .get("minecraft:no_item_required")
+                        .get(soulshale_data::tags::banner_pattern::NO_ITEM_REQUIRED.name())
                         .cloned()
                 })
                 .unwrap_or_default();

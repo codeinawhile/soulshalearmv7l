@@ -15,6 +15,7 @@ use soulshale_base::{BlockPos, ChunkPos, Vec3};
 use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Args};
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 use soulshale_game::level::Level;
 use soulshale_game::player::display_name;
 use soulshale_game::survival::{Difficulty, RespawnConfig};
@@ -592,8 +593,8 @@ impl Spot {
         y < max_height
             && !soulshale_game::block::is_liquid(state)
             && global.systems.game.in_tag(
-                "minecraft:block",
-                "minecraft:entities_can_teleport_to",
+                names::registry::BLOCK,
+                soulshale_data::tags::block::ENTITIES_CAN_TELEPORT_TO.name(),
                 state.block().name(),
             )
     }

@@ -4,6 +4,7 @@
 //! first living entity it touches (`checkAutoSpinAttack`).
 
 use crate::actions::{Game, PlayerActions};
+use soulshale_data::names;
 
 use soulshale_base::{Aabb, Vec3};
 use soulshale_config::GameMode;
@@ -36,7 +37,7 @@ pub fn minmax(a: Aabb, b: Aabb) -> Aabb {
 
 /// Whether the stack is a trident.
 pub fn is_trident(stack: &ItemStack) -> bool {
-    !stack.is_empty() && item::item_id(stack).name() == "minecraft:trident"
+    !stack.is_empty() && item::item_id(stack).name() == names::item::TRIDENT
 }
 
 /// `nextDamageWillBreak`.
@@ -114,7 +115,7 @@ pub fn release(
         && !env.hooks.projectile_launch(
             crate::hooks::HookWorld::entities(ents),
             uuid,
-            "minecraft:trident",
+            names::entity_type::TRIDENT,
         )
     {
         return;
@@ -123,7 +124,7 @@ pub fn release(
     let enchants = &combat.enchants;
     let sound = enchants
         .trident_sound(&stack)
-        .unwrap_or("minecraft:item.trident.throw")
+        .unwrap_or(names::sound_event::ITEM_TRIDENT_THROW)
         .to_owned();
     let creative = ents.player_mut(player).is_some_and(|p| {
         p.stats.award(
@@ -387,7 +388,7 @@ fn attack_allowed(ents: &Entities, env: &Env<'_>, player: EntityId, target: Enti
     let stack = crate::mob::animal::held(ents, player, hand);
     let mut ev = crate::hooks::Event {
         entity: pe.uuid(),
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         other: te.uuid(),
         other_type: te.kind().name().to_owned(),
         key: item::item_id(&stack).name().to_owned(),

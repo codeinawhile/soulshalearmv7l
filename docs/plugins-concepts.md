@@ -72,7 +72,11 @@ through `Arc` and atomics.
   answers `NotFound`, also after a world of the same name was loaded again.
 - Types of blocks, items, entities, effects, attributes, biomes are `Key`s: numbers for names
   (`Key::of("minecraft:stone")`), valid for one server run. Resolve them once in `load` and
-  compare them as numbers; store names, never the numbers.
+  compare them as numbers; store names, never the numbers. Vanilla's names are typed constants
+  in `soulshale_plugin::keys` (the `soulshale-keys` crate, also for WebAssembly plugins):
+  `Key::named(keys::block::STONE)`, `keys::tag::block::LOGS`, `keys::worldgen::biome::LUSH_CAVES`.
+  A misspelt name does not compile; a name a later Minecraft version removes stays, deprecated,
+  and resolving it fails like any unknown name.
 - Block states are `BlockState`s (`BlockState::parse("oak_log[axis=y]")`), numbers of the run as
   well.
 - Item stacks are `ItemStack` handles the server keeps for the plugin; dropping one releases it.

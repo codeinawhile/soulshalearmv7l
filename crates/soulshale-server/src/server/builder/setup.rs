@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use soulshale_data::names;
 
 /// The allocator's hooks of the builder ([`ServerBuilder::memory_release`],
 /// [`ServerBuilder::thread_memory_release`], [`ServerBuilder::allocator_memory`]).
@@ -41,7 +42,7 @@ pub(super) fn load_config(
         configure(&mut config);
     }
     if let VanillaOr::Value(distance) = config
-        .world_rules("minecraft:overworld")
+        .world_rules(names::dimension::OVERWORLD)
         .distances
         .simulation_distance
     {

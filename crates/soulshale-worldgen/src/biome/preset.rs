@@ -9,6 +9,7 @@
 //! nether list is five literal entries, ported as code.
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 
 use serde_json::Value;
 use soulshale_data::registry::qualify;
@@ -42,8 +43,8 @@ impl Preset {
     /// The preset id.
     pub fn id(self) -> &'static str {
         match self {
-            Self::Nether => "minecraft:nether",
-            Self::Overworld => "minecraft:overworld",
+            Self::Nether => names::worldgen::material_rule::NETHER,
+            Self::Overworld => names::dimension::OVERWORLD,
         }
     }
 

@@ -1,6 +1,7 @@
 //! Item stacks as gameplay sees them: effective component values (patch over the item's
 //! defaults), tools and enchantments.
 
+use soulshale_data::names;
 pub use soulshale_protocol::item::{ComponentPatch, ItemStack};
 
 use soulshale_data::block::{BLOCK_COUNT, BlockState};
@@ -379,7 +380,7 @@ pub fn damage_type(stack: &ItemStack) -> Option<std::borrow::Cow<'static, str>> 
     match patched(stack, ids::DAMAGE_TYPE) {
         Patched::Value(v) => {
             let id = usize::try_from(Reader::new(v).varint().ok()?).ok()?;
-            soulshale_protocol::item::registry_entry_name("minecraft:damage_type", id)
+            soulshale_protocol::item::registry_entry_name(names::registry::DAMAGE_TYPE, id)
         }
         Patched::Removed => None,
         Patched::Default => Some(item_id(stack).info().damage_type)

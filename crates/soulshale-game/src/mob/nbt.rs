@@ -11,6 +11,7 @@
 use soulshale_base::Vec3;
 use soulshale_base::random::LegacyRandom;
 use soulshale_data::entity::{EntityTypeId, ids};
+use soulshale_data::names;
 use soulshale_data::registry::qualify;
 use soulshale_nbt::{Compound, List, Tag};
 use soulshale_world::entity::{EntityFlags, EntityRef, Rotation};
@@ -336,7 +337,7 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         bonus.insert("amount", m.spawn_bonus);
         bonus.insert("operation", "add_multiplied_base");
         let mut c = Compound::new();
-        c.insert("id", "minecraft:follow_range");
+        c.insert("id", names::attribute::FOLLOW_RANGE);
         c.insert("base", super::Attrs::of(m.kind.type_id()).follow_range);
         c.insert("modifiers", soulshale_nbt::List(vec![Tag::Compound(bonus)]));
         list.push(Tag::Compound(c));
@@ -354,7 +355,7 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         modifier.insert("amount", x.amount);
         modifier.insert("operation", "add_value");
         let mut c = Compound::new();
-        c.insert("id", "minecraft:armor");
+        c.insert("id", names::attribute::ARMOR);
         c.insert("base", super::Attrs::of(m.kind.type_id()).armor);
         c.insert(
             "modifiers",
@@ -369,7 +370,7 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         );
         if let Some(base) = base {
             let mut c = Compound::new();
-            c.insert("id", "minecraft:movement_speed");
+            c.insert("id", names::attribute::MOVEMENT_SPEED);
             c.insert("base", base);
             list.push(Tag::Compound(c));
         }
@@ -379,9 +380,9 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
 
 fn variant_name(v: i32) -> &'static str {
     match v {
-        0 => "minecraft:cold",
-        2 => "minecraft:warm",
-        _ => "minecraft:temperate",
+        0 => names::chicken_variant::COLD,
+        2 => names::chicken_variant::WARM,
+        _ => names::chicken_variant::TEMPERATE,
     }
 }
 
@@ -711,9 +712,9 @@ pub fn save_arrow(
 /// The sound an arrow makes when it hits (`soundEvent`).
 fn hit_sound(a: &super::projectile::ArrowData) -> &'static str {
     if a.crossbow_sound {
-        "minecraft:item.crossbow.hit"
+        names::sound_event::ITEM_CROSSBOW_HIT
     } else {
-        "minecraft:entity.arrow.hit"
+        names::sound_event::ENTITY_ARROW_HIT
     }
 }
 
@@ -760,7 +761,7 @@ pub fn load_arrow(
             pierced_killed: Vec::new(),
             crossbow_sound: matches!(
                 tag.get("SoundEvent"),
-                Some(Tag::String(s)) if s.as_str() == "minecraft:item.crossbow.hit"
+                Some(Tag::String(s)) if s.as_str() == names::sound_event::ITEM_CROSSBOW_HIT
             ),
             weapon: match tag.get("weapon") {
                 Some(Tag::Compound(c)) => Some(soulshale_item::item_nbt::stack_from_nbt(c)),
@@ -781,9 +782,9 @@ fn arrow_item(kind: EntityTypeId, tag: &Compound) -> crate::item::ItemStack {
         return item;
     }
     let name = if kind == ids::SPECTRAL_ARROW {
-        "minecraft:spectral_arrow"
+        names::item::SPECTRAL_ARROW
     } else {
-        "minecraft:arrow"
+        names::item::ARROW
     };
     crate::item::ItemStack::new(soulshale_data::registry::ITEM.id(name).unwrap_or(0), 1)
 }
@@ -811,7 +812,7 @@ pub fn apply_arrow(a: &mut super::projectile::ArrowData, kind: EntityTypeId, tag
     a.pierce_level = u8::try_from(int(tag, "PierceLevel").unwrap_or(0).clamp(0, 127)).unwrap_or(0);
     a.crossbow_sound = matches!(
         tag.get("SoundEvent"),
-        Some(Tag::String(s)) if s.as_str() == "minecraft:item.crossbow.hit"
+        Some(Tag::String(s)) if s.as_str() == names::sound_event::ITEM_CROSSBOW_HIT
     );
     a.weapon = match tag.get("weapon") {
         Some(Tag::Compound(c)) => Some(soulshale_item::item_nbt::stack_from_nbt(c)),

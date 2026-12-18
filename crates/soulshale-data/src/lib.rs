@@ -37,6 +37,7 @@ pub mod entity;
 pub mod fluid;
 pub mod ident;
 pub mod item;
+pub mod names;
 pub mod registry;
 pub mod tags;
 

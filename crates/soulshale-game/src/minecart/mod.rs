@@ -15,6 +15,7 @@ mod improved;
 mod movement;
 
 use crate::actions::{Game, VehicleActions};
+use soulshale_data::names;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Direction, Vec3};
@@ -386,7 +387,7 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
             env.out,
             None,
             pos,
-            "minecraft:entity.generic.splash",
+            names::sound_event::ENTITY_GENERIC_SPLASH,
             SoundSource::Neutral,
             volume,
             pitch,
@@ -581,7 +582,7 @@ fn prime_fuse(ents: &mut Entities, env: &mut Env<'_>, id: EntityId, cause: Optio
         env.out,
         None,
         pos,
-        "minecraft:entity.tnt.primed",
+        names::sound_event::ENTITY_TNT_PRIMED,
         SoundSource::Blocks,
         1.0,
         1.0,

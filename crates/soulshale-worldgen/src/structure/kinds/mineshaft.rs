@@ -5,6 +5,7 @@
 //! Chest minecarts are entities and are not spawned; their random draws (rail shape, loot
 //! seed) are kept.
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -618,10 +619,10 @@ impl MineshaftKind {
     /// The `StructurePieceType` id.
     fn piece_type(&self) -> &'static str {
         match self {
-            Self::Room { .. } => "minecraft:msroom",
-            Self::Corridor { .. } => "minecraft:mscorridor",
-            Self::Crossing { .. } => "minecraft:mscrossing",
-            Self::Stairs => "minecraft:msstairs",
+            Self::Room { .. } => names::worldgen::structure_piece::MSROOM,
+            Self::Corridor { .. } => names::worldgen::structure_piece::MSCORRIDOR,
+            Self::Crossing { .. } => names::worldgen::structure_piece::MSCROSSING,
+            Self::Stairs => names::worldgen::structure_piece::MSSTAIRS,
         }
     }
 }
@@ -651,7 +652,7 @@ impl MineshaftPiece {
         let max_z = north + 7 + random.next_int_bounded(6);
         let bb = BoundingBox::new(west, 50, north, max_x, max_y, max_z);
         Self {
-            base: PieceBase::new("minecraft:msroom", 0, bb),
+            base: PieceBase::new(names::worldgen::structure_piece::MSROOM, 0, bb),
             mineshaft_type,
             blocking: Arc::clone(blocking),
             kind: MineshaftKind::Room {
@@ -958,7 +959,7 @@ impl MineshaftPiece {
                 let pos = self.world_pos(1, 0, new_z);
                 if bb.is_inside(pos) && self.is_interior(level, 1, 0, new_z, bb) {
                     has_placed_spider = true;
-                    place_spawner(level, pos, "minecraft:cave_spider");
+                    place_spawner(level, pos, names::entity_type::CAVE_SPIDER);
                 }
             }
         }
@@ -1022,8 +1023,8 @@ impl MineshaftPiece {
             f64::from(pos.y) + 0.5,
             f64::from(pos.z) + 0.5,
         );
-        let mut chest = entity_tag("minecraft:chest_minecart", cx, cy, cz);
-        chest.insert("LootTable", "minecraft:chests/abandoned_mineshaft");
+        let mut chest = entity_tag(names::entity_type::CHEST_MINECART, cx, cy, cz);
+        chest.insert("LootTable", names::loot_table::CHESTS_ABANDONED_MINESHAFT);
         if seed != 0 {
             chest.insert("LootTableSeed", seed);
         }

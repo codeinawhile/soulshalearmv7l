@@ -2,6 +2,7 @@
 //! loaded and parsed once on start and `/reload`, macro lines parsed per argument set with a
 //! small cache, the `minecraft:tick` and `minecraft:load` tags run by the game loop.
 
+use soulshale_data::names;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -720,7 +721,7 @@ pub fn tick(env: &mut Env<'_>) {
             run_function(f, &sender, env);
         }
     }
-    if let Some(functions) = library.tag("minecraft:tick") {
+    if let Some(functions) = library.tag(names::enchantment_effect_component_type::TICK) {
         for f in functions {
             run_function(f, &sender, env);
         }

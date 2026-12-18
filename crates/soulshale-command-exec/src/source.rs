@@ -1,6 +1,7 @@
 //! The source of a command (Vanilla's `CommandSourceStack`): who runs it, where, with which
 //! permission level, and where its feedback goes.
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_base::Vec3;
@@ -413,11 +414,11 @@ impl soulshale_command::Source for CommandSource {
         };
         let inline = json.as_ref();
         let what = match registry {
-            "minecraft:loot_table" => Validated::Table(id, inline),
-            "minecraft:predicate" => Validated::Predicate(id, inline),
-            "minecraft:item_modifier" => Validated::Modifier(id, inline),
-            "minecraft:context_int_provider" => Validated::Int(id, inline),
-            "minecraft:context_float_provider" => Validated::Float(id, inline),
+            names::registry::LOOT_TABLE => Validated::Table(id, inline),
+            names::registry::PREDICATE => Validated::Predicate(id, inline),
+            names::registry::ITEM_MODIFIER => Validated::Modifier(id, inline),
+            names::registry::CONTEXT_INT_PROVIDER => Validated::Int(id, inline),
+            names::registry::CONTEXT_FLOAT_PROVIDER => Validated::Float(id, inline),
             _ => return true,
         };
         game.loot.validates(what, set)
@@ -430,13 +431,13 @@ impl soulshale_command::Source for CommandSource {
             .clone()
             .unwrap_or_else(|| self.global().world.game());
         match registry {
-            "minecraft:loot_table" => return game.loot.contains(id),
-            "minecraft:predicate" => return game.loot.has_predicate(id),
-            "minecraft:item_modifier" => return game.loot.has_modifier(id),
-            "minecraft:context_int_provider" => return game.loot.has_int_provider(id),
-            "minecraft:context_float_provider" => return game.loot.has_float_provider(id),
-            "minecraft:slot_source" => return game.loot.slot_source(id).is_some(),
-            "minecraft:advancement" => {
+            names::registry::LOOT_TABLE => return game.loot.contains(id),
+            names::registry::PREDICATE => return game.loot.has_predicate(id),
+            names::registry::ITEM_MODIFIER => return game.loot.has_modifier(id),
+            names::registry::CONTEXT_INT_PROVIDER => return game.loot.has_int_provider(id),
+            names::registry::CONTEXT_FLOAT_PROVIDER => return game.loot.has_float_provider(id),
+            names::registry::SLOT_SOURCE => return game.loot.slot_source(id).is_some(),
+            names::registry::ADVANCEMENT => {
                 return self.advancements().index(id).is_some();
             }
             _ => {}
@@ -449,7 +450,7 @@ impl soulshale_command::Source for CommandSource {
     }
 
     fn registry_tags(&self, registry: &str) -> Vec<String> {
-        if registry == "minecraft:function" {
+        if registry == names::command_argument_type::FUNCTION {
             return self
                 .global()
                 .systems
@@ -494,7 +495,7 @@ impl soulshale_command::Source for CommandSource {
     }
 
     fn registry_entries(&self, registry: &str) -> Vec<String> {
-        if registry == "minecraft:advancement" {
+        if registry == names::registry::ADVANCEMENT {
             let set = self.advancements();
             return set.iter().map(|(_, a)| a.id.clone()).collect();
         }
@@ -564,7 +565,7 @@ impl CommandSource {
             }
             suggest::TEST_INSTANCES => {
                 builder.suggest_resource_ids(
-                    self.registry_entries("minecraft:test_instance")
+                    self.registry_entries(names::registry::TEST_INSTANCE)
                         .iter()
                         .map(String::as_str),
                 );
@@ -608,7 +609,7 @@ impl CommandSource {
             }
             suggest::TIMELINES => {
                 builder.suggest_resource_ids(
-                    self.registry_entries("minecraft:timeline")
+                    self.registry_entries(names::registry::TIMELINE)
                         .iter()
                         .map(String::as_str),
                 );

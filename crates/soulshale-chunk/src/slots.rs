@@ -7,6 +7,7 @@
 //! shaped and run on the compute pool, so implementations are `Send + Sync` and shared per world.
 //! The storage slot is the asynchronous record store of [`crate::store`].
 
+use soulshale_data::names;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -78,16 +79,16 @@ impl ChunkStatus {
     /// The registry name, e.g. `minecraft:terrain`.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Empty => "minecraft:empty",
-            Self::StructureStarts => "minecraft:structure_starts",
-            Self::StructureReferences => "minecraft:structure_references",
-            Self::Biomes => "minecraft:noise_biomes",
-            Self::Terrain => "minecraft:terrain",
-            Self::Features => "minecraft:features",
-            Self::InitializeLight => "minecraft:initialize_light",
-            Self::Light => "minecraft:light",
-            Self::Spawn => "minecraft:spawn",
-            Self::Full => "minecraft:full",
+            Self::Empty => names::chunk_status::EMPTY,
+            Self::StructureStarts => names::chunk_status::STRUCTURE_STARTS,
+            Self::StructureReferences => names::chunk_status::STRUCTURE_REFERENCES,
+            Self::Biomes => names::chunk_status::NOISE_BIOMES,
+            Self::Terrain => names::chunk_status::TERRAIN,
+            Self::Features => names::chunk_status::FEATURES,
+            Self::InitializeLight => names::chunk_status::INITIALIZE_LIGHT,
+            Self::Light => names::chunk_status::LIGHT,
+            Self::Spawn => names::chunk_status::SPAWN,
+            Self::Full => names::chunk_status::FULL,
         }
     }
 

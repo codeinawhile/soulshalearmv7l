@@ -9,6 +9,7 @@ use crate::stats::{Stat, StatType};
 use serde_json::{Map, Value};
 use soulshale_base::Vec3;
 use soulshale_config::GameMode;
+use soulshale_data::names;
 use soulshale_data::registry::qualify;
 
 /// A slot of `SlotRange`s an entity has.
@@ -183,11 +184,19 @@ impl EntityPredicate {
         let mut parts = Vec::new();
         for (key, value) in object(v)? {
             parts.push(match &*qualify(key) {
-                "minecraft:entity_type" => EntityPart::Type(IdSet::parse(value)?),
-                "minecraft:location" => EntityPart::Location(LocationPredicate::parse(value)?),
-                "minecraft:stepping_on" => EntityPart::SteppingOn(LocationPredicate::parse(value)?),
-                "minecraft:distance" => EntityPart::Distance(DistancePredicate::parse(value)?),
-                "minecraft:flags" => EntityPart::Flags(
+                names::entity_sub_predicate_type::ENTITY_TYPE => {
+                    EntityPart::Type(IdSet::parse(value)?)
+                }
+                names::entity_sub_predicate_type::LOCATION => {
+                    EntityPart::Location(LocationPredicate::parse(value)?)
+                }
+                names::entity_sub_predicate_type::STEPPING_ON => {
+                    EntityPart::SteppingOn(LocationPredicate::parse(value)?)
+                }
+                names::entity_sub_predicate_type::DISTANCE => {
+                    EntityPart::Distance(DistancePredicate::parse(value)?)
+                }
+                names::entity_sub_predicate_type::FLAGS => EntityPart::Flags(
                     object(value)?
                         .iter()
                         .map(|(k, v)| {
@@ -197,7 +206,7 @@ impl EntityPredicate {
                         })
                         .collect::<Res<_>>()?,
                 ),
-                "minecraft:equipment" => {
+                names::entity_sub_predicate_type::EQUIPMENT => {
                     let o = object(value)?;
                     let mut slots = Vec::new();
                     for (slot, name) in EQUIPMENT.iter().enumerate() {
@@ -207,25 +216,31 @@ impl EntityPredicate {
                     }
                     EntityPart::Equipment(slots)
                 }
-                "minecraft:team" => EntityPart::Team(string(value)?.to_owned()),
-                "minecraft:type_specific/player" => Self::player(object(value)?)?,
-                "minecraft:vehicle" => {
+                names::entity_sub_predicate_type::TEAM => {
+                    EntityPart::Team(string(value)?.to_owned())
+                }
+                names::entity_sub_predicate_type::TYPE_SPECIFIC_PLAYER => {
+                    Self::player(object(value)?)?
+                }
+                names::entity_sub_predicate_type::VEHICLE => {
                     EntityPart::Vehicle(Box::new(EntityPredicate::parse(value)?))
                 }
-                "minecraft:passenger" => {
+                names::entity_sub_predicate_type::PASSENGER => {
                     EntityPart::Passenger(Box::new(EntityPredicate::parse(value)?))
                 }
-                "minecraft:effects" => EntityPart::Effects(MobEffectsPredicate::parse(value)?),
-                "minecraft:components" => Self::components(value)?,
-                "minecraft:predicates" => {
+                names::entity_sub_predicate_type::EFFECTS => {
+                    EntityPart::Effects(MobEffectsPredicate::parse(value)?)
+                }
+                names::entity_sub_predicate_type::COMPONENTS => Self::components(value)?,
+                names::entity_sub_predicate_type::PREDICATES => {
                     let mut out = Vec::new();
                     for (k, v) in object(value)? {
                         out.push(SubPredicate::parse(&qualify(k), v)?);
                     }
                     EntityPart::Predicates(out)
                 }
-                "minecraft:nbt" => EntityPart::Nbt(lenient_nbt(value)?),
-                "minecraft:entity_tags" => {
+                names::entity_sub_predicate_type::NBT => EntityPart::Nbt(lenient_nbt(value)?),
+                names::entity_sub_predicate_type::ENTITY_TAGS => {
                     let o = object(value)?;
                     let list = |k: &str| -> Res<Option<Vec<String>>> {
                         o.get(k)
@@ -240,35 +255,37 @@ impl EntityPredicate {
                     };
                     EntityPart::Tags([list("any_of")?, list("all_of")?, list("none_of")?])
                 }
-                "minecraft:movement" => Self::movement(value)?,
-                "minecraft:periodic_tick" => EntityPart::PeriodicTick(
+                names::entity_sub_predicate_type::MOVEMENT => Self::movement(value)?,
+                names::entity_sub_predicate_type::PERIODIC_TICK => EntityPart::PeriodicTick(
                     value
                         .as_i64()
                         .and_then(|n| i32::try_from(n).ok())
                         .filter(|&n| n > 0)
                         .ok_or("periodic_tick must be a positive int")?,
                 ),
-                "minecraft:movement_affected_by" => {
+                names::entity_sub_predicate_type::MOVEMENT_AFFECTED_BY => {
                     EntityPart::MovementAffectedBy(LocationPredicate::parse(value)?)
                 }
-                "minecraft:targeted_entity" => {
+                names::entity_sub_predicate_type::TARGETED_ENTITY => {
                     EntityPart::TargetedEntity(Box::new(EntityPredicate::parse(value)?))
                 }
-                "minecraft:type_specific/sheep" => {
+                names::entity_sub_predicate_type::TYPE_SPECIFIC_SHEEP => {
                     EntityPart::Sheep(object(value)?.get("sheared").and_then(Value::as_bool))
                 }
-                "minecraft:type_specific/slime" | "minecraft:type_specific/cube_mob" => {
+                names::entity_sub_predicate_type::TYPE_SPECIFIC_CUBE_MOB => {
                     EntityPart::CubeMob(Bounds::field(object(value)?, "size")?)
                 }
-                "minecraft:type_specific/raider" => {
+                names::entity_sub_predicate_type::TYPE_SPECIFIC_RAIDER => {
                     let o = object(value)?;
                     let flag = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
                     EntityPart::Raider(flag("has_raid"), flag("is_captain"))
                 }
-                "minecraft:type_specific/fishing_hook" => EntityPart::FishingHook(
-                    object(value)?.get("in_open_water").and_then(Value::as_bool),
-                ),
-                "minecraft:slots" => {
+                names::entity_sub_predicate_type::TYPE_SPECIFIC_FISHING_HOOK => {
+                    EntityPart::FishingHook(
+                        object(value)?.get("in_open_water").and_then(Value::as_bool),
+                    )
+                }
+                names::entity_sub_predicate_type::SLOTS => {
                     let mut out = Vec::new();
                     let mut known = true;
                     for (range, p) in object(value)? {
@@ -283,7 +300,7 @@ impl EntityPredicate {
                         EntityPart::Unsupported
                     }
                 }
-                "minecraft:type_specific/lightning" => {
+                names::entity_sub_predicate_type::TYPE_SPECIFIC_LIGHTNING => {
                     let o = object(value)?;
                     EntityPart::Lightning(
                         Bounds::field(o, "blocks_set_on_fire")?,
@@ -471,7 +488,9 @@ impl EntityPredicate {
         origin: Option<Vec3>,
     ) -> bool {
         self.0.iter().all(|part| match part {
-            EntityPart::Type(types) => types.contains("minecraft:entity_type", e.kind, world),
+            EntityPart::Type(types) => {
+                types.contains(names::entity_sub_predicate_type::ENTITY_TYPE, e.kind, world)
+            }
             EntityPart::Location(l) => l.matches(data, world, e.pos),
             EntityPart::SteppingOn(l) => {
                 if !e.on_ground {

@@ -5,6 +5,7 @@
 //! 9–35 main inventory, 36–44 hotbar, 45 off hand. Inventory indices: 0–8 hotbar, 9–35 main,
 //! 36–39 armour (feet, legs, chest, head), 40 off hand.
 
+use soulshale_data::names;
 use soulshale_protocol::packets::play::clientbound::{ContainerSetSlot, SetPlayerInventory};
 use soulshale_protocol::packets::play::serverbound::{ContainerInput, HashedStack};
 
@@ -506,7 +507,7 @@ impl PlayerInventory {
     ) -> bool {
         let info = menu::MenuEventInfo {
             player,
-            key: "minecraft:inventory",
+            key: names::creative_mode_tab::INVENTORY,
             flags: 0,
             world,
         };

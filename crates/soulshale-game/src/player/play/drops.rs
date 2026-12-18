@@ -10,6 +10,7 @@ pub use soulshale_base::block_pos_of;
 use soulshale_base::math::{cos, sin};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 
 /// The world's random source as the enchantment effects draw from it.
 impl soulshale_gamedata::enchant::FloatRandom for LevelRandom<'_> {
@@ -193,7 +194,7 @@ pub fn throw_item_event(
         entity: actor.uuid,
         player: actor.uuid,
         other: uuid,
-        other_type: "minecraft:item".to_owned(),
+        other_type: names::entity_type::ITEM.to_owned(),
         item: crate::hooks::item_snbt(&stack),
         ..crate::hooks::Event::new(crate::hooks::EventKind::PlayerDropItem)
     };

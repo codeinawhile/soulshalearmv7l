@@ -102,8 +102,9 @@ impl HugeMushroom {
             stem_provider: parser.state_provider(field(json, "stem_provider")?)?,
             foliage_radius: int_or(json, "foliage_radius", 2),
             can_place_on: parser.block_predicate(field(json, "can_place_on")?)?,
-            leaves: parser.block_tag("minecraft:leaves"),
-            replaceable_by_mushrooms: parser.block_tag("minecraft:replaceable_by_mushrooms"),
+            leaves: parser.block_tag(soulshale_data::tags::block::LEAVES.name()),
+            replaceable_by_mushrooms: parser
+                .block_tag(soulshale_data::tags::block::REPLACEABLE_BY_MUSHROOMS.name()),
         })
     }
 

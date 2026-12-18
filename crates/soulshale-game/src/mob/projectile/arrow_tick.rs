@@ -1,6 +1,7 @@
 //! The arrow tick: flight, hits, sticking and pickup state.
 
 use crate::actions::{DecorationActions, Game};
+use soulshale_data::names;
 
 use super::super::physics::{self, Blocks};
 use super::super::{MobContext, atan2_deg, combat};
@@ -544,7 +545,7 @@ fn lose_potion(env: &mut Env<'_>, a: &mut ArrowData, id: EntityId, network_id: i
     });
     a.item = crate::item::ItemStack::new(
         soulshale_data::registry::ITEM
-            .id("minecraft:arrow")
+            .id(names::item::ARROW)
             .unwrap_or(0),
         1,
     );

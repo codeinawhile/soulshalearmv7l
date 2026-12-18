@@ -7,6 +7,7 @@
 //! A client that keeps its player in the air too long is kicked ([`super::floating`]). Not yet
 //! ported: collisions with entities (boats, shulkers) in these checks.
 
+use soulshale_data::names;
 use soulshale_platform::time::{Duration, Instant};
 
 use soulshale_base::{Aabb, BlockPos, Vec3};
@@ -1338,7 +1339,7 @@ pub fn teleport_event(
     let rot = entity.rot();
     let mut ev = crate::hooks::Event {
         entity: entity.uuid(),
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         cause,
         from: crate::hooks::Place::looking(entity.pos(), rot.y_rot, rot.x_rot),
         to,

@@ -3,6 +3,7 @@
 
 use soulshale_abi::ai::{ContextGoalSpec, GoalInfo, GoalSpec, NpcSpec, PathPoint, goal_clear};
 use soulshale_abi::{BlockPos, Key, Uuid, Vec3, WorldHandle};
+use soulshale_data::names;
 use soulshale_plugin_host::PluginGoal;
 use soulshale_plugin_host::api::{AiRead, AiWrite, Error, Result, keys};
 
@@ -176,7 +177,7 @@ impl AiWrite for PluginWorld<'_> {
         if !valid_pos(pos) || !spec.yaw.is_finite() || !spec.pitch.is_finite() {
             return Err(Error::invalid("the position or rotation is out of range"));
         }
-        if kind == "minecraft:player" {
+        if kind == names::entity_type::PLAYER {
             check_profile_name(name)?;
         }
         let uuid = spec.uuid.to_u128();

@@ -4,6 +4,7 @@
 //! writes. When the second write is refused, the first slot gets its old stack back: the call
 //! changes both slots or neither, and the items in them are never copied or lost.
 
+use soulshale_data::names;
 use soulshale_game::item::ItemStack;
 use soulshale_game::level::Level;
 use soulshale_plugin_host::api::{Error, Result};
@@ -150,8 +151,8 @@ pub(super) fn drop_slot(
     let slot = EntitySlot::Inventory(slot as usize);
     let source = items::slot_get(entities, id, slot);
     let drop = SlotDrop::prepare(source, expected, count, nbt)?;
-    let uuid =
-        super::entity_ops::spawn_entity(w, "minecraft:item", pos, nbt).map_err(Error::code)?;
+    let uuid = super::entity_ops::spawn_entity(w, names::entity_type::ITEM, pos, nbt)
+        .map_err(Error::code)?;
     let level = w.0.level_mut();
     drop.commit(level, uuid, |level, source, rest| {
         items::slot_get(&level.entities, id, slot) == *source

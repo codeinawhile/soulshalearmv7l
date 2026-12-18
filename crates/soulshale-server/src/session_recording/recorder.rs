@@ -7,6 +7,7 @@
 //! players while it ticks. Players are kept by UUID, so one keeps its anonymous id when it
 //! changes dimension.
 
+use soulshale_data::names;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -151,7 +152,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn is_overworld(global: &crate::global::Global, world: WorldId) -> bool {
-    global.world.dimensions.name(world) == Some("minecraft:overworld")
+    global.world.dimensions.name(world) == Some(names::dimension::OVERWORLD)
 }
 
 impl Recorder {

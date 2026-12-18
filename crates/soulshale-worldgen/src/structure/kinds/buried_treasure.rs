@@ -4,6 +4,7 @@ use serde_json::Value;
 use soulshale_base::{BlockPos, ChunkPos, Direction};
 use soulshale_chunk::HeightmapKind;
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 
 use soulshale_nbt::Compound;
 
@@ -16,7 +17,7 @@ use crate::structure::{
 use crate::template::BoundingBox;
 
 /// `BuiltInLootTables.BURIED_TREASURE`.
-const LOOT_TABLE: &str = "minecraft:chests/buried_treasure";
+const LOOT_TABLE: &str = names::loot_table::CHESTS_BURIED_TREASURE;
 
 /// `BuriedTreasureStructure`.
 #[derive(Debug)]
@@ -52,7 +53,11 @@ impl BuriedTreasurePiece {
     /// `new BuriedTreasurePiece(offset)`.
     pub fn new(offset: BlockPos) -> Self {
         Self {
-            base: PieceBase::new("minecraft:btp", 0, BoundingBox::of_block(offset)),
+            base: PieceBase::new(
+                names::worldgen::structure_piece::BTP,
+                0,
+                BoundingBox::of_block(offset),
+            ),
         }
     }
 }

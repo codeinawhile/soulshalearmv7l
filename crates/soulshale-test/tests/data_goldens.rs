@@ -564,3 +564,21 @@ fn data_pack() {
     }
     assert_none(&errors);
 }
+
+/// The plugin SDK's names (`crates/soulshale-keys/names.txt`) are those of the pinned version:
+/// `cargo xtask keys` writes them.
+#[test]
+fn plugin_sdk_names_are_current() {
+    use soulshale_datagen::codegen::names::{Names, keys_file};
+    let path = workspace_root().join("crates/soulshale-keys/names.txt");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let names = Names::read(std::path::Path::new(soulshale_data::VANILLA_DATA_DIR))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = keys_file(&names, soulshale_data::version::VERSION_ID, &old)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        new == old,
+        "{} is not the pinned version's: run `cargo xtask keys`",
+        path.display()
+    );
+}

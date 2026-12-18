@@ -2,6 +2,7 @@
 //! equipment, resource packs, its player list entry, books and sign editors) and its item
 //! cooldowns.
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_abi::players::{
@@ -125,9 +126,9 @@ pub(super) fn send_sign(s: &Services, player: u128, pos: AbiPos, spec: &SignSpec
     soulshale_nbt::write::write_network_compound(&nbt, &mut bytes)
         .map_err(|_| Error::invalid("the sign's text is too large"))?;
     let kind = if spec.flags & sign_flag::HANGING != 0 {
-        "minecraft:hanging_sign"
+        names::block_entity_type::HANGING_SIGN
     } else {
-        "minecraft:sign"
+        names::block_entity_type::SIGN
     };
     let kind = soulshale_data::registry::BLOCK_ENTITY_TYPE
         .id(kind)
@@ -346,7 +347,7 @@ pub(super) fn set_cooldown(
 pub(super) fn open_book(w: &mut PluginWorld<'_>, player: u128, book: Handle) -> Result<()> {
     let mut stack = w.1.plugin().item_stacks.get(book)?;
     let kind = soulshale_game::item::item_id(&stack).name();
-    if kind != "minecraft:written_book" && kind != "minecraft:writable_book" {
+    if kind != names::item::WRITTEN_BOOK && kind != names::item::WRITABLE_BOOK {
         return Err(Error::invalid("the stack is no book"));
     }
     let world = w.0.id();

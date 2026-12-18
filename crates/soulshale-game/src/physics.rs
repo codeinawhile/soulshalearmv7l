@@ -15,6 +15,7 @@ use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_data::block::property::{BOTTOM, DISTANCE, LEVEL};
 use soulshale_data::block::{BlockState, CollisionGrid, Shape, flags, ids};
 use soulshale_data::fluid::FluidState;
+use soulshale_data::names;
 
 use crate::state::level::fluid_shapes::FluidShapes;
 
@@ -1385,28 +1386,22 @@ fn clip_with(
 #[cfg(test)]
 mod tests;
 
-fn fluid_ids(names: [&str; 2]) -> [u16; 2] {
-    names.map(|n| soulshale_data::registry::FLUID.id(n).unwrap_or(u16::MAX))
+fn fluid_id(name: &str) -> u16 {
+    soulshale_data::registry::FLUID.id(name).unwrap_or(u16::MAX)
 }
 
 /// Whether a block holds water (`FluidTags.WATER`).
 pub fn is_water(state: BlockState) -> bool {
-    static IDS: std::sync::OnceLock<[u16; 2]> = std::sync::OnceLock::new();
+    static ID: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     let f = state.fluid_state();
-    !f.is_empty()
-        && IDS
-            .get_or_init(|| fluid_ids(["minecraft:water", "minecraft:flowing_water"]))
-            .contains(&f.info().fluid)
+    !f.is_empty() && f.info().fluid == *ID.get_or_init(|| fluid_id(names::fluid::WATER))
 }
 
 /// Whether a block holds lava (`FluidTags.LAVA`).
 pub fn is_lava(state: BlockState) -> bool {
-    static IDS: std::sync::OnceLock<[u16; 2]> = std::sync::OnceLock::new();
+    static ID: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     let f = state.fluid_state();
-    !f.is_empty()
-        && IDS
-            .get_or_init(|| fluid_ids(["minecraft:lava", "minecraft:flowing_lava"]))
-            .contains(&f.info().fluid)
+    !f.is_empty() && f.info().fluid == *ID.get_or_init(|| fluid_id(names::fluid::LAVA))
 }
 
 /// `Mth.DEG_TO_RAD` (`(float) (Math.PI / 180.0)`): Vanilla turns float degrees into radians

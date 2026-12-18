@@ -3,6 +3,7 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 use soulshale_base::jcast;
+use soulshale_data::names;
 
 impl ServerWorld {
     /// What this world does for the running session at the start of its tick
@@ -18,7 +19,7 @@ impl ServerWorld {
             .diagnostics
             .session
             .duties(self.id(), self.dimension());
-        let overworld = self.dimension() == "minecraft:overworld";
+        let overworld = self.dimension() == names::dimension::OVERWORLD;
         if let Some(target) = duties.snapshot {
             self.save(true, false);
             // The saved data is written in the background: the copy needs it on disk.

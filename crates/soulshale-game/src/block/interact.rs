@@ -4,6 +4,7 @@
 //! copper golem statues (`CopperGolemStatueBlock`).
 
 use crate::actions::{BlockNbt, Game, Spawn};
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Direction, Vec3};
@@ -155,7 +156,11 @@ fn flower_pot_use_item_on(
     }
     level.set_block_and_update(pos, pot.default_state());
     level.game_event_at(Some(ctx.player), events().block_change, pos);
-    level.award_stat(ctx.player, Stat::custom_named("minecraft:pot_flower"), 1);
+    level.award_stat(
+        ctx.player,
+        Stat::custom_named(names::custom_stat::POT_FLOWER),
+        1,
+    );
     if !ctx.infinite {
         stack.shrink(1);
     }
@@ -281,7 +286,7 @@ fn pumpkin_use_item_on(
         Direction::North => (0, -1),
         _ => (0, 0),
     };
-    let seeds_list = interact_loot(level, "minecraft:carve/pumpkin", state);
+    let seeds_list = interact_loot(level, names::loot_table::CARVE_PUMPKIN, state);
     let Some(seeds_list) = shear_block_event(level, state, pos, ctx, stack, seeds_list) else {
         return ItemInteraction::Done(Interaction::Pass);
     };
@@ -371,7 +376,7 @@ pub fn cave_vines_use(
     if !state.flag(BERRIES) {
         return Interaction::Pass;
     }
-    let harvest = interact_loot(level, "minecraft:harvest/cave_vine", state);
+    let harvest = interact_loot(level, names::loot_table::HARVEST_CAVE_VINE, state);
     let Some(harvest) = harvest_event(level, source, hand, pos, harvest) else {
         return Interaction::Pass;
     };
@@ -427,7 +432,7 @@ fn sweet_berry_use_without_item(
     if state.get(AGE).unwrap_or(0) <= 1 {
         return Interaction::Pass;
     }
-    let harvest = interact_loot(level, "minecraft:harvest/sweet_berry_bush", state);
+    let harvest = interact_loot(level, names::loot_table::HARVEST_SWEET_BERRY_BUSH, state);
     let hand = u32::from(!ctx.main_hand);
     let Some(harvest) = harvest_event(level, Some(ctx.player), hand, pos, harvest) else {
         return Interaction::Pass;

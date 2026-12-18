@@ -1,6 +1,7 @@
 //! What a player's surroundings do to it: fluids, portals, honey, block effects, fire and lightning.
 
 use crate::actions::{EffectActions, Game, MobActions, MobLiving, PlayerUse, PortalActions, Spawn};
+use soulshale_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
@@ -45,7 +46,7 @@ pub(super) fn update_fluids(
             impulse = impulse + fluid_impulse(entity, env, true, 0.014);
         }
         if contact.in_lava() {
-            let scale = if env.dimension == "minecraft:the_nether" {
+            let scale = if env.dimension == names::dimension::THE_NETHER {
                 0.007
             } else {
                 0.002_333_333_333_333_333_5
@@ -115,9 +116,9 @@ fn water_splash(entity: &EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'
     let speed =
         ((v.x * v.x * point_two + v.y * v.y + v.z * v.z * point_two).sqrt() as f32 * 0.2).min(1.0);
     let sound = if speed < 0.25 {
-        "minecraft:entity.player.splash"
+        names::sound_event::ENTITY_PLAYER_SPLASH
     } else {
-        "minecraft:entity.player.splash.high_speed"
+        names::sound_event::ENTITY_PLAYER_SPLASH_HIGH_SPEED
     };
     let r = &mut player.survival.random;
     let pitch = 1.0 + (r.next_float() - r.next_float()) * 0.4;
@@ -186,7 +187,7 @@ pub(super) fn enter_portals(
         portal.set_inside(PortalKind::Nether, pos);
     }
     if let Some(pos) = portals.end {
-        if env.dimension == "minecraft:the_end" && !portal.seen_credits {
+        if env.dimension == names::dimension::THE_END && !portal.seen_credits {
             // `showEndCredits`.
             portal.seen_credits = true;
             if !portal.won_game {
@@ -259,7 +260,7 @@ fn honey_slide(
     crate::advancements::tracking::reset_fall_distance(player);
     // `maybeDoSlideEffects` (the level random).
     if env.random.next_int_bounded(5) == 0 {
-        player_sound(env, id, p, "minecraft:block.honey_block.slide");
+        player_sound(env, id, p, names::sound_event::BLOCK_HONEY_BLOCK_SLIDE);
     }
     if env.random.next_int_bounded(5) == 0 {
         env.out.push(Effect::Tracking {
@@ -406,7 +407,7 @@ fn apply_step(
                 env.out,
                 None,
                 pos,
-                "minecraft:entity.generic.burn",
+                names::sound_event::ENTITY_GENERIC_BURN,
                 SoundSource::Players,
                 0.4,
                 pitch,
@@ -443,7 +444,13 @@ fn melt_snow_allowed(
     let uuid = entity.as_ref().uuid();
     event_world(env, entity, player, |hooks, world| {
         let air = soulshale_data::block::BlockState::AIR;
-        crate::hook_events::change_block(hooks, world, (uuid, "minecraft:player"), snow, air)
+        crate::hook_events::change_block(
+            hooks,
+            world,
+            (uuid, names::entity_type::PLAYER),
+            snow,
+            air,
+        )
     })
 }
 
@@ -558,7 +565,8 @@ pub(super) fn apply_block_effects(
         // ([`event_world`]).
         let uuid = entity.as_ref().uuid();
         event_world(env, entity, player, |hooks, world| {
-            let veto = crate::gameplay_actions::inside_veto(hooks, world, uuid, "minecraft:player");
+            let player_type = names::entity_type::PLAYER;
+            let veto = crate::gameplay_actions::inside_veto(hooks, world, uuid, player_type);
             blocks::inside_walk(access, facts, way, &path, ahead, veto, each)
         })
     } else {
@@ -676,7 +684,7 @@ fn extinguish_sound(player: &mut PlayerData, env: &mut Env<'_>, id: EntityId, po
         env.out,
         Some(id),
         pos,
-        "minecraft:entity.generic.extinguish_fire",
+        names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE,
         SoundSource::Players,
         0.7,
         pitch,
@@ -694,7 +702,7 @@ fn combust(
     by: Combuster,
 ) {
     let ticks = if crate::hook_events::wants_combust(env.hooks) {
-        let me = (entity.as_ref().uuid(), "minecraft:player");
+        let me = (entity.as_ref().uuid(), names::entity_type::PLAYER);
         event_world(env, entity, player, |hooks, world| {
             crate::hook_events::combust_ticks(hooks, world, me, ticks, by)
         })
@@ -712,7 +720,8 @@ fn ignite_for_ticks(
     player: &mut PlayerData,
     ticks: i32,
 ) {
-    let burning = Game::equipment_attribute(data, &player.inventory, "minecraft:burning_time", 1.0);
+    let burning =
+        Game::equipment_attribute(data, &player.inventory, names::attribute::BURNING_TIME, 1.0);
     let ticks = Game::burning_ticks(ticks, burning);
     let s = &mut player.survival;
     if s.fire_ticks < ticks {

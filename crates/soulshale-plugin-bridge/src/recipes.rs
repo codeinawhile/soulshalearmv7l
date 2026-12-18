@@ -7,6 +7,7 @@ use soulshale_abi::recipes::{
     PatternKey, Recipe, RecipeChoice, RecipeIngredient, choice_kind, recipe_category, recipe_type,
 };
 use soulshale_abi::{ItemStack as Handle, Items, Str, Uuid as AbiUuid, WorldHandle, status};
+use soulshale_data::names;
 use soulshale_data::registry::ITEM;
 use soulshale_game::item::ItemStack;
 use soulshale_game::recipe::{
@@ -272,8 +273,10 @@ pub(super) fn add(global: &dyn PluginFrame, id: String, json: Value) -> Result<b
     if plugin.contains(&id) || game.recipes.contains(&id) && !plugin.is_removed(&id) {
         return Ok(false);
     }
-    Recipes::check(&id, &json, &|tag| game.tag_entries("minecraft:item", tag))
-        .map_err(|e| Error::invalid(format!("the recipe manager rejects the recipe: {e}")))?;
+    Recipes::check(&id, &json, &|tag| {
+        game.tag_entries(names::registry::ITEM, tag)
+    })
+    .map_err(|e| Error::invalid(format!("the recipe manager rejects the recipe: {e}")))?;
     if !global.parts().systems.packs.plugin_recipes.insert(id, json) {
         return Ok(false);
     }

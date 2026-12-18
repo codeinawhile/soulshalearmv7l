@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use soulshale_world::entity::{EntityFlags, EntityId};
 
 use super::super::goals::can_attack;
@@ -263,10 +264,12 @@ fn mob_visibility(
                 .name(stack.item)
                 .unwrap_or("")
             {
-                "minecraft:skeleton_skull" => &["minecraft:skeleton"],
-                "minecraft:zombie_head" => &["minecraft:zombie"],
-                "minecraft:creeper_head" => &["minecraft:creeper"],
-                "minecraft:piglin_head" => &["minecraft:piglin", "minecraft:piglin_brute"],
+                names::item::SKELETON_SKULL => &[names::entity_type::SKELETON],
+                names::item::ZOMBIE_HEAD => &[names::entity_type::ZOMBIE],
+                names::item::CREEPER_HEAD => &[names::entity_type::CREEPER],
+                names::item::PIGLIN_HEAD => {
+                    &[names::entity_type::PIGLIN, names::entity_type::PIGLIN_BRUTE]
+                }
                 _ => &[],
             };
             fooled.contains(&viewer.name()).then_some(0.5)

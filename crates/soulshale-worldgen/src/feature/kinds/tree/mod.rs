@@ -61,10 +61,12 @@ impl TreeBlocks {
     /// Resolves the tags from the data packs.
     pub fn new(parser: &FeatureParser<'_>) -> Self {
         Self {
-            leaves: parser.block_tag("minecraft:leaves"),
-            logs: parser.block_tag("minecraft:logs"),
-            replaceable_by_trees: parser.block_tag("minecraft:replaceable_by_trees"),
-            prevents_nearby_leaf_decay: parser.block_tag("minecraft:prevents_nearby_leaf_decay"),
+            leaves: parser.block_tag(soulshale_data::tags::block::LEAVES.name()),
+            logs: parser.block_tag(soulshale_data::tags::block::LOGS.name()),
+            replaceable_by_trees: parser
+                .block_tag(soulshale_data::tags::block::REPLACEABLE_BY_TREES.name()),
+            prevents_nearby_leaf_decay: parser
+                .block_tag(soulshale_data::tags::block::PREVENTS_NEARBY_LEAF_DECAY.name()),
         }
     }
 

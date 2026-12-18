@@ -2,6 +2,7 @@
 //! `players/data/<uuid>.dat` (gzip-compressed named NBT, the previous version kept as
 //! `<uuid>.dat_old`), `players/stats/<uuid>.json` and `players/advancements/<uuid>.json`.
 
+use soulshale_data::names;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -132,7 +133,7 @@ impl PlayerRecordStore for PlayerFiles {
             let dimension = data
                 .get("Dimension")
                 .and_then(soulshale_nbt::Tag::as_str)
-                .unwrap_or("minecraft:overworld");
+                .unwrap_or(names::dimension::OVERWORLD);
             return j.stage_player(uuid, dimension, &crate::Compression::Gzip.compress(&raw)?);
         }
         files::write_gzip_nbt(&self.path(uuid), data, true)

@@ -4,6 +4,7 @@
 
 use soulshale_abi::inventories::MerchantMenuInfo;
 use soulshale_abi::{BlockPos as AbiPos, Key, Uuid};
+use soulshale_data::names;
 use soulshale_game::hooks::LentMenu;
 use soulshale_game::menu;
 use soulshale_gamedata::trading::MerchantOffers;
@@ -79,7 +80,7 @@ pub(super) fn open_bound(
 ) -> Result<u32> {
     let at = soulshale_base::BlockPos::new(pos.x, pos.y, pos.z);
     let level = w.0.level_mut();
-    if menu_type != "minecraft:ender_chest" && level.loaded_block(at).is_none() {
+    if menu_type != names::block::ENDER_CHEST && level.loaded_block(at).is_none() {
         return Err(Error::invalid("the menu's block is not loaded"));
     }
     let id = level

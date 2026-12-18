@@ -2,6 +2,7 @@
 //! stopwatch, test, version, waypoint.
 
 use soulshale_command::{ArgumentType, Builder, Dispatcher, StringKind, argument, literal};
+use soulshale_data::names;
 
 use super::{
     CommandId, FetchProfileOp, RandomOp, SoulshaleOp, StopwatchOp, TestOp, WaypointOp, level,
@@ -228,7 +229,7 @@ pub(super) fn register_soulshale(d: &mut Dispatcher<CommandId>, options: super::
                                 argument(
                                     "type",
                                     ArgumentType::Resource {
-                                        registry: "minecraft:entity_type",
+                                        registry: names::registry::ENTITY_TYPE,
                                     },
                                 )
                                 .executes(run(SoulshaleOp::Entities)),
@@ -820,7 +821,7 @@ pub(super) fn register_test(d: &mut Dispatcher<CommandId>) {
         argument(
             "tests",
             ArgumentType::ResourceSelector {
-                registry: "minecraft:test_instance",
+                registry: names::registry::TEST_INSTANCE,
             },
         )
         .suggests(suggest::TEST_INSTANCES)

@@ -15,6 +15,7 @@ use soulshale_base::{BlockPos, SectionPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_data::block::property::{AGE, OPEN};
 use soulshale_data::item::ids as items;
+use soulshale_data::names;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::EntityId;
 
@@ -990,9 +991,9 @@ fn target_is_villager(t: &Tick<'_, '_>, memory: M) -> Option<EntityId> {
 /// `CropBlock.getMaxAge` of a crop block.
 fn crop_max_age(state: BlockState) -> Option<i32> {
     match state.block().name() {
-        "minecraft:wheat" | "minecraft:carrots" | "minecraft:potatoes" => Some(7),
-        "minecraft:beetroots" => Some(3),
-        "minecraft:torchflower_crop" => Some(2),
+        names::block::WHEAT | names::block::CARROTS | names::block::POTATOES => Some(7),
+        names::block::BEETROOTS => Some(3),
+        names::block::TORCHFLOWER_CROP => Some(2),
         _ => None,
     }
 }
@@ -1006,18 +1007,18 @@ fn crop_growing(state: BlockState) -> bool {
 }
 
 fn is_farmland(state: BlockState) -> bool {
-    state.block().name() == "minecraft:farmland"
+    state.block().name() == names::block::FARMLAND
 }
 
 /// The crop block a plantable seed places.
 fn seed_block(item: u16) -> Option<&'static str> {
     Some(match item {
-        i if i == items::WHEAT_SEEDS.0 => "minecraft:wheat",
-        i if i == items::POTATO.0 => "minecraft:potatoes",
-        i if i == items::CARROT.0 => "minecraft:carrots",
-        i if i == items::BEETROOT_SEEDS.0 => "minecraft:beetroots",
-        i if i == items::TORCHFLOWER_SEEDS.0 => "minecraft:torchflower_crop",
-        i if i == items::PITCHER_POD.0 => "minecraft:pitcher_crop",
+        i if i == items::WHEAT_SEEDS.0 => names::item::WHEAT,
+        i if i == items::POTATO.0 => names::block::POTATOES,
+        i if i == items::CARROT.0 => names::block::CARROTS,
+        i if i == items::BEETROOT_SEEDS.0 => names::block::BEETROOTS,
+        i if i == items::TORCHFLOWER_SEEDS.0 => names::block::TORCHFLOWER_CROP,
+        i if i == items::PITCHER_POD.0 => names::block::PITCHER_CROP,
         _ => return None,
     })
 }

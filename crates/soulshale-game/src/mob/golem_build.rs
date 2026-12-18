@@ -6,6 +6,7 @@ use soulshale_base::{BlockPos, Direction, Vec3};
 use soulshale_block::StateExt;
 use soulshale_data::block::property::FACING;
 use soulshale_data::block::{BlockId, BlockState, ids as block_ids};
+use soulshale_data::names;
 use soulshale_world::entity::{EntityId, Rotation};
 
 use super::{Kind, MobData};
@@ -247,7 +248,7 @@ fn copper_chest_of(block: BlockId) -> Option<BlockId> {
         "waxed_copper_block" => "waxed_copper_chest".to_owned(),
         other => format!("{other}_chest"),
     };
-    BlockId::by_name(&chest).or_else(|| BlockId::by_name("minecraft:copper_chest"))
+    BlockId::by_name(&chest).or_else(|| BlockId::by_name(names::block::COPPER_CHEST))
 }
 
 /// `spawnGolemInWorld`: clears the pattern, adds the golem at `spawn` and updates the

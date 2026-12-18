@@ -3,6 +3,7 @@
 //!
 //! [`TrackerOutput::fan_out`]: soulshale_world::tracking::TrackerOutput::fan_out
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_base::Vec3;
@@ -502,12 +503,12 @@ fn cloud_data(out: &mut Vec<u8>, cloud: &crate::effect::cloud::CloudData, all: b
     let color = cloud.particle_color();
     if cloud.dragon_breath {
         item(out, 10, serializer::PARTICLE, |o| {
-            write_varint(o, particle_id("minecraft:dragon_breath"));
+            write_varint(o, particle_id(names::particle_type::DRAGON_BREATH));
             o.extend_from_slice(&1.0_f32.to_be_bytes());
         });
     } else if all || color != -1 {
         item(out, 10, serializer::PARTICLE, |o| {
-            write_varint(o, particle_id("minecraft:entity_effect"));
+            write_varint(o, particle_id(names::particle_type::ENTITY_EFFECT));
             o.extend_from_slice(&color.to_be_bytes());
         });
     }

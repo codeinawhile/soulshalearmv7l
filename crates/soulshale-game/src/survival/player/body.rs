@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use soulshale_data::names;
 
 /// `hurtArmor` → `doHurtEquipment`: each armour piece takes `hurtAndBreak(max(1, damage / 4))`
 /// (Unbreaking through the `item_damage` effects, the break event of its slot).
@@ -98,7 +99,14 @@ pub(super) fn update_swimming(
     let kind = crate::hooks::EventKind::EntityToggle;
     if event_world_if(env, entity, player, kind, true, |hooks, world| {
         let swim = crate::gameplay_events::toggle_kind::SWIM;
-        crate::gameplay_events::toggle(hooks, world, uuid, "minecraft:player", swim, swimming)
+        crate::gameplay_events::toggle(
+            hooks,
+            world,
+            uuid,
+            names::entity_type::PLAYER,
+            swim,
+            swimming,
+        )
     }) {
         entity.set_flags(EntityFlags::SWIMMING, swimming);
     }

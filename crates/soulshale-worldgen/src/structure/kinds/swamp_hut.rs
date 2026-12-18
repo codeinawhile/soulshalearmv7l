@@ -6,6 +6,7 @@ use soulshale_chunk::HeightmapKind;
 use soulshale_data::block::property::STAIRS_SHAPE;
 use soulshale_data::block::values::StairsShape;
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 
 use soulshale_nbt::Compound;
 
@@ -54,7 +55,16 @@ impl SwampHutPiece {
     /// `new SwampHutPiece(random, west, north)` with the direction already drawn.
     pub fn new(west: i32, north: i32, direction: Direction) -> Self {
         Self {
-            scattered: ScatteredPiece::new("minecraft:tesh", west, 64, north, 7, 7, 9, direction),
+            scattered: ScatteredPiece::new(
+                names::worldgen::structure_piece::TESH,
+                west,
+                64,
+                north,
+                7,
+                7,
+                9,
+                direction,
+            ),
             spawned_witch: false,
             spawned_cat: false,
         }
@@ -150,13 +160,13 @@ impl StructurePiece for SwampHutPiece {
         if !self.spawned_witch && chunk_bb.is_inside(pos) {
             self.spawned_witch = true;
             level.add_fresh_entity(
-                entity_tag("minecraft:witch", x, y, z).with("PersistenceRequired", true),
+                entity_tag(names::entity_type::WITCH, x, y, z).with("PersistenceRequired", true),
             );
         }
         if !self.spawned_cat && chunk_bb.is_inside(pos) {
             self.spawned_cat = true;
             level.add_fresh_entity(
-                entity_tag("minecraft:cat", x, y, z).with("PersistenceRequired", true),
+                entity_tag(names::entity_type::CAT, x, y, z).with("PersistenceRequired", true),
             );
         }
     }

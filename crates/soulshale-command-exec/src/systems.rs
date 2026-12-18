@@ -3,6 +3,7 @@
 //! profilers. Each sits behind its own lock, held only for one command's change. The
 //! scoreboard, the command storage and the scheduled functions are the world's saved data.
 
+use soulshale_data::names;
 use soulshale_plugin_host::lockcheck::{CheckedMutex, CheckedMutexGuard, CheckedRwLock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -314,7 +315,8 @@ impl GameSystems {
         }
         // Paper 26 keeps the scheduled functions in the overworld's folder.
         let paper = || {
-            let overworld = soulshale_storage::dimension_dir(data.dir(), "minecraft:overworld");
+            let overworld =
+                soulshale_storage::dimension_dir(data.dir(), names::dimension::OVERWORLD);
             soulshale_storage::read_saved_data(&overworld, SCHEDULED_EVENTS).unwrap_or_else(|e| {
                 log::error!("Cannot read {SCHEDULED_EVENTS} of the overworld: {e}");
                 None

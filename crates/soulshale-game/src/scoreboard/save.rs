@@ -2,6 +2,7 @@
 //! (`ScoreboardSaveData.Packed.CODEC`). Fields at their default are left out, like Vanilla's
 //! `optionalFieldOf` with a default.
 
+use soulshale_data::names;
 use soulshale_nbt::{Compound, List, Tag};
 use soulshale_protocol::text::{Component, Style};
 
@@ -35,14 +36,14 @@ pub fn slot_by_name(name: &str) -> Option<u8> {
 /// `NumberFormatTypes.CODEC`: the type and its fields.
 fn format_to_nbt(format: &NumberFormat) -> Tag {
     let (mut c, kind) = match format {
-        NumberFormat::Blank => (Compound::new(), "minecraft:blank"),
+        NumberFormat::Blank => (Compound::new(), names::number_format_type::BLANK),
         NumberFormat::Styled(style) => match style.to_nbt() {
-            Tag::Compound(c) => (c, "minecraft:styled"),
-            _ => (Compound::new(), "minecraft:styled"),
+            Tag::Compound(c) => (c, names::number_format_type::STYLED),
+            _ => (Compound::new(), names::number_format_type::STYLED),
         },
         NumberFormat::Fixed(value) => (
             Compound::new().with("value", value.to_nbt()),
-            "minecraft:fixed",
+            names::number_format_type::FIXED,
         ),
     };
     c.insert("type", kind);

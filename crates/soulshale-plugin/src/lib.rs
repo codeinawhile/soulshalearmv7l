@@ -86,6 +86,9 @@ pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;
 pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHandle};
+/// Vanilla's registry entry and tag names as typed constants (`keys::block::STONE`,
+/// `keys::tag::block::LOGS`), for [`Key::named`].
+pub use soulshale_keys as keys;
 pub use text::Text;
 pub use value::Value;
 pub use world::{BlockState, ChunkCapture, World, WorldMut};

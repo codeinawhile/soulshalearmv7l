@@ -5,6 +5,7 @@
 //! stack's patch or the item's default component) and shows
 //! the totem animation (entity event 35).
 
+use soulshale_data::names;
 use soulshale_protocol::codec::Reader;
 use soulshale_protocol::packets::play::clientbound::EntityEvent;
 use soulshale_world::entity::EntityId;
@@ -23,7 +24,8 @@ pub fn death_protection(
     if stack.is_empty() {
         return None;
     }
-    let id = soulshale_data::registry::DATA_COMPONENT_TYPE.id("minecraft:death_protection")?;
+    let id = soulshale_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::DEATH_PROTECTION)?;
     if let Some(p) = stack.patch() {
         if let Some(v) = p.get(id) {
             return Some(decode_effects(data, v));

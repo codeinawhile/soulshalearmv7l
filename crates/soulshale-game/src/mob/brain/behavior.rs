@@ -10,6 +10,7 @@
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
+use soulshale_data::names;
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::SwingAnimation;
 use soulshale_protocol::packets::play::serverbound::Hand;
@@ -877,7 +878,7 @@ fn projectile_range(t: &Tick<'_, '_>) -> Option<f64> {
         return None;
     }
     let name = crate::item::item_id(held).name();
-    (m.kind == Kind::Piglin && name == "minecraft:crossbow").then_some(8.0)
+    (m.kind == Kind::Piglin && name == names::item::CROSSBOW).then_some(8.0)
 }
 
 /// `BehaviorUtils.isWithinAttackRange(body, target, margin)`.

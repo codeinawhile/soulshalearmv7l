@@ -15,6 +15,7 @@ mod mask;
 pub mod providers;
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rustc_hash::FxHashMap;
@@ -468,7 +469,7 @@ impl CarverRegistry {
     /// Reads `minecraft:worldgen/carver` of `packs`.
     pub fn load(packs: &LoadedPacks) -> Result<Self, Error> {
         let mut registry = Self::default();
-        if let Some(entries) = packs.registry("minecraft:worldgen/carver") {
+        if let Some(entries) = packs.registry(names::registry::WORLDGEN_CARVER) {
             for entry in entries.entries() {
                 let json: Value = serde_json::from_str(entry.json.get())
                     .map_err(|e| Error::new(format!("carver {}: {e}", entry.id)))?;

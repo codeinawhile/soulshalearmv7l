@@ -5,6 +5,7 @@
 //! world generation settings moved into saved data (`data/minecraft/*.dat`, see
 //! [`saved_data`](crate::saved_data)). Fields this server does not handle are kept as they are.
 
+use soulshale_data::names;
 use std::io;
 use std::path::Path;
 
@@ -290,7 +291,7 @@ impl LevelData {
                 _ => 0.0,
             };
             out.spawn = Some(Spawn {
-                dimension: "minecraft:overworld".to_owned(),
+                dimension: names::dimension::OVERWORLD.to_owned(),
                 pos: [x, y, z].map(|v| i32::try_from(v).unwrap_or(0)),
                 yaw: angle,
                 pitch: 0.0,
@@ -360,7 +361,7 @@ impl LevelData {
         data.insert("DataVersion", DATA_VERSION);
         data.insert("GameType", self.game_type);
         let spawn = self.spawn.clone().unwrap_or(Spawn {
-            dimension: "minecraft:overworld".to_owned(),
+            dimension: names::dimension::OVERWORLD.to_owned(),
             pos: [0; 3],
             yaw: 0.0,
             pitch: 0.0,
@@ -408,7 +409,7 @@ impl Spawn {
             dimension: spawn
                 .get("dimension")
                 .and_then(Tag::as_str)
-                .unwrap_or("minecraft:overworld")
+                .unwrap_or(names::dimension::OVERWORLD)
                 .to_owned(),
             pos: match spawn.get("pos") {
                 Some(Tag::IntArray(pos)) if pos.len() == 3 => [pos[0], pos[1], pos[2]],

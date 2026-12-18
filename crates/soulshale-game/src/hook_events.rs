@@ -7,6 +7,7 @@ use crate::hooks::EventKind;
 pub use crate::hooks::codes::{combust_cause, regain_reason};
 use soulshale_base::BlockPos;
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 
 use crate::hooks::{Event, GameHooks, HookWorld, item_snbt};
 use crate::item::ItemStack;
@@ -31,7 +32,7 @@ pub fn food_level(
     }
     let mut ev = Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         value: i64::from(level),
         item: item.map(item_snbt).unwrap_or_default(),
         ..Event::new(EventKind::PlayerFoodLevelChange)
@@ -452,7 +453,7 @@ pub fn entity_drop_item(
         entity: dropper,
         entity_type: kind.name().to_owned(),
         other: item,
-        other_type: "minecraft:item".to_owned(),
+        other_type: names::entity_type::ITEM.to_owned(),
         key: stack.name().to_owned(),
         ..Event::new(EventKind::EntityDropItem)
     };

@@ -2,6 +2,7 @@
 //! `FarmlandBlock.fallOn` trampling.
 
 use crate::actions::{Game, PlayerActions};
+use soulshale_data::names;
 
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_block::StateExt;
@@ -152,7 +153,7 @@ pub fn honey_effect(
             env.out,
             None,
             pos,
-            "minecraft:block.honey_block.slide",
+            names::sound_event::BLOCK_HONEY_BLOCK_SLIDE,
             soulshale_protocol::packets::play::clientbound::SoundSource::Neutral,
             1.0,
             1.0,

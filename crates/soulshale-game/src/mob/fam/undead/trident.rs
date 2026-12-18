@@ -10,6 +10,7 @@
 )]
 
 use crate::actions::{ExperienceOrbActions, Game};
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Vec3};
@@ -193,9 +194,9 @@ fn hit_block(
     d.in_ground = true;
     let pitch = 1.2 / (own.next_float() * 0.2 + 0.9);
     let ground_sound = if d.arrow_hit_sound {
-        "minecraft:entity.arrow.hit"
+        names::sound_event::ENTITY_ARROW_HIT
     } else {
-        "minecraft:item.trident.hit_ground"
+        names::sound_event::ITEM_TRIDENT_HIT_GROUND
     };
     sound(t, pos, ground_sound, 1.0, pitch);
     d.shake = 7;
@@ -272,7 +273,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
             d.removed = true;
         } else {
             if d.ints[2] & RETURNING == 0 {
-                sound(t, pos, "minecraft:item.trident.return", 10.0, 1.0);
+                sound(t, pos, names::sound_event::ITEM_TRIDENT_RETURN, 10.0, 1.0);
             }
             d.ints[2] |= RETURNING;
             let v = eye - pos;
@@ -358,7 +359,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
                 // `projectileReceivesSideEffectsOnHit(wasHurt)`: the hit sound and the bounce
                 // (`deflect(REVERSE, .., (0.02, 0.2, 0.02))`), not for an enderman that dodged.
                 if hit_entity(t, &mut d, target, pos) {
-                    sound(t, pos, "minecraft:item.trident.hit", 1.0, 1.0);
+                    sound(t, pos, names::sound_event::ITEM_TRIDENT_HIT, 1.0, 1.0);
                     velocity = velocity.multiply(-0.01, -0.1, -0.01);
                     let turn = 170.0 + own.next_float() * 20.0;
                     rot.y_rot += turn;
@@ -480,7 +481,7 @@ fn hit_entity(
         .owner
         .filter(|o| t.ents.store.contains(*o))
         .unwrap_or(t.id);
-    let kind = t.env.types.named("minecraft:trident");
+    let kind = t.env.types.named(names::entity_type::TRIDENT);
     let mut source = combat::entity_source(t.ents, kind, owner, t.id);
     source.position = Some(pos);
     // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
@@ -548,7 +549,7 @@ pub(crate) fn forced_hit(t: &mut MissileTick<'_, '_>, target: EntityId, at: Vec3
     let mut own = soulshale_base::random::LegacyRandom::from_state(d.random_state);
     crate::mob::attack::aim_deflect(t.ents, target, d.owner, d.owner);
     if hit_entity(t, &mut d, target, at) {
-        sound(t, at, "minecraft:item.trident.hit", 1.0, 1.0);
+        sound(t, at, names::sound_event::ITEM_TRIDENT_HIT, 1.0, 1.0);
         let turn = 170.0 + own.next_float() * 20.0;
         if let Some(mut e) = t.ents.store.get_mut(t.id) {
             e.set_velocity(velocity.multiply(-0.01, -0.1, -0.01));
@@ -650,9 +651,9 @@ pub fn save(d: &MissileData, out: &mut Compound) {
     out.insert(
         "SoundEvent",
         if d.arrow_hit_sound {
-            "minecraft:entity.arrow.hit"
+            names::sound_event::ENTITY_ARROW_HIT
         } else {
-            "minecraft:item.trident.hit_ground"
+            names::sound_event::ITEM_TRIDENT_HIT_GROUND
         },
     );
     out.insert("DealtDamage", d.ints[2] & DEALT != 0);
@@ -676,7 +677,7 @@ pub fn load(
     d.shake = crate::mob::entity_nbt::get_int(tag, "shake")
         .map_or(0, |v| u8::try_from(v & 255).unwrap_or(0));
     d.arrow_hit_sound =
-        tag.get("SoundEvent").and_then(Tag::as_str) == Some("minecraft:entity.arrow.hit");
+        tag.get("SoundEvent").and_then(Tag::as_str) == Some(names::sound_event::ENTITY_ARROW_HIT);
     d.ints[1] = tag
         .get("inBlockState")
         .and_then(crate::level::block_entity::read_state_codec)
@@ -694,7 +695,7 @@ pub fn load(
     if d.item.is_empty() {
         d.item = match tag.get("item") {
             Some(Tag::Compound(c)) => crate::inventory::stack_from_nbt(c),
-            _ => crate::mob::equipment::stack("minecraft:trident"),
+            _ => crate::mob::equipment::stack(names::entity_type::TRIDENT),
         };
     }
     d.ints[3] = loyalty(seeds, data, &d.item);

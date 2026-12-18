@@ -10,6 +10,7 @@
 )]
 
 use crate::actions::{Game, SpearActions};
+use soulshale_data::names;
 
 use soulshale_base::Vec3;
 use soulshale_data::entity::{EntityTypeId, ids};
@@ -485,7 +486,7 @@ pub fn reverse(
         ents,
         None,
         deflector,
-        "minecraft:entity.breeze.deflect",
+        names::sound_event::ENTITY_BREEZE_DEFLECT,
         soulshale_protocol::packets::play::clientbound::SoundSource::Hostile,
         1.0,
         1.0,
@@ -715,14 +716,14 @@ fn read(
 /// `EyeOfEnder`).
 fn default_item(kind: MissileKind) -> Option<&'static str> {
     Some(match kind {
-        MissileKind::Snowball => "minecraft:snowball",
-        MissileKind::IceBall => "minecraft:ice_ball",
-        MissileKind::EnderPearl => "minecraft:ender_pearl",
-        MissileKind::Egg => "minecraft:egg",
-        MissileKind::ExperienceBottle => "minecraft:experience_bottle",
-        MissileKind::EyeOfEnder => "minecraft:ender_eye",
-        MissileKind::SplashPotion => "minecraft:splash_potion",
-        MissileKind::LingeringPotion => "minecraft:lingering_potion",
+        MissileKind::Snowball => names::entity_type::SNOWBALL,
+        MissileKind::IceBall => names::entity_type::ICE_BALL,
+        MissileKind::EnderPearl => names::entity_type::ENDER_PEARL,
+        MissileKind::Egg => names::entity_type::EGG,
+        MissileKind::ExperienceBottle => names::entity_type::EXPERIENCE_BOTTLE,
+        MissileKind::EyeOfEnder => names::item::ENDER_EYE,
+        MissileKind::SplashPotion => names::entity_type::SPLASH_POTION,
+        MissileKind::LingeringPotion => names::entity_type::LINGERING_POTION,
         _ => return None,
     })
 }

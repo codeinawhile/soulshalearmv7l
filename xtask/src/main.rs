@@ -15,6 +15,7 @@
 //! cargo xtask golden bless <scenario>...
 //! cargo xtask vectors
 //! cargo xtask place-tags
+//! cargo xtask keys
 //! cargo xtask parity fuzz [--seed N] [--count N] [--minutes N] [--adopt]
 //! cargo xtask parity replay <recording dir | port:name | port:latest>... [--ticks N]
 //! cargo xtask parity kit <dir>
@@ -80,12 +81,14 @@ mod host_locks;
 mod ident_check;
 mod idlecpu;
 mod joinstall;
+mod keys;
 mod layer_check;
 mod lightcheck;
 mod lints;
 mod loadtest;
 mod merge;
 mod microbench;
+mod names_check;
 mod parity;
 mod parity_farms;
 mod parity_fluids;
@@ -346,6 +349,9 @@ pub const USAGE: &str = "usage:
   cargo xtask place-tags
       Rewrite the built-in block tag lists (block ids) of
       crates/soulshale-game/src/block/place/tags.rs from the pinned version's data pack.
+  cargo xtask keys
+      Rewrite the plugin SDK's Vanilla names (crates/soulshale-keys/names.txt) from the
+      pinned version's data; names it no longer has stay, marked removed.
   cargo xtask golden bless <scenario>...|all
       Run the scenarios in Soulshale and store their traces as the expected goldens in
       crates/soulshale-test/goldens/blessed/ (intended differences, non-vanilla profiles).
@@ -706,6 +712,7 @@ fn main() -> ExitCode {
         ["golden", "bless", names @ ..] => golden::bless(&repo_root(), names),
         ["vectors"] => vectors::capture(&repo_root()),
         ["place-tags"] => place_tags::run(&repo_root()),
+        ["keys"] => keys::run(&repo_root()),
         ["diagnose", rest @ ..] => devenv::run(
             std::process::Command::new("python3")
                 .current_dir(repo_root())

@@ -3,6 +3,7 @@
 
 use soulshale_base::jcast;
 use soulshale_data::block::property::{EYE, LIT, WATERLOGGED};
+use soulshale_data::names;
 
 use soulshale_base::{Aabb, BlockPos, Direction, Vec3};
 use soulshale_config::GameMode;
@@ -90,9 +91,9 @@ pub struct Actor {
 
 /// The mining attributes [`destroy_progress`] reads, in the order of [`OwnMining`].
 pub(super) const MINING_ATTRIBUTES: [&str; 3] = [
-    "minecraft:mining_efficiency",
-    "minecraft:block_break_speed",
-    "minecraft:submerged_mining_speed",
+    names::attribute::MINING_EFFICIENCY,
+    names::attribute::BLOCK_BREAK_SPEED,
+    names::attribute::SUBMERGED_MINING_SPEED,
 ];
 
 /// Per mining attribute (`mining_efficiency`, `block_break_speed`, `submerged_mining_speed`):
@@ -150,8 +151,8 @@ pub fn interaction_ranges(
         item::attribute_value(base, &modifiers, 0.0, 64.0)
     };
     (
-        range("minecraft:block_interaction_range", 4.5, 0.5),
-        range("minecraft:entity_interaction_range", 3.0, 2.0),
+        range(names::attribute::BLOCK_INTERACTION_RANGE, 4.5, 0.5),
+        range(names::attribute::ENTITY_INTERACTION_RANGE, 3.0, 2.0),
     )
 }
 
@@ -262,7 +263,7 @@ impl<'a> PlayContext<'a> {
         }
         let mut event = crate::hooks::Event {
             entity: self.actor.uuid,
-            entity_type: "minecraft:player".to_owned(),
+            entity_type: names::entity_type::PLAYER.to_owned(),
             ..crate::hooks::Event::new(kind)
         };
         fill(self, &mut event);

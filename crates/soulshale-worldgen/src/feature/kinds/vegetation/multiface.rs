@@ -7,6 +7,7 @@ use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Direction};
 use soulshale_data::block::property::WATERLOGGED;
 use soulshale_data::block::{BlockId, BlockState, Shape, flags as block_flags, ids};
+use soulshale_data::names;
 
 use super::util::{axis, dist_manhattan, is_water_fluid, is_water_source, shuffle};
 use crate::Error;
@@ -373,7 +374,7 @@ impl FeatureType for MultifaceGrowthFeature {
             block: SpreadableBlock {
                 block,
                 kind,
-                fire: parser.block_tag("minecraft:fire"),
+                fire: parser.block_tag(names::block::FIRE),
             },
             search_range,
             chance_of_spreading,

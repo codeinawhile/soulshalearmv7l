@@ -3,6 +3,7 @@
 use soulshale_base::jcast;
 use soulshale_data::block::property::ORIENTATION;
 use soulshale_data::block::values::FrontAndTop;
+use soulshale_data::names;
 use std::sync::OnceLock;
 
 use rustc_hash::FxHashSet;
@@ -116,9 +117,9 @@ impl JigsawBlockInfo {
             pos: info.pos,
             state: info.state,
             joint_type,
-            name: string("name", "minecraft:empty"),
-            pool: string("pool", "minecraft:empty"),
-            target: string("target", "minecraft:empty"),
+            name: string("name", names::fluid::EMPTY),
+            pool: string("pool", names::fluid::EMPTY),
+            target: string("target", names::fluid::EMPTY),
             placement_priority: int("placement_priority"),
             selection_priority: int("selection_priority"),
         }
@@ -334,15 +335,15 @@ impl Default for StructureTemplate {
 
 /// Randomizable container block entities: `placeInWorld` draws a loot table seed for them.
 pub(crate) const RANDOMIZABLE_CONTAINERS: [&str; 9] = [
-    "minecraft:chest",
-    "minecraft:trapped_chest",
-    "minecraft:dispenser",
-    "minecraft:dropper",
-    "minecraft:hopper",
-    "minecraft:shulker_box",
-    "minecraft:barrel",
-    "minecraft:decorated_pot",
-    "minecraft:crafter",
+    names::block::CHEST,
+    names::block::TRAPPED_CHEST,
+    names::block::DISPENSER,
+    names::block::DROPPER,
+    names::block::HOPPER,
+    names::block::SHULKER_BOX,
+    names::block::BARREL,
+    names::block::DECORATED_POT,
+    names::block::CRAFTER,
 ];
 
 /// `Block.isShapeFullBlock(state.getShape(level, pos))`: the outline shape is the full cube.

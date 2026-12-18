@@ -15,6 +15,7 @@ pub(crate) mod stand;
 
 pub use display::{last_attacker, target as display_target};
 pub use hanging::{held_item, set_frame_item};
+use soulshale_data::names;
 pub use stand::{can_use_slot, interact as stand_interact, is_stand, state_mut as stand_state_mut};
 
 use soulshale_base::jcast;
@@ -517,7 +518,7 @@ pub fn pick_result(ents: &Entities, id: EntityId) -> Option<ItemStack> {
         } else {
             f.item.clone()
         }),
-        DecorData::Painting(_) => stack_of("minecraft:painting"),
+        DecorData::Painting(_) => stack_of(names::item::PAINTING),
         DecorData::Cushion(c) => stack_of(&cushion::item_name(c.color)),
         _ => None,
     }
@@ -950,22 +951,22 @@ pub fn break_in_level(level: &mut Level, id: EntityId) {
                 items.push(f.item.clone());
             }
             let s = if kind == ids::GLOW_ITEM_FRAME {
-                "minecraft:entity.glow_item_frame.break"
+                names::sound_event::ENTITY_GLOW_ITEM_FRAME_BREAK
             } else {
-                "minecraft:entity.item_frame.break"
+                names::sound_event::ENTITY_ITEM_FRAME_BREAK
             };
             (s, items, Some(f.attached.direction))
         }
         DecorData::Painting(p) => (
-            "minecraft:entity.painting.break",
-            stack_of("minecraft:painting")
+            names::sound_event::ENTITY_PAINTING_BREAK,
+            stack_of(names::item::PAINTING)
                 .map(|s| with_name(s, name.as_deref()))
                 .into_iter()
                 .collect(),
             Some(p.attached.direction),
         ),
         DecorData::Cushion(c) => (
-            "minecraft:entity.cushion.break",
+            names::sound_event::ENTITY_CUSHION_BREAK,
             stack_of(&cushion::item_name(c.color))
                 .map(|s| with_name(s, name.as_deref()))
                 .into_iter()

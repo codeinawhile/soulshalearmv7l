@@ -10,6 +10,7 @@ use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_config::GameMode;
 use soulshale_data::block::flags;
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::GameEvent;
@@ -69,12 +70,20 @@ pub fn sound_variant(m: &MobData, sound: &'static str) -> &'static str {
         return sound;
     }
     match sound {
-        "minecraft:entity.guardian.ambient" => "minecraft:entity.guardian.ambient_land",
-        "minecraft:entity.guardian.hurt" => "minecraft:entity.guardian.hurt_land",
-        "minecraft:entity.guardian.death" => "minecraft:entity.guardian.death_land",
-        "minecraft:entity.elder_guardian.ambient" => "minecraft:entity.elder_guardian.ambient_land",
-        "minecraft:entity.elder_guardian.hurt" => "minecraft:entity.elder_guardian.hurt_land",
-        "minecraft:entity.elder_guardian.death" => "minecraft:entity.elder_guardian.death_land",
+        names::sound_event::ENTITY_GUARDIAN_AMBIENT => {
+            names::sound_event::ENTITY_GUARDIAN_AMBIENT_LAND
+        }
+        names::sound_event::ENTITY_GUARDIAN_HURT => names::sound_event::ENTITY_GUARDIAN_HURT_LAND,
+        names::sound_event::ENTITY_GUARDIAN_DEATH => names::sound_event::ENTITY_GUARDIAN_DEATH_LAND,
+        names::sound_event::ENTITY_ELDER_GUARDIAN_AMBIENT => {
+            names::sound_event::ENTITY_ELDER_GUARDIAN_AMBIENT_LAND
+        }
+        names::sound_event::ENTITY_ELDER_GUARDIAN_HURT => {
+            names::sound_event::ENTITY_ELDER_GUARDIAN_HURT_LAND
+        }
+        names::sound_event::ENTITY_ELDER_GUARDIAN_DEATH => {
+            names::sound_event::ENTITY_ELDER_GUARDIAN_DEATH_LAND
+        }
         other => other,
     }
 }
@@ -882,7 +891,7 @@ pub fn death_loot(m: &mut MobData, killed_by_player: bool) -> Vec<crate::item::I
         counts.push(count);
     };
     push(
-        "minecraft:prismarine_shard",
+        names::item::PRISMARINE_SHARD,
         r.next_int_between_inclusive(0, 2),
     );
     // Cod (smelted when burning), prismarine crystals or nothing.
@@ -891,42 +900,42 @@ pub fn death_loot(m: &mut MobData, killed_by_player: bool) -> Vec<crate::item::I
     if roll < cod {
         push(
             if on_fire {
-                "minecraft:cooked_cod"
+                names::item::COOKED_COD
             } else {
-                "minecraft:cod"
+                names::item::COD
             },
             1,
         );
     } else if roll < cod + 2 {
-        push("minecraft:prismarine_crystals", 1);
+        push(names::item::PRISMARINE_CRYSTALS, 1);
     }
     if elder && killed_by_player {
-        push("minecraft:wet_sponge", 1);
+        push(names::item::WET_SPONGE, 1);
     }
     // A fish of `gameplay/fishing/fish` (2.5 % when killed by a player).
     if killed_by_player && r.next_float() < 0.025 {
         let roll = r.next_int_bounded(100);
         let fish = if roll < 60 {
             if on_fire {
-                "minecraft:cooked_cod"
+                names::item::COOKED_COD
             } else {
-                "minecraft:cod"
+                names::item::COD
             }
         } else if roll < 85 {
             if on_fire {
-                "minecraft:cooked_salmon"
+                names::item::COOKED_SALMON
             } else {
-                "minecraft:salmon"
+                names::item::SALMON
             }
         } else if roll < 87 {
-            "minecraft:tropical_fish"
+            names::item::TROPICAL_FISH
         } else {
-            "minecraft:pufferfish"
+            names::item::PUFFERFISH
         };
         push(fish, 1);
     }
     if elder && r.next_int_bounded(5) >= 4 {
-        push("minecraft:tide_armor_trim_smithing_template", 1);
+        push(names::item::TIDE_ARMOR_TRIM_SMITHING_TEMPLATE, 1);
     }
     names
         .into_iter()

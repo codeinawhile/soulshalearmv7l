@@ -5,6 +5,7 @@
 
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 
 use crate::item::ItemStack;
 
@@ -106,7 +107,7 @@ pub trait PlayLevel {
         reason = "implementors return their world's own dimension name"
     )]
     fn dimension(&self) -> &str {
-        "minecraft:overworld"
+        names::dimension::OVERWORLD
     }
     fn level_mut(&mut self) -> Option<&mut crate::state::Level> {
         None

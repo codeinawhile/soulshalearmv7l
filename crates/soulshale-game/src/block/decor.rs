@@ -2,6 +2,7 @@
 //! as component values (`profile`, `note_block_sound`, `banner_patterns`, `custom_name`).
 
 use crate::actions::{BlockNbt, Game};
+use soulshale_data::names;
 
 use soulshale_data::block::BlockId;
 use soulshale_data::block::property::POWERED;
@@ -120,7 +121,7 @@ fn valid_identifier(s: &str) -> bool {
 
 /// Whether a block has a `SkullBlockEntity`.
 pub fn is_skull(block: BlockId) -> bool {
-    block_entity_type(block) == "minecraft:skull"
+    block_entity_type(block) == names::block_entity_type::SKULL
 }
 
 /// `AbstractSkullBlock.neighborChanged`: `powered` follows the redstone signal (dragon and

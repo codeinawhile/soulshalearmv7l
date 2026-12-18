@@ -12,6 +12,7 @@ use placement::{containing, free_position};
 use soulshale_base::{BlockPos, ChunkPos, Vec3};
 use soulshale_block::HorizontalAxis;
 use soulshale_config::GameMode;
+use soulshale_data::names;
 use soulshale_game::level::SavedTickets;
 use soulshale_game::mob;
 use soulshale_game::player::{self, Body, ChunkView, PacketSink, effective_view_distance};
@@ -529,20 +530,20 @@ impl ServerWorld {
         {
             use soulshale_game::advancements::{Event, TriggerKind};
             let tracking = &mut data.survival.tracking;
-            if from == "minecraft:overworld" && to == "minecraft:the_nether" {
+            if from == names::dimension::OVERWORLD && to == names::dimension::THE_NETHER {
                 tracking.entered_nether = Some(traveller.pos);
             }
             data.advancements
                 .trigger(Event::ChangedDimension(from.to_owned(), to.to_owned()));
-            if from == "minecraft:the_nether"
-                && to == "minecraft:overworld"
+            if from == names::dimension::THE_NETHER
+                && to == names::dimension::OVERWORLD
                 && let Some(entered) = data.survival.tracking.entered_nether
             {
                 let kind = TriggerKind::NETHER_TRAVEL;
                 data.advancements
                     .trigger_with(kind, || Event::Distance(kind, entered));
             }
-            if to != "minecraft:the_nether" {
+            if to != names::dimension::THE_NETHER {
                 data.survival.tracking.entered_nether = None;
             }
         }
@@ -554,8 +555,8 @@ impl ServerWorld {
                 // `handleClientCommand(PERFORM_RESPAWN)` after the credits.
                 data.advancements
                     .trigger(soulshale_game::advancements::Event::ChangedDimension(
-                        "minecraft:the_end".to_owned(),
-                        "minecraft:overworld".to_owned(),
+                        names::dimension::THE_END.to_owned(),
+                        names::dimension::OVERWORLD.to_owned(),
                     ));
             } else {
                 data.restore_after_death(rules.bool(Rule::KEEP_INVENTORY));
@@ -1100,7 +1101,7 @@ impl ServerWorld {
 fn send_arrival_sounds(sink: &Arc<dyn PacketSink>, anchor: Option<(BlockPos, i64)>, sound: bool) {
     if let Some((pos, seed)) = anchor {
         sink.send(&soulshale_protocol::packets::play::clientbound::Sound::at(
-            soulshale_game::survival::sound_event("minecraft:block.respawn_anchor.deplete"),
+            soulshale_game::survival::sound_event(names::sound_event::BLOCK_RESPAWN_ANCHOR_DEPLETE),
             soulshale_protocol::packets::play::clientbound::SoundSource::Blocks,
             f64::from(pos.x),
             f64::from(pos.y),

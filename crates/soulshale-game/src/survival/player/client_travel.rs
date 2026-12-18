@@ -3,6 +3,7 @@
 //! client's.
 
 use crate::actions::{ElytraActions, Game, MobActions, MobLiving};
+use soulshale_data::names;
 
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_config::GameMode;
@@ -291,7 +292,7 @@ pub(super) fn travel_motion(
     let restitution = if !(vertical.x || vertical.z || vertical.any) || crouching {
         0.0
     } else {
-        Game::player_data_attribute(player, "minecraft:bounciness", 0.0, 0.0, 1.0)
+        Game::player_data_attribute(player, names::attribute::BOUNCINESS, 0.0, 0.0, 1.0)
     };
     let v = Vec3::new(
         if vertical.x { -v.x * restitution } else { v.x },

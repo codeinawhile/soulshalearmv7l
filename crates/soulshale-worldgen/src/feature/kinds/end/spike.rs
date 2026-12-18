@@ -5,6 +5,7 @@
 
 use soulshale_base::jcast;
 use soulshale_data::block::property::{EAST, NORTH, SOUTH, WEST};
+use soulshale_data::names;
 use std::sync::LazyLock;
 
 use serde_json::Value;
@@ -114,7 +115,8 @@ impl FeatureType for EndSpikeFeature {
             spikes,
             crystal_invulnerable: bool_or(json, "crystal_invulnerable", false),
             crystal_beam_target,
-            soul_fire_base: parser.block_tag("minecraft:soul_fire_base_blocks"),
+            soul_fire_base: parser
+                .block_tag(soulshale_data::tags::block::SOUL_FIRE_BASE_BLOCKS.name()),
         })
     }
 
@@ -183,7 +185,7 @@ impl EndSpikeFeature {
         // The crystal (`EndCrystal` snapped to the pillar's top with a random yaw).
         let yaw = ctx.random.next_float() * 360.0;
         let mut entity = crate::feature::region::entity_tag(
-            "minecraft:end_crystal",
+            names::entity_type::END_CRYSTAL,
             f64::from(cx) + 0.5,
             f64::from(spike.height + 1),
             f64::from(cz) + 0.5,

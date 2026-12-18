@@ -1,6 +1,7 @@
 //! `CombatTracker` (the damage a living entity took recently, for its death message) and
 //! `CombatRules` (armour).
 
+use soulshale_data::names;
 use soulshale_protocol::text::{ClickEvent, Component, HoverEvent};
 
 use super::damage::{DamageTypes, DeathMessageType, tag};
@@ -27,16 +28,16 @@ impl FallLocation {
     /// `blockToFallLocation` by block name.
     pub fn of_block(name: &str, is_trapdoor: bool) -> FallLocation {
         match name {
-            "minecraft:ladder" => FallLocation::Ladder,
+            names::block::LADDER => FallLocation::Ladder,
             _ if is_trapdoor => FallLocation::Ladder,
-            "minecraft:vine" => FallLocation::Vines,
-            "minecraft:weeping_vines" | "minecraft:weeping_vines_plant" => {
+            names::block::VINE => FallLocation::Vines,
+            names::block::WEEPING_VINES | names::block::WEEPING_VINES_PLANT => {
                 FallLocation::WeepingVines
             }
-            "minecraft:twisting_vines" | "minecraft:twisting_vines_plant" => {
+            names::block::TWISTING_VINES | names::block::TWISTING_VINES_PLANT => {
                 FallLocation::TwistingVines
             }
-            "minecraft:scaffolding" => FallLocation::Scaffolding,
+            names::block::SCAFFOLDING => FallLocation::Scaffolding,
             _ => FallLocation::OtherClimbable,
         }
     }
