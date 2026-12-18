@@ -443,7 +443,10 @@ fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
         SoulshaleOp::Tunnel,
         status("tunnel", SoulshaleOp::Tunnel)
             .then(status("status", SoulshaleOp::Tunnel))
-            .then(status("on", SoulshaleOp::TunnelOn))
+            .then(
+                status("on", SoulshaleOp::TunnelOn)
+                    .then(status("confirm", SoulshaleOp::TunnelOnConfirm)),
+            )
             .then(status("off", SoulshaleOp::TunnelOff))
             .then(
                 status("name", SoulshaleOp::TunnelName).then(
