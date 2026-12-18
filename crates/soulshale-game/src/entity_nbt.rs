@@ -277,6 +277,7 @@ pub fn is_invulnerable(ents: &Entities, id: EntityId) -> bool {
         .get(id)
         .is_some_and(|e| e.flags().contains(EntityFlags::INVULNERABLE))
         || ents.mob(id).is_some_and(|m| m.invulnerable_time > 0)
+        || ents.player(id).is_some_and(|p| p.survival.invulnerable)
 }
 
 fn vec3_list(v: Vec3) -> Tag {

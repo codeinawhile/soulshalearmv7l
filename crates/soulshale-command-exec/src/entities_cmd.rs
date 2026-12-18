@@ -936,10 +936,11 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         .as_ref()
         .or(entity.as_ref())
         .and_then(|t| soulshale_game::mob::Kind::by_name(t.kind.name()));
+    // `new DamageSource(type, direct)` makes the direct entity the cause too.
+    let cause_id = local(&cause).or(local(&entity));
     let damage_source = DamageSource {
         kind,
-        // `new DamageSource(type, direct)` makes the direct entity the cause too.
-        cause: local(&cause).or(local(&entity)),
+        cause: cause_id,
         direct: local(&entity),
         // `getSourcePosition`: the location, else the direct entity's position.
         position: args
@@ -954,6 +955,9 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         responsible_player: None,
         own_blocked_by_item: false,
         remote: None,
+        cause_creative_player: cause_id
+            .and_then(|c| env.level.entities.player(c))
+            .is_some_and(|p| p.game_mode == soulshale_config::GameMode::Creative),
     };
     let hurt = if let Some(id) = target.entity {
         let dimension = env.global.world.dimensions.name_or_overworld(target.world);

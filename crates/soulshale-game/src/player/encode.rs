@@ -201,6 +201,7 @@ pub(crate) fn entity_data(
         .decor(entity.id())
         .map(|d| d.silent)
         .or_else(|| entities.mob(entity.id()).map(|m| m.silent))
+        .or_else(|| entities.player(entity.id()).map(|p| p.survival.silent))
         .unwrap_or(false);
     if all || silent {
         item(&mut out, 4, serializer::BOOLEAN, |o| {

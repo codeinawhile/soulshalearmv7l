@@ -269,6 +269,11 @@ pub struct Survival {
     /// A plugin decided at the last death whether the inventory stays (else the game rule at
     /// the respawn decides, as in Vanilla).
     pub keep_inventory_override: Option<bool>,
+    /// `Entity.invulnerable` (the `Invulnerable` tag a plugin or command set); a new player
+    /// after a death starts without it.
+    pub invulnerable: bool,
+    /// `Entity.DATA_SILENT` (the `Silent` tag).
+    pub silent: bool,
     /// `Entity.lastKnownPosition`: where `computeSpeed` saw the player last.
     pub last_known_pos: Option<Vec3>,
     /// `Entity.lastKnownSpeed`: the movement between the starts of the last two base ticks

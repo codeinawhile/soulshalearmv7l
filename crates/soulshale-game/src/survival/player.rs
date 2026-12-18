@@ -539,6 +539,8 @@ impl Survival {
         if let Some(Tag::Byte(keep)) = data.get(KEEP_INVENTORY_TAG) {
             s.keep_inventory_override = Some(*keep != 0);
         }
+        s.invulnerable = data.get_bool_or("Invulnerable", false);
+        s.silent = data.get_bool_or("Silent", false);
         s
     }
 
@@ -576,6 +578,8 @@ impl Survival {
         self.sleep_timer = l.sleep_timer;
         self.shoulders = l.shoulders;
         self.keep_inventory_override = l.keep_inventory_override;
+        self.invulnerable = l.invulnerable;
+        self.silent = l.silent;
     }
 
     /// Writes the survival fields into a player data file (Vanilla's names and types).
@@ -652,6 +656,11 @@ impl Survival {
         out.remove(KEEP_INVENTORY_TAG);
         if let Some(keep) = self.keep_inventory_override {
             out.insert(KEEP_INVENTORY_TAG, Tag::Byte(i8::from(keep)));
+        }
+        // `Entity.saveWithoutId`: `Invulnerable` always, `Silent` when set.
+        out.insert("Invulnerable", Tag::Byte(i8::from(self.invulnerable)));
+        if self.silent {
+            out.insert("Silent", Tag::Byte(1));
         }
     }
 

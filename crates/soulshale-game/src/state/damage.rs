@@ -37,6 +37,9 @@ pub struct DamageSource {
     /// The causing entity is a player in another world (a projectile's owner found by
     /// `getEntityInAnyDimension`); `cause` is then `None`.
     pub remote: Option<RemoteCause>,
+    /// `isCreativePlayer`: the causing entity is a player in creative mode, whose damage the
+    /// `Invulnerable` tag does not stop. Set by the callers that have the entities.
+    pub cause_creative_player: bool,
 }
 
 /// A player in another world that caused damage: its UUID, world number and which player
@@ -64,6 +67,7 @@ impl DamageSource {
             responsible_player: None,
             own_blocked_by_item: false,
             remote: None,
+            cause_creative_player: false,
         }
     }
 

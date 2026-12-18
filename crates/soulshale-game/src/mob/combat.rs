@@ -320,6 +320,10 @@ pub(super) fn player_source(
             .filter(|m| m.kind == Kind::Wolf && m.tame)
             .and_then(|m| super::tame::owner_of(ents, m))
     });
+    source.cause_creative_player = source
+        .cause
+        .and_then(|c| ents.player(c))
+        .is_some_and(|p| p.game_mode == soulshale_config::GameMode::Creative);
     // `ServerPlayer.hurtServer`: a player-caused hit (also through projectiles, potions and
     // arrows of a player) fails `canHarmPlayer` (the pvp rule, teams without friendly fire).
     let harmer = source

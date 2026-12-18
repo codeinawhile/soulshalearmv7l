@@ -90,6 +90,25 @@ fn keep_inventory_override_is_saved() {
     }
 }
 
+/// The `Invulnerable` and `Silent` tags a plugin sets on a player survive a save and are gone
+/// after a death respawn (a new player entity).
+#[test]
+fn invulnerable_and_silent_tags_are_saved() {
+    let s = Survival {
+        invulnerable: true,
+        silent: true,
+        ..Survival::default()
+    };
+    let mut nbt = Compound::new();
+    s.save(&mut nbt);
+    let back = Survival::load(&nbt);
+    assert!(back.invulnerable && back.silent);
+    let mut nbt = Compound::new();
+    s.respawned(false).save(&mut nbt);
+    assert!(!nbt.get_bool_or("Invulnerable", true));
+    assert!(!Survival::load(&nbt).silent);
+}
+
 /// A client that counts the packets it gets.
 #[derive(Default)]
 struct CountSink(std::sync::atomic::AtomicUsize);

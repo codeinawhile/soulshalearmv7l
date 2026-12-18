@@ -32,6 +32,14 @@ pub(super) fn is_invulnerable_to(player: &PlayerData, env: &Env<'_>, kind: Damag
     }
 }
 
+/// `Entity.isInvulnerableToBase`'s `Invulnerable` tag: no damage unless the source bypasses
+/// invulnerability or comes from a player in creative mode.
+fn invulnerable_tag(player: &PlayerData, env: &Env<'_>, source: &DamageSource) -> bool {
+    player.survival.invulnerable
+        && !env.types.is(source.kind, tag::BYPASSES_INVULNERABILITY)
+        && !source.cause_creative_player
+}
+
 /// `hurtServer` of a player (`ServerPlayer` → `Player` → `LivingEntity`). Returns whether the
 /// damage was taken.
 pub fn hurt(
@@ -323,7 +331,10 @@ fn hurt_start(
 ) -> Option<f32> {
     let types = env.types;
     let kind = source.kind;
-    if is_invulnerable_to(player, env, kind) || immune_to_damage(entity, player, env, source) {
+    if is_invulnerable_to(player, env, kind)
+        || invulnerable_tag(player, env, source)
+        || immune_to_damage(entity, player, env, source)
+    {
         return None;
     }
     if player.survival.abilities.invulnerable && !types.is(kind, tag::BYPASSES_INVULNERABILITY) {
@@ -625,7 +636,10 @@ fn actually_hurt(
 ) {
     let types = env.types;
     let kind = source.kind;
-    if is_invulnerable_to(player, env, kind) || immune_to_damage(entity, player, env, &source) {
+    if is_invulnerable_to(player, env, kind)
+        || invulnerable_tag(player, env, &source)
+        || immune_to_damage(entity, player, env, &source)
+    {
         return;
     }
     let mut damage = damage;

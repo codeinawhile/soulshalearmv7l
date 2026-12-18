@@ -353,6 +353,19 @@ impl PlayerDataStore {
         }
     }
 
+    /// A save of the online player that waits for the next joint world save: until a save
+    /// writes it, a reload reads the data that save takes now (`change` on the data so far),
+    /// as `saveData` then `loadData` read it back. Nothing is written here.
+    pub fn stage_reload(&self, uuid: u128, change: impl FnOnce(&mut PlayerData)) -> io::Result<()> {
+        let mut data = self.load_for_reload(uuid)?.unwrap_or_default();
+        change(&mut data);
+        self.reload
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(uuid, Some(Arc::new(data)));
+        Ok(())
+    }
+
     /// A synchronous player save completed through a local journal publication.
     pub fn player_saved(&self, uuid: u128) {
         self.reload
@@ -1008,6 +1021,29 @@ impl PlayerData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A save deferred to the next joint world save is what `loadData` reads back until a save
+    /// writes the file; the file itself is not touched.
+    #[test]
+    fn a_staged_save_is_the_reload_point() {
+        let dir = soulshale_platform::env::temp_dir()
+            .join(format!("stage-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = PlayerDataStore::files(&dir);
+        let mut old = PlayerData::default();
+        old.other.insert("Score", Tag::Int(1));
+        store.records.write_data(7, &old.to_nbt()).unwrap();
+        store
+            .stage_reload(7, |data| {
+                data.other.insert("Score", Tag::Int(2));
+            })
+            .unwrap();
+        let reload = store.load_for_reload(7).unwrap().unwrap();
+        assert_eq!(reload.other.get("Score"), Some(&Tag::Int(2)));
+        let file = store.load(7).unwrap().unwrap();
+        assert_eq!(file.other.get("Score"), Some(&Tag::Int(1)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn play_times_in_bukkit_keys() {
