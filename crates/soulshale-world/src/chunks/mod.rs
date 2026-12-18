@@ -71,6 +71,8 @@ mod stall_tests;
 #[cfg(test)]
 mod step_tests;
 mod system;
+#[cfg(test)]
+mod ticking_area_tests;
 mod view;
 mod waste;
 pub use view::ChunkView;
@@ -463,8 +465,11 @@ pub struct Chunks {
     /// it unloads while no player ticket is in the world ([`Chunks::set_pregen_hold`]).
     pregen_hold: Option<u64>,
     /// The shape of the players' load tickets ([`ChunkSettings::player_area`] at the view
-    /// distance).
+    /// and simulation distance).
     player_shape: TicketShape,
+    /// The shape of the lead tickets ahead of fast players: the circle without the
+    /// simulation distance's square ([`Chunks::add_lead_ticket`]).
+    lead_shape: TicketShape,
     /// Levels of the generation tickets, up to [`MAX_LEVEL`]; a chunk's level is the lower of both.
     generation: TicketLevels,
     /// The generation ticket of each chunk with a ticket that is being generated.
@@ -693,7 +698,8 @@ impl Chunks {
             pregen: TicketLevels::default(),
             player_tickets: 0,
             pregen_hold: None,
-            player_shape: player_shape(&settings),
+            player_shape: player_shape(&settings, true),
+            lead_shape: player_shape(&settings, false),
             generation: TicketLevels::default(),
             generation_tickets: FxHashMap::default(),
             next_ticket: 0,
@@ -852,7 +858,8 @@ impl Chunks {
     /// players' tickets.
     pub fn set_view_distance(&mut self, distance: i32) {
         self.settings.view_distance = distance.clamp(2, 32);
-        self.player_shape = player_shape(&self.settings);
+        self.player_shape = player_shape(&self.settings, true);
+        self.lead_shape = player_shape(&self.settings, false);
     }
 
     /// Changes the shape of the players' load tickets
@@ -860,14 +867,17 @@ impl Chunks {
     /// players' tickets.
     pub fn set_player_area(&mut self, area: PlayerArea) {
         self.settings.player_area = area;
-        self.player_shape = player_shape(&self.settings);
+        self.player_shape = player_shape(&self.settings, true);
+        self.lead_shape = player_shape(&self.settings, false);
     }
 
     /// Sets the simulation distance (2 to 32 chunks) for the simulation tickets added from now
-    /// on ([`Self::player_simulation_level`]); the caller moves the players' tickets to the new
-    /// level (`DistanceManager.updateSimulationDistance`).
+    /// on ([`Self::player_simulation_level`]) and the players' load tickets (the circle keeps
+    /// the simulation distance's square full); the caller moves the players' tickets to the
+    /// new levels (`DistanceManager.updateSimulationDistance`).
     pub fn set_simulation_distance(&mut self, distance: i32) {
         self.settings.simulation_distance = distance.clamp(2, 32);
+        self.player_shape = player_shape(&self.settings, true);
     }
 
     /// While a pregeneration runs (`None` when it ends): chunks that leave the loaded levels
@@ -1133,19 +1143,27 @@ impl Chunks {
     }
 }
 
-/// [`Chunks::is_block_ticking`] over the fields, for use while the tick queues are borrowed.
 /// The shape of the players' load tickets: the one place that decides which chunks around a
-/// player are loaded fully and how far they tick ([`ChunkSettings::player_area`]).
-fn player_shape(settings: &ChunkSettings) -> TicketShape {
+/// player are loaded fully and how far they tick ([`ChunkSettings::player_area`]). Without
+/// `ticking`, the circle alone (lead tickets, which never tick).
+fn player_shape(settings: &ChunkSettings, ticking: bool) -> TicketShape {
     match settings.player_area {
         PlayerArea::Square => TicketShape::Square,
+        // Vanilla's chunks tick entities within the simulation distance, and only where the
+        // load ticket of the view distance makes them entity ticking.
         PlayerArea::Circle { rings } => TicketShape::Area(Arc::new(TicketArea::view(
             settings.view_distance,
             i32::from(rings),
+            if ticking {
+                settings.simulation_distance.min(settings.view_distance)
+            } else {
+                0
+            },
         ))),
     }
 }
 
+/// [`Chunks::is_block_ticking`] over the fields, for use while the tick queues are borrowed.
 fn tick_check(
     holders: &FxHashMap<ChunkPos, Holder>,
     simulation: &SimulationLevels,

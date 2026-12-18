@@ -321,21 +321,20 @@ rules! {
                 vanilla = 30,
                 performance = 10;
             /// Which chunks around a player are loaded fully. "square" (Vanilla) loads the
-            /// square of the view distance plus two rings, so mobs, crops and redstone tick in
-            /// the whole square up to the simulation distance; its corners lie outside the
-            /// round view the client draws and are loaded only for that. "circle" loads only
-            /// the chunks the client sees (one ring more while `fast-view-fill` is off), about
-            /// a quarter fewer chunks to load, generate, keep in memory and save at view
-            /// distance 10. Chunks then tick entities two rings and blocks one ring inside that
-            /// circle, so ticking never needs a chunk that is not loaded. A player flying at
-            /// 16 blocks per second or faster in a steady direction also gets the circle moved
-            /// up to three chunks ahead along its way loaded, a player that jumped (teleport, pearl) has the
-            /// chunks around it generated first, and loaded chunks it no longer sees are kept
-            /// packed (`cold-packing`). Deviation: farms and
-            /// redstone in the corners of the simulation distance stop while the player is
-            /// away (at view distance 10 and simulation distance 8: 20 of 289 chunks; with
-            /// simulation distance 10, the whole corner beyond the circle), and chunks at the
-            /// edge of the view may get a light update when the player comes closer.
+            /// square of the view distance plus two rings; its corners lie outside the round
+            /// view the client draws. "circle" loads the chunks the client sees (one ring more
+            /// while `fast-view-fill` is off) and, as in Vanilla, the square of the simulation
+            /// distance plus the two rings ticking needs, so mobs, crops, farms and redstone
+            /// tick in exactly the chunks Vanilla ticks (the simulation distance's square, as
+            /// far as the view distance reaches). It saves only chunks beyond the simulation
+            /// distance that the client merely sees: none when the simulation distance reaches
+            /// the view distance (625 of 625 chunks at 10/10), 493 of 625 at view distance 10
+            /// and simulation distance 8, 637 of 841 at 12/8, 1057 of 1369 at 16/10. A player
+            /// flying at 16 blocks per second or faster in a steady direction also gets the
+            /// circle moved up to three chunks ahead along its way loaded, a player that jumped
+            /// (teleport, pearl) has the chunks around it generated first, and loaded chunks it
+            /// no longer sees are kept packed (`cold-packing`). Deviation: chunks at the edge
+            /// of the view may get a light update when the player comes closer.
             full_ring_shape: FullRingShape = "full-ring-shape", Performance,
                 vanilla = FullRingShape::Square, performance = FullRingShape::Circle;
         }
@@ -749,8 +748,12 @@ rules! {
             /// that calm, up to an hour. Each change makes the clients redraw their view edge,
             /// so it changes rarely. Checked once a second, only with a memory limit. Below 192 MiB of memory it starts at
             /// `min-view-distance` and gives chunks back only while players are in the world, as
-            /// a join fills a whole view faster than the steps follow. "disabled": the view
-            /// distance never changes.
+            /// a join fills a whole view faster than the steps follow. The simulation distance
+            /// takes effect only as far as the view distance reaches (as in Vanilla): with the
+            /// view distance, the effective simulation distance drops, and farms and redstone
+            /// beyond it stand still while memory is short (view distance 6: chunks tick only
+            /// up to 6 chunks, 96 blocks, from the player). "disabled": the view distance never
+            /// changes.
             memory_percent: DisabledOr<u8> = "memory-percent", Performance, range = [20, 100],
                 vanilla = DisabledOr::Disabled, balanced = DisabledOr::Value(85),
                 performance = DisabledOr::Value(85);
