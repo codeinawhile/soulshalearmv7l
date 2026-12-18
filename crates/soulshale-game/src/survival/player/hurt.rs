@@ -433,6 +433,7 @@ fn hurt_apply(
     }
     let cause_name = names.cause.as_ref().map(|a| a.name.clone());
     let (source_ids, cause_uuid) = ((names.cause_id, names.direct_id), names.cause_uuid);
+    let responsible_uuid = names.responsible_uuid;
     let responsible_name = names.responsible.clone();
     let s = &mut player.survival;
     let took_full = if s.cooling_down() && !types.is(kind, tag::BYPASSES_COOLDOWN) {
@@ -472,7 +473,7 @@ fn hurt_apply(
     if let Some(cause) = source.cause
         && cause != id
     {
-        player.survival.last_hurt_by_mob = Some((cause, player.survival.tick_count));
+        player.survival.last_hurt_by_mob = Some((Some(cause), player.survival.tick_count));
         player.survival.last_hurt_by_mob_uuid = cause_uuid.unwrap_or(0);
         player.survival.last_hurt_by_names.0 = cause_name;
     }
@@ -480,7 +481,8 @@ fn hurt_apply(
     if let Some(by) = source.responsible_player
         && by != id
     {
-        player.survival.last_hurt_by_player = Some((by, LAST_HURT_BY_PLAYER_MEMORY));
+        player.survival.last_hurt_by_player = Some((Some(by), LAST_HURT_BY_PLAYER_MEMORY));
+        player.survival.last_hurt_by_player_uuid = responsible_uuid.unwrap_or(0);
         player.survival.last_hurt_by_names.1 = responsible_name;
     }
     if took_full
@@ -847,10 +849,22 @@ fn apply_item_blocking(
 /// How long a player remembers the player that hurt it last (`lastHurtByPlayerMemoryTime`).
 const LAST_HURT_BY_PLAYER_MEMORY: i32 = 100;
 
+/// The display name of `getKillCredit` for the death message, as it was when it hurt the
+/// player (also while it is in another world).
+pub fn kill_credit_name(s: &Survival) -> Option<soulshale_protocol::text::Component> {
+    match (s.last_hurt_by_player, s.last_hurt_by_mob) {
+        (Some(_), _) => s.last_hurt_by_names.1.clone(),
+        (None, Some(_)) => s.last_hurt_by_names.0.clone(),
+        (None, None) => None,
+    }
+}
+
 /// `LivingEntity.getKillCredit`: the player that hurt it last, else the last attacker, while
-/// remembered (`baseTick` forgets them).
+/// remembered (`baseTick` forgets them). `None` while the remembered one is not in the
+/// player's world.
 pub fn kill_credit(s: &Survival) -> Option<soulshale_world::entity::EntityId> {
-    s.last_hurt_by_player
-        .map(|(by, _)| by)
-        .or(s.last_hurt_by_mob.map(|(by, _)| by))
+    match s.last_hurt_by_player {
+        Some((by, _)) => by,
+        None => s.last_hurt_by_mob.and_then(|(by, _)| by),
+    }
 }
