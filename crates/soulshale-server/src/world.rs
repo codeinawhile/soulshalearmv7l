@@ -56,6 +56,7 @@ mod entry;
 mod initial_spawn;
 mod joining;
 mod joint_input;
+pub(crate) use joint_input::{clear_shared_input, decide_shared_input, shared_input};
 mod lead;
 mod night_skip;
 mod portal_command;
@@ -242,66 +243,6 @@ macro_rules! lap {
 }
 
 mod tick_phases;
-
-/// Whether this tick handles the players' input in the joint input phase (`server/input.rs`):
-/// while plugins listen to the input's events, and for chat messages, commands and plugin
-/// messages only while one waits for it. Decided once per tick by the server thread before the
-/// worlds tick.
-pub(crate) fn decide_shared_input(global: &Global) -> bool {
-    use soulshale_abi::events::event;
-    use std::sync::atomic::Ordering;
-    let plugins = &global.plugin.plugins;
-    let joint = listens_to_input(global)
-        || ([
-            event::PLAYER_CHAT,
-            event::PLAYER_COMMAND,
-            event::PLAYER_PLUGIN_MESSAGE,
-        ]
-        .into_iter()
-        .any(|kind| plugins.wants(kind))
-            && global.plugin.input_waiting.swap(false, Ordering::AcqRel));
-    global.plugin.joint_input.store(joint, Ordering::Release);
-    joint
-}
-
-/// A tick without input (held, or a plugin reload began): no joint input phase this tick. A
-/// waiting chat, command or plugin message keeps waiting for the next tick with input.
-pub(crate) fn clear_shared_input(global: &Global) {
-    global
-        .plugin
-        .joint_input
-        .store(false, std::sync::atomic::Ordering::Release);
-}
-
-/// Whether the players' input of this tick runs in the joint input phase.
-pub(crate) fn shared_input(global: &Global) -> bool {
-    global
-        .plugin
-        .joint_input
-        .load(std::sync::atomic::Ordering::Acquire)
-}
-
-/// Whether plugins listen to input events that always use the joint input phase.
-fn listens_to_input(global: &Global) -> bool {
-    use soulshale_abi::events::event;
-    [
-        event::PLAYER_JOIN,
-        event::PLAYER_LEAVE,
-        event::PLAYER_INTERACT,
-        event::PLAYER_INTERACT_ENTITY,
-        event::PLAYER_ATTACK_ENTITY,
-        event::BLOCK_BREAK,
-        event::PLAYER_TOGGLE_SNEAK,
-        event::PLAYER_TOGGLE_SPRINT,
-        event::PLAYER_TOGGLE_FLIGHT,
-        event::PLAYER_ITEM_HELD,
-        event::PLAYER_SWAP_HANDS,
-        event::PLAYER_DROP_ITEM,
-        event::ENTITY_DAMAGE,
-    ]
-    .into_iter()
-    .any(|kind| global.plugin.plugins.wants(kind))
-}
 
 impl fmt::Debug for ServerWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
