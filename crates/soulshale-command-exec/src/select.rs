@@ -297,6 +297,18 @@ fn has_tag(tags: &[String], tag: &str) -> bool {
     }
 }
 
+/// `Entity.isAlive`: not removed (still in the store) and, for a `LivingEntity`, health above
+/// zero. Dead mobs stay in unticked chunks until their death animation runs out.
+fn is_alive(entities: &Entities, id: EntityId) -> bool {
+    if let Some(m) = entities.mob(id) {
+        return m.is_alive();
+    }
+    if let Some(p) = entities.player(id) {
+        return !p.survival.is_dead_or_dying();
+    }
+    entities.store.contains(id)
+}
+
 /// Reject tag misses before building names and display data. Never skip a preceding
 /// predicate, which may consume randomness.
 fn matching_local(
@@ -389,10 +401,7 @@ fn filter_matches(
 ) -> bool {
     let systems = &ctx.global.systems;
     match filter {
-        Filter::Alive => match target.entity.and_then(|id| ctx.entities.player(id)) {
-            Some(p) => !p.survival.is_dead_or_dying(),
-            None => true,
-        },
+        Filter::Alive => target.entity.is_none_or(|id| is_alive(ctx.entities, id)),
         Filter::Name { name, inverted } => (target.name == *name) != *inverted,
         Filter::GameMode { mode, inverted } => {
             target.is_player()
