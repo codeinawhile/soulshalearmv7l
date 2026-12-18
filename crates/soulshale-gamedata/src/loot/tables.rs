@@ -9,6 +9,7 @@ use crate::registry_errors::ElementError;
 use serde_json::Value;
 use soulshale_data::block::{BLOCKS, BlockState};
 use soulshale_data::item::ITEMS;
+use soulshale_data::names;
 use soulshale_protocol::item::ItemStack;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -94,11 +95,11 @@ impl LootTables {
             tags.into_iter().collect::<HashMap<_, _>>()
         };
         let tags = LootTags {
-            predicates: tag_of("minecraft:predicate", &predicate_files),
-            modifiers: tag_of("minecraft:item_modifier", &modifier_files),
-            tables: tag_of("minecraft:loot_table", &table_files),
+            predicates: tag_of(names::registry::PREDICATE, &predicate_files),
+            modifiers: tag_of(names::registry::ITEM_MODIFIER, &modifier_files),
+            tables: tag_of(names::registry::LOOT_TABLE, &table_files),
         };
-        let slot_tags = tag_of("minecraft:slot_source", &slot_files);
+        let slot_tags = tag_of(names::registry::SLOT_SOURCE, &slot_files);
         let mut tables = LootTables::from_all(
             &read_files(&table_files),
             read_files(&predicate_files),
@@ -113,9 +114,11 @@ impl LootTables {
                 Ok(json) => {
                     slot_sources.insert(id, json);
                 }
-                Err(e) => tables
-                    .broken
-                    .push(ElementError::new("minecraft:slot_source", &id, e)),
+                Err(e) => {
+                    tables
+                        .broken
+                        .push(ElementError::new(names::registry::SLOT_SOURCE, &id, e));
+                }
             }
         }
         tables.slot_sources = slot_sources;
@@ -729,7 +732,7 @@ impl LootTables {
             });
             note(&mut parser, id);
             parsed_predicates.push(cond.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:predicate", id, e));
+                broken.push(ElementError::new(names::registry::PREDICATE, id, e));
                 Cond::Const(false)
             }));
         }
@@ -742,7 +745,11 @@ impl LootTables {
                 .and_then(|v| parser.int_provider(v));
             note(&mut parser, id);
             parsed_ints.push(p.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:context_int_provider", id, e));
+                broken.push(ElementError::new(
+                    names::registry::CONTEXT_INT_PROVIDER,
+                    id,
+                    e,
+                ));
                 IntProvider::Unsupported
             }));
         }
@@ -754,7 +761,11 @@ impl LootTables {
                 .and_then(|v| parser.float_provider(v));
             note(&mut parser, id);
             parsed_floats.push(p.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:context_float_provider", id, e));
+                broken.push(ElementError::new(
+                    names::registry::CONTEXT_FLOAT_PROVIDER,
+                    id,
+                    e,
+                ));
                 FloatProvider::Unsupported
             }));
         }
@@ -766,7 +777,7 @@ impl LootTables {
                 .and_then(|v| parser.func(v));
             note(&mut parser, id);
             parsed_modifiers.push(func.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:item_modifier", id, e));
+                broken.push(ElementError::new(names::registry::ITEM_MODIFIER, id, e));
                 Func {
                     condition: None,
                     kind: FuncKind::Noop,
@@ -788,7 +799,7 @@ impl LootTables {
                         parsed_tables.push(table);
                     }
                 }
-                Err(e) => broken.push(ElementError::new("minecraft:loot_table", id, e)),
+                Err(e) => broken.push(ElementError::new(names::registry::LOOT_TABLE, id, e)),
             }
         }
 
@@ -972,14 +983,14 @@ impl Table {
 /// The smelting result of the items mob loot smelts (`furnace_smelt` without recipes).
 pub(super) fn smelted(item: u16) -> Option<u16> {
     const PAIRS: [(&str, &str); 8] = [
-        ("minecraft:beef", "minecraft:cooked_beef"),
-        ("minecraft:porkchop", "minecraft:cooked_porkchop"),
-        ("minecraft:chicken", "minecraft:cooked_chicken"),
-        ("minecraft:mutton", "minecraft:cooked_mutton"),
-        ("minecraft:rabbit", "minecraft:cooked_rabbit"),
-        ("minecraft:cod", "minecraft:cooked_cod"),
-        ("minecraft:salmon", "minecraft:cooked_salmon"),
-        ("minecraft:potato", "minecraft:baked_potato"),
+        (names::item::BEEF, names::item::COOKED_BEEF),
+        (names::item::PORKCHOP, names::item::COOKED_PORKCHOP),
+        (names::item::CHICKEN, names::item::COOKED_CHICKEN),
+        (names::item::MUTTON, names::item::COOKED_MUTTON),
+        (names::item::RABBIT, names::item::COOKED_RABBIT),
+        (names::item::COD, names::item::COOKED_COD),
+        (names::item::SALMON, names::item::COOKED_SALMON),
+        (names::item::POTATO, names::item::BAKED_POTATO),
     ];
     let name = ITEMS.get(usize::from(item))?.name;
     let cooked = PAIRS.iter().find(|(raw, _)| *raw == name)?.1;

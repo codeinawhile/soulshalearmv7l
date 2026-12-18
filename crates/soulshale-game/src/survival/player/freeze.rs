@@ -1,13 +1,14 @@
 //! Players freezing in powder snow (`LivingEntity.canFreeze` and `aiStep`'s freezing).
 
 use soulshale_config::GameMode;
+use soulshale_data::names;
 use soulshale_world::entity::EntityMut;
 
 use super::{DamageSource, Env, hurt};
 use crate::state::PlayerData;
 
 /// `SPEED_MODIFIER_POWDER_SNOW_ID`.
-const POWDER_SNOW_SPEED: &str = "minecraft:powder_snow";
+const POWDER_SNOW_SPEED: &str = names::block::POWDER_SNOW;
 
 /// `LivingEntity.canFreeze` of a player: not a spectator, not on fire, no leather armor.
 pub(super) fn player_can_freeze(

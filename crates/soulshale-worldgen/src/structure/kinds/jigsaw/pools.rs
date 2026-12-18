@@ -6,6 +6,7 @@
 //! jigsaw names are resolved to ids at parse time, so placement does no string lookups.
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -27,7 +28,7 @@ type PaletteJigsaws = Arc<[Box<[Jigsaw]>]>;
 /// A processor list and the element processors built from it.
 type SharedProcessors = (Arc<ProcessorList>, Arc<[StructureProcessor]>);
 
-const TEMPLATE_POOL_REGISTRY: &str = "minecraft:worldgen/template_pool";
+const TEMPLATE_POOL_REGISTRY: &str = names::registry::WORLDGEN_TEMPLATE_POOL;
 
 /// A template pool of a structure's [`TemplatePools`]: a registry key (which may have no
 /// entry) or an inline pool.
@@ -380,15 +381,15 @@ impl PoolAliasBinding {
                 .ok_or_else(|| Error::new(format!("invalid template pool key {json}")))
         };
         Ok(match kind.as_ref() {
-            "minecraft:direct" => Self::Direct {
+            names::worldgen::pool_alias_binding::DIRECT => Self::Direct {
                 alias: key(field(json, "alias")?, pools)?,
                 target: key(field(json, "target")?, pools)?,
             },
-            "minecraft:random" => Self::Random {
+            names::worldgen::pool_alias_binding::RANDOM => Self::Random {
                 alias: key(field(json, "alias")?, pools)?,
                 targets: WeightedList::from_json(field(json, "targets")?, |t| key(t, pools))?,
             },
-            "minecraft:random_group" => {
+            names::worldgen::pool_alias_binding::RANDOM_GROUP => {
                 Self::RandomGroup(WeightedList::from_json(field(json, "groups")?, |group| {
                     group
                         .as_array()

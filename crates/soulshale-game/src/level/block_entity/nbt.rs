@@ -6,6 +6,7 @@ use soulshale_base::{BlockPos, Direction};
 use soulshale_block::StateExt;
 pub use soulshale_block::read_block_state;
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 
 /// `BlockEntity.loadWithComponents`: the live block entity of `state` from its stored data.
@@ -132,11 +133,11 @@ pub fn save_full(
 
 pub(super) fn save(entity: &BlockEntity, state: BlockState, pos: BlockPos) -> Compound {
     let kind = if let BlockEntity::MovingPiston(_) = entity {
-        "minecraft:piston"
+        names::block_entity_type::PISTON
     } else {
         soulshale_data::registry::BLOCK_ENTITY_TYPE
             .name(state.block().info().block_entity)
-            .unwrap_or("minecraft:empty")
+            .unwrap_or(names::fluid::EMPTY)
     };
     let mut nbt = Compound::new();
     nbt.insert("id", Tag::String(kind.to_owned()));

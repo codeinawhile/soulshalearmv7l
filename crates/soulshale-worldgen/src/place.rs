@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use soulshale_base::random::DecorationRandom;
 use soulshale_base::{BlockPos, ChunkPos};
+use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
 
 use crate::Error;
@@ -139,7 +140,7 @@ pub fn jigsaw_pieces(
     level: LevelHeight,
 ) -> Result<Option<Vec<Box<dyn StructurePiece>>>, Error> {
     let definition = json!({
-        "type": "minecraft:jigsaw",
+        "type": names::worldgen::structure_type::JIGSAW,
         "biomes": [],
         "spawn_overrides": {},
         "step": "surface_structures",

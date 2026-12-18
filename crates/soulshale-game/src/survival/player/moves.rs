@@ -1,6 +1,7 @@
 //! The survival effects of a player's moves: jumps, step sounds, climbing, fall damage and movement statistics.
 
 use crate::actions::{Game, LocationEffects, MobActions, Spawn};
+use soulshale_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
@@ -139,7 +140,7 @@ fn jump_from_ground(
     };
     let strength = Game::player_data_attribute(
         player,
-        "minecraft:jump_strength",
+        names::attribute::JUMP_STRENGTH,
         f64::from(0.42_f32),
         0.0,
         32.0,
@@ -335,7 +336,7 @@ fn player_swim_sound(player: &mut PlayerData, env: &mut Env<'_>, id: EntityId, p
         env,
         id,
         pos,
-        crate::output::sound_event("minecraft:entity.player.swim"),
+        crate::output::sound_event(names::sound_event::ENTITY_PLAYER_SWIM),
         volume,
         pitch,
     );
@@ -400,7 +401,7 @@ fn player_walking_step_sound(
             env,
             id,
             pos,
-            crate::output::sound_event("minecraft:block.amethyst_block.chime"),
+            crate::output::sound_event(names::sound_event::BLOCK_AMETHYST_BLOCK_CHIME),
             volume,
             pitch,
         );
@@ -509,7 +510,7 @@ fn check_fall_damage(
                 }
                 Landing::Honey => {
                     let id = entity.as_ref().id();
-                    player_sound(env, id, pos, "minecraft:block.honey_block.slide");
+                    player_sound(env, id, pos, names::sound_event::BLOCK_HONEY_BLOCK_SLIDE);
                     env.out.push(Effect::Tracking {
                         entity: id,
                         with_self: true,
@@ -520,7 +521,8 @@ fn check_fall_damage(
                     });
                     if cause_fall_damage(entity, player, env, fall, 0.2, env.types.fall) {
                         // The honey block's fall sound (`soundType.getFallSound()`).
-                        let sound = crate::output::sound_event("minecraft:block.honey_block.fall");
+                        let sound =
+                            crate::output::sound_event(names::sound_event::BLOCK_HONEY_BLOCK_FALL);
                         step_sound_event(env, id, pos, sound, 0.5, 0.75);
                     }
                 }
@@ -553,9 +555,9 @@ fn check_fall_damage(
                     if fall >= 4.0 {
                         let id = entity.as_ref().id();
                         let sound = if fall < 7.0 {
-                            "minecraft:entity.player.small_fall"
+                            names::sound_event::ENTITY_PLAYER_SMALL_FALL
                         } else {
-                            "minecraft:entity.player.big_fall"
+                            names::sound_event::ENTITY_PLAYER_BIG_FALL
                         };
                         player_sound(env, id, pos, sound);
                     }
@@ -582,7 +584,7 @@ fn mace_landing_particles(
             f64::from(on_pos.z) + 0.5,
         );
         let count = (50.0 * player.survival.fall_distance).clamp(0.0, 200.0) as i32;
-        let mut particle = crate::level::particles::simple("minecraft:block");
+        let mut particle = crate::level::particles::simple(names::particle_type::BLOCK);
         soulshale_protocol::codec::write_varint(&mut particle.options, i32::from(on_state.0));
         let packet = crate::level::particles::packet(
             particle,
@@ -673,7 +675,7 @@ pub fn shelf_mushroom_bounce(seeds: &crate::seeds::Seeds, out: &mut Vec<Effect>,
             f64::from(below.y) + 0.5,
             f64::from(below.z) + 0.5,
         ),
-        "minecraft:block.shelf_mushroom.bounce",
+        names::sound_event::BLOCK_SHELF_MUSHROOM_BOUNCE,
         soulshale_protocol::packets::play::clientbound::SoundSource::Blocks,
         1.0,
         1.0,
@@ -746,9 +748,9 @@ fn cause_fall_damage(
         let id = entity.as_ref().id();
         let pos = entity.as_ref().pos();
         let sound = if damage > 4 {
-            "minecraft:entity.player.big_fall"
+            names::sound_event::ENTITY_PLAYER_BIG_FALL
         } else {
-            "minecraft:entity.player.small_fall"
+            names::sound_event::ENTITY_PLAYER_SMALL_FALL
         };
         player_sound(env, id, pos, sound);
         // `playBlockFallSound`: the block 0.2 below the feet.

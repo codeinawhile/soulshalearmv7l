@@ -1,6 +1,7 @@
 //! Shipwrecks (`ShipwreckStructure`, `ShipwreckPieces`).
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -28,41 +29,41 @@ use crate::template::{BoundingBox, Rotation, StructureTemplate};
 
 /// `ShipwreckPieces.STRUCTURE_LOCATION_BEACHED`.
 const BEACHED: [&str; 11] = [
-    "minecraft:shipwreck/with_mast",
-    "minecraft:shipwreck/sideways_full",
-    "minecraft:shipwreck/sideways_fronthalf",
-    "minecraft:shipwreck/sideways_backhalf",
-    "minecraft:shipwreck/rightsideup_full",
-    "minecraft:shipwreck/rightsideup_fronthalf",
-    "minecraft:shipwreck/rightsideup_backhalf",
-    "minecraft:shipwreck/with_mast_degraded",
-    "minecraft:shipwreck/rightsideup_full_degraded",
-    "minecraft:shipwreck/rightsideup_fronthalf_degraded",
-    "minecraft:shipwreck/rightsideup_backhalf_degraded",
+    names::structure::SHIPWRECK_WITH_MAST,
+    names::structure::SHIPWRECK_SIDEWAYS_FULL,
+    names::structure::SHIPWRECK_SIDEWAYS_FRONTHALF,
+    names::structure::SHIPWRECK_SIDEWAYS_BACKHALF,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FULL,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FRONTHALF,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_BACKHALF,
+    names::structure::SHIPWRECK_WITH_MAST_DEGRADED,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FULL_DEGRADED,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FRONTHALF_DEGRADED,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_BACKHALF_DEGRADED,
 ];
 
 /// `ShipwreckPieces.STRUCTURE_LOCATION_OCEAN`.
 const OCEAN: [&str; 20] = [
-    "minecraft:shipwreck/with_mast",
-    "minecraft:shipwreck/upsidedown_full",
-    "minecraft:shipwreck/upsidedown_fronthalf",
-    "minecraft:shipwreck/upsidedown_backhalf",
-    "minecraft:shipwreck/sideways_full",
-    "minecraft:shipwreck/sideways_fronthalf",
-    "minecraft:shipwreck/sideways_backhalf",
-    "minecraft:shipwreck/rightsideup_full",
-    "minecraft:shipwreck/rightsideup_fronthalf",
-    "minecraft:shipwreck/rightsideup_backhalf",
-    "minecraft:shipwreck/with_mast_degraded",
-    "minecraft:shipwreck/upsidedown_full_degraded",
-    "minecraft:shipwreck/upsidedown_fronthalf_degraded",
-    "minecraft:shipwreck/upsidedown_backhalf_degraded",
-    "minecraft:shipwreck/sideways_full_degraded",
-    "minecraft:shipwreck/sideways_fronthalf_degraded",
-    "minecraft:shipwreck/sideways_backhalf_degraded",
-    "minecraft:shipwreck/rightsideup_full_degraded",
-    "minecraft:shipwreck/rightsideup_fronthalf_degraded",
-    "minecraft:shipwreck/rightsideup_backhalf_degraded",
+    names::structure::SHIPWRECK_WITH_MAST,
+    names::structure::SHIPWRECK_UPSIDEDOWN_FULL,
+    names::structure::SHIPWRECK_UPSIDEDOWN_FRONTHALF,
+    names::structure::SHIPWRECK_UPSIDEDOWN_BACKHALF,
+    names::structure::SHIPWRECK_SIDEWAYS_FULL,
+    names::structure::SHIPWRECK_SIDEWAYS_FRONTHALF,
+    names::structure::SHIPWRECK_SIDEWAYS_BACKHALF,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FULL,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FRONTHALF,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_BACKHALF,
+    names::structure::SHIPWRECK_WITH_MAST_DEGRADED,
+    names::structure::SHIPWRECK_UPSIDEDOWN_FULL_DEGRADED,
+    names::structure::SHIPWRECK_UPSIDEDOWN_FRONTHALF_DEGRADED,
+    names::structure::SHIPWRECK_UPSIDEDOWN_BACKHALF_DEGRADED,
+    names::structure::SHIPWRECK_SIDEWAYS_FULL_DEGRADED,
+    names::structure::SHIPWRECK_SIDEWAYS_FRONTHALF_DEGRADED,
+    names::structure::SHIPWRECK_SIDEWAYS_BACKHALF_DEGRADED,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FULL_DEGRADED,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_FRONTHALF_DEGRADED,
+    names::structure::SHIPWRECK_RIGHTSIDEUP_BACKHALF_DEGRADED,
 ];
 
 /// `ShipwreckPieces.PIVOT`.
@@ -158,7 +159,7 @@ impl ShipwreckPiece {
         };
         Self {
             template: TemplatePiece::new(
-                "minecraft:shipwreck",
+                names::worldgen::structure::SHIPWRECK,
                 0,
                 name.to_owned(),
                 template,
@@ -273,9 +274,9 @@ impl StructurePiece for ShipwreckPiece {
             .place(ctx, chunk_bb, reference, |marker, pos, ctx, _| {
                 // `handleDataMarker`: `RandomizableContainer.setBlockEntityLootTable`.
                 let loot = match marker {
-                    "map_chest" => "minecraft:chests/shipwreck_map",
-                    "treasure_chest" => "minecraft:chests/shipwreck_treasure",
-                    "supply_chest" => "minecraft:chests/shipwreck_supply",
+                    "map_chest" => names::loot_table::CHESTS_SHIPWRECK_MAP,
+                    "treasure_chest" => names::loot_table::CHESTS_SHIPWRECK_TREASURE,
+                    "supply_chest" => names::loot_table::CHESTS_SHIPWRECK_SUPPLY,
                     _ => return,
                 };
                 let below = pos.relative(Direction::Down);

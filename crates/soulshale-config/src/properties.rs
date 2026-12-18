@@ -4,6 +4,7 @@
 //! Like Vanilla, the file is written back on start with every known key, so admins see all
 //! options. Unknown keys are kept.
 
+use soulshale_data::names;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
@@ -324,7 +325,7 @@ properties! {
     /// World seed; empty = random.
     level_seed: String = "level-seed", String::new();
     /// World preset of new worlds.
-    level_type: String = "level-type", "minecraft:normal".to_owned();
+    level_type: String = "level-type", names::worldgen::world_preset::NORMAL.to_owned();
     /// Log client IP addresses. `false`: Vanilla's login lines withhold them, and Soulshale
     /// also leaves every other IP address out of the console, `logs/latest.log` and the control
     /// socket (`<ip hidden>`), such as the answers of `ban-ip` and `banlist ips`.

@@ -16,6 +16,7 @@
 )]
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 use std::borrow::Cow;
 use std::io;
 use std::sync::Arc;
@@ -413,9 +414,11 @@ impl Codec {
         }
         let status = match status.as_deref() {
             // Before 26.1, terrain was three statuses; their result is regenerated.
-            Some("minecraft:noise" | "minecraft:surface" | "minecraft:carvers") => {
-                ChunkStatus::Biomes
-            }
+            Some(
+                names::worldgen::chunk_generator::NOISE
+                | names::worldgen::noise::SURFACE
+                | "minecraft:carvers",
+            ) => ChunkStatus::Biomes,
             Some(name) => ChunkStatus::by_name(name)
                 .ok_or_else(|| invalid(format!("chunk {pos:?}: unknown status {name}")))?,
             None => ChunkStatus::Empty,
@@ -737,7 +740,7 @@ impl Codec {
                     self.info
                         .biomes
                         .get(usize::from(id))
-                        .map_or("minecraft:plains", String::as_str),
+                        .map_or(names::worldgen::biome::PLAINS, String::as_str),
                 )
             })
             .collect()
@@ -1047,7 +1050,7 @@ fn write_status(root: &mut Compound, chunk: &ProtoChunk) {
             Some(Tag::List(List(list))) => list,
             _ => Vec::new(),
         };
-        rerun.insert(0, Tag::from("minecraft:biomes"));
+        rerun.insert(0, Tag::from(names::chunk_status::BIOMES));
         retrogen.insert("statuses_to_rerun", List(rerun));
         root.insert("retrogen", retrogen);
     } else {

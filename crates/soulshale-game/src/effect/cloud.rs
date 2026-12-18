@@ -13,6 +13,7 @@
 )]
 
 use crate::actions::{Game, MobCombat};
+use soulshale_data::names;
 
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_data::entity::ids;
@@ -79,7 +80,7 @@ impl CloudData {
         }
         if self.dragon_breath {
             let mut p = Compound::new();
-            p.insert("type", Tag::String("minecraft:dragon_breath".into()));
+            p.insert("type", Tag::String(names::item::DRAGON_BREATH.into()));
             p.insert("power", Tag::Float(1.0));
             out.insert("custom_particle", Tag::Compound(p));
         }
@@ -110,7 +111,7 @@ impl CloudData {
         let dragon_breath = matches!(
             tag.get("custom_particle"),
             Some(Tag::Compound(p))
-                if matches!(p.get("type"), Some(Tag::String(s)) if s == "minecraft:dragon_breath")
+                if matches!(p.get("type"), Some(Tag::String(s)) if s == names::particle_type::DRAGON_BREATH)
         );
         let contents = match tag.get("potion_contents") {
             Some(Tag::Compound(c)) => PotionContents::from_nbt(c),
@@ -194,7 +195,7 @@ pub fn potion_hit(
         level, ents, env, cx, projectile, owner, &contents, potion_box, center,
     );
     let lingering =
-        soulshale_data::registry::ITEM.name(stack.item) == Some("minecraft:lingering_potion");
+        soulshale_data::registry::ITEM.name(stack.item) == Some(names::item::LINGERING_POTION);
     if contents.has_effects() {
         if lingering {
             let at = hit_entity
@@ -258,8 +259,14 @@ fn affect_entities_around(
 ) {
     // `extinguishFire`: `playEntityOnFireExtinguishedSound`, then `clearFire`.
     use soulshale_base::random::RandomSource;
-    let hurts = contents.is_in(env.data, "minecraft:hurts_water_sensitive_entities");
-    let extinguishes = contents.is_in(env.data, "minecraft:extinguishes_entities");
+    let hurts = contents.is_in(
+        env.data,
+        soulshale_data::tags::potion::HURTS_WATER_SENSITIVE_ENTITIES.name(),
+    );
+    let extinguishes = contents.is_in(
+        env.data,
+        soulshale_data::tags::potion::EXTINGUISHES_ENTITIES.name(),
+    );
     let area = potion_box.inflate(4.0, 2.0, 4.0);
     let mut targets = Vec::new();
     if hurts || extinguishes {
@@ -307,7 +314,7 @@ fn affect_entities_around(
                 env.out,
                 None,
                 pos,
-                "minecraft:entity.generic.extinguish_fire",
+                names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE,
                 source,
                 0.7,
                 1.6 + d * 0.4,
@@ -316,7 +323,10 @@ fn affect_entities_around(
         }
     }
     // `#rehydrates_axolotls`: every axolotl in the box gets 1800 air (`rehydrate`).
-    if !contents.is_in(env.data, "minecraft:rehydrates_axolotls") {
+    if !contents.is_in(
+        env.data,
+        soulshale_data::tags::potion::REHYDRATES_AXOLOTLS.name(),
+    ) {
         return;
     }
     let mut axolotls = Vec::new();

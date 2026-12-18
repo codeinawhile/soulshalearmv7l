@@ -4,6 +4,7 @@
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::EntityId;
 
@@ -151,7 +152,7 @@ pub fn teleport_randomly(
         env.out,
         None,
         to,
-        "minecraft:item.chorus_fruit.teleport",
+        names::sound_event::ITEM_CHORUS_FRUIT_TELEPORT,
         SoundSource::Players,
         1.0,
         1.0,

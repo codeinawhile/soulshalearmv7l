@@ -9,6 +9,7 @@
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::property::EGGS;
+use soulshale_data::names;
 use soulshale_world::entity::Rotation;
 
 use super::{Goal, block_tags, bright_enough, closer_to_center, rotlerp, st, st_mut};
@@ -131,7 +132,7 @@ pub(super) fn ai_step(t: &mut Tick<'_, '_>, grown: bool) {
         }
     }
     if grown && t.env.rules.bool(Rule::MOB_DROPS) {
-        let scute = crate::mob::equipment::stack("minecraft:turtle_scute");
+        let scute = crate::mob::equipment::stack(names::item::TURTLE_SCUTE);
         crate::mob::equipment::spawn_at_location(t, scute, 0.0);
     }
 }
@@ -468,7 +469,7 @@ pub(super) fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                     t.env.out,
                     None,
                     pos,
-                    "minecraft:entity.turtle.lay_egg",
+                    names::sound_event::ENTITY_TURTLE_LAY_EGG,
                     soulshale_protocol::packets::play::clientbound::SoundSource::Blocks,
                     0.3,
                     pitch,

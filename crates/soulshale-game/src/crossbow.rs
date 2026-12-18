@@ -15,6 +15,7 @@
 )]
 
 use crate::actions::{FireworkActions, Game};
+use soulshale_data::names;
 
 use soulshale_base::Vec3;
 use soulshale_base::random::LegacyRandom;
@@ -28,8 +29,8 @@ use crate::state::Entities;
 use soulshale_gamedata::enchant::FloatRandom;
 pub use soulshale_item::components::{charged, set_charged};
 
-pub const CROSSBOW: &str = "minecraft:crossbow";
-const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
+pub const CROSSBOW: &str = names::item::CROSSBOW;
+const FIREWORK_ROCKET: &str = names::item::FIREWORK_ROCKET;
 /// `MAX_CHARGE_DURATION` in seconds.
 const MAX_CHARGE_DURATION: f32 = 1.25;
 /// `ARROW_POWER`.
@@ -51,7 +52,7 @@ fn is_firework(stack: &ItemStack) -> bool {
 pub fn is_arrow(data: Option<&soulshale_gamedata::GameData>, stack: &ItemStack) -> bool {
     !stack.is_empty()
         && data.map_or_else(
-            || item::item_id(stack).name() == "minecraft:arrow",
+            || item::item_id(stack).name() == names::item::ARROW,
             |d| d.tags.item(stack.item, soulshale_data::tags::item::ARROWS),
         )
 }
@@ -103,9 +104,9 @@ pub fn sounds(data: Option<&soulshale_gamedata::GameData>, crossbow: &ItemStack)
         };
     }
     Sounds {
-        start: Some("minecraft:item.crossbow.loading_start".to_owned()),
-        mid: Some("minecraft:item.crossbow.loading_middle".to_owned()),
-        end: Some("minecraft:item.crossbow.loading_end".to_owned()),
+        start: Some(names::sound_event::ITEM_CROSSBOW_LOADING_START.to_owned()),
+        mid: Some(names::sound_event::ITEM_CROSSBOW_LOADING_MIDDLE.to_owned()),
+        end: Some(names::sound_event::ITEM_CROSSBOW_LOADING_END.to_owned()),
     }
 }
 
@@ -218,7 +219,7 @@ pub fn mob_projectile(
         main.clone()
     } else {
         soulshale_data::registry::ITEM
-            .id("minecraft:arrow")
+            .id(names::item::ARROW)
             .map_or(ItemStack::EMPTY, |a| ItemStack::new(a, 1))
     }
 }
@@ -494,7 +495,7 @@ pub fn shoot(
             out,
             None,
             shooter.pos,
-            "minecraft:item.crossbow.shoot",
+            names::sound_event::ITEM_CROSSBOW_SHOOT,
             shooter.source,
             1.0,
             pitch,

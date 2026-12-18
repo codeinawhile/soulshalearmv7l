@@ -11,6 +11,7 @@ use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Direction};
 use soulshale_data::block::property::{CAN_SUMMON, WATERLOGGED};
 use soulshale_data::block::{BlockState, flags as state_flags, ids};
+use soulshale_data::names;
 
 use super::{axis, is, is_face_full, is_source, is_still_water, shuffle, shuffled_directions};
 use crate::Error;
@@ -77,10 +78,13 @@ impl FeatureType for SculkPatchFeature {
             growth_rounds: int_in(json, "growth_rounds", 0, 8)?,
             spread_rounds: int_in(json, "spread_rounds", 0, 8)?,
             tags: Tags {
-                replaceable_world_gen: parser.block_tag("minecraft:sculk_replaceable_world_gen"),
-                replaceable: parser.block_tag("minecraft:sculk_replaceable"),
-                growth_inhibitors: parser.block_tag("minecraft:sculk_growth_inhibitors"),
-                fire: parser.block_tag("minecraft:fire"),
+                replaceable_world_gen: parser
+                    .block_tag(soulshale_data::tags::block::SCULK_REPLACEABLE_WORLD_GEN.name()),
+                replaceable: parser
+                    .block_tag(soulshale_data::tags::block::SCULK_REPLACEABLE.name()),
+                growth_inhibitors: parser
+                    .block_tag(soulshale_data::tags::block::SCULK_GROWTH_INHIBITORS.name()),
+                fire: parser.block_tag(names::block::FIRE),
             },
         })
     }

@@ -6,6 +6,7 @@ use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Direction};
 use soulshale_data::block::property::FACING;
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, List, Tag};
 
 use super::{HORIZONTAL, is, safe_set_block};
@@ -17,14 +18,14 @@ use soulshale_block::{is_solid, is_solid_render};
 
 /// `MOBS`: the spawner's entity, picked uniformly (zombie twice).
 const MOBS: [&str; 4] = [
-    "minecraft:skeleton",
-    "minecraft:zombie",
-    "minecraft:zombie",
-    "minecraft:spider",
+    names::entity_type::SKELETON,
+    names::entity_type::ZOMBIE,
+    names::entity_type::ZOMBIE,
+    names::entity_type::SPIDER,
 ];
 
 /// `BuiltInLootTables.SIMPLE_DUNGEON`.
-const SIMPLE_DUNGEON: &str = "minecraft:chests/simple_dungeon";
+const SIMPLE_DUNGEON: &str = names::loot_table::CHESTS_SIMPLE_DUNGEON;
 
 /// `monster_room`.
 #[derive(Debug)]
@@ -36,7 +37,8 @@ pub struct MonsterRoomFeature {
 impl FeatureType for MonsterRoomFeature {
     fn parse(_json: &Value, parser: &mut FeatureParser<'_>) -> Result<Self, Error> {
         Ok(Self {
-            cannot_replace: parser.block_tag("minecraft:features_cannot_replace"),
+            cannot_replace: parser
+                .block_tag(soulshale_data::tags::block::FEATURES_CANNOT_REPLACE.name()),
         })
     }
 
@@ -217,15 +219,15 @@ fn is_randomizable_container(state: BlockState) -> bool {
     matches!(
         block_entity_type(state),
         Some(
-            "minecraft:chest"
-                | "minecraft:trapped_chest"
-                | "minecraft:barrel"
-                | "minecraft:shulker_box"
-                | "minecraft:dispenser"
-                | "minecraft:dropper"
-                | "minecraft:hopper"
-                | "minecraft:crafter"
-                | "minecraft:decorated_pot"
+            names::block_entity_type::CHEST
+                | names::block_entity_type::TRAPPED_CHEST
+                | names::block_entity_type::BARREL
+                | names::block_entity_type::SHULKER_BOX
+                | names::block_entity_type::DISPENSER
+                | names::block_entity_type::DROPPER
+                | names::block_entity_type::HOPPER
+                | names::block_entity_type::CRAFTER
+                | names::block_entity_type::DECORATED_POT
         )
     )
 }

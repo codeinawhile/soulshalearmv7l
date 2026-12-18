@@ -5,6 +5,7 @@
 use soulshale_abi::worlds::{data_scope, world_prop};
 use soulshale_abi::{BlockPos, Value};
 use soulshale_base::ChunkPos;
+use soulshale_data::names;
 use soulshale_game::level::Level;
 use soulshale_nbt::read::Budget;
 use soulshale_nbt::{Compound, Tag};
@@ -282,7 +283,7 @@ fn named(c: &Compound) -> Result<Vec<u8>> {
 
 /// The world's plugin data in `level.dat`.
 fn world_data(global: &dyn PluginFrame, dimension: &str) -> Option<Compound> {
-    if dimension == "minecraft:overworld" {
+    if dimension == names::dimension::OVERWORLD {
         return global
             .parts()
             .world
@@ -348,7 +349,7 @@ pub(super) fn set_plugin_data(
             let dimension = w.level()?.settings.dimension.clone();
             let global = w.global().ok_or_else(Error::wrong_owner)?;
             let level = &global.parts().world.level;
-            if dimension == "minecraft:overworld" {
+            if dimension == names::dimension::OVERWORLD {
                 level.set_other(WORLD_KEY, value);
             } else {
                 let mut all = level

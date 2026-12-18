@@ -11,6 +11,7 @@ use crate::hooks::EventKind;
 use soulshale_base::BlockPos;
 use soulshale_data::block::BlockState;
 use soulshale_data::block::property::{HAS_BOTTLE_0, HAS_BOTTLE_1, HAS_BOTTLE_2};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 
 use crate::hooks::HookWorld;
@@ -114,7 +115,7 @@ fn fuel_values(level: &mut Level, pos: BlockPos, stack: &ItemStack) -> (i32, f32
                     uses
                 }
                 // Data without the provider registry (unit tests): Vanilla's default.
-                None if id == "minecraft:brewing/uses_default" => FUEL_USES,
+                None if id == names::context_int_provider::BREWING_USES_DEFAULT => FUEL_USES,
                 None => 0,
             },
         },

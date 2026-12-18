@@ -446,23 +446,23 @@ fn with_projectile_motion(ents: &Entities, mut source: DamageSource) -> DamageSo
     if let Some(e) = source.direct.and_then(|d| ents.store.get(d))
         && matches!(
             e.kind().name(),
-            "minecraft:arrow"
-                | "minecraft:spectral_arrow"
-                | "minecraft:trident"
-                | "minecraft:fireball"
-                | "minecraft:small_fireball"
-                | "minecraft:dragon_fireball"
-                | "minecraft:wither_skull"
-                | "minecraft:wind_charge"
-                | "minecraft:breeze_wind_charge"
-                | "minecraft:snowball"
-                | "minecraft:ice_ball"
-                | "minecraft:egg"
-                | "minecraft:ender_pearl"
-                | "minecraft:experience_bottle"
-                | "minecraft:llama_spit"
-                | "minecraft:shulker_bullet"
-                | "minecraft:fishing_bobber"
+            soulshale_data::names::entity_type::ARROW
+                | soulshale_data::names::entity_type::SPECTRAL_ARROW
+                | soulshale_data::names::entity_type::TRIDENT
+                | soulshale_data::names::entity_type::FIREBALL
+                | soulshale_data::names::entity_type::SMALL_FIREBALL
+                | soulshale_data::names::entity_type::DRAGON_FIREBALL
+                | soulshale_data::names::entity_type::WITHER_SKULL
+                | soulshale_data::names::entity_type::WIND_CHARGE
+                | soulshale_data::names::entity_type::BREEZE_WIND_CHARGE
+                | soulshale_data::names::entity_type::SNOWBALL
+                | soulshale_data::names::entity_type::ICE_BALL
+                | soulshale_data::names::entity_type::EGG
+                | soulshale_data::names::entity_type::ENDER_PEARL
+                | soulshale_data::names::entity_type::EXPERIENCE_BOTTLE
+                | soulshale_data::names::entity_type::LLAMA_SPIT
+                | soulshale_data::names::entity_type::SHULKER_BULLET
+                | soulshale_data::names::entity_type::FISHING_BOBBER
         )
     {
         source.projectile_motion = Some(e.velocity());
@@ -831,12 +831,18 @@ fn mob_armor_values(data: Option<&soulshale_gamedata::GameData>, m: &super::MobD
         if stack.is_empty() {
             continue;
         }
-        crate::item::attribute_modifiers(data, stack, slot, "minecraft:armor", &mut armor);
         crate::item::attribute_modifiers(
             data,
             stack,
             slot,
-            "minecraft:armor_toughness",
+            soulshale_data::names::attribute::ARMOR,
+            &mut armor,
+        );
+        crate::item::attribute_modifiers(
+            data,
+            stack,
+            slot,
+            soulshale_data::names::attribute::ARMOR_TOUGHNESS,
             &mut toughness,
         );
     }
@@ -1158,7 +1164,7 @@ fn angers(
         return false;
     }
     let id = types.get(source.kind).id.as_str();
-    !(id == "minecraft:wind_charge"
+    !(id == soulshale_data::names::damage_type::WIND_CHARGE
         && ents.store.get(target).is_some_and(|e| {
             crate::status::entity_in_tag(
                 data,
@@ -1236,7 +1242,7 @@ pub fn attack_damage(data: Option<&soulshale_gamedata::GameData>, m: &super::Mob
             data,
             m.equipment.get(slot),
             slot,
-            "minecraft:attack_damage",
+            soulshale_data::names::attribute::ATTACK_DAMAGE,
             &mut mods,
         );
     }

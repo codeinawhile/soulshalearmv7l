@@ -13,6 +13,7 @@ use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_data::block::property::DRAG;
 use soulshale_data::entity::EntityTypeId;
+use soulshale_data::names;
 use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, NewEntity, Rotation};
 
 use crate::item::ItemStack;
@@ -351,7 +352,7 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
             env.out,
             None,
             pos,
-            "minecraft:entity.generic.splash",
+            names::sound_event::ENTITY_GENERIC_SPLASH,
             soulshale_protocol::packets::play::clientbound::SoundSource::Neutral,
             volume,
             pitch,
@@ -561,9 +562,9 @@ fn paddle_sounds(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
             // `getPaddleSound` asks `getStatus()` where the boat is now.
             let sound = match status(level, &aabb, b) {
                 Status::InWater | Status::UnderWater | Status::UnderFlowingWater => {
-                    Some("minecraft:entity.boat.paddle_water")
+                    Some(names::sound_event::ENTITY_BOAT_PADDLE_WATER)
                 }
-                Status::OnLand => Some("minecraft:entity.boat.paddle_land"),
+                Status::OnLand => Some(names::sound_event::ENTITY_BOAT_PADDLE_LAND),
                 Status::InAir | Status::Unset => None,
             };
             if let Some(sound) = sound {

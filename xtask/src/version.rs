@@ -324,6 +324,9 @@ fn regenerate(steps: &mut Steps, tree: &Path, new: &Extracted, data: &Path, pinn
     steps.run("built-in block tags", || {
         crate::place_tags::regen(tree, &new.inner_jar, &data.join("registries.json")).map(|_| ())
     });
+    steps.run("plugin SDK names", || {
+        crate::keys::regen(tree, data).map(|_| ())
+    });
     steps.run("version strings", || {
         version_strings(tree, pinned, &new.info.id)
     });

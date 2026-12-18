@@ -8,6 +8,7 @@
 //! `getSpecialMultiplier()` is 0).
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -43,7 +44,7 @@ mod placer;
 pub use placer::*;
 
 /// `BuiltInLootTables.WOODLAND_MANSION`.
-const LOOT_TABLE: &str = "minecraft:chests/woodland_mansion";
+const LOOT_TABLE: &str = names::loot_table::CHESTS_WOODLAND_MANSION;
 
 /// Every template of `woodland_mansion/`.
 const TEMPLATES: [&str; 73] = [
@@ -754,7 +755,7 @@ impl WoodlandMansionPiece {
         };
         Self {
             template: TemplatePiece::new(
-                "minecraft:wmp",
+                names::worldgen::structure_piece::WMP,
                 0,
                 name.to_owned(),
                 template,
@@ -839,10 +840,10 @@ fn handle_data_marker(
         return;
     }
     let (kind, count) = match marker {
-        "Mage" => ("minecraft:evoker", 1),
-        "Warrior" => ("minecraft:vindicator", 1),
+        "Mage" => (names::entity_type::EVOKER, 1),
+        "Warrior" => (names::entity_type::VINDICATOR, 1),
         "Group of Allays" => (
-            "minecraft:allay",
+            names::entity_type::ALLAY,
             ctx.level.random().next_int_bounded(3) + 1,
         ),
         _ => return,

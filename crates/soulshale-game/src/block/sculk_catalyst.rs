@@ -18,6 +18,7 @@ use soulshale_base::{BlockPos, Direction, Vec3};
 use soulshale_block::{StateExt, can_be_replaced, direction_property, tags};
 use soulshale_data::block::property::{BLOOM, CAN_SUMMON, WATERLOGGED};
 use soulshale_data::block::{BlockId, BlockState, ids};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, List, Tag};
 
 use super::{BlockBehaviour, is_face_sturdy, sound_id};
@@ -254,7 +255,7 @@ fn bloom(level: &mut Level, pos: BlockPos) {
     level.set_block_and_update(pos, state.set(BLOOM, true));
     level.schedule_block_tick(pos, state.block(), PULSE_TICKS);
     level.send_particles(
-        crate::particles::simple("minecraft:sculk_soul"),
+        crate::particles::simple(names::particle_type::SCULK_SOUL),
         soulshale_base::Vec3::new(
             f64::from(pos.x) + 0.5,
             f64::from(pos.y) + 1.15,

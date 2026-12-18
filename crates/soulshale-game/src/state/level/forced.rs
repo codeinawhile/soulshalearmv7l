@@ -9,6 +9,7 @@
 
 use soulshale_base::ChunkPos;
 use soulshale_base::hash::FxHashMap;
+use soulshale_data::names;
 use soulshale_nbt::{Compound, List, Tag};
 use soulshale_world::chunks::{Chunks, TicketId};
 
@@ -79,9 +80,9 @@ impl ForcedChunks {
 pub const SAVED_DATA: &str = "minecraft:chunk_tickets";
 
 /// `TicketType.FORCED`.
-const FORCED_TYPE: &str = "minecraft:forced";
+const FORCED_TYPE: &str = names::ticket_type::FORCED;
 /// `TicketType.PORTAL`, the other ticket type Vanilla persists.
-const PORTAL_TYPE: &str = "minecraft:portal";
+const PORTAL_TYPE: &str = names::ticket_type::PORTAL;
 
 /// A saved `portal` ticket: it keeps its chunks loaded for `ticks_left` more ticks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

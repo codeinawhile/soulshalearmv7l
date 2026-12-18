@@ -17,6 +17,7 @@ use crate::poi::{Occupancy, PoiType};
 use soulshale_base::BlockPos;
 use soulshale_base::random::RandomSource;
 use soulshale_data::block::property::OCCUPIED;
+use soulshale_data::names;
 use soulshale_world::entity::EntityId;
 
 pub fn behavior_stop(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
@@ -369,7 +370,7 @@ fn trigger_panic_and_hiding(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) ->
             }
             if let Some(g) = global_pos(t, M::MeetingPoint)
                 && closer_than_block(g.pos, t.block_pos(), 3.0)
-                && t.level.block(g.pos).block().name() == "minecraft:bell"
+                && t.level.block(g.pos).block().name() == names::block::BELL
             {
                 let id = t.id;
                 t.cx.actions.push(WorldAction::RingBell(g.pos, Some(id)));

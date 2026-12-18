@@ -1,5 +1,6 @@
 //! A small level for unit tests: a classic superflat world without light or storage.
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_base::{BlockPos, ChunkPos};
@@ -27,13 +28,13 @@ impl LightEngine for NoLight {
 pub fn flat_level() -> Level {
     soulshale_chunk::facts::install_vanilla(&[], &[], 1);
     let info = WorldInfo {
-        dimension: "minecraft:overworld".to_owned(),
+        dimension: names::worldgen::flat_level_generator_preset::OVERWORLD.to_owned(),
         dir: soulshale_platform::env::temp_dir(),
         min_y: -64,
         height: 384,
         seed: 0,
         has_sky_light: true,
-        biomes: Arc::from(["minecraft:plains".to_owned()]),
+        biomes: Arc::from([names::worldgen::biome::PLAINS.to_owned()]),
         default_biome: 0,
         air: BlockState::AIR.0,
     };

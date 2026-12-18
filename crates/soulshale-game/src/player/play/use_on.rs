@@ -21,6 +21,7 @@ use soulshale_base::{BlockPos, Direction, Vec3};
 use soulshale_config::GameMode;
 use soulshale_data::block::BlockState;
 use soulshale_data::block::property::LIT;
+use soulshale_data::names;
 use soulshale_protocol::packets::play::serverbound::Hand;
 use std::ops::ControlFlow;
 use wear::hurt_and_break;
@@ -602,7 +603,7 @@ impl Digging {
                     f64::from(pos.z) + 0.5,
                 ),
                 u16::try_from(
-                    crate::output::sound_event("minecraft:item.lodestone_compass.lock").0,
+                    crate::output::sound_event(names::sound_event::ITEM_LODESTONE_COMPASS_LOCK).0,
                 )
                 .unwrap_or(0),
                 crate::player::world::SoundSource::Players,
@@ -938,7 +939,7 @@ impl Digging {
         let play_use_sound = |ctx: &mut PlayContext<'_>| {
             let pitch = ctx.level.random_float() * 0.4 + 0.8;
             let sound = soulshale_data::registry::SOUND_EVENT
-                .id("minecraft:item.flintandsteel.use")
+                .id(names::sound_event::ITEM_FLINTANDSTEEL_USE)
                 .unwrap_or(0);
             ctx.level.play_sound(
                 None,

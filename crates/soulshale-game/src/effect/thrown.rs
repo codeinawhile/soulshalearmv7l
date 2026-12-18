@@ -14,6 +14,7 @@
 use crate::actions::{
     ExperienceOrbActions, Game, MobActions, MobMissile, MobProjectile, SpearActions,
 };
+use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
 use soulshale_base::{Aabb, BlockPos, Direction, Vec3};
@@ -46,8 +47,8 @@ pub fn is_thrown_potion(kind: EntityTypeId) -> bool {
 /// The entity type a potion item is thrown as, if it is throwable.
 pub fn kind_of(stack: &ItemStack) -> Option<EntityTypeId> {
     match soulshale_data::registry::ITEM.name(stack.item)? {
-        "minecraft:splash_potion" => Some(ids::SPLASH_POTION),
-        "minecraft:lingering_potion" => Some(ids::LINGERING_POTION),
+        names::item::SPLASH_POTION => Some(ids::SPLASH_POTION),
+        names::item::LINGERING_POTION => Some(ids::LINGERING_POTION),
         _ => None,
     }
 }
@@ -111,10 +112,13 @@ pub fn throw(
     // `getEyeY()`: the pose's eye height (a crouching thrower's is 1.27, not 1.5 / 1.8 * 1.62).
     let eye = crate::player_size::player_eye_height(ents, thrower);
     let (sound, source) = if kind == ids::SPLASH_POTION {
-        ("minecraft:entity.splash_potion.throw", SoundSource::Players)
+        (
+            names::sound_event::ENTITY_SPLASH_POTION_THROW,
+            SoundSource::Players,
+        )
     } else {
         (
-            "minecraft:entity.lingering_potion.throw",
+            names::sound_event::ENTITY_LINGERING_POTION_THROW,
             SoundSource::Neutral,
         )
     };
@@ -372,7 +376,10 @@ fn on_hit(
     }
     Game::land_event(t.env.out, t.level, id, owner, block.map(|(b, _)| b), at);
     if let Some((pos, face)) = block
-        && PotionContents::of_stack(&stack).is_in(t.level.game_data(), "minecraft:douses_fire")
+        && PotionContents::of_stack(&stack).is_in(
+            t.level.game_data(),
+            soulshale_data::tags::potion::DOUSES_FIRE.name(),
+        )
     {
         // `douseFire` around the block in front of the hit face.
         let at = pos.relative(face);
@@ -426,7 +433,7 @@ fn douse_fire(t: &mut SpecialTick<'_, '_>, pos: BlockPos, owner: Option<EntityId
                 f64::from(pos.y) + 0.5,
                 f64::from(pos.z) + 0.5,
             ),
-            "minecraft:block.candle.extinguish",
+            names::sound_event::BLOCK_CANDLE_EXTINGUISH,
             SoundSource::Blocks,
             1.0,
             1.0,
@@ -498,9 +505,9 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
     };
     let stack = if stack.is_empty() {
         let name = if kind == ids::LINGERING_POTION {
-            "minecraft:lingering_potion"
+            names::item::LINGERING_POTION
         } else {
-            "minecraft:splash_potion"
+            names::item::SPLASH_POTION
         };
         ItemStack::new(soulshale_data::registry::ITEM.id(name).unwrap_or(0), 1)
     } else {
@@ -531,8 +538,10 @@ pub(crate) fn enderman_potion_hurts(
     }
     let hurts = match ents.special(id) {
         Some(crate::state::mob::boss::special::SpecialData::ThrownPotion(p)) => {
-            crate::effect::potion::PotionContents::of_stack(&p.stack)
-                .is_in(data, "minecraft:hurts_water_sensitive_entities")
+            crate::effect::potion::PotionContents::of_stack(&p.stack).is_in(
+                data,
+                soulshale_data::tags::potion::HURTS_WATER_SENSITIVE_ENTITIES.name(),
+            )
         }
         _ => false,
     };

@@ -377,7 +377,7 @@ fn charged_creeper_heads(
             env,
             target,
             source,
-            "minecraft:charged_creeper/root",
+            soulshale_data::names::loot_table::CHARGED_CREEPER_ROOT,
             0,
         )
         .unwrap_or_default();
@@ -672,7 +672,8 @@ pub fn create_wither_rose(
         ));
         return;
     }
-    let Some(item) = soulshale_data::registry::ITEM.id("minecraft:wither_rose") else {
+    let Some(item) = soulshale_data::registry::ITEM.id(soulshale_data::names::item::WITHER_ROSE)
+    else {
         return;
     };
     let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);

@@ -9,6 +9,7 @@ use soulshale_base::{BlockPos, Direction};
 use soulshale_chunk::{BiomeId, HeightmapKind};
 use soulshale_data::block::BlockState;
 use soulshale_data::fluid::FluidState;
+use soulshale_data::names;
 use soulshale_data::registry::FLUID;
 
 use super::FeatureParser;
@@ -92,7 +93,7 @@ impl FluidSet {
     /// Parses a `HolderSet<Fluid>`: an id, a list of ids or a `#tag`.
     pub fn parse(json: &Value, parser: &FeatureParser<'_>) -> Result<Self, Error> {
         let mut bits = 0u64;
-        for name in parser.resolve_set(json, "minecraft:fluid")? {
+        for name in parser.resolve_set(json, names::registry::FLUID)? {
             let id = FLUID
                 .id(&name)
                 .filter(|&id| id < 64)
@@ -335,7 +336,7 @@ pub fn parse_direction(json: &Value) -> Result<Direction, Error> {
 /// duplicates; tags are in tag order), for the types that pick one of them by index.
 pub fn ordered_blocks(json: &Value, parser: &FeatureParser<'_>) -> Result<Vec<BlockState>, Error> {
     parser
-        .resolve_set(json, "minecraft:block")?
+        .resolve_set(json, names::registry::BLOCK)?
         .iter()
         .map(|name| {
             soulshale_data::block::BlockId::by_name(name)

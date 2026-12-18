@@ -10,6 +10,7 @@
 )]
 
 use crate::actions::{ExperienceOrbActions, Game, MinecartActions, PlayerActions, RidingActions};
+use soulshale_data::names;
 
 use crate::hooks::codes::spawn_reason;
 use soulshale_base::{Vec3, random::RandomSource};
@@ -717,7 +718,7 @@ fn mob_interact(
         let event = crate::game_events::events().entity_interact;
         entity_game_event(ents, env, target, event, Some(player));
     };
-    if name == "minecraft:name_tag" {
+    if name == names::item::NAME_TAG {
         let r = name_tag(ents, player, target, hand, stack);
         if r.consumes() {
             interacted(ents, env);
@@ -784,10 +785,10 @@ fn own_interact(
             ) =>
         {
             // `Creeper.mobInteract`: the igniter's sound (not for the player), then `ignite`.
-            let sound = if name == "minecraft:fire_charge" {
-                "minecraft:item.firecharge.use"
+            let sound = if name == names::item::FIRE_CHARGE {
+                names::sound_event::ITEM_FIRECHARGE_USE
             } else {
-                "minecraft:item.flintandsteel.use"
+                names::sound_event::ITEM_FLINTANDSTEEL_USE
             };
             let Some(pos) = ents.store.get(target).map(|e| e.pos()) else {
                 return Interaction::Pass;
@@ -833,7 +834,7 @@ fn own_interact(
             }
             return Interaction::Success;
         }
-        Kind::Cow if name == "minecraft:bucket" && !ents.mob(target).is_some_and(|m| m.baby) => {
+        Kind::Cow if name == names::item::BUCKET && !ents.mob(target).is_some_and(|m| m.baby) => {
             // `AbstractCow.mobInteract`: the milk sound is the player's own (`player.playSound`:
             // its client plays it, the others hear it).
             if let Some(pos) = ents.store.get(player).map(|e| e.pos()) {
@@ -842,19 +843,19 @@ fn own_interact(
                     env.out,
                     Some(player),
                     pos,
-                    "minecraft:entity.cow.milk",
+                    names::sound_event::ENTITY_COW_MILK,
                     SoundSource::Players,
                     1.0,
                     1.0,
                     seed,
                 );
             }
-            if let Some(milk) = soulshale_data::registry::ITEM.id("minecraft:milk_bucket") {
+            if let Some(milk) = soulshale_data::registry::ITEM.id(names::item::MILK_BUCKET) {
                 fill_held(ents, env, player, hand, ItemStack::new(milk, 1));
             }
             return Interaction::Success;
         }
-        Kind::Sheep if name == "minecraft:shears" => {
+        Kind::Sheep if name == names::item::SHEARS => {
             let ready = ents
                 .mob(target)
                 .is_some_and(|m| m.is_alive() && !m.sheared && !m.baby);
@@ -890,7 +891,7 @@ fn own_interact(
             if r.consumes() {
                 return r;
             }
-            if name == "minecraft:saddle" {
+            if name == names::item::SADDLE {
                 return equip_saddle(ents, env, player, target, hand);
             }
             return Interaction::Pass;
@@ -933,9 +934,9 @@ fn use_player_item(
 ) {
     let axolotl = ents.mob(target).is_some_and(|m| m.kind == Kind::Axolotl);
     if axolotl
-        && Some(stack.item) == soulshale_data::registry::ITEM.id("minecraft:tropical_fish_bucket")
+        && Some(stack.item) == soulshale_data::registry::ITEM.id(names::item::TROPICAL_FISH_BUCKET)
     {
-        if let Some(id) = soulshale_data::registry::ITEM.id("minecraft:water_bucket") {
+        if let Some(id) = soulshale_data::registry::ITEM.id(names::item::WATER_BUCKET) {
             fill_held(ents, env, player, hand, ItemStack::new(id, 1));
         }
     } else {
@@ -1077,7 +1078,7 @@ pub fn eating_sound(ents: &mut Entities, env: &mut Env<'_>, target: EntityId) {
                 ents,
                 None,
                 target,
-                "minecraft:entity.frog.eat",
+                names::sound_event::ENTITY_FROG_EAT,
                 SoundSource::Neutral,
                 2.0,
                 1.0,
@@ -1106,7 +1107,7 @@ pub(crate) fn shear_sheep(
         ents,
         None,
         target,
-        "minecraft:entity.sheep.shear",
+        names::sound_event::ENTITY_SHEEP_SHEAR,
         source,
         1.0,
         1.0,
@@ -1116,7 +1117,7 @@ pub(crate) fn shear_sheep(
     };
     // `dropFromShearingLootTable` while the sheep still has its wool.
     let params = super::fam::brainy::InteractionParams::Shearing(tool);
-    let table = "minecraft:shearing/sheep";
+    let table = names::loot_table::SHEARING_SHEEP;
     let drops = super::fam::brainy::interaction_loot(
         level, ents, env.types, env.random, target, table, &params,
     );

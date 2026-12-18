@@ -74,7 +74,8 @@ impl FeatureType for BambooFeature {
     fn parse(json: &Value, parser: &mut FeatureParser<'_>) -> Result<Self, Error> {
         Ok(Self {
             probability: unit_float(float_field(json, "probability")?, "probability")?,
-            podzol_replaceable: parser.block_tag("minecraft:beneath_bamboo_podzol_replaceable"),
+            podzol_replaceable: parser
+                .block_tag(soulshale_data::tags::block::BENEATH_BAMBOO_PODZOL_REPLACEABLE.name()),
         })
     }
 

@@ -7,6 +7,7 @@
 //! with an item provider and modifying through a `SlotSelector` that filters and counts
 //! (`limit_slots` shares the command's count, like `TrackingSelector.limit`).
 
+use soulshale_data::names;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -110,19 +111,19 @@ fn typed(
     let ty = qualify(field("type")?.as_str().ok_or("`type` is not a string")?);
     let inner = || holder(field("slot_source")?, loot, depth + 1).map(Box::new);
     Ok(match &*ty {
-        "minecraft:group" => Src::Group(holder_set(field("terms")?, loot, depth + 1)?),
-        "minecraft:filtered" => Src::Filtered(
+        names::slot_source_type::GROUP => Src::Group(holder_set(field("terms")?, loot, depth + 1)?),
+        names::slot_source_type::FILTERED => Src::Filtered(
             inner()?,
             Box::new(ItemPredicate::parse(field("item_filter")?)?),
         ),
-        "minecraft:limit_slots" => {
+        names::slot_source_type::LIMIT_SLOTS => {
             let limit = field("limit")?
                 .as_i64()
                 .filter(|l| *l > 0)
                 .ok_or("`limit` is not a positive int")?;
             Src::Limit(inner()?, usize::try_from(limit).unwrap_or(usize::MAX))
         }
-        "minecraft:slot_range" => {
+        names::slot_source_type::SLOT_RANGE => {
             let source = match o.get("source").and_then(Value::as_str) {
                 None | Some("container") => RangeSource::Container,
                 Some("this") => RangeSource::This,
@@ -137,11 +138,11 @@ fn typed(
                 .ok_or_else(|| format!("unknown slot range {name}"))?;
             Src::Range(source, slots)
         }
-        "minecraft:contents" => Src::Contents(
+        names::slot_source_type::CONTENTS => Src::Contents(
             inner()?,
             soulshale_game::loot::container_component(field("component")?)?,
         ),
-        "minecraft:empty" => Src::Empty,
+        names::slot_source_type::EMPTY => Src::Empty,
         other => return Err(format!("unknown slot source type {other}")),
     })
 }

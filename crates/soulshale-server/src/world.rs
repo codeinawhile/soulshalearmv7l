@@ -1,5 +1,6 @@
 //! Worlds as the server sees them, their tick context and cross-world hand-offs.
 
+use soulshale_data::names;
 use soulshale_platform::time::{Duration, Instant};
 use std::fmt;
 use std::sync::Arc;
@@ -380,7 +381,7 @@ impl ServerWorld {
         }
         mobs.init_raids(&data, &mut level);
         // `MinecraftServer.customSpawners`: the wandering trader spawner of the overworld.
-        if dimension == "minecraft:overworld" {
+        if dimension == names::dimension_type::OVERWORLD {
             mobs.init_trader_spawner(&data, &level.seeds);
         }
         if let Some(climate) = survival.climate() {

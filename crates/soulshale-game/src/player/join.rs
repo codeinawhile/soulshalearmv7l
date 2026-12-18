@@ -3,6 +3,7 @@
 
 use soulshale_base::Vec3;
 use soulshale_config::GameMode as ConfigGameMode;
+use soulshale_data::names;
 use soulshale_protocol::chat::ChatSessionData;
 use soulshale_protocol::packets::play::clientbound::{
     ChatSession, GameEvent, GameMode, InitializeBorder, Login, PlayerAbilities, PlayerInfoEntry,
@@ -359,7 +360,7 @@ pub fn team_display_name(
     }
     .click(ClickEvent::SuggestCommand(format!("/tell {name} ")))
     .hover(HoverEvent::ShowEntity {
-        id: "minecraft:player".into(),
+        id: names::entity_type::PLAYER.into(),
         uuid,
         name: Some(Component::text(name)),
     })

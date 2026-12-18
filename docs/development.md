@@ -103,6 +103,7 @@ still fails as soon as an even newer release appears. The final switch removes t
 | `cargo xtask version update <id> --final` | The switch itself (releases only): the same in this checkout, and removes `data/vanilla/port.toml` if it names `<id>`. Fails while a test fails; with `--no-test` it still runs the version-dependent tests. |
 | `cargo xtask version guard (--since <rev> \| --all)` | The tests that depend on the pinned version, the data fixes and the data recorded from Vanilla (storage over Vanilla chunks, data fixes, multi-version layer, packet vectors and login, data, world generation and scenario goldens), for a change that touches them; nothing for any other change. The quick check runs it, so a switch whose test data still assumes the old version fails before it lands. |
 | `cargo xtask place-tags` | Rewrite the built-in block tag lists (block ids) of `crates/soulshale-game/src/block/place/tags.rs` from the pinned version. |
+| `cargo xtask keys` | Rewrite the plugin SDK's Vanilla names (`crates/soulshale-keys/names.txt`) from the pinned version; names it no longer has stay, marked removed. |
 | `cargo xtask vectors` | Record the packet test vectors again from the pinned Vanilla server. |
 
 Golden harness sources that do not compile against the new jar are left out (with what needs

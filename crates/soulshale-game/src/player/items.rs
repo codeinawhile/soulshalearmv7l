@@ -6,6 +6,7 @@ use soulshale_base::Vec3;
 use soulshale_base::random::RandomSource;
 use soulshale_config::GameMode;
 use soulshale_data::item::ids as items;
+use soulshale_data::names;
 use soulshale_protocol::codec::Reader;
 use soulshale_protocol::components::ids;
 use soulshale_protocol::packets::play::clientbound::{OpenBook, SoundSource};
@@ -34,7 +35,10 @@ pub fn instrument(
         }
         let data = game_data?;
         let id = *data
-            .holder_set("minecraft:instrument", "minecraft:ponder_goat_horn")
+            .holder_set(
+                names::registry::INSTRUMENT,
+                names::instrument::PONDER_GOAT_HORN,
+            )
             .first()?;
         return data.instruments.get(usize::try_from(id).ok()?).cloned();
     };
@@ -223,7 +227,7 @@ pub fn use_item(
             env.out,
             Some(player),
             pos,
-            "minecraft:item.spyglass.use",
+            names::sound_event::ITEM_SPYGLASS_USE,
             SoundSource::Players,
             1.0,
             1.0,
@@ -324,7 +328,7 @@ fn use_empty_map(
         ents,
         None,
         player,
-        "minecraft:ui.cartography_table.take_result",
+        names::sound_event::UI_CARTOGRAPHY_TABLE_TAKE_RESULT,
         SoundSource::Players,
         1.0,
         1.0,
@@ -457,7 +461,7 @@ pub fn bundle_use_tick(
         env.out,
         Some(player),
         pos,
-        "minecraft:item.bundle.remove_one",
+        names::sound_event::ITEM_BUNDLE_REMOVE_ONE,
         SoundSource::Players,
         0.8,
         pitch,
@@ -475,7 +479,7 @@ pub fn bundle_use_tick(
             f64::from(at.y) + 0.5,
             f64::from(at.z) + 0.5,
         ),
-        "minecraft:item.bundle.drop_contents",
+        names::sound_event::ITEM_BUNDLE_DROP_CONTENTS,
         SoundSource::Players,
         0.8,
         pitch,

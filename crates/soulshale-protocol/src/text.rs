@@ -7,6 +7,7 @@
 //! (Gson). Decoding is depth-limited (SEC-04). Text that comes from players is only ever wrapped
 //! as a literal (SEC-09); nothing here interprets player input as rich text.
 
+use soulshale_data::names;
 use std::fmt;
 
 use crate::codec::Encode;
@@ -449,7 +450,7 @@ pub enum ObjectInfo {
 }
 
 /// The default atlas of atlas objects.
-const DEFAULT_ATLAS: &str = "minecraft:blocks";
+const DEFAULT_ATLAS: &str = names::jukebox_song::BLOCKS;
 
 /// What a component shows.
 #[derive(Debug, Clone, PartialEq, Eq)]

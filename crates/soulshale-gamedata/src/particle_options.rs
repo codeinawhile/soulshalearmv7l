@@ -11,6 +11,7 @@
 use soulshale_base::BlockPos;
 use soulshale_base::Vec3;
 use soulshale_data::block::BlockId;
+use soulshale_data::names;
 use soulshale_data::registry::qualify;
 use soulshale_nbt::{Compound, List, Tag};
 use soulshale_protocol::codec::{Encode, write_varint};
@@ -239,12 +240,12 @@ fn vibration(options: &Options<'_>, out: &mut Vec<u8>) -> Result<(), OptionsErro
         .and_then(Tag::as_str)
         .map(qualify)
         .ok_or_else(|| invalid("No key type in MapLike".to_owned()))?;
-    if kind == "minecraft:entity" {
+    if kind == names::command_argument_type::ENTITY {
         return Err(invalid(
             "Entity position sources are not allowed".to_owned(),
         ));
     }
-    if kind != "minecraft:block" {
+    if kind != names::particle_type::BLOCK {
         return Err(invalid(format!(
             "Unknown registry key in ResourceKey[minecraft:root / minecraft:position_source_type]: {kind}"
         )));

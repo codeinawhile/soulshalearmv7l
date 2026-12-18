@@ -1,6 +1,7 @@
 //! Sulfur cube priming and explosion, sounds, knockback and contact damage.
 
 use crate::actions::{Game, SpearActions};
+use soulshale_data::names;
 
 use super::{cs, cs_mut, has_body_item};
 use crate::mob::{Kind, MobData, Tick};
@@ -102,7 +103,7 @@ pub fn prime(
     if let Some(mut e) = ents.store.get_mut(id) {
         e.mark_data_dirty();
     }
-    crate::mob::combat::mob_sound(ents, env, id, "minecraft:entity.tnt.primed");
+    crate::mob::combat::mob_sound(ents, env, id, names::sound_event::ENTITY_TNT_PRIMED);
     crate::mob::animal::entity_game_event(
         ents,
         env,
@@ -181,7 +182,9 @@ pub fn sulfur_hurt(
                 ents.store.get(d).is_some_and(|e| {
                     matches!(
                         e.kind().name(),
-                        "minecraft:arrow" | "minecraft:spectral_arrow" | "minecraft:trident"
+                        names::entity_type::ARROW
+                            | names::entity_type::SPECTRAL_ARROW
+                            | names::entity_type::TRIDENT
                     ) && e
                         .flags()
                         .contains(soulshale_world::entity::EntityFlags::ON_FIRE)

@@ -9,6 +9,7 @@ use crate::state::context::Env;
 use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::EntityId;
 
@@ -238,7 +239,7 @@ fn teleport_to(
                 env.out,
                 None,
                 at,
-                "minecraft:entity.enderman.teleport",
+                names::sound_event::ENTITY_ENDERMAN_TELEPORT,
                 silent.1,
                 1.0,
                 1.0,

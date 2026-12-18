@@ -8,6 +8,7 @@
 )]
 
 use crate::actions::{Game, ItemEntityActions};
+use soulshale_data::names;
 
 use std::cell::RefCell;
 
@@ -917,7 +918,7 @@ fn burn_effects(
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.burn"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_BURN),
             SOUND_AMBIENT,
             0.4,
             pitch,
@@ -945,7 +946,7 @@ fn burn_effects(
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.extinguish_fire"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE),
             SOUND_AMBIENT,
             0.7,
             pitch,

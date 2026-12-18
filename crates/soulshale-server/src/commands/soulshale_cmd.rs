@@ -11,6 +11,7 @@
 )]
 
 use soulshale_base::jcast;
+use soulshale_data::names;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -130,7 +131,7 @@ pub(crate) fn run(
                         "argument.resource.not_found",
                         vec![
                             ErrArg::Str(id.clone()),
-                            ErrArg::Str("minecraft:entity_type".into()),
+                            ErrArg::Str(names::entity_sub_predicate_type::ENTITY_TYPE.into()),
                         ],
                     )
                 })?),
@@ -680,7 +681,7 @@ fn entities_impl(worlds: &[WorldSnapshot], detail: Detail, only: Option<&str>) -
         "Entities in %s: %s",
         vec![plain(where_text(only)), plain(style::number(total as u64))],
     ))];
-    let world = only.unwrap_or("minecraft:overworld");
+    let world = only.unwrap_or(names::dimension::OVERWORLD);
     for (kind, n) in types.iter().take(TYPES_SHOWN) {
         lines.push(style::run(
             style::item(

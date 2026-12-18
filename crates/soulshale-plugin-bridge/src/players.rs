@@ -2,6 +2,7 @@
 //! titles, the tab list, sounds, particles, kicks, transfers, moves, the client, saved data)
 //! and, on the player's owner, its movement state, statistics and advancements.
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_abi::players::{
@@ -341,7 +342,7 @@ impl PlayersGlobal for Services {
                 .packs
                 .loaded()
                 .and_then(|p| {
-                    p.registry("minecraft:chat_type")
+                    p.registry(names::registry::CHAT_TYPE)
                         .and_then(|r| r.id_of(name))
                 })
                 .and_then(|i| i32::try_from(i).ok())

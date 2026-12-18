@@ -19,6 +19,7 @@ use soulshale_block::{HorizontalAxis, StateExt, relative_n};
 use soulshale_chunk::HeightmapKind;
 use soulshale_data::block::property::{AXIS, FACING};
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 
 use soulshale_data::entity::ids as entity_ids;
@@ -273,7 +274,13 @@ pub fn entered(
     at: Vec3,
     portals: &mut crate::survival::blocks::InsidePortals,
 ) {
-    crate::gameplay_actions::veto_portals(hooks, world, entity, "minecraft:player", portals);
+    crate::gameplay_actions::veto_portals(
+        hooks,
+        world,
+        entity,
+        names::entity_type::PLAYER,
+        portals,
+    );
     let slot = crate::hooks::EventKind::EntityPortalEnter;
     if !hooks.wants(slot) {
         return;

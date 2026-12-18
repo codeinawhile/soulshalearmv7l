@@ -1,6 +1,7 @@
 //! The survival commands: `time` on the world clocks, `weather`, `gamerule` and `kill`.
 
 use soulshale_command::error::{Arg as ErrArg, CommandError};
+use soulshale_data::names;
 use soulshale_data::registry::qualify;
 use soulshale_game::survival::{
     MoveResult, RAIN_DELAY, RAIN_DURATION, Rule, RuleType, THUNDER_DURATION,
@@ -42,7 +43,7 @@ pub fn clock(
                     "argument.resource.not_found",
                     vec![
                         ErrArg::Str(id),
-                        ErrArg::Str("minecraft:world_clock".to_owned()),
+                        ErrArg::Str(names::registry::WORLD_CLOCK.to_owned()),
                     ],
                 )
             })
@@ -307,7 +308,7 @@ pub fn time_timeline(
                 "argument.resource.not_found",
                 vec![
                     ErrArg::Str(timeline),
-                    ErrArg::Str("minecraft:timeline".to_owned()),
+                    ErrArg::Str(names::registry::TIMELINE.to_owned()),
                 ],
             ));
         };

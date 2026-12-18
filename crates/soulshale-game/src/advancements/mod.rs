@@ -13,6 +13,7 @@
 )]
 
 pub(crate) mod award;
+use soulshale_data::names;
 pub use soulshale_gamedata::advancements::predicate;
 mod progress;
 pub(crate) mod tracking;
@@ -326,7 +327,7 @@ impl Advancements {
                 Err(e) => set
                     .errors
                     .push(soulshale_gamedata::registry_errors::ElementError::new(
-                        "minecraft:advancement",
+                        names::registry::ADVANCEMENT,
                         id,
                         e,
                     )),

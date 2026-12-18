@@ -8,6 +8,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use soulshale_base::hash::FxHashMap;
@@ -332,7 +333,7 @@ impl WorldSurvival {
         tracker: Box<dyn soulshale_world::tracking::EntityTracker>,
         climate: Option<Climate>,
     ) -> WorldSurvival {
-        let overworld = dimension == "minecraft:overworld";
+        let overworld = dimension == names::dimension::OVERWORLD;
         WorldSurvival {
             weather: if can_have_weather {
                 LevelWeather::prepare(&level.weather())

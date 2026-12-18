@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use std::sync::Arc;
 
 use crate::syntax::CommandId;
@@ -164,7 +165,7 @@ fn effect_arg(
                     "argument.resource.not_found",
                     vec![
                         ErrArg::Str(name.clone()),
-                        ErrArg::Str("minecraft:mob_effect".to_owned()),
+                        ErrArg::Str(names::registry::MOB_EFFECT.to_owned()),
                     ],
                 )
             })
@@ -172,7 +173,7 @@ fn effect_arg(
         Some(GameValue::ResourceOrTag(ResourceOrTag::Tag(tag))) => Ok(data
             .and_then(|d| {
                 d.registry_tags
-                    .get("minecraft:mob_effect")
+                    .get(names::registry::MOB_EFFECT)
                     .and_then(|t| t.get(tag.as_str()))
                     .map(|ids| {
                         ids.iter()
@@ -915,7 +916,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
                 "argument.resource.not_found",
                 vec![
                     ErrArg::from(id.as_str()),
-                    ErrArg::from("minecraft:damage_type"),
+                    ErrArg::from(names::data_component_type::DAMAGE_TYPE),
                 ],
             )
         })?,

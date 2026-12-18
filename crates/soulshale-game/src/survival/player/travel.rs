@@ -1,6 +1,7 @@
 //! The server-side travel simulation of a player: gravity, air and fluid travel, gliding and the move itself.
 
 use crate::actions::{ElytraActions, Game, MobActions, MobLiving};
+use soulshale_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
@@ -105,9 +106,9 @@ fn travel_fall_flying(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: 
         let new_speed = (now.x * now.x + now.z * now.z).sqrt();
         if let Some(damage) = Game::fly_into_wall_damage(last_speed, new_speed) {
             let sound = if damage > 4.0 {
-                "minecraft:entity.player.big_fall"
+                names::sound_event::ENTITY_PLAYER_BIG_FALL
             } else {
-                "minecraft:entity.player.small_fall"
+                names::sound_event::ENTITY_PLAYER_SMALL_FALL
             };
             let seed = crate::output::sound_seed(env.seeds);
             crate::output::play_sound(
@@ -120,7 +121,7 @@ fn travel_fall_flying(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: 
                 1.0,
                 seed,
             );
-            let source = DamageSource::of(env.types.named("minecraft:fly_into_wall"));
+            let source = DamageSource::of(env.types.named(names::damage_type::FLY_INTO_WALL));
             hurt(entity, player, env, source, damage);
         }
     }
@@ -291,9 +292,13 @@ pub(super) fn player_water_slow_down(player: &PlayerData, flags: EntityFlags) ->
     } else {
         0.8
     };
-    let mut walker =
-        Game::player_data_attribute(player, "minecraft:water_movement_efficiency", 0.0, 0.0, 1.0)
-            as f32;
+    let mut walker = Game::player_data_attribute(
+        player,
+        names::attribute::WATER_MOVEMENT_EFFICIENCY,
+        0.0,
+        0.0,
+        1.0,
+    ) as f32;
     if !flags.contains(EntityFlags::ON_GROUND) {
         walker *= 0.5;
     }
@@ -485,7 +490,7 @@ pub(super) fn restitute_after_collisions(
     let own = if crouching {
         0.0
     } else {
-        Game::player_data_attribute(player, "minecraft:bounciness", 0.0, 0.0, 1.0)
+        Game::player_data_attribute(player, names::attribute::BOUNCINESS, 0.0, 0.0, 1.0)
     };
     let current = entity.as_ref().velocity();
     let mut v = current;
@@ -559,5 +564,11 @@ pub(super) fn java_equal(a: f64, b: f64) -> bool {
 /// `getAttributeValue(KNOCKBACK_RESISTANCE)` of a player: its equipment's and effects'
 /// modifiers on the base.
 pub(super) fn knockback_resistance(player: &PlayerData) -> f64 {
-    Game::player_data_attribute(player, "minecraft:knockback_resistance", 0.0, 0.0, 1.0)
+    Game::player_data_attribute(
+        player,
+        names::attribute::KNOCKBACK_RESISTANCE,
+        0.0,
+        0.0,
+        1.0,
+    )
 }

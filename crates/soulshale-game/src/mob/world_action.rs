@@ -1,6 +1,7 @@
 //! Explosion requests and the world actions mob ticks hand back to the level.
 
 use crate::actions::{DecorationActions, EnchantActions, Game, MinecartActions};
+use soulshale_data::names;
 
 use super::nbt;
 use soulshale_base::BlockPos;
@@ -211,9 +212,9 @@ fn set_statue_name(level: &mut crate::state::Level, pos: BlockPos, name: Option<
         level.block_entity_mut(pos)
     {
         let mut components = c.take().map(|b| *b).unwrap_or_default();
-        components.remove("minecraft:custom_name");
+        components.remove(names::data_component_type::CUSTOM_NAME);
         if let Some(tag) = name.and_then(nbt::component_tag) {
-            components.insert("minecraft:custom_name", tag);
+            components.insert(names::data_component_type::CUSTOM_NAME, tag);
         }
         *c = (!components.is_empty()).then(|| Box::new(components));
         level.block_entity_changed(pos);

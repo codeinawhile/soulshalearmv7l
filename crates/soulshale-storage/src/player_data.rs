@@ -15,6 +15,7 @@
 //!   written, reads of that player get the kept version, so a later change or join never
 //!   starts from the older one on disk.
 
+use soulshale_data::names;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -51,7 +52,7 @@ impl Default for PlayerData {
             pos: [0.0; 3],
             rotation: [0.0; 2],
             on_ground: false,
-            dimension: "minecraft:overworld".to_owned(),
+            dimension: names::dimension::OVERWORLD.to_owned(),
             game_mode: 0,
             other: Compound::new(),
         }
@@ -840,7 +841,7 @@ impl PlayerData {
         let dimension = root
             .remove("Dimension")
             .and_then(|t| t.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "minecraft:overworld".to_owned());
+            .unwrap_or_else(|| names::dimension::OVERWORLD.to_owned());
         let game_mode = root
             .remove("playerGameType")
             .and_then(|t| t.as_i64())

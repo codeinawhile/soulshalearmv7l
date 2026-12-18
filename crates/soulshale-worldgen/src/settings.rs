@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 use soulshale_data::block::BlockState;
+use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
 
 use crate::Error;
@@ -97,7 +98,7 @@ impl NoiseGeneratorSettings {
     /// The `worldgen/noise_settings` entry `id` of `packs`.
     pub fn load(packs: &LoadedPacks, id: &str) -> Result<Self, Error> {
         let entry = packs
-            .registry("minecraft:worldgen/noise_settings")
+            .registry(names::registry::WORLDGEN_NOISE_SETTINGS)
             .and_then(|r| r.get(id))
             .ok_or_else(|| Error::new(format!("unknown noise settings {id}")))?;
         let json: Value = serde_json::from_str(entry.json.get())

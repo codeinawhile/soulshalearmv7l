@@ -11,6 +11,7 @@
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{Aabb, BlockPos, Direction, Vec3};
 use soulshale_data::entity::{EntityTypeId, ids};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::serverbound::Hand;
 use soulshale_world::entity::{EntityId, Rotation};
@@ -393,11 +394,11 @@ pub fn use_on(
         .map_or(center_of(at), |e| e.pos());
     // `playPlacementSound`, `gameEvent(ENTITY_PLACE)`.
     let sound = if kind == ids::PAINTING {
-        "minecraft:entity.painting.place"
+        names::sound_event::ENTITY_PAINTING_PLACE
     } else if kind == ids::GLOW_ITEM_FRAME {
-        "minecraft:entity.glow_item_frame.place"
+        names::sound_event::ENTITY_GLOW_ITEM_FRAME_PLACE
     } else {
-        "minecraft:entity.item_frame.place"
+        names::sound_event::ENTITY_ITEM_FRAME_PLACE
     };
     let silent = level.entities.decor(id).is_some_and(|d| d.silent);
     if !silent {
@@ -430,7 +431,8 @@ pub(crate) fn sound_id(name: &str) -> u16 {
 
 /// The `painting/variant` component of an item: a registry variant.
 fn item_variant(stack: &ItemStack) -> Option<u32> {
-    let ty = soulshale_data::registry::DATA_COMPONENT_TYPE.id("minecraft:painting/variant")?;
+    let ty = soulshale_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::PAINTING_VARIANT)?;
     let value = stack.component(ty)?;
     let mut r = soulshale_protocol::codec::Reader::new(value);
     let id = r.varint().ok()?;
@@ -447,8 +449,8 @@ fn create_painting(
     let data = level.game_data()?;
     let placeable: Vec<u32> = data
         .registry_tags
-        .get("minecraft:painting_variant")
-        .and_then(|t| t.get("minecraft:placeable"))
+        .get(names::registry::PAINTING_VARIANT)
+        .and_then(|t| t.get(soulshale_data::tags::painting_variant::PLACEABLE.name()))
         .cloned()
         .unwrap_or_default();
     if placeable.is_empty() {
@@ -492,9 +494,9 @@ fn create_painting(
 /// The item of an empty frame (`getFrameItemStack`).
 pub fn frame_item(kind: EntityTypeId) -> ItemStack {
     let name = if kind == ids::GLOW_ITEM_FRAME {
-        "minecraft:glow_item_frame"
+        names::item::GLOW_ITEM_FRAME
     } else {
-        "minecraft:item_frame"
+        names::item::ITEM_FRAME
     };
     super::stack_of(name).unwrap_or_default()
 }
@@ -623,10 +625,17 @@ pub fn drop_item(
         if !env.rules.bool(crate::rules::Rule::ENTITY_DROPS) {
             return;
         }
-        super::play_sound(ents, env, id, "minecraft:entity.painting.break", 1.0, 1.0);
+        super::play_sound(
+            ents,
+            env,
+            id,
+            names::sound_event::ENTITY_PAINTING_BREAK,
+            1.0,
+            1.0,
+        );
         if !super::creative(ents, caused_by) {
             let name = ents.decor(id).and_then(|d| d.name.clone());
-            if let Some(stack) = super::stack_of("minecraft:painting") {
+            if let Some(stack) = super::stack_of(names::item::PAINTING) {
                 spawn_at_location(ents, env, id, super::with_name(stack, name.as_deref()));
             }
         }
@@ -1035,7 +1044,7 @@ pub fn save_painting(p: &Painting, out: &mut Compound) {
     out.insert("facing", data_2d(p.attached.direction) as i8);
     out.insert("block_pos", super::block_pos_tag(p.attached.pos));
     if let Some(name) = soulshale_protocol::item::InstalledRegistries
-        .entry_name("minecraft:painting_variant", p.variant as usize)
+        .entry_name(names::registry::PAINTING_VARIANT, p.variant as usize)
     {
         out.insert("variant", name.into_owned());
     }
@@ -1050,7 +1059,7 @@ pub fn load_painting(tag: &Compound, pos: Vec3) -> Painting {
         .and_then(Tag::as_str)
         .and_then(|n| {
             soulshale_protocol::item::InstalledRegistries.entry_id(
-                "minecraft:painting_variant",
+                names::registry::PAINTING_VARIANT,
                 &soulshale_data::registry::qualify(n),
             )
         })

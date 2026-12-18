@@ -6,6 +6,7 @@ use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::{BiomeId, HeightmapKind};
 use soulshale_data::block::{BlockId, BlockState};
 use soulshale_data::fluid::FluidState;
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 
 use crate::anchor::WorldGenerationContext;
@@ -684,7 +685,7 @@ impl<'a> WorldGenRegion<'a> {
         if matches!(tag.get("id"), Some(Tag::String(id)) if id == "DUMMY") {
             let kind = block_entity_type(state)?;
             tag.insert("id", Tag::String(kind.into()));
-            if kind == "minecraft:end_gateway" {
+            if kind == names::block_entity_type::END_GATEWAY {
                 tag.insert("Age", Tag::Long(0));
             }
         }
@@ -738,7 +739,7 @@ pub fn block_entity_type(state: BlockState) -> Option<&'static str> {
     if id == u16::MAX {
         return None;
     }
-    soulshale_data::registry::Registry::by_name("minecraft:block_entity_type")
+    soulshale_data::registry::Registry::by_name(names::registry::BLOCK_ENTITY_TYPE)
         .and_then(|r| r.name(id))
 }
 

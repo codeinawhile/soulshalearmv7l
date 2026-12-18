@@ -6,6 +6,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::clientbound::{ClockUpdate, SetTime};
 
@@ -150,7 +151,7 @@ impl Clocks {
     pub fn overworld_ticks(&self) -> i64 {
         self.clocks
             .iter()
-            .find(|c| c.id == "minecraft:overworld")
+            .find(|c| c.id == names::world_clock::OVERWORLD)
             .map_or(0, |c| c.total_ticks)
     }
 

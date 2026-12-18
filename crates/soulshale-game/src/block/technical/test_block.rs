@@ -4,6 +4,7 @@ use soulshale_base::{BlockPos, Direction};
 use soulshale_data::block::property::TEST_BLOCK_MODE;
 use soulshale_data::block::values::TestBlockMode;
 use soulshale_data::block::{BlockId, BlockState, ids};
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::serverbound::SetTestBlock;
 
@@ -302,7 +303,7 @@ impl BlockBasedTest {
             Some(_) => {
                 let kind = soulshale_data::registry::BLOCK_ENTITY_TYPE
                     .name(level.block(abs).block().info().block_entity)
-                    .unwrap_or("minecraft:empty");
+                    .unwrap_or(names::fluid::EMPTY);
                 Err(Failure {
                     message: Box::new(soulshale_protocol::text::Component::translatable_args(
                         "test.error.wrong_block_entity",

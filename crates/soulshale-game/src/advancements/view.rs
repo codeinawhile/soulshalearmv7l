@@ -5,6 +5,7 @@
 use crate::actions::{
     Game, LightningActions, MobActions, MobIllager, MobNbt, MobUndead, RaidActions, SpearActions,
 };
+use soulshale_data::names;
 
 use std::borrow::Cow;
 
@@ -173,8 +174,10 @@ fn base_inner(
             _ => None,
         })
     {
-        v.components
-            .push(("minecraft:villager/variant", villager.to_owned()));
+        v.components.push((
+            names::data_component_type::VILLAGER_VARIANT,
+            villager.to_owned(),
+        ));
     }
     v.nbt = nbt.map(Box::new);
     let m = Game::known_movement(ents, id);
@@ -182,7 +185,10 @@ fn base_inner(
     if let Some(b) = ents.missile(id).and_then(|d| d.bobber.as_deref()) {
         v.open_water = Some(b.open_water);
     }
-    v.living = matches!(v.kind, "minecraft:armor_stand" | "minecraft:mannequin");
+    v.living = matches!(
+        v.kind,
+        names::entity_type::ARMOR_STAND | names::entity_type::MANNEQUIN
+    );
     if let Some(m) = ents.mob(id) {
         v.living = true;
         v.in_water = m.fluids.in_water();
@@ -220,13 +226,13 @@ fn base_inner(
             let tag = Game::save_mob(data, &e, m);
             if let Some(variant) = tag.get("variant").and_then(soulshale_nbt::Tag::as_str) {
                 let name: &'static str = match m.kind {
-                    Kind::Cat => "minecraft:cat/variant",
-                    Kind::Wolf => "minecraft:wolf/variant",
-                    Kind::Frog => "minecraft:frog/variant",
-                    Kind::Pig => "minecraft:pig/variant",
-                    Kind::Cow => "minecraft:cow/variant",
-                    Kind::Chicken => "minecraft:chicken/variant",
-                    _ => "minecraft:zombie_nautilus/variant",
+                    Kind::Cat => names::data_component_type::CAT_VARIANT,
+                    Kind::Wolf => names::data_component_type::WOLF_VARIANT,
+                    Kind::Frog => names::data_component_type::FROG_VARIANT,
+                    Kind::Pig => names::data_component_type::PIG_VARIANT,
+                    Kind::Cow => names::data_component_type::COW_VARIANT,
+                    Kind::Chicken => names::data_component_type::CHICKEN_VARIANT,
+                    _ => names::data_component_type::ZOMBIE_NAUTILUS_VARIANT,
                 };
                 v.components.push((name, variant.to_owned()));
             }

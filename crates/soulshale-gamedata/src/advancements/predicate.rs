@@ -4,6 +4,7 @@
 //! [`Unsupported`](Condition) parts that never match, so such criteria are never granted by
 //! triggers.
 
+use soulshale_data::names;
 use std::borrow::Cow;
 
 use serde_json::{Map, Value};
@@ -197,13 +198,15 @@ impl EntityView<'_> {
     fn component(&self, name: &str) -> Option<soulshale_nbt::Tag> {
         use soulshale_nbt::{Compound, Tag};
         match name {
-            "minecraft:custom_data" => Some(
+            names::data_component_type::CUSTOM_DATA => Some(
                 self.nbt
                     .as_ref()
                     .and_then(|n| n.get("data").cloned())
                     .unwrap_or_else(|| Tag::Compound(Compound::new())),
             ),
-            "minecraft:custom_name" => self.nbt.as_ref().and_then(|n| n.get("CustomName").cloned()),
+            names::data_component_type::CUSTOM_NAME => {
+                self.nbt.as_ref().and_then(|n| n.get("CustomName").cloned())
+            }
             _ => self
                 .components
                 .iter()
@@ -374,7 +377,7 @@ impl EnchantmentMatcher {
                     level != 0
                         && self.levels.matches(f64::from(level))
                         && name(id)
-                            .is_some_and(|n| set.contains("minecraft:enchantment", &n, world))
+                            .is_some_and(|n| set.contains(names::menu::ENCHANTMENT, &n, world))
                 })
             }
             None if self.levels != Bounds::default() => present
@@ -529,7 +532,7 @@ impl ItemPredicate {
             Some(Ok(ids)) => ids.contains(&item),
             Some(Err(tag)) => registry::ITEM
                 .name(item)
-                .is_some_and(|n| world.in_tag("minecraft:item", tag, n)),
+                .is_some_and(|n| world.in_tag(names::registry::ITEM, tag, n)),
         };
         let count = if stack.is_empty() { 0 } else { stack.count };
         items_ok
@@ -710,7 +713,13 @@ impl ModifierTest {
     fn test(&self, e: &soulshale_nbt::Compound, world: &dyn World) -> bool {
         let s = |k: &str| e.get(k).and_then(soulshale_nbt::Tag::as_str);
         self.attribute.as_ref().is_none_or(|set| {
-            s("type").is_some_and(|a| set.contains("minecraft:attribute", &qualify(a), world))
+            s("type").is_some_and(|a| {
+                set.contains(
+                    names::enchantment_location_based_effect_type::ATTRIBUTE,
+                    &qualify(a),
+                    world,
+                )
+            })
         }) && self
             .id
             .as_deref()
@@ -873,7 +882,7 @@ impl DamageSourcePredicate {
                 .find(|(n, _)| *n == tag.as_str())
             {
                 Some(&(_, bit)) => source.tags & bit != 0,
-                None => world.in_tag("minecraft:damage_type", tag, &source.kind),
+                None => world.in_tag(names::registry::DAMAGE_TYPE, tag, &source.kind),
             };
             has == *expected
         }) && entity(&self.direct, &source.direct)
@@ -981,7 +990,7 @@ enum EntityPart {
     TargetedEntity(Box<EntityPredicate>),
     /// `type_specific/sheep`.
     Sheep(Option<bool>),
-    /// `type_specific/slime` (`cube_mob`).
+    /// `type_specific/cube_mob`.
     CubeMob(Bounds),
     /// `type_specific/raider`: `has_raid`, `is_captain`.
     Raider(bool, bool),
@@ -1054,7 +1063,7 @@ impl Condition {
             }
         };
         Ok(match &*kind {
-            "minecraft:entity_properties" => {
+            names::loot_condition_type::ENTITY_PROPERTIES => {
                 if o.get("entity").and_then(Value::as_str) != Some("this") {
                     return Ok(Condition::Unsupported);
                 }
@@ -1062,7 +1071,7 @@ impl Condition {
                     o.get("predicate").map(EntityPredicate::parse).transpose()?,
                 )
             }
-            "minecraft:location_check" => {
+            names::loot_condition_type::LOCATION_CHECK => {
                 let offset = |k: &str| {
                     o.get(k)
                         .map_or(Some(0), |v| v.as_i64().and_then(|v| i32::try_from(v).ok()))
@@ -1075,14 +1084,16 @@ impl Condition {
                     [offset("offsetX")?, offset("offsetY")?, offset("offsetZ")?],
                 )
             }
-            "minecraft:match_block" => Condition::MatchBlock(BlockPredicate::parse(o)?),
-            "minecraft:match_tool" => {
+            names::loot_condition_type::MATCH_BLOCK => {
+                Condition::MatchBlock(BlockPredicate::parse(o)?)
+            }
+            names::loot_condition_type::MATCH_TOOL => {
                 Condition::MatchTool(o.get("predicate").map(ItemPredicate::parse).transpose()?)
             }
-            "minecraft:all_of" => Condition::AllOf(list("terms")?),
-            "minecraft:any_of" => Condition::AnyOf(list("terms")?),
+            names::loot_condition_type::ALL_OF => Condition::AllOf(list("terms")?),
+            names::loot_condition_type::ANY_OF => Condition::AnyOf(list("terms")?),
             // The inversion of what is not evaluated is not evaluated either.
-            "minecraft:inverted" => {
+            names::loot_condition_type::INVERTED => {
                 let term = Condition::parse(o.get("term").ok_or("no term")?)?;
                 if term.is_supported() {
                     Condition::Inverted(Box::new(term))
@@ -1188,7 +1199,7 @@ pub fn block_matches(
     world: &dyn World,
 ) -> bool {
     let block: BlockId = state.block();
-    blocks.is_none_or(|b| b.contains("minecraft:block", block.name(), world))
+    blocks.is_none_or(|b| b.contains(names::registry::BLOCK, block.name(), world))
         && state_matcher.is_none_or(|s| s.matches(state))
 }
 
@@ -1213,7 +1224,7 @@ impl World for LockWorld<'_> {
         let Some(data) = self.0 else {
             return false;
         };
-        if registry == "minecraft:item" {
+        if registry == names::registry::ITEM {
             return soulshale_data::registry::ITEM
                 .id(id)
                 .is_some_and(|item| data.item_in_tag(item, tag));

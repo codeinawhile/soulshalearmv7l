@@ -7,6 +7,7 @@
 //! variant) is kept under [`LEGACY_KEY`] in the wire form so nothing is lost; that key is also
 //! what earlier versions wrote for the whole patch, and is still read.
 
+use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::codec::{Reader, write_varint};
 use soulshale_protocol::components_nbt as conv;
@@ -145,7 +146,7 @@ pub fn stack_to_nbt(stack: &ItemStack) -> Compound {
         "id",
         soulshale_data::registry::ITEM
             .name(stack.item)
-            .unwrap_or("minecraft:air"),
+            .unwrap_or(names::item::AIR),
     );
     c.insert("count", stack.count);
     if let Some(patch) = stack.patch() {

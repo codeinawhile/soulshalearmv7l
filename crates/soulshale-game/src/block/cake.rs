@@ -5,6 +5,7 @@
 use soulshale_base::BlockPos;
 use soulshale_data::block::property::{BITES, LIT};
 use soulshale_data::block::{BlockId, BlockKind, BlockState, ids};
+use soulshale_data::names;
 use soulshale_world::entity::EntityId;
 
 use super::{BlockBehaviour, Interaction, ItemInteraction, PlayerEffect, UseContext, sound_id};
@@ -94,7 +95,7 @@ fn eat(level: &mut Level, pos: BlockPos, state: BlockState, ctx: &UseContext) ->
     }
     level.award_stat(
         ctx.player,
-        Stat::custom_named("minecraft:eat_cake_slice"),
+        Stat::custom_named(names::custom_stat::EAT_CAKE_SLICE),
         1,
     );
     // `FoodData.eat(2, 0.1F)`: saturation `nutrition * modifier * 2`.

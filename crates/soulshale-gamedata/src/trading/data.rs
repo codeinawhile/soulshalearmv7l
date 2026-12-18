@@ -1,6 +1,7 @@
 //! The data-driven trades (`minecraft:villager_trade`, `minecraft:trade_set`) and turning them
 //! into offers (`VillagerTrade.getOffer`, `AbstractVillager.addOffersFromTradeSet`).
 
+use soulshale_data::names;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -170,7 +171,7 @@ impl VillagerTrade {
             );
             let set: Vec<u32> = entries
                 .iter()
-                .flat_map(|e| holder_set("minecraft:enchantment", e))
+                .flat_map(|e| holder_set(names::registry::ENCHANTMENT, e))
                 .collect();
             if stored.iter().any(|(id, _)| set.contains(id)) {
                 additional = additional.wrapping_mul(2);
@@ -370,7 +371,8 @@ fn component_patch(v: Option<&Value>) -> Result<soulshale_protocol::item::Compon
 
 /// The type id of `minecraft:additional_trade_cost`.
 fn additional_trade_cost_type() -> Option<u16> {
-    soulshale_data::registry::DATA_COMPONENT_TYPE.id("minecraft:additional_trade_cost")
+    soulshale_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::ADDITIONAL_TRADE_COST)
 }
 
 /// `ItemStack.remove(type)` of a patched component.

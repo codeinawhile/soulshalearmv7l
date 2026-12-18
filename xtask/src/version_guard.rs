@@ -124,6 +124,11 @@ const RULES: &[Rule] = &[
         suites: &[Suite::Storage, Suite::Datafix, Suite::DataGoldens],
     },
     Rule {
+        path: "crates/soulshale-keys/",
+        what: "the plugin SDK's Vanilla names",
+        suites: &[Suite::DataGoldens],
+    },
+    Rule {
         path: "crates/soulshale-datafix/",
         what: "the data fixes",
         suites: &[Suite::Datafix, Suite::Storage],

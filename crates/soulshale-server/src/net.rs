@@ -1,6 +1,7 @@
 //! The network as the server sees it: data packs for the configuration phase, the built-in
 //! network pipeline, and joined connections entering the game.
 
+use soulshale_data::names;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -83,7 +84,7 @@ pub(crate) fn level_info(
     LevelInfo {
         levels,
         dimension: Identifier::new(dimension).unwrap_or_else(|_| Identifier::vanilla("overworld")),
-        dimension_type: i32::try_from(registry_index(packs, "minecraft:dimension_type", kind))
+        dimension_type: i32::try_from(registry_index(packs, names::registry::DIMENSION_TYPE, kind))
             .unwrap_or(0),
         is_flat,
         sea_level,
@@ -261,7 +262,7 @@ pub(crate) fn prepare(
     });
     let with_raw = config.profile != soulshale_config::Profile::Vanilla;
     let extra: &[(&str, &str, &serde_json::Value)] = if with_raw {
-        &[("minecraft:chat_type", RAW_CHAT_TYPE, &raw_chat_type)]
+        &[(names::registry::CHAT_TYPE, RAW_CHAT_TYPE, &raw_chat_type)]
     } else {
         &[]
     };
@@ -316,33 +317,38 @@ pub(crate) fn prepare(
         })
         .collect();
     let chat_type = |name: &str| {
-        i32::try_from(registry_index(packs.as_ref(), "minecraft:chat_type", name)).unwrap_or(0)
+        i32::try_from(registry_index(
+            packs.as_ref(),
+            names::registry::CHAT_TYPE,
+            name,
+        ))
+        .unwrap_or(0)
     };
     let chat_types = crate::global::ChatTypes {
-        chat: chat_type("minecraft:chat"),
-        say_command: chat_type("minecraft:say_command"),
-        msg_incoming: chat_type("minecraft:msg_command_incoming"),
-        msg_outgoing: chat_type("minecraft:msg_command_outgoing"),
-        emote_command: chat_type("minecraft:emote_command"),
-        team_msg_incoming: chat_type("minecraft:team_msg_command_incoming"),
-        team_msg_outgoing: chat_type("minecraft:team_msg_command_outgoing"),
+        chat: chat_type(names::chat_type::CHAT),
+        say_command: chat_type(names::chat_type::SAY_COMMAND),
+        msg_incoming: chat_type(names::chat_type::MSG_COMMAND_INCOMING),
+        msg_outgoing: chat_type(names::chat_type::MSG_COMMAND_OUTGOING),
+        emote_command: chat_type(names::chat_type::EMOTE_COMMAND),
+        team_msg_incoming: chat_type(names::chat_type::TEAM_MSG_COMMAND_INCOMING),
+        team_msg_outgoing: chat_type(names::chat_type::TEAM_MSG_COMMAND_OUTGOING),
         // Appended after the packs' chat types (`from_packs_with`) unless a pack has it.
         raw: packs
             .as_ref()
-            .and_then(|p| p.registry("minecraft:chat_type"))
+            .and_then(|p| p.registry(names::registry::CHAT_TYPE))
             .filter(|_| with_raw)
             .map(|r| r.id_of(RAW_CHAT_TYPE).unwrap_or(r.entries().len()))
             .and_then(|i| i32::try_from(i).ok()),
     };
     let registries = [
-        "minecraft:timeline",
-        "minecraft:world_clock",
-        "minecraft:enchantment",
-        "minecraft:dialog",
-        "minecraft:worldgen/biome",
+        names::registry::TIMELINE,
+        names::registry::WORLD_CLOCK,
+        names::registry::ENCHANTMENT,
+        names::registry::DIALOG,
+        names::registry::WORLDGEN_BIOME,
         // Checked by command arguments (`ResourceArgument`, `/locate structure`).
-        "minecraft:damage_type",
-        "minecraft:worldgen/structure",
+        names::registry::DAMAGE_TYPE,
+        names::registry::WORLDGEN_STRUCTURE,
     ]
     .into_iter()
     .map(|name| {

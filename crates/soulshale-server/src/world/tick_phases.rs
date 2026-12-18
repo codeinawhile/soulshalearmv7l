@@ -1,5 +1,6 @@
 //! The phases of [`ServerWorld::tick`], split off to keep it readable; they run in this order.
 
+use soulshale_data::names;
 use soulshale_platform::time::Instant;
 use std::sync::Arc;
 
@@ -358,7 +359,7 @@ impl ServerWorld {
         let level = &mut self.level;
         if ctx.runs_normally {
             let (spawn, _) = effective_spawn(level, self.players.level.spawn);
-            let spawn_point = (self.dimension == "minecraft:overworld")
+            let spawn_point = (self.dimension == names::dimension::OVERWORLD)
                 .then(|| soulshale_base::BlockPos::containing(spawn.x, spawn.y, spawn.z));
             // `performance.parallel-chunk-ticks`: spawning and random ticks run per tile on the
             // compute pool; off, or with one phase thread, both keep Vanilla's serial order.

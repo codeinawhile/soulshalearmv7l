@@ -12,6 +12,7 @@
 use soulshale_base::hash::FxHashMap;
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, ChunkPos, Vec3};
+use soulshale_data::names;
 
 use crate::spawn_data::INSTALLED;
 pub(crate) use crate::spawn_data::biome_at;
@@ -990,7 +991,7 @@ pub fn cat_spawner_tick(
     }
     let mut in_hut = false;
     structures.structures_at(level, pos, |name, in_piece, _| {
-        in_hut |= in_piece && name == "minecraft:swamp_hut";
+        in_hut |= in_piece && name == names::worldgen::structure::SWAMP_HUT;
     });
     if !in_hut {
         return;

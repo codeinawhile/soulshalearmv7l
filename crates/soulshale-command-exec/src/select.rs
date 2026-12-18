@@ -16,6 +16,7 @@ use soulshale_command::Source as _;
 use soulshale_command::error::CommandError;
 use soulshale_command::selector::{AdvancementCheck, EntitySelector, Filter, Order};
 use soulshale_data::entity::{EntityTypeId, ids};
+use soulshale_data::names;
 use soulshale_game::entities::Entities;
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::{EntityId, KindSet};
@@ -412,7 +413,7 @@ fn filter_matches(
         Filter::TypeTag { tag, inverted } => {
             systems
                 .game
-                .in_tag("minecraft:entity_type", tag, target.kind.name())
+                .in_tag(names::registry::ENTITY_TYPE, tag, target.kind.name())
                 != *inverted
         }
         Filter::Tag { tag, inverted } => {

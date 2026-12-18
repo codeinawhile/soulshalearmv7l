@@ -31,6 +31,7 @@ pub use rule_test::{BlockReplacement, RuleTest};
 pub use sculk::SculkPatchFeature;
 pub use simple::{FillLayerFeature, OverlayFeature, ReplaceBlockFeature};
 use soulshale_base::jcast;
+use soulshale_data::names;
 pub use speleothem::{LargeDripstoneFeature, SpeleothemClusterFeature, SpeleothemFeature};
 
 use serde_json::Value;
@@ -77,7 +78,7 @@ pub(crate) fn parse_fluid_state(json: &Value) -> Result<FluidState, Error> {
         _ => return Err(Error::new(format!("invalid fluid state {json}"))),
     };
     let name = qualify(name);
-    let fluid = Registry::by_name("minecraft:fluid")
+    let fluid = Registry::by_name(names::registry::FLUID)
         .and_then(|r| r.id(&name))
         .ok_or_else(|| Error::new(format!("unknown fluid {name}")))?;
     if fluid == 0 {

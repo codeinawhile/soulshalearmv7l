@@ -9,6 +9,7 @@ use soulshale_data::block::property::{
 };
 use soulshale_data::block::values::{AttachFace, RedstoneSide};
 use soulshale_data::block::{BlockState, ids};
+use soulshale_data::names;
 
 use soulshale_nbt::Compound;
 
@@ -24,9 +25,9 @@ use crate::structure::{
 use crate::template::BoundingBox;
 
 /// `BuiltInLootTables.JUNGLE_TEMPLE`.
-const CHEST_LOOT: &str = "minecraft:chests/jungle_temple";
+const CHEST_LOOT: &str = names::loot_table::CHESTS_JUNGLE_TEMPLE;
 /// `BuiltInLootTables.JUNGLE_TEMPLE_DISPENSER`.
-const DISPENSER_LOOT: &str = "minecraft:chests/jungle_temple_dispenser";
+const DISPENSER_LOOT: &str = names::loot_table::CHESTS_JUNGLE_TEMPLE_DISPENSER;
 
 /// `JungleTempleStructure` (a `SinglePieceStructure` of 12×15).
 #[derive(Debug)]
@@ -63,7 +64,7 @@ impl JungleTemplePiece {
     pub fn new(west: i32, north: i32, direction: Direction) -> Self {
         Self {
             scattered: ScatteredPiece::new(
-                "minecraft:tejp",
+                names::worldgen::structure_piece::TEJP,
                 west,
                 64,
                 north,

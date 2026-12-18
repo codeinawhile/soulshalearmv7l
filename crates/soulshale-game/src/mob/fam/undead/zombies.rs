@@ -11,6 +11,7 @@
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::item::ids as items;
+use soulshale_data::names;
 use soulshale_world::entity::{Dimensions, EntityFlags, EntityId};
 
 use super::{Goal, HurtBy, Melee, State, goal, sound, state, state_mut};
@@ -105,42 +106,44 @@ pub fn baby_speed(m: &mut MobData, baby: bool) {
 
 pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
     Some(match m.kind {
-        Kind::Husk => "minecraft:entity.husk.ambient",
-        Kind::Frostbite => "minecraft:entity.frostbite.ambient",
-        Kind::Drowned if m.fluids.in_water() => "minecraft:entity.drowned.ambient_water",
-        Kind::Drowned => "minecraft:entity.drowned.ambient",
-        Kind::ZombieVillager => "minecraft:entity.zombie_villager.ambient",
+        Kind::Husk => names::sound_event::ENTITY_HUSK_AMBIENT,
+        Kind::Frostbite => names::sound_event::ENTITY_FROSTBITE_AMBIENT,
+        Kind::Drowned if m.fluids.in_water() => names::sound_event::ENTITY_DROWNED_AMBIENT_WATER,
+        Kind::Drowned => names::sound_event::ENTITY_DROWNED_AMBIENT,
+        Kind::ZombieVillager => names::sound_event::ENTITY_ZOMBIE_VILLAGER_AMBIENT,
         // `isAngry`: an anger end time is set (it is reset when the anger ends).
-        Kind::ZombifiedPiglin if m.anger_end > 0 => "minecraft:entity.zombified_piglin.angry",
-        Kind::ZombifiedPiglin => "minecraft:entity.zombified_piglin.ambient",
+        Kind::ZombifiedPiglin if m.anger_end > 0 => {
+            names::sound_event::ENTITY_ZOMBIFIED_PIGLIN_ANGRY
+        }
+        Kind::ZombifiedPiglin => names::sound_event::ENTITY_ZOMBIFIED_PIGLIN_AMBIENT,
         _ => return None,
     })
 }
 
 pub fn hurt_sound(_data: Option<&soulshale_gamedata::GameData>, m: &MobData) -> &'static str {
     match m.kind {
-        Kind::Husk => "minecraft:entity.husk.hurt",
-        Kind::Frostbite => "minecraft:entity.frostbite.hurt",
-        Kind::Drowned if m.fluids.in_water() => "minecraft:entity.drowned.hurt_water",
-        Kind::Drowned => "minecraft:entity.drowned.hurt",
-        Kind::ZombieVillager => "minecraft:entity.zombie_villager.hurt",
-        Kind::ZombifiedPiglin => "minecraft:entity.zombified_piglin.hurt",
+        Kind::Husk => names::sound_event::ENTITY_HUSK_HURT,
+        Kind::Frostbite => names::sound_event::ENTITY_FROSTBITE_HURT,
+        Kind::Drowned if m.fluids.in_water() => names::sound_event::ENTITY_DROWNED_HURT_WATER,
+        Kind::Drowned => names::sound_event::ENTITY_DROWNED_HURT,
+        Kind::ZombieVillager => names::sound_event::ENTITY_ZOMBIE_VILLAGER_HURT,
+        Kind::ZombifiedPiglin => names::sound_event::ENTITY_ZOMBIFIED_PIGLIN_HURT,
         // `Giant` keeps `Monster.getHurtSound`.
-        Kind::Giant => "minecraft:entity.hostile.hurt",
-        _ => "minecraft:entity.generic.hurt",
+        Kind::Giant => names::sound_event::ENTITY_HOSTILE_HURT,
+        _ => names::sound_event::ENTITY_GENERIC_HURT,
     }
 }
 
 pub fn death_sound(_data: Option<&soulshale_gamedata::GameData>, m: &MobData) -> &'static str {
     match m.kind {
-        Kind::Husk => "minecraft:entity.husk.death",
-        Kind::Frostbite => "minecraft:entity.frostbite.death",
-        Kind::Drowned if m.fluids.in_water() => "minecraft:entity.drowned.death_water",
-        Kind::Drowned => "minecraft:entity.drowned.death",
-        Kind::ZombieVillager => "minecraft:entity.zombie_villager.death",
-        Kind::ZombifiedPiglin => "minecraft:entity.zombified_piglin.death",
-        Kind::Giant => "minecraft:entity.hostile.death",
-        _ => "minecraft:entity.generic.death",
+        Kind::Husk => names::sound_event::ENTITY_HUSK_DEATH,
+        Kind::Frostbite => names::sound_event::ENTITY_FROSTBITE_DEATH,
+        Kind::Drowned if m.fluids.in_water() => names::sound_event::ENTITY_DROWNED_DEATH_WATER,
+        Kind::Drowned => names::sound_event::ENTITY_DROWNED_DEATH,
+        Kind::ZombieVillager => names::sound_event::ENTITY_ZOMBIE_VILLAGER_DEATH,
+        Kind::ZombifiedPiglin => names::sound_event::ENTITY_ZOMBIFIED_PIGLIN_DEATH,
+        Kind::Giant => names::sound_event::ENTITY_HOSTILE_DEATH,
+        _ => names::sound_event::ENTITY_GENERIC_DEATH,
     }
 }
 
@@ -235,7 +238,7 @@ pub fn cold_variant_rules(
         return can_spawn;
     }
     let mut sky = BlockPos::new(pos.x, pos.y + 1, pos.z);
-    while level.block(sky).block().name() == "minecraft:powder_snow" {
+    while level.block(sky).block().name() == names::block::POWDER_SNOW {
         sky = BlockPos::new(sky.x, sky.y + 1, sky.z);
     }
     can_spawn
@@ -261,7 +264,7 @@ pub fn check_spawn_rules(
                 .block(BlockPos::new(pos.x, pos.y - 1, pos.z))
                 .block()
                 .name()
-                != "minecraft:nether_wart_block"
+                != names::block::NETHER_WART_BLOCK
         }
         _ => monster_rules(kind, level, env, pos, random, reason),
     }
@@ -321,7 +324,7 @@ pub fn init(m: &mut MobData) {
             )
             .next_int_bounded(i32::try_from(professions).unwrap_or(1).max(1));
             let plains = soulshale_data::registry::VILLAGER_TYPE
-                .id("minecraft:plains")
+                .id(names::villager_type::PLAINS)
                 .unwrap_or(0);
             let z = zs_mut(m);
             z.villager_type = plains;
@@ -636,7 +639,7 @@ pub fn drowned_throw_trident(t: &mut Tick<'_, '_>, target: EntityId, _power: f32
         uncertainty,
     );
     let pitch = 1.0 / (t.mob().random.next_float() * 0.4 + 0.8);
-    sound(t, "minecraft:entity.drowned.shoot", 1.0, pitch);
+    sound(t, names::sound_event::ENTITY_DROWNED_SHOOT, 1.0, pitch);
 }
 
 /// `closeToNextPos`: the path's target is within 2 blocks.
@@ -693,7 +696,12 @@ fn piglin_server_ai_step(t: &mut Tick<'_, '_>) {
             if z.first_anger_sound_in == 0 {
                 let volume = 2.0;
                 let pitch = crate::mob::combat::voice_pitch(t.mob()) * 1.8;
-                sound(t, "minecraft:entity.zombified_piglin.angry", volume, pitch);
+                sound(
+                    t,
+                    names::sound_event::ENTITY_ZOMBIFIED_PIGLIN_ANGRY,
+                    volume,
+                    pitch,
+                );
             }
         }
     } else if zs(t.mob_ref()).is_some_and(|z| z.speed_bonus) {
@@ -963,7 +971,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         return Interaction::Pass;
     };
     if m.kind != Kind::ZombieVillager
-        || crate::item::item_id(ix.stack).name() != "minecraft:golden_apple"
+        || crate::item::item_id(ix.stack).name() != names::item::GOLDEN_APPLE
     {
         return Interaction::Pass;
     }
@@ -1082,7 +1090,7 @@ fn zombie_wants(
     riding_baby: bool,
     s: &ItemStack,
 ) -> bool {
-    crate::item::item_id(s).name() != "minecraft:glow_ink_sac"
+    crate::item::item_id(s).name() != names::item::GLOW_INK_SAC
         && zombie_can_hold(data, riding_baby, s)
 }
 

@@ -14,6 +14,7 @@ use crate::syntax::ItemOp;
 use select::Target;
 use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Args};
+use soulshale_data::names;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, ITEM};
 use soulshale_protocol::codec::{Reader, write_varint};
 use soulshale_protocol::components::ids as component_ids;
@@ -231,11 +232,11 @@ fn full_name(
     max_level: i32,
     level: i32,
 ) -> Component {
-    let curse = env
-        .global
-        .systems
-        .game
-        .in_tag("minecraft:enchantment", "minecraft:curse", name);
+    let curse = env.global.systems.game.in_tag(
+        names::registry::ENCHANTMENT,
+        soulshale_data::tags::enchantment::CURSE.name(),
+        name,
+    );
     let mut out = description.clone();
     if out.style.color.is_none() {
         out.style.color = Some(Color::Named(if curse {
@@ -276,7 +277,7 @@ pub fn enchant(
             "argument.resource.not_found",
             vec![
                 ErrArg::Str(name),
-                ErrArg::Str("minecraft:enchantment".to_owned()),
+                ErrArg::Str(names::menu::ENCHANTMENT.to_owned()),
             ],
         ));
     };
@@ -288,8 +289,8 @@ pub fn enchant(
         ));
     }
     let single = targets.len() == 1;
-    let book = ITEM.id("minecraft:enchanted_book");
-    let stored = DATA_COMPONENT_TYPE.id("minecraft:stored_enchantments");
+    let book = ITEM.id(names::item::ENCHANTED_BOOK);
+    let stored = DATA_COMPONENT_TYPE.id(names::data_component_type::STORED_ENCHANTMENTS);
     let mut tracker = Tracker::<Component>::default();
     for target in &targets {
         let display = target.display(env.global);

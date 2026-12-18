@@ -11,6 +11,7 @@
 use crate::actions::{
     ArmorStand, CrossbowActions, Game, MobActions, MobCombat, MobKinds, MobLiving, MobUndead, Spawn,
 };
+use soulshale_data::names;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{BlockPos, Vec3};
@@ -89,7 +90,14 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         }
         let uuid = self.entity.as_ref().uuid();
         player::event_world(self.env, self.entity, self.player, |hooks, world| {
-            effect_tick(hooks, world, uuid, "minecraft:player", effect, amplifier)
+            effect_tick(
+                hooks,
+                world,
+                uuid,
+                names::entity_type::PLAYER,
+                effect,
+                amplifier,
+            )
         })
     }
     fn effect_change(
@@ -102,7 +110,13 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         }
         let uuid = self.entity.as_ref().uuid();
         player::event_world(self.env, self.entity, self.player, |hooks, world| {
-            crate::gameplay_actions::effect_change(hooks, world, uuid, "minecraft:player", change)
+            crate::gameplay_actions::effect_change(
+                hooks,
+                world,
+                uuid,
+                names::entity_type::PLAYER,
+                change,
+            )
         })
     }
     fn health(&self) -> f32 {
@@ -1286,7 +1300,7 @@ pub fn on_mob_killed(t: &mut Tick<'_, '_>) {
 /// The knockback multiplier of a Wind Charged burst (`AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR`).
 pub const WIND_CHARGED_KNOCKBACK: f64 = 1.22;
 /// The sound of a Wind Charged burst (`SoundEvents.BREEZE_WIND_CHARGE_BURST`).
-pub const WIND_CHARGED_SOUND: &str = "minecraft:entity.breeze.wind_burst";
+pub const WIND_CHARGED_SOUND: &str = names::sound_event::ENTITY_BREEZE_WIND_BURST;
 
 /// The centre (half the entity's height up) and strength (3 to 5, from the entity's random)
 /// of a Wind Charged burst (`WindChargedMobEffect.onMobRemoved`).
@@ -1381,7 +1395,7 @@ pub fn on_hurt(
             out,
             None,
             at,
-            "minecraft:entity.silverfish.hurt",
+            names::sound_event::ENTITY_SILVERFISH_HURT,
             soulshale_protocol::packets::play::clientbound::SoundSource::Hostile,
             1.0,
             1.0,

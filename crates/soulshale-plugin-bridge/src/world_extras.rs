@@ -6,6 +6,7 @@ use soulshale_abi::worlds::{
     BiomeHit, BiomeSearch, DragonFightInfo, StructureHit, dragon_fight_action, spawn_flag,
 };
 use soulshale_abi::{BlockPos as AbiPos, Uuid, Vec3};
+use soulshale_data::names;
 use soulshale_game::mob::PluginAct;
 use soulshale_plugin_host::api::{Error, Result, keys};
 
@@ -60,7 +61,7 @@ pub(super) fn game_event(
     pos: Vec3,
     source: Uuid,
 ) -> Result<()> {
-    let id = soulshale_data::registry::Registry::by_name("minecraft:game_event")
+    let id = soulshale_data::registry::Registry::by_name(names::registry::GAME_EVENT)
         .and_then(|r| r.id(event))
         .ok_or_else(|| Error::not_found(format!("unknown game event {event}")))?;
     let at = soulshale_base::Vec3::new(pos.x, pos.y, pos.z);
