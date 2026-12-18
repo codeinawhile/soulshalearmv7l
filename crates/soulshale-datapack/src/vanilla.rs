@@ -30,6 +30,9 @@ use sink::Sink;
 const EXTRACT_THREADS: usize = 4;
 /// Vanilla's English translations inside the pack directory (`Language.loadDefault`).
 pub const LANGUAGE_FILE: &str = "assets/minecraft/lang/en_us.json";
+/// Vanilla's removed and renamed translation keys, applied to [`LANGUAGE_FILE`]
+/// (`DeprecatedTranslationsInfo.loadFromDefaultResource`).
+pub const DEPRECATED_LANGUAGE_FILE: &str = "assets/minecraft/lang/deprecated.json";
 
 /// Returns the directory of the extracted Vanilla data pack (it contains `data/minecraft/`),
 /// extracting it first if needed.
@@ -100,7 +103,7 @@ fn inner_jar_name() -> String {
 
 /// Whether the pack takes the entry `name` of the inner server jar.
 fn wanted(name: &str) -> bool {
-    name.starts_with("data/") || name == LANGUAGE_FILE
+    name.starts_with("data/") || name == LANGUAGE_FILE || name == DEPRECATED_LANGUAGE_FILE
 }
 
 /// Threads that write the pack's files.
@@ -230,13 +233,32 @@ fn check_jar(jar: &Path, downloaded: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Returns Vanilla's `en_us.json` of the extracted pack at `pack`, extracting it from the
-/// server jar first if a pack of an older Soulshale lacks it (`local_jar` or a download).
-pub fn ensure_language(pack: &Path, local_jar: Option<&Path>) -> Result<PathBuf, Error> {
-    let file = pack.join(LANGUAGE_FILE);
-    if file.exists() {
-        return Ok(file);
+/// Returns Vanilla's `en_us.json` and `deprecated.json` of the extracted pack at `pack`,
+/// extracting them from the server jar first if a pack of an older Soulshale lacks them
+/// (`local_jar` or a download).
+pub fn ensure_language(pack: &Path, local_jar: Option<&Path>) -> Result<(PathBuf, PathBuf), Error> {
+    let files = [LANGUAGE_FILE, DEPRECATED_LANGUAGE_FILE].map(|name| (name, pack.join(name)));
+    let paths = || (files[0].1.clone(), files[1].1.clone());
+    if files.iter().all(|(_, file)| file.exists()) {
+        return Ok(paths());
     }
+    match extract_language(pack, local_jar, &files) {
+        Ok(()) => Ok(paths()),
+        // A pack of an older Soulshale keeps its `en_us.json` without the renames.
+        Err(e) if files[0].1.exists() => {
+            log::warn!("Vanilla's deprecated translation keys unavailable: {e}");
+            Ok(paths())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Extracts the missing `files` of [`ensure_language`] from the server jar.
+fn extract_language(
+    pack: &Path,
+    local_jar: Option<&Path>,
+    files: &[(&str, PathBuf)],
+) -> Result<(), Error> {
     let root = pack.parent().unwrap_or(pack);
     let kept = kept_jar(root);
     let (jar, downloaded) = match local_jar {
@@ -262,17 +284,25 @@ pub fn ensure_language(pack: &Path, local_jar: Option<&Path>) -> Result<PathBuf,
         let _ = soulshale_platform::fs::remove_file(&jar);
     }
     copied?;
+    let extracted = files
+        .iter()
+        .filter(|(_, file)| !file.exists())
+        .try_for_each(|(name, file)| extract_into(&inner, name, file));
+    let _ = soulshale_platform::fs::remove_file(&inner);
+    extracted?;
+    // The pack's bundle lacks the new files; the next start builds it again.
+    crate::files::unmount_pack(pack);
+    Ok(())
+}
+
+/// Copies the entry `name` of `jar` to `file` through a temporary file.
+fn extract_into(jar: &Path, name: &str, file: &Path) -> Result<(), Error> {
     let tmp = file.with_extension(format!("{}.tmp", soulshale_platform::process::id()));
     if let Some(parent) = file.parent() {
         soulshale_platform::fs::create_dir_all(parent).map_err(io_err(parent))?;
     }
-    let extracted = copy_entry(&inner, LANGUAGE_FILE, &tmp);
-    let _ = soulshale_platform::fs::remove_file(&inner);
-    extracted?;
-    soulshale_platform::fs::rename(&tmp, &file).map_err(io_err(&file))?;
-    // The pack's bundle lacks the new file; the next start builds it again.
-    crate::files::unmount_pack(pack);
-    Ok(file)
+    copy_entry(jar, name, &tmp)?;
+    soulshale_platform::fs::rename(&tmp, file).map_err(io_err(file))
 }
 
 pub(crate) fn open_zip(jar: &Path) -> Result<zip::ZipArchive<File>, Error> {
