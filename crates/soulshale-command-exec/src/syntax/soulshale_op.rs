@@ -112,6 +112,8 @@ pub enum SoulshaleOp {
     Tunnel,
     /// `soulshale tunnel on`.
     TunnelOn,
+    /// `soulshale tunnel on confirm`: on also with `online-mode=false`.
+    TunnelOnConfirm,
     /// `soulshale tunnel off`.
     TunnelOff,
     /// `soulshale tunnel name [<name>]`: an own tunnel name, or the default one.
@@ -179,6 +181,7 @@ impl SoulshaleOp {
             | Self::Dump
             | Self::Tunnel
             | Self::TunnelOn
+            | Self::TunnelOnConfirm
             | Self::TunnelOff
             | Self::TunnelName => false,
         }

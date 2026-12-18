@@ -27,6 +27,7 @@ restarts.
 |---|---|
 | `/soulshale tunnel` (`status`) | Whether the tunnel is on, the address (a click copies it), the relay, and why it waits or was refused. |
 | `/soulshale tunnel on` | Connects to the relay; also after every restart until it is turned off. |
+| `/soulshale tunnel on confirm` | The same for a server with `online-mode=false`, where `on` refuses: through the tunnel anyone on the internet can join under any name, also as an operator, and the connections are not encrypted. |
 | `/soulshale tunnel off` | Disconnects. Players who joined through the tunnel are disconnected. |
 | `/soulshale tunnel name <name>` | An own name: friends join `<name>.tunnel.soulshale.org`. 3 to 32 characters, `a-z`, `0-9` and `-`. The name belongs to your server as long as it comes online now and then; if another server has it, or the relay does not allow it (offensive or impersonating names, or a relay that gives generated names only), the status says so. `/soulshale tunnel name` alone goes back to the name the relay generated. |
 
