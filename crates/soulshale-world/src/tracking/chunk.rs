@@ -27,11 +27,10 @@ use super::{
     EntityTracker, EntityTrackerProvider, EntityUpdate, TrackerInput, TrackerOutput,
     TrackerSettings, Viewer, ViewerSpan,
 };
+use crate::entity::push_grown;
 use crate::entity::{CoreColumns, EntityFlags, EntityId, EntityStore, LevelChange, NetworkId};
 use crowd::Crowd;
-use square::{
-    cell_of, for_square, in_square, move_square, push_grown, remove_from, remove_unordered,
-};
+use square::{cell_of, for_square, in_square, move_square, remove_from, remove_unordered};
 use visible::is_visible;
 
 /// `ServerEntity`: movements below this squared distance are not sent.
