@@ -353,15 +353,35 @@ impl WorldPlayers {
         id: EntityId,
         how: Leave,
     ) {
+        let Some(leaving) = self.leave_start(level, global, id, how) else {
+            return;
+        };
+        let hooks = crate::plugins::hooks(global, self.level.dimension.as_str());
+        let message = crate::plugins::player_message(&**frame, leaving.message.clone(), |json| {
+            global.plugin.plugins.player_leave(
+                soulshale_plugin_host::EventWorlds::Own(Some(&mut hooks.player_view(level))),
+                leaving.uuid,
+                &leaving.name,
+                json,
+            )
+        });
+        self.leave_end(level, global, frame, id, leaving, message);
+    }
+
+    /// [`WorldPlayers::leave_as`] up to the quit event: what it does before the plugins see
+    /// the player leave. `None` for no such player.
+    pub(crate) fn leave_start(
+        &mut self,
+        level: &mut Level,
+        global: &Global,
+        id: EntityId,
+        how: Leave,
+    ) -> Option<Leaving> {
         // `ServerPlayer.disconnect`: out of bed before the player is saved.
         let hooks = crate::plugins::hooks(global, self.level.dimension.as_str());
         soulshale_game::survival::stop_sleep_in_bed(level, id, true, false, &hooks);
-        let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
-            return;
-        };
-        let Some(player) = level.entities.player_mut(id) else {
-            return;
-        };
+        let uuid = level.entities.store.get(id).map(|e| e.uuid())?;
+        let player = level.entities.player_mut(id)?;
         player.stats.award(custom::LEAVE_GAME, 1);
         let mut changes = player.stats.take_score_changes();
         if let Some(mut events) = player
@@ -373,9 +393,7 @@ impl WorldPlayers {
                 changes.append(&mut player.stats.apply(events));
             }
         }
-        let Some(player) = level.entities.player_mut(id) else {
-            return;
-        };
+        let player = level.entities.player_mut(id)?;
         let sink = std::sync::Arc::clone(&player.connection.sink);
         let name = player.profile.name.clone();
         crate::progress::apply_scores(global, vec![(name.clone(), uuid, changes)]);
@@ -392,19 +410,41 @@ impl WorldPlayers {
             ),
             Leave::Reconfigure => log::debug!("{name} goes back to configuration"),
         }
-        drop_menus_on_leave(level, id);
-        // The player and its persistent data are still live until the save below.
+        // The player and its persistent data are still live until the save after the event.
         let message = player::left_message(crate::scoreboard::display_name(
             &global.parts(),
             &name,
             uuid,
         ));
-        let message = crate::plugins::player_message(&**frame, message, |json| {
-            global
-                .plugin
-                .plugins
-                .player_leave(&mut hooks.player_view(level), uuid, &name, json)
-        });
+        Some(Leaving {
+            uuid,
+            name,
+            sink,
+            reconfigure,
+            message,
+        })
+    }
+
+    /// [`WorldPlayers::leave_as`] after the quit event (`message`: the leave message the
+    /// plugins left): the player `id` of this world is saved and removed.
+    pub(crate) fn leave_end(
+        &mut self,
+        level: &mut Level,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        id: EntityId,
+        leaving: Leaving,
+        message: Option<Component>,
+    ) {
+        let Leaving {
+            uuid,
+            sink,
+            reconfigure,
+            ..
+        } = leaving;
+        // Paper closes the open menu after `PlayerQuitEvent`: what a handler put in it still
+        // goes the quit way.
+        drop_menus_on_leave(level, id);
         self.save_player(level, Some(global), id);
         level.remove_root_vehicle(id);
         self.store_pearls(level, global, frame, uuid);
@@ -698,6 +738,16 @@ impl WorldPlayers {
             self.save_player(level, None, id);
         }
     }
+}
+
+/// A player between [`WorldPlayers::leave_start`] and [`WorldPlayers::leave_end`].
+pub(crate) struct Leaving {
+    pub(crate) uuid: u128,
+    pub(crate) name: String,
+    sink: std::sync::Arc<dyn soulshale_game::player::PacketSink>,
+    reconfigure: bool,
+    /// The leave message before the plugins.
+    pub(crate) message: Component,
 }
 
 /// What becomes of a leaving player's connection ([`WorldPlayers::leave_as`]).

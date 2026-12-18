@@ -1,9 +1,10 @@
 //! Random connected redstone circuits: everything grows from the inputs, so every part can be
-//! reached from one.
+//! reached from one. Every path ends in an output (a piston or a lamp); the scenario counts
+//! how often they switch and flags the circuit if none ever does.
 
 use std::collections::BTreeMap;
 
-use super::{Act, Build, Pos, Shape};
+use super::{Act, Build, Expect, Pos, Shape};
 use crate::fuzz::Rng;
 
 /// The circuit's cells: `x` in `0..WIDTH`, `z` in `0..DEPTH`, on a floor at y 0.
@@ -12,6 +13,8 @@ const DEPTH: i32 = 12;
 const TICKS: u32 = 160;
 
 const DIRS: [&str; 4] = ["north", "east", "south", "west"];
+const LAMP: &str = "minecraft:redstone_lamp";
+const PISTONS: [&str; 2] = ["minecraft:piston", "minecraft:sticky_piston"];
 
 struct Circuit {
     rng: Rng,
@@ -60,11 +63,38 @@ impl Circuit {
         self.blocks.insert(p, state);
     }
 
-    /// A path of parts from `cell` going `dir`; `depth` limits its branches.
-    fn walk(&mut self, mut cell: Pos, mut dir: &'static str, len: u32, depth: u32) {
+    /// A path of parts from `cell` going `dir`, ending in an output; `depth` limits its
+    /// branches.
+    fn walk(&mut self, cell: Pos, dir: &'static str, len: u32, depth: u32) {
+        if let Some((last, dir)) = self.path(cell, dir, len, depth) {
+            self.cap(last, dir);
+        }
+    }
+
+    /// A lamp after the last part of a path that ended without an output: ahead or to a side.
+    fn cap(&mut self, last: Pos, dir: &'static str) {
+        for d in [dir, turn(dir, true), turn(dir, false)] {
+            let at = step(last, d);
+            if self.free(at) {
+                self.put(at, "minecraft:redstone_lamp[lit=false]".into());
+                return;
+            }
+        }
+    }
+
+    /// The parts of [`Circuit::walk`]; the last part and the direction it leads on if the path
+    /// did not end in an output.
+    fn path(
+        &mut self,
+        mut cell: Pos,
+        mut dir: &'static str,
+        len: u32,
+        depth: u32,
+    ) -> Option<(Pos, &'static str)> {
+        let mut last = None;
         for _ in 0..len {
             if !self.free(cell) {
-                return;
+                return last.map(|l| (l, dir));
             }
             let weights: Vec<u32> = PARTS.iter().map(|(_, w)| *w).collect();
             let part = PARTS[self.rng.weighted(&weights)].0;
@@ -99,7 +129,7 @@ impl Circuit {
                     self.put(cell, "minecraft:stone".into());
                     let next = step(cell, dir);
                     if !self.free(next) {
-                        return;
+                        return Some((cell, dir));
                     }
                     self.put(
                         next,
@@ -109,11 +139,11 @@ impl Circuit {
                 }
                 Part::Piston => {
                     self.piston(cell, dir);
-                    return;
+                    return None;
                 }
                 Part::Lamp => {
                     self.put(cell, "minecraft:redstone_lamp[lit=false]".into());
-                    return;
+                    return None;
                 }
                 Part::Conductor => {
                     let block = if self.rng.chance(0.5) {
@@ -124,6 +154,7 @@ impl Circuit {
                     self.put(cell, block.into());
                 }
             }
+            last = Some(cell);
             if self.rng.chance(0.15) {
                 let above = step(cell, "up");
                 let decor = *self.rng.pick(&[
@@ -145,6 +176,7 @@ impl Circuit {
             }
             cell = step(cell, dir);
         }
+        last.map(|l| (l, dir))
     }
 
     /// A piston (sticky or not) facing on or up or to a side, with a block in front.
@@ -259,6 +291,12 @@ pub fn circuit(seed: u64) -> Build {
         reach: vec![[-1, 3, -1], [WIDTH, 3, DEPTH]],
         ticks: TICKS,
         level_rng: false,
+        expect: vec![
+            Expect::Changes("lamps", vec![LAMP], 0),
+            Expect::Changes("pistons", PISTONS.to_vec(), 0),
+            Expect::Changes("repeaters", vec!["minecraft:repeater"], 0),
+            Expect::Active("outputs", vec![LAMP, PISTONS[0], PISTONS[1]]),
+        ],
     }
 }
 

@@ -272,3 +272,63 @@ fn performance_keeps_items_in_their_stream() {
     };
     assert_eq!([in_stream(2.0), in_stream(4.0)], [20, 60]);
 }
+
+/// Non-player entities tick only in entity ticking range (`inEntityTickingRange`, simulation
+/// level 31): a mob in a loaded entity ticking chunk on the simulation ring at level 32 stays.
+#[test]
+fn mobs_stay_still_on_the_block_ticking_simulation_ring() {
+    use soulshale_base::{BlockPos, ChunkPos};
+    use soulshale_world::chunks::Visibility;
+
+    let snapshot = std::env::temp_dir().join(format!(
+        "soulshale-entity-ticking-ring-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(snapshot.join("region")).unwrap();
+    let json = serde_json::json!({
+        "world": {"seed": 1, "snapshot": snapshot},
+        "region": [[0, 60, 0], [15, 70, 15]], "ticks": 1, "dimensions": true
+    });
+    let scenario = Scenario::parse("entity_ticking_ring", &json.to_string()).unwrap();
+    let mut world = ServerWorld::new(&scenario.world).unwrap();
+    let selected = world.selected;
+    let ring = ChunkPos::new(5, 0);
+    {
+        let chunks = &mut world.server.world(selected).level_mut().chunks;
+        chunks.add_ticket(ring, 31);
+        chunks.add_simulation_ticket(ChunkPos::new(4, 0), 31);
+    }
+    for _ in 0..400 {
+        let level = world.server.world_ref(selected).level();
+        if level.chunks.visibility(ring) == Visibility::Ticking && level.is_block_ticking(ring) {
+            break;
+        }
+        world.server.step();
+    }
+    let level = world.server.world_ref(selected).level();
+    assert_eq!(level.chunks.visibility(ring), Visibility::Ticking);
+    assert!(level.is_block_ticking(ring));
+    assert!(!level.chunks.in_entity_ticking_range(ring));
+
+    world.server.command("summon minecraft:zombie 8.5 200 8.5");
+    world.server.command("summon minecraft:zombie 88.5 200 8.5");
+    for _ in 0..3 {
+        world.server.step();
+    }
+    let level = world.server.world_ref(selected).level();
+    let mut heights: Vec<(i32, f64)> = level
+        .entities
+        .store
+        .ids()
+        .filter_map(|id| level.entities.store.get(id))
+        .map(|e| (BlockPos::containing(e.pos().x, 0.0, 0.0).x, e.pos().y))
+        .collect();
+    heights.sort_by_key(|h| h.0);
+    assert_eq!(heights.len(), 2);
+    assert!(heights[0].1 < 200.0, "the zombie at the forced chunk falls");
+    assert!(
+        (heights[1].1 - 200.0).abs() < f64::EPSILON,
+        "the zombie on the ring stays"
+    );
+    std::fs::remove_dir_all(&snapshot).unwrap();
+}

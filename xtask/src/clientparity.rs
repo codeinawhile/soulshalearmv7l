@@ -12,7 +12,7 @@
 //! warnings and the packets the layer dropped. Both servers run a void superflat world (no mob
 //! spawns, the same on every version), so what the terrain of a version adds stays out.
 //!
-//! The server's own version (26.4 in a default run) is compared too: its differences come from
+//! The server's own version (the pinned one, always run) is compared too: its differences come from
 //! the server, not from the translation. Every difference must be listed in
 //! `crates/soulshale-multiversion/client-differences.toml` with its cause and owner; a
 //! difference that is not listed fails the run. Output: `report.md` and `result.json` in

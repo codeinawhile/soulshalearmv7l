@@ -43,9 +43,12 @@ mod protection;
 mod reload;
 mod riders;
 pub(crate) use arrival::SpawnAt;
+pub(crate) use joint::JointInput;
 pub(crate) use menus::drop_menus_on_leave;
+pub(crate) use tick::{Leave, Leaving};
 
 mod joining;
+mod joint;
 mod tick;
 pub(crate) use tick::PlayerWalk;
 
@@ -462,6 +465,10 @@ pub(crate) struct WorldPlayers {
     reconfiguring: Vec<EntityId>,
     /// Players with chat or command requests this tick.
     chatting: Vec<EntityId>,
+    /// The input of the joint input phase for the server's part of it.
+    joint: joint::JointQueue,
+    /// This tick's packets began ([`WorldPlayers::begin_input`]).
+    began: bool,
     /// Dead players that asked to respawn this tick.
     respawns: Vec<EntityId>,
     /// Players with packets that wait for their queued entity actions
@@ -499,6 +506,8 @@ impl WorldPlayers {
             left: Vec::new(),
             reconfiguring: Vec::new(),
             chatting: Vec::new(),
+            joint: joint::JointQueue::default(),
+            began: false,
             respawns: Vec::new(),
             waiting: false,
             dirty_attributes: Vec::new(),

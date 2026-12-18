@@ -100,7 +100,8 @@ still fails as soon as an even newer release appears. The final switch removes t
 |---|---|
 | `cargo xtask version check` | Fails if a newer release than the pinned one exists (a warning for the release named in `data/vanilla/port.toml`). |
 | `cargo xtask version update <id>` | Preview (any release, pre-release or snapshot): data (into the cache), pins, generated code, built-in block tags, packet test vectors, version texts, goldens and a test run in the worktree `target/version/<id>/tree/`, and the change report `target/version/<id>/change-report.md` (protocol, packet fields, registries, blocks, items, entities, data pack, goldens, failing tests, affected code areas, hand work checklist). The pinned version stays. |
-| `cargo xtask version update <id> --final` | The switch itself (releases only): the same in this checkout, and removes `data/vanilla/port.toml` if it names `<id>`. |
+| `cargo xtask version update <id> --final` | The switch itself (releases only): the same in this checkout, and removes `data/vanilla/port.toml` if it names `<id>`. Fails while a test fails; with `--no-test` it still runs the version-dependent tests. |
+| `cargo xtask version guard (--since <rev> \| --all)` | The tests that depend on the pinned version, the data fixes and the data recorded from Vanilla (storage over Vanilla chunks, data fixes, multi-version layer, packet vectors and login, data, world generation and scenario goldens), for a change that touches them; nothing for any other change. The quick check runs it, so a switch whose test data still assumes the old version fails before it lands. |
 | `cargo xtask place-tags` | Rewrite the built-in block tag lists (block ids) of `crates/soulshale-game/src/block/place/tags.rs` from the pinned version. |
 | `cargo xtask vectors` | Record the packet test vectors again from the pinned Vanilla server. |
 

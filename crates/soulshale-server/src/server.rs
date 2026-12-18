@@ -929,7 +929,7 @@ impl Server {
         };
         let mut outboxes: Vec<Vec<(WorldId, WorldTask)>> =
             std::iter::repeat_with(Vec::new).take(slots).collect();
-        if crate::world::shared_input(&self.global) {
+        if crate::world::decide_shared_input(&self.global) {
             lent::LentWorlds::new(self).input(&mut outboxes);
         }
         match &mut self.worlds {

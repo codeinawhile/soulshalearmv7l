@@ -173,6 +173,8 @@ pub(super) struct Tally {
     pub(super) recorder_errors: u64,
     /// Replays whose players did not follow their recorded moves (`soulshale_test::follow`).
     pub(super) strays: u64,
+    /// Scenarios whose build does not do what it expects in Vanilla (`soulshale_test::expect`).
+    pub(super) build_errors: u64,
     /// Distinct divergences not registered in `scenarios/divergences/`.
     pub(super) unregistered: u64,
 }
@@ -210,6 +212,16 @@ pub(super) fn verdict(
                 "FAILED: Vanilla rejected {} generated scenario(s): their generator writes \
                  scenarios Vanilla cannot run (see the messages above)",
                 tally.generated_invalid
+            ),
+        );
+    }
+    if tally.build_errors > 0 {
+        return (
+            missing,
+            format!(
+                "FAILED: {} scenario(s) do not do in Vanilla what they expect: their builds are \
+                 broken, so they test nothing (see the messages above and function.txt)",
+                tally.build_errors
             ),
         );
     }
@@ -274,7 +286,8 @@ pub(super) fn summary_head(
     format!(
         "# Parity fuzz{}\n\n{ran} scenarios (seeds from {}, profiles {}), {} equal, {} \
          invalid (Vanilla rejected them), {} not recorded (recorder failed), {} not compared \
-         (the replay strays), {distinct} distinct divergences, {:.0} s.\n\n{} {}\n\n\
+         (the replay strays), {} not compared (the build does not work in Vanilla), {distinct} \
+         distinct divergences, {:.0} s.\n\n{} {}\n\n\
          **{verdict}**\n\n",
         if args.fluids.is_some() {
             " (fluids, #372)"
@@ -287,6 +300,7 @@ pub(super) fn summary_head(
         tally.invalid,
         tally.recorder_errors,
         tally.strays,
+        tally.build_errors,
         elapsed.as_secs_f64(),
         UNREGISTERED_LINE,
         tally.unregistered
@@ -307,6 +321,7 @@ mod tests {
             generated_invalid: 0,
             recorder_errors: 0,
             strays: 0,
+            build_errors: 0,
             unregistered: 0,
         }
     }
@@ -338,6 +353,15 @@ mod tests {
             ..tally(5, 0, 0, 0)
         };
         assert_eq!(verdict(&strays, 0, 0, true).0, 3, "a replay strays");
+        let broken = Tally {
+            build_errors: 1,
+            ..tally(4, 0, 0, 0)
+        };
+        assert_eq!(
+            verdict(&broken, 0, 0, true).0,
+            3,
+            "a build does not work in Vanilla"
+        );
     }
 
     #[test]

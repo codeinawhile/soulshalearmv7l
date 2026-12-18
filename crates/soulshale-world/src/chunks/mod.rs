@@ -872,6 +872,7 @@ impl Chunks {
     /// While a pregeneration runs (`None` when it ends): chunks that leave the loaded levels
     /// while no player ticket is in the world unload after `ticks` instead of the unload delay
     /// (at most that, at least one tick): the pregeneration releases them faster than players
+    /// do, and holds them only until its order comes back to their neighbours.
     /// do, and holds them only until its order comes back to their neighbours. Their saves are
     /// encoded before generation then.
     pub fn set_pregen_hold(&mut self, ticks: Option<u64>) {
