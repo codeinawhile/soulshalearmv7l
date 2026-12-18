@@ -793,8 +793,7 @@ fn bundle_contents_overflow_fails_without_changes() {
     assert_eq!(bundle, before);
     let table = parse(&format!(
         r#"{{"pools": [{{"rolls": 1, "entries": [{{"type": "minecraft:item",
-            "name": "minecraft:bundle", "modifier": [{}]}}]}}]}}"#,
-        six
+            "name": "minecraft:bundle", "modifier": [{six}]}}]}}]}}"#
     ));
     let mut out = vec![ItemStack::new(items::STONE.0, 1)];
     assert!(

@@ -37,11 +37,8 @@ fn int(m: i64) -> Calc<i32> {
 /// `mulPosAndCheck`: only a product above `Integer.MAX_VALUE` overflows.
 fn mul_pos(x: i32, y: i32) -> Calc<i32> {
     let m = i64::from(x) * i64::from(y);
-    if m > i64::from(i32::MAX) {
-        return Err(Overflow);
-    }
     // Two negative terms never meet here: both are denominators or their quotients.
-    Ok(m as i32)
+    int(m)
 }
 
 /// `greatestCommonDivisor`: positive; 2^31 overflows.
@@ -114,12 +111,12 @@ impl Fraction {
     }
 
     /// `add(o)`.
-    pub fn add(self, o: Fraction) -> Calc<Fraction> {
+    pub fn checked_add(self, o: Fraction) -> Calc<Fraction> {
         self.add_sub(o, true)
     }
 
     /// `subtract(o)`.
-    pub fn sub(self, o: Fraction) -> Calc<Fraction> {
+    pub fn checked_sub(self, o: Fraction) -> Calc<Fraction> {
         self.add_sub(o, false)
     }
 
@@ -159,7 +156,7 @@ impl Fraction {
     }
 
     /// `multiplyBy(o)`.
-    pub fn mul(self, o: Fraction) -> Calc<Fraction> {
+    pub fn checked_mul(self, o: Fraction) -> Calc<Fraction> {
         if self.num == 0 || o.num == 0 {
             return Ok(Fraction::ZERO);
         }
@@ -172,7 +169,7 @@ impl Fraction {
     }
 
     /// `divideBy(o)`: `multiplyBy(o.invert())`.
-    pub fn div(self, o: Fraction) -> Calc<Fraction> {
+    pub fn checked_div(self, o: Fraction) -> Calc<Fraction> {
         if o.num == 0 || o.num == i32::MIN {
             return Err(Overflow);
         }
@@ -187,12 +184,12 @@ impl Fraction {
                 den: o.num,
             }
         };
-        self.mul(inverted)
+        self.checked_mul(inverted)
     }
 
     /// `getStackedWeight`: `multiplyBy(getFraction(count, 1))`.
     fn times(self, count: i32) -> Calc<Fraction> {
-        self.mul(Fraction::new(count, 1)?)
+        self.checked_mul(Fraction::new(count, 1)?)
     }
 
     /// `compareTo(ONE) >= 0`.
@@ -209,7 +206,7 @@ impl Fraction {
 
     /// `max(ONE.subtract(weight).divideBy(itemWeight).intValue(), 0)`.
     fn max_amount(self, item_weight: Fraction) -> Calc<i32> {
-        let q = Fraction::ONE.sub(self)?.div(item_weight)?;
+        let q = Fraction::ONE.checked_sub(self)?.checked_div(item_weight)?;
         Ok((q.num / q.den).max(0))
     }
 }
@@ -283,7 +280,7 @@ fn weight_of(stack: &ItemStack, depth: u32) -> Result<Fraction, WeightError> {
         let items = items(stack).ok_or(WeightError::Invalid)?;
         let nested = content_weight(&items, depth + 1).ok_or(WeightError::Invalid)?;
         let own = Fraction::new(1, 16).map_err(|_| WeightError::Overflow)?;
-        return nested.add(own).map_err(|_| WeightError::Overflow);
+        return nested.checked_add(own).map_err(|_| WeightError::Overflow);
     }
     let bees = stack
         .component(ids::BEES)
@@ -306,7 +303,7 @@ fn content_weight(items: &[ItemStack], depth: u32) -> Option<Fraction> {
     let mut w = Fraction::ZERO;
     for s in items {
         let stacked = weight_of(s, depth).ok()?.times(s.count).ok()?;
-        w = w.add(stacked).ok()?;
+        w = w.checked_add(stacked).ok()?;
     }
     Some(w)
 }
@@ -330,7 +327,7 @@ fn weight_with_added(weight: Fraction, stack: &ItemStack) -> Calc<Option<Fractio
         Err(WeightError::Invalid) => return Ok(None),
         Err(WeightError::Overflow) => return Err(Overflow),
     };
-    let new = weight.add(w.times(stack.count)?)?;
+    let new = weight.checked_add(w.times(stack.count)?)?;
     Ok((!new.over_one()).then_some(new))
 }
 
@@ -458,7 +455,7 @@ impl Contents {
         if amount <= 0 {
             return Ok(0);
         }
-        self.weight = self.weight.add(w.times(amount)?)?;
+        self.weight = self.weight.checked_add(w.times(amount)?)?;
         let found = if item::is_stackable(stack) {
             self.items
                 .iter()
@@ -489,7 +486,7 @@ impl Contents {
             usize::try_from(self.selected).unwrap_or(0)
         };
         let stack = self.items.remove(i);
-        if let Some(w) = stacked_weight(&stack).and_then(|w| self.weight.sub(w).ok()) {
+        if let Some(w) = stacked_weight(&stack).and_then(|w| self.weight.checked_sub(w).ok()) {
             self.weight = w;
         }
         self.toggle_selected(-1);
@@ -505,7 +502,7 @@ impl Contents {
         let adjusted = if current.is_empty() {
             self.weight
         } else {
-            self.weight.sub(stacked_weight(current).ok_or(Overflow)?)?
+            self.weight.checked_sub(stacked_weight(current).ok_or(Overflow)?)?
         };
         let new = if stack.is_empty() {
             Some(adjusted)
