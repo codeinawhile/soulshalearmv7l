@@ -80,7 +80,7 @@ impl BiomeTable {
 }
 
 /// A Java paletted container read from the wire.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Container {
     /// Palette (empty for the global palette).
     palette: Vec<u32>,
@@ -169,6 +169,17 @@ impl Container {
         (self.bits == 0).then(|| self.palette.first().copied().unwrap_or(0))
     }
 
+    /// Bytes of the words.
+    fn word_bytes(bits: u32) -> usize {
+        if bits == 0 {
+            return 0;
+        }
+        let per_word = usize::try_from(64u32.checked_div(bits).unwrap_or(64))
+            .unwrap_or(1)
+            .max(1);
+        ENTRIES.div_ceil(per_word).saturating_mul(8)
+    }
+
     /// The block state at `x`, `y`, `z` (0-15) of a block section.
     #[inline]
     pub fn block(&self, x: i32, y: i32, z: i32) -> u32 {
@@ -252,6 +263,100 @@ impl Container {
             per_word,
             words,
         };
+    }
+}
+
+/// The Java blocks of a section as the block views keep them: a single state, or the palette and
+/// the LZ4-packed words (most sections pack to a fraction of their 2-8 KiB). Shared between the
+/// section cache and every view that has the section.
+#[derive(Debug, Clone)]
+pub enum JavaBlocks {
+    /// Every block has this state.
+    Single(u32),
+    /// Several states.
+    Packed(Arc<PackedBlocks>),
+}
+
+/// A packed block section ([`JavaBlocks::Packed`]).
+#[derive(Debug)]
+pub struct PackedBlocks {
+    palette: Box<[u32]>,
+    bits: u8,
+    /// Whether `words` is LZ4 data (else the words as they are: noise packs badly).
+    compressed: bool,
+    /// The words, little-endian.
+    words: Box<[u8]>,
+}
+
+impl JavaBlocks {
+    /// Packs a block section; `scratch` is reused between calls.
+    pub fn pack(c: &Container, scratch: &mut Vec<u8>) -> Self {
+        if let Some(state) = c.single() {
+            return Self::Single(state);
+        }
+        scratch.clear();
+        for w in &c.words {
+            scratch.extend_from_slice(&w.to_le_bytes());
+        }
+        let raw = scratch.len();
+        scratch.resize(
+            raw.saturating_add(lz4_flex::block::get_maximum_output_size(raw)),
+            0,
+        );
+        let (input, output) = scratch.split_at_mut(raw);
+        let (compressed, words) = match lz4_flex::block::compress_into(input, output) {
+            Ok(n) if n < raw => (true, output.get(..n).unwrap_or_default()),
+            _ => (false, &*input),
+        };
+        Self::Packed(Arc::new(PackedBlocks {
+            palette: c.palette.as_slice().into(),
+            bits: u8::try_from(c.bits).unwrap_or(0),
+            compressed,
+            words: words.into(),
+        }))
+    }
+
+    /// Unpacks into `out` (its buffers are reused); `false` if the data is damaged.
+    pub fn unpack_into(&self, out: &mut Container, scratch: &mut Vec<u8>) -> bool {
+        out.palette.clear();
+        out.words.clear();
+        let p = match self {
+            Self::Single(state) => {
+                out.palette.push(*state);
+                out.bits = 0;
+                out.per_word = 64;
+                return true;
+            }
+            Self::Packed(p) => p,
+        };
+        let bits = u32::from(p.bits);
+        let len = Container::word_bytes(bits);
+        let bytes = if p.compressed {
+            scratch.clear();
+            scratch.resize(len, 0);
+            if lz4_flex::block::decompress_into(&p.words, scratch).ok() != Some(len) {
+                return false;
+            }
+            scratch.as_slice()
+        } else {
+            &p.words
+        };
+        if bytes.len() != len {
+            return false;
+        }
+        out.palette.extend_from_slice(&p.palette);
+        out.bits = bits;
+        out.per_word = usize::try_from(64u32.checked_div(bits).unwrap_or(64))
+            .unwrap_or(1)
+            .max(1);
+        out.words.extend(
+            bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| u64::from_le_bytes(*c)),
+        );
+        true
     }
 }
 
@@ -344,7 +449,7 @@ struct Translated {
     sub_chunk: Vec<u8>,
     biomes: Vec<u8>,
     empty: bool,
-    java: Arc<Container>,
+    java: JavaBlocks,
 }
 
 fn translate_section(
@@ -395,7 +500,7 @@ fn translate_section(
         sub_chunk,
         biomes: biome_out,
         empty,
-        java: Arc::new(blocks.clone()),
+        java: JavaBlocks::pack(blocks, &mut Vec::new()),
     }
 }
 
@@ -497,7 +602,7 @@ pub fn translate(
     let mut translated: Vec<Option<Arc<Translated>>> =
         vec![None; usize::try_from(layout.bedrock_sections).unwrap_or(0)];
     let mut java_blocks = Vec::with_capacity(usize::try_from(layout.java_sections).unwrap_or(0));
-    let mut view: Vec<Option<Arc<Container>>> =
+    let mut view: Vec<Option<JavaBlocks>> =
         Vec::with_capacity(usize::try_from(layout.java_sections).unwrap_or(0));
     for i in 0..layout.java_sections {
         let start = sections.clone();
@@ -520,7 +625,7 @@ pub fn translate(
         let section = cache.get_or_insert(key, || {
             translate_section(&blocks, &biome_container, y, biomes, map)
         });
-        view.push(Some(Arc::clone(&section.java)));
+        view.push(Some(section.java.clone()));
         *slot = Some(section);
         java_blocks.push(blocks);
     }
@@ -604,7 +709,7 @@ pub struct ChunkOut {
     /// The Java blocks in front of its pistons (the blocks they may move).
     pub near_pistons: Vec<([i32; 3], u32)>,
     /// The Java block sections, lowest first (shared with the section cache).
-    pub sections: Vec<Option<Arc<Container>>>,
+    pub sections: Vec<Option<JavaBlocks>>,
 }
 
 /// A block actor of a chunk: position, Java state and the `block_actor_data` body.
@@ -866,7 +971,13 @@ mod tests {
             translate(Version::latest(), 3, -2, &java, layout, &table, 0, &cache).unwrap();
         let out = translated.body;
         // The Java blocks for the block view: stone at y = 0 of the lowest section.
-        let lowest = translated.sections[0].as_ref().unwrap();
+        let mut lowest = Container::default();
+        assert!(
+            translated.sections[0]
+                .as_ref()
+                .unwrap()
+                .unpack_into(&mut lowest, &mut Vec::new())
+        );
         assert_eq!((lowest.block(5, 0, 9), lowest.block(5, 1, 9)), (1, 0));
         assert_eq!(translated.sections.len(), 24);
         let mut r = Reader::new(&out);
@@ -925,6 +1036,12 @@ mod tests {
         assert_eq!(c.block(15, 15, 15), 0);
         c.set_block(15, 15, 15, 9);
         assert_eq!((c.block(15, 15, 15), c.block(14, 15, 15)), (9, 0));
+        // Packed and unpacked again (into a used container), every block is the same.
+        let mut scratch = Vec::new();
+        let packed = JavaBlocks::pack(&c, &mut scratch);
+        let mut back = Container::read(&mut Reader::new(&single[4..]), ENTRIES, true, 16).unwrap();
+        assert!(packed.unpack_into(&mut back, &mut scratch));
+        assert!((0..ENTRIES).all(|i| back.get(i) == c.get(i)));
     }
 
     #[test]

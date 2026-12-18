@@ -544,7 +544,7 @@ impl Session {
         let Ok(s) = pcb::SoundDirect::decode(&mut r) else {
             return false;
         };
-        if let Some(name) = crate::data::sound_name(s.sound.as_str()) {
+        if let Some(name) = crate::data::sound_name(s.sound.as_str(), self.version) {
             let pos = [s.x, s.y, s.z].map(|v| f32_of(f64::from(v) / 8.0));
             self.send(
                 id::PLAY_SOUND,
@@ -560,7 +560,7 @@ impl Session {
             .and_then(|i| {
                 soulshale_data::registry::Registry::by_name("minecraft:sound_event")?.name(i)
             })
-            .and_then(crate::data::sound_name)
+            .and_then(|s| crate::data::sound_name(s, self.version))
         else {
             return;
         };
