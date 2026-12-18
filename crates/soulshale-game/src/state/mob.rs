@@ -10,7 +10,7 @@ use soulshale_world::entity::EntityId;
 
 /// The attribute values a mob uses (`AttributeMap` with the base values and the spawn
 /// modifiers folded in).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Attrs {
     pub max_health: f64,
     pub movement_speed: f64,

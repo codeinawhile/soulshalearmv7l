@@ -10,7 +10,7 @@ pub struct PlayerAction {
 }
 
 /// An interaction entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Interaction {
     pub width: f32,
     pub height: f32,
@@ -39,6 +39,7 @@ pub enum Shown {
     },
     Text {
         /// The text component as NBT.
+        #[cut(state = "a text component; a shown item in it is no stack")]
         text: Tag,
         line_width: i32,
         background: i32,

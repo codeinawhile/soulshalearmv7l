@@ -91,7 +91,7 @@ impl BoatData {
             } else {
                 Vec::new()
             }),
-            loot_table: None,
+            loot_table: None.into(),
             paddle_positions: [0.0; 2],
             random: LegacyRandom::new(seed),
             bubble_time: 0,

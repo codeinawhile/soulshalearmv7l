@@ -24,7 +24,7 @@ Changes are captured where the state is stored, so a new write path cannot bypas
 | Change | Where it is marked | Code |
 |---|---|---|
 | An item field of an entity (stack, equipment, inventory, offers, carried block, sheared) | `Tracked<T>`: `DerefMut` sets the field's bit; reads through `Deref` do not | `soulshale_game::state::cut` |
-| Every field of an entity's kind data | `#[derive(CutTracked)]`: a field takes part by its type. An untracked `ItemStack` or `Compound` counts as always changed. Leaving a field out needs `#[cut(state = "why")]` | `soulshale-macros` `cut.rs` |
+| Every field of an entity's kind data | `#[derive(CutTracked)]`: a field takes part by its type. An untracked `ItemStack` or `Compound` counts as always changed. A field of any other type compiles only if the type is `Copy`, `CutTracked` or `CutState` (a promise that it holds no stack, written next to the trait); leaving a field out needs `#[cut(state = "why")]` | `soulshale-macros` `cut.rs` |
 | A kind store without `CutTracked` | does not compile (`CutRows for Dense<T: CutTracked>`) | `soulshale_game::entities::cut` |
 | Tags, persistent and Paper data, foreign keys, kept keys, leashes | `TrackedMap` notes every inserted, removed or mutably reached key | `soulshale_game::state::cut::TrackedMap` |
 | An entity entering or leaving a chunk (spawn, despawn, move, UUID change) | the section index marks the chunk; moves inside the chunk do not | `soulshale_world::entity::SectionIndex` |
@@ -44,7 +44,8 @@ field out marks it. The one way past the bits is to exchange two written wrapper
 
 The marks belong to the record that holds the entity now: the root vehicle's chunk. A root
 vehicle with exactly one player aboard is saved with that player's data, and players are
-checkpointed whole at every cut.
+checkpointed whole at every cut. A player's own changes therefore mark no chunk, and the cut
+drops them.
 
 ## The cut
 

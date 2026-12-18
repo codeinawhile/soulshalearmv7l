@@ -48,7 +48,7 @@ pub struct BoatData {
     pub items: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `LootTable` and `LootTableSeed` of a chest boat until the loot is rolled
     /// ([`crate::block::chest_loot::unpack_entity`]).
-    pub loot_table: Option<(String, i64)>,
+    pub loot_table: crate::state::cut::Tracked<Option<(String, i64)>>,
     /// `paddlePositions`: the paddle angles for the paddle sounds.
     pub paddle_positions: [f32; 2],
     /// The boat's own random (`Entity.random`).

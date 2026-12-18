@@ -1,7 +1,7 @@
 use soulshale_data::block::BlockState;
 
 /// `Creeper`: the fuse and the charge.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Creeper {
     pub swell: i32,
     pub old_swell: i32,
@@ -19,7 +19,7 @@ pub struct Creeper {
 }
 
 /// `Sheep`: the wool colour and the eat animation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Sheep {
     /// `DyeColor` id.
     pub color: u8,
@@ -28,7 +28,7 @@ pub struct Sheep {
 }
 
 /// `Chicken`: the egg timer and the jockey flag.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct Chicken {
     /// `eggTime`.
     pub egg_time: i32,

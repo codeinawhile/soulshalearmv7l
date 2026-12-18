@@ -159,7 +159,7 @@ impl Entities {
                 .map(|(x, z)| ChunkPos::new(x, z)),
         );
         let mut mark = |id: EntityId| {
-            if let Some(chunk) = self.record_chunk(id) {
+            if let Some(chunk) = self.record_chunk(id).filter(|_| !self.cut_is_player(id)) {
                 out.insert(chunk);
             }
         };
@@ -223,12 +223,19 @@ impl Entities {
         }
     }
 
-    /// Drops the marks of entities that left the world: their records changed with their
-    /// chunks' membership.
+    /// Drops the marks of entities that left the world (their records changed with their
+    /// chunks' membership) and of players (no chunk record holds them; their data is
+    /// written whole at every cut).
     pub(crate) fn cut_prune(&mut self) {
         let store = &self.store;
-        self.cut.entities.retain(|&id| store.contains(id));
-        self.leashes.retain_changed(|id| store.contains(*id));
-        self.kinds.retain_changed(|id| store.contains(*id));
+        let keep = |id: &EntityId| store.loc(*id).is_some_and(|l| l.kind != ids::PLAYER);
+        self.cut.entities.retain(keep);
+        self.leashes.retain_changed(keep);
+        self.kinds.retain_changed(keep);
+    }
+
+    /// Whether `id` is a player, whose changes no chunk record holds.
+    fn cut_is_player(&self, id: EntityId) -> bool {
+        self.store.loc(id).is_some_and(|l| l.kind == ids::PLAYER)
     }
 }

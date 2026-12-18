@@ -55,7 +55,7 @@ pub struct MinecartData {
     pub items: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `LootTable` and `LootTableSeed` until the loot is rolled
     /// ([`crate::block::chest_loot::unpack_entity`]).
-    pub loot_table: Option<(String, i64)>,
+    pub loot_table: crate::state::cut::Tracked<Option<(String, i64)>>,
     /// Hopper minecart: `enabled` (off on a powered activator rail) and
     /// `consumedItemThisFrame`.
     pub enabled: bool,
@@ -84,7 +84,7 @@ pub struct MinecartData {
 
 /// `NewMinecartBehavior.MinecartStep`: one step of a minecart along its track, as clients
 /// interpolate it (`move_minecart_along_track`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct LerpStep {
     pub pos: Vec3,
     pub movement: Vec3,

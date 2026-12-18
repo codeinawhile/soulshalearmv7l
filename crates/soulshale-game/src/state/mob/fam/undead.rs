@@ -113,7 +113,7 @@ pub enum Goal {
 }
 pub(crate) mod arthropods {
     /// The state of a silverfish or endermite.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
     pub struct ArthropodState {
         /// `SilverfishWakeUpFriendsGoal.lookForFriends`.
         pub look_for_friends: i32,
@@ -126,7 +126,7 @@ pub(crate) mod cubes {
     use crate::item::ItemStack;
 
     /// The state of a cube mob.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, soulshale_macros::CutTracked)]
     pub struct CubeState {
         /// `ID_SIZE` (1–127).
         pub size: i32,
@@ -158,7 +158,7 @@ pub(crate) mod cubes {
     /// The effects of the archetypes of a sulfur cube's swallowed block (`floatsInLiquids`,
     /// `explosionData`, `contactDamages`, `knockbackModifier`, `soundSettings` and the
     /// bounciness attribute).
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
     pub struct Traits {
         pub floats: bool,
         /// Power, causes fire, fuse.
@@ -186,7 +186,7 @@ pub(crate) mod phantom {
     }
 
     /// The state of a phantom.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, soulshale_macros::CutTracked)]
     pub struct PhantomState {
         /// `ID_SIZE` (0–64).
         pub size: i32,
@@ -219,7 +219,7 @@ pub(crate) mod zombies {
     use soulshale_base::BlockPos;
 
     /// The state of a zombie (any `Zombie` subclass, the classic one included).
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
     pub struct ZombieState {
         /// `SPAWN_REINFORCEMENTS_CHANCE` with its modifiers.
         pub reinforcement: f64,
@@ -251,7 +251,7 @@ pub(crate) mod zombies {
         pub villager_xp: i32,
         /// `ZombieVillager.gossips` and `tradeOffers` of the villager it was.
         pub gossips: Option<crate::state::mob::fam::village::gossip::Gossips>,
-        pub offers: Option<soulshale_gamedata::trading::MerchantOffers>,
+        pub offers: crate::state::cut::Tracked<Option<soulshale_gamedata::trading::MerchantOffers>>,
         /// `ZombifiedPiglin`: the first anger sound, the alert interval and whether the
         /// attacking speed bonus is on.
         pub first_anger_sound_in: i32,
@@ -270,7 +270,7 @@ pub(crate) mod zombies {
     }
 
     /// The state of `MoveThroughVillageGoal`.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
     pub struct VillageWalk {
         pub visited: Vec<BlockPos>,
         pub path: Option<crate::state::mob::path::Path>,

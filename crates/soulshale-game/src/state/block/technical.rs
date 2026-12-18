@@ -6,7 +6,7 @@ pub(crate) mod command_block {
     use soulshale_world::entity::EntityId;
 
     /// `BaseCommandBlock`: the command, its last result and output.
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
     pub struct BaseCommandBlock {
         /// `command`.
         pub command: String,

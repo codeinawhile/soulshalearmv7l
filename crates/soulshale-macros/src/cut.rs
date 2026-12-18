@@ -22,7 +22,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 })
                 .collect();
             (
-                quote!(false #( || (&CutField(&#access)).field_dirty() )*),
+                quote!(false #( || (&&&CutField(&#access)).field_dirty() )*),
                 quote!(#( (&mut CutFieldMut(&mut #access)).field_clean(); )*),
             )
         }
@@ -64,7 +64,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                     }
                 };
                 dirty_arms
-                    .push(quote!(#pattern => false #( || (&CutField(#bound)).field_dirty() )*));
+                    .push(quote!(#pattern => false #( || (&&&CutField(#bound)).field_dirty() )*));
                 clean_arms
                     .push(quote!(#pattern => { #( (&mut CutFieldMut(#bound)).field_clean(); )* }));
             }
@@ -84,7 +84,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         impl #impl_generics crate::state::cut::CutTracked for #name #ty_generics #where_clause {
             #[allow(unused_imports, clippy::needless_borrow, reason = "generated field dispatch")]
             fn cut_dirty(&self) -> bool {
-                use crate::state::cut::{CutField, CutFieldState as _, CutFieldTracked as _};
+                use crate::state::cut::{CutField, CutFieldCopy as _, CutFieldState as _, CutFieldTracked as _};
                 #dirty
             }
 

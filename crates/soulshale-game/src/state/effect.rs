@@ -24,6 +24,9 @@ pub(crate) mod active {
         Sound(Box<str>),
     }
 
+    /// Effect events name effects and entities, never stacks.
+    impl crate::state::cut::CutState for EffectEvent {}
+
     /// The active effects of a living entity, sorted by effect id.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct ActiveEffects {
@@ -44,6 +47,9 @@ pub(crate) mod active {
         /// The synched effect data as last set ([`Self::take_data_change`]).
         pub(crate) synced: SyncedDigest,
     }
+
+    /// Effects hold no stacks.
+    impl crate::state::cut::CutState for ActiveEffects {}
 
     /// A digest of the synched effect data that never makes two effect sets differ.
     #[derive(Clone, Copy, Debug, Default)]
@@ -93,14 +99,14 @@ pub(crate) mod thrown {
     use soulshale_world::entity::EntityId;
 
     /// The kind data of a thrown potion.
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
     pub struct ThrownPotion {
         /// The thrower (`Projectile.owner`).
         pub owner: Option<EntityId>,
         /// The thrower's UUID as stored (`Owner`), until it is found.
         pub owner_uuid: Option<u128>,
         /// The potion item (`DATA_ITEM_STACK`, count 1).
-        pub stack: ItemStack,
+        pub stack: crate::state::cut::Tracked<ItemStack>,
         /// `leftOwner`.
         pub left_owner: bool,
         /// `tickCount`.

@@ -491,3 +491,20 @@ fn a_record_whose_entity_lies_elsewhere_goes_into_the_cut() {
     assert_eq!(level.chunks.stored_entities(a).len(), 0);
     assert_eq!(level.chunks.stored_entities(b).len(), 1);
 }
+
+/// A player's side tables never mark a chunk: no chunk record holds the player, whose data
+/// is written whole at every cut.
+#[test]
+fn player_changes_mark_no_chunk() {
+    let mut level = flat_level();
+    let player = crate::block::spawner_tests::add_player(
+        &mut level,
+        Vec3::new(4.5, -60.0, 4.5),
+        soulshale_config::GameMode::Survival,
+    );
+    level.save_cut(&inline_fork);
+    assert!(level.entities.add_tag(player, "x"));
+    assert_eq!(marked(&level).len(), 0);
+    level.save_cut(&inline_fork);
+    assert_eq!(marked(&level).len(), 0);
+}

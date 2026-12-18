@@ -7,8 +7,10 @@
 //! Completeness rests on the types: a [`Tracked`] field hands out `&mut` only through
 //! [`DerefMut`], which marks it; `#[derive(CutTracked)]` takes every field whose type is
 //! [`CutTracked`] into the check, nested structs and enums included; a bare
-//! [`ItemStack`](crate::item::ItemStack) or NBT compound counts as always changed. A field
-//! that is item-free in fact but of such a type is named with `#[cut(state = "why")]`.
+//! [`ItemStack`](crate::item::ItemStack) or NBT compound counts as always changed. Any other
+//! field type must be `Copy` (it holds no stack) or [`CutState`] (named item-free), or the
+//! derive does not compile. A field that is item-free in fact but of another type is named
+//! with `#[cut(state = "why")]`.
 
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
@@ -209,9 +211,32 @@ impl CutTracked for soulshale_nbt::Compound {
 }
 
 /// The field of a derived [`CutTracked`] (autoref dispatch): fields of a [`CutTracked`] type
-/// take part, all others are state.
+/// take part; `Copy` and [`CutState`] fields are state (a `Copy` type holds no stack); any
+/// other field type fails to compile until it is [`CutTracked`], [`CutState`] or named
+/// `#[cut(state = "why")]`.
 #[doc(hidden)]
 pub struct CutField<'a, T: ?Sized>(pub &'a T);
+
+/// A field type that holds no items (no [`crate::item::ItemStack`], no NBT), so a derived
+/// [`CutTracked`] may treat it as state.
+pub trait CutState {}
+
+impl<T: Copy> CutState for [T] {}
+impl<T: Copy> CutState for Vec<T> {}
+impl<T: CutState + ?Sized> CutState for Box<T> {}
+impl<T: CutState> CutState for Option<T> {}
+impl CutState for str {}
+impl CutState for String {}
+impl<T: CutState + ?Sized> CutState for std::sync::Arc<T> {}
+impl<T: CutState, const N: usize> CutState for [T; N] {}
+impl CutState for soulshale_base::LegacyRandom {}
+impl CutState for soulshale_protocol::text::Component {}
+impl CutState for soulshale_item::effect::EffectInstance {}
+impl CutState for soulshale_item::effect::potion::PotionContents {}
+impl CutState for soulshale_item::effect::attribute::Modifiers {}
+/// A spawner's entries are templates: what it spawns is a new entity with its own record.
+impl CutState for soulshale_gamedata::spawn_data::SpawnData {}
+impl CutState for soulshale_gamedata::spawn_data::SpawnPotentials {}
 
 /// The field of a derived [`CutTracked::cut_clean`].
 #[doc(hidden)]
@@ -229,14 +254,23 @@ pub trait CutFieldState {
     }
 }
 
-impl<T: CutTracked + ?Sized> CutFieldTracked for CutField<'_, T> {
+#[doc(hidden)]
+pub trait CutFieldCopy {
+    fn field_dirty(&self) -> bool {
+        false
+    }
+}
+
+impl<T: CutTracked + ?Sized> CutFieldTracked for &&CutField<'_, T> {
     #[inline]
     fn field_dirty(&self) -> bool {
         self.0.cut_dirty()
     }
 }
 
-impl<T: ?Sized> CutFieldState for &CutField<'_, T> {}
+impl<T: Copy> CutFieldCopy for &CutField<'_, T> {}
+
+impl<T: CutState + ?Sized> CutFieldState for CutField<'_, T> {}
 
 #[doc(hidden)]
 pub trait CutFieldTrackedMut {
