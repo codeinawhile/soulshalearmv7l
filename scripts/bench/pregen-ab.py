@@ -2,6 +2,7 @@
 """Pre-generation run of one Soulshale build for `cargo xtask ab -- pregen` (runs on the A/B machine).
 
 usage: pregen-ab.py <server dir> <cpus|auto> <workers,...> <radius,...> [builtin,chunky,chunky<n>]
+                    [<layer dir>]
 
 <server dir> holds the `soulshale` binary. Each run: fresh world (fixed seed), the server pinned
 to <cpus> (auto: one thread of each of the first five physical cores of this machine's cpuset),
@@ -10,7 +11,8 @@ around 1000000,1000000). One JSON line per mode, worker count and radius: chunks
 chunk (CPU time of the whole process tree), peak RSS and world size. Modes: builtin (`/soulshale
 pregen`, default) and chunky (the same areas with the Bukkit plugin Chunky, `Chunky.jar` next to
 this script, through the Open Bukkit Layer the server sets up itself; its RSS includes the JVM),
-chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount).
+chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount). With <layer dir>
+the Chunky runs install that layer build into plugins/openbukkit/ instead of the released one.
 """
 import json, os, queue, re, shutil, subprocess, sys, threading, time
 
@@ -19,6 +21,7 @@ PORT = 30950
 TICK = os.sysconf("SC_CLK_TCK")
 DONE = re.compile(r"Pregeneration of .* finished: ([\d,.]+) chunks")
 CHUNKY_DONE = re.compile(r"Task finished for \S+\. Processed: ([\d,.]+) chunks")
+LAYER = None
 CHUNKY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Chunky.jar")
 READY = re.compile(r"Done \(|[Rr]eady|Listening|listening")
 
@@ -94,6 +97,9 @@ def setup(folder, mode):
             os.rename(kept, plugins)
         os.makedirs(plugins, exist_ok=True)
         shutil.copy(CHUNKY, os.path.join(plugins, "Chunky.jar"))
+        if LAYER:
+            # A build of its own: auto-setup keeps it (and adds the Java runtime).
+            shutil.copytree(LAYER, os.path.join(plugins, "openbukkit"), dirs_exist_ok=True)
     with open(os.path.join(folder, "server.properties"), "w") as f:
         f.write(f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={PORT}\nlevel-seed={SEED}\n"
                 "view-distance=10\nsimulation-distance=10\nmotd=bench\npause-when-empty-seconds=-1\n")
@@ -183,6 +189,8 @@ def run(folder, cpus, threads, radius, mode):
 def main():
     folder, cpus, workers, radii = sys.argv[1:5]
     modes = sys.argv[5] if len(sys.argv) > 5 else "builtin"
+    global LAYER
+    LAYER = sys.argv[6] if len(sys.argv) > 6 else None
     cpus = auto_cpus() if cpus == "auto" else cpus
     for mode in modes.split(","):
         for r in radii.split(","):

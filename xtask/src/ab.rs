@@ -144,6 +144,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
                 let jar = crate::robustness::chunky_jar(root)?;
                 p.chunky = Some(run_dir.stage(&jar, "Chunky.jar")?);
             }
+            if let Some(dir) = &p.b_layer {
+                let tar = run_dir.dir.join("B-layer.tar");
+                pregen::pack_layer(dir, &tar)?;
+                p.layer_tar = Some(tar);
+            }
             Some(run_dir.stage(&root.join(pregen::DRIVER), "pregen-ab.py")?)
         }
         None => None,
@@ -259,7 +264,7 @@ fn measure_pair(root: &Path, host: &str, pair: &Pair, o: &Options) -> Result<Out
     println!("{}", machine_line(host, &hw));
     if let Some((args, driver)) = &pair.pregen {
         let [a, b] = &pair.sides;
-        pregen::prepare(host, [&a.binary, &b.binary], driver, args.chunky.as_deref())?;
+        pregen::prepare(host, [&a.binary, &b.binary], driver, args)?;
     }
     if pair.micro.is_some() {
         let [a, b] = &pair.sides;

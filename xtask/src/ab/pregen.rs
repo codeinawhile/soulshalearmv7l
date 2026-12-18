@@ -6,7 +6,8 @@
 //! `--chunky` each also pregenerates the same areas with the Bukkit plugin Chunky (plugin chunk
 //! requests through the Open Bukkit Layer, which the server sets up itself), with
 //! `--chunky-working <n,...>` also with that many chunks in flight (Chunky's
-//! `chunky.maxWorkingCount`).
+//! `chunky.maxWorkingCount`). `--b-layer <dir>` gives side B's Chunky runs a layer build of its
+//! own (the files of `plugins/openbukkit/`) instead of the released one, for layer changes.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -33,10 +34,14 @@ pub(super) struct Args {
     pub(super) wants_chunky: bool,
     /// `--chunky-working`: Chunky's chunks in flight of the extra Chunky runs.
     working: Vec<String>,
+    /// `--b-layer`: the layer build side B's Chunky runs install.
+    pub(super) b_layer: Option<std::path::PathBuf>,
+    /// The `--b-layer` files as a tar archive, staged in the run directory by the caller.
+    pub(super) layer_tar: Option<std::path::PathBuf>,
 }
 
 /// Reads `pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
-/// [--chunky-working <n,...>]`.
+/// [--chunky-working <n,...>] [--b-layer <dir>]`.
 pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     let mut a = Args {
         workers: "1,4".into(),
@@ -45,6 +50,8 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
         chunky: None,
         wants_chunky: false,
         working: Vec::new(),
+        b_layer: None,
+        layer_tar: None,
     };
     let numbers = |arg: &str, v: &str| -> Result<String> {
         let ok = v.split(',').all(|n| n.parse::<u32>().is_ok_and(|n| n >= 1));
@@ -73,6 +80,16 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
                 a.working = numbers(arg, value)?.split(',').map(str::to_owned).collect();
                 a.wants_chunky = true;
             }
+            "--b-layer" => {
+                let dir = std::path::PathBuf::from(value);
+                if !dir.join("plugin.toml").is_file() {
+                    return Err(format!(
+                        "pregen --b-layer needs a layer build (plugin.toml in {value})"
+                    ));
+                }
+                a.b_layer = Some(dir);
+                a.wants_chunky = true;
+            }
             "--cpus" => {
                 let list = !value.is_empty()
                     && value
@@ -88,7 +105,7 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
             other => {
                 return Err(format!(
                     "pregen: unknown argument {other} (--workers, --radius, --cpus, --chunky, \
-                     --chunky-working)"
+                     --chunky-working, --b-layer)"
                 ));
             }
         }
@@ -96,14 +113,27 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     Ok(a)
 }
 
-/// Puts both builds, the driver and the Chunky jar of `--chunky` on `host` (under the pair's
-/// lock): `run/A`, `run/B`, each with the shared `cache`.
-pub(super) fn prepare(
-    host: &str,
-    binaries: [&Path; 2],
-    driver: &Path,
-    chunky: Option<&Path>,
-) -> Result<()> {
+/// Packs the `--b-layer` files into `dest` (a tar archive).
+pub(super) fn pack_layer(dir: &Path, dest: &Path) -> Result<()> {
+    let status = Command::new("tar")
+        .arg("-C")
+        .arg(dir)
+        .arg("-cf")
+        .arg(dest)
+        .arg(".")
+        .status()
+        .map_err(|e| format!("tar: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("tar of {} failed: {status}", dir.display()))
+    }
+}
+
+/// Puts both builds, the driver, the Chunky jar of `--chunky` and the layer of `--b-layer`
+/// (`run/B-layer`) on `host` (under the pair's lock): `run/A`, `run/B`, each with the shared
+/// `cache`.
+pub(super) fn prepare(host: &str, binaries: [&Path; 2], driver: &Path, args: &Args) -> Result<()> {
     ssh(
         host,
         &format!(
@@ -120,8 +150,15 @@ pub(super) fn prepare(
             Some(binary),
         )?;
     }
-    if let Some(jar) = chunky {
+    if let Some(jar) = &args.chunky {
         ssh(host, &format!("cat > {REMOTE}/run/Chunky.jar"), Some(jar))?;
+    }
+    if let Some(tar) = &args.layer_tar {
+        ssh(
+            host,
+            &format!("mkdir -p {REMOTE}/run/B-layer && tar -xf - -C {REMOTE}/run/B-layer"),
+            Some(tar),
+        )?;
     }
     ssh(
         host,
@@ -148,8 +185,14 @@ pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
             modes.push_str(n);
         }
     }
+    let layer = if label == "B" && a.layer_tar.is_some() {
+        format!(" {REMOTE}/run/B-layer")
+    } else {
+        String::new()
+    };
     let cmd = format!(
-        "cd {REMOTE}/run && python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' '{modes}'",
+        "cd {REMOTE}/run && python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
+         '{modes}'{layer}",
         a.cpus, a.workers, a.radius
     );
     let out = Command::new("ssh")
