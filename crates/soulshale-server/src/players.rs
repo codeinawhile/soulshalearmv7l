@@ -380,7 +380,7 @@ impl FanOut {
                             let hint = sizes.get(s).copied().unwrap_or(0);
                             batch.reserve(hint + hint / 4);
                         }
-                        batch.extend_from_slice(bytes);
+                        extend_grown(batch, bytes);
                     }
                 }
             }
@@ -404,6 +404,22 @@ impl FanOut {
         }
         jobs
     }
+}
+
+/// Batches above this grow in quarter steps of a power of two instead of doubling.
+const GROWN_BATCH: usize = 8 * 1024;
+
+/// Appends `bytes` to a viewer's batch. A batch waits in its connection's queue until written:
+/// past [`GROWN_BATCH`] it grows in quarter steps, so at most a quarter of it stands empty
+/// instead of half.
+fn extend_grown(batch: &mut Vec<u8>, bytes: &[u8]) {
+    let need = batch.len().saturating_add(bytes.len());
+    if need > batch.capacity() && need > GROWN_BATCH {
+        let step = (1usize << need.ilog2()) / 4;
+        let grown = need.div_ceil(step).saturating_mul(step);
+        batch.reserve_exact(grown.saturating_sub(batch.len()));
+    }
+    batch.extend_from_slice(bytes);
 }
 
 /// A player on the way into a world.
