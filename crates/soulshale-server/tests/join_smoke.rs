@@ -3,6 +3,7 @@
 //! with its advancements.
 
 use soulshale_base::jcast;
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
@@ -115,6 +116,9 @@ struct Player {
     /// entities in chunks sent since with it only at a move it takes (`ChunkMap.move`).
     idle: Option<(f64, f64, f64)>,
     last_idle: Instant,
+    /// Chunks the player got: block changes in a chunk not sent yet reach it only with the
+    /// chunk (`ChunkMap.getPlayers` skips pending chunks), not as `block_update`.
+    chunks: HashSet<(i32, i32)>,
 }
 
 impl Player {
@@ -141,6 +145,9 @@ impl Player {
                 self.send(&ClientTickEnd);
             }
             match &packet {
+                ClientboundPlay::LevelChunkWithLight(c) => {
+                    self.chunks.insert((c.x, c.z));
+                }
                 ClientboundPlay::ChunkBatchFinished(_) => self
                     .client
                     .send(&ChunkBatchReceived {
@@ -200,6 +207,7 @@ fn connect(opener: &VirtualOpener, name: &str) -> Player {
         announced: false,
         idle: None,
         last_idle: Instant::now(),
+        chunks: HashSet::new(),
     }
 }
 
@@ -494,6 +502,14 @@ fn place_and_break(a: &mut Player, b: &mut Player, target: (f64, f64, f64)) {
         y: jcast::d2i(target.1.floor()) - 1,
         z: jcast::d2i(target.2.floor()),
     };
+    // Bob must have the chunk first, or he gets the stone with it instead of as an update.
+    let chunk = (below.x >> 4, below.z >> 4);
+    if !b.chunks.contains(&chunk) {
+        b.until("the chunk Alice builds in", |p| match p {
+            ClientboundPlay::LevelChunkWithLight(c) if (c.x, c.z) == chunk => Some(()),
+            _ => None,
+        });
+    }
     a.send(&UseItemOn {
         hand: Hand::MainHand,
         pos: below,
@@ -509,18 +525,19 @@ fn place_and_break(a: &mut Player, b: &mut Player, target: (f64, f64, f64)) {
         ClientboundPlay::BlockChangedAck(ack) if ack.sequence == 1 => Some(()),
         _ => None,
     });
+    // One change of a section in a tick comes as `block_update`, more as `section_blocks_update`.
+    let above = WirePos {
+        y: below.y + 1,
+        ..below
+    };
     let placed = b.until("Alice's stone", |p| match p {
         ClientboundPlay::BlockUpdate(u) if u.state == 1 => Some(u.pos),
+        ClientboundPlay::SectionBlocksUpdate(u) => [below, above].into_iter().find(|&pos| {
+            u.section == section_of(pos) && u.changes.contains(&((1 << 12) | local_of(pos)))
+        }),
         _ => None,
     });
-    assert!(
-        placed == below
-            || placed
-                == WirePos {
-                    y: below.y + 1,
-                    ..below
-                }
-    );
+    assert!(placed == below || placed == above);
     // She breaks it again (instantly in creative); Bob sees the particles and the air.
     a.send(&PlayerActionPacket {
         action: DigAction::StartDestroyBlock,
@@ -532,7 +549,7 @@ fn place_and_break(a: &mut Player, b: &mut Player, target: (f64, f64, f64)) {
         ClientboundPlay::BlockChangedAck(ack) if ack.sequence == 2 => Some(()),
         _ => None,
     });
-    let local = i64::from(((placed.x & 15) << 8) | ((placed.z & 15) << 4) | (placed.y & 15));
+    let local = local_of(placed);
     let (mut particles, mut air) = (false, false);
     b.until("break particles and the broken stone", |p| {
         match p {
@@ -547,6 +564,21 @@ fn place_and_break(a: &mut Player, b: &mut Player, target: (f64, f64, f64)) {
         }
         (particles && air).then_some(())
     });
+}
+
+/// `SectionPos.asLong` of the section holding `pos`.
+fn section_of(pos: WirePos) -> i64 {
+    let (x, y, z) = (
+        i64::from(pos.x >> 4),
+        i64::from(pos.y >> 4),
+        i64::from(pos.z >> 4),
+    );
+    ((x & 0x3F_FFFF) << 42) | ((z & 0x3F_FFFF) << 20) | (y & 0xF_FFFF)
+}
+
+/// The section-relative position in a `section_blocks_update` change.
+fn local_of(pos: WirePos) -> i64 {
+    i64::from(((pos.x & 15) << 8) | ((pos.z & 15) << 4) | (pos.y & 15))
 }
 
 /// Alice drops an item, her statistics count it, both get the `test:walk` advancement and
