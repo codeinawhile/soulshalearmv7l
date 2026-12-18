@@ -20,6 +20,7 @@ version shows its section.
 
 ### Plugins
 
+- Bundles the Open Bukkit Layer 0.1.44.
 - Scheduled plugin tasks can access player inventories across worlds.
   Asynchronous tasks can now read the latest item stack after a player joins.
   After a player reconnects, plugins can no longer use old inventory references to read
