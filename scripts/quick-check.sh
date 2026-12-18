@@ -8,8 +8,10 @@
 # rustup installs that skip components, keys Cargo ignores) and the smoke run of every micro
 # benchmark whose file the change touches (scripts/bench-smoke.sh). Keep in sync with ci.yml,
 # which lints the whole workspace and smoke-runs every benchmark.
-# Not here, only in the full check (the train's test suite and ci.yml): the tests, among them
-# the parity scenarios (`cargo xtask parity quick` runs their quick tier by hand), and the
+# The tests run only where a change touches the pinned Minecraft version, the data fixes or data
+# recorded from Vanilla (`cargo xtask version guard`: exactly the tests that depend on it).
+# Not here, only in the full check (the train's test suite and ci.yml): the other tests, among
+# them the parity scenarios (`cargo xtask parity quick` runs their quick tier by hand), and the
 # binary size check (`cargo xtask size`). QUICK_CHECK_BASE=<rev> sets the base; when no base
 # is found, the whole workspace is linted.
 #
@@ -318,6 +320,9 @@ step cargo test --locked -q -p soulshale-plugin --test generated
 # Clippy with the clean-code rules (#502), over the packages the change can affect.
 if [ -n "${QUICK_CHECK_BASE:-}" ]; then
     step cargo xtask lints --since "$QUICK_CHECK_BASE"
+    # The tests that depend on the Minecraft version, the data fixes and the data recorded from
+    # Vanilla, when the change touches any of them (a version switch, goldens); else no build.
+    step cargo xtask version guard --since "$QUICK_CHECK_BASE"
 else
     step cargo xtask lints
 fi
