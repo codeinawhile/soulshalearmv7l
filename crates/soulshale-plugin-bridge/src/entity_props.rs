@@ -184,8 +184,8 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
                     .map_or(0, |u| u.duration.saturating_sub(u.ticks)),
             ),
             p::ITEM_USE_START | p::ITEM_USE_END => 0.0,
-            // Players here are never silent or invulnerable as an entity.
-            p::SILENT | p::INVULNERABLE => 0.0,
+            p::SILENT => flag(s.silent),
+            p::INVULNERABLE => flag(s.invulnerable),
             p::CUSTOM_NAME_VISIBLE => flag(flags.contains(EntityFlags::NAME_VISIBLE)),
             _ => return Err(status::INVALID_ARGUMENT),
         });
@@ -552,7 +552,12 @@ fn set_player(
             s.tick_count = whole(value, 0..=i32::MAX)?;
             return Ok(());
         }
-        p::SILENT | p::INVULNERABLE => return Err(status::UNSUPPORTED),
+        // `setSilent` (the client's `DATA_SILENT` too) and `setInvulnerable` (the hurt checks).
+        p::SILENT => s.silent = value != 0.0,
+        p::INVULNERABLE => {
+            s.invulnerable = value != 0.0;
+            return Ok(());
+        }
         _ => return Err(status::INVALID_ARGUMENT),
     }
     if let Some(mut e) = entities.store.get_mut(id) {

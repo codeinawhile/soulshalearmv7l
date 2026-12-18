@@ -52,11 +52,19 @@ impl WorldPlayers {
         if let Some(mode) = frame.operator.retired.take_game_mode(arrival.uuid) {
             arrival.game_mode = mode;
         }
-        let mut survival = arrival
-            .saved
-            .as_ref()
-            .map(|saved| Survival::load(&saved.other))
-            .unwrap_or_default();
+        let mut survival = arrival.saved.as_ref().map_or_else(
+            || {
+                // A new `Player` draws its `enchantmentSeed` from its random; a saved one keeps `XpSeed`.
+                let mut fresh = Survival::default();
+                #[allow(clippy::cast_possible_wrap, reason = "Java's long seed")]
+                let seed = soulshale_game::seeds::generate_unique_seed() as i64;
+                fresh.xp.seed = soulshale_base::random::RandomSource::next_int(
+                    &mut soulshale_base::random::LegacyRandom::new(seed),
+                );
+                fresh
+            },
+            |saved| Survival::load(&saved.other),
+        );
         // `loadGameTypes` → `updatePlayerAbilities`: creative keeps the saved flying state.
         survival.update_abilities(arrival.game_mode);
         let (pos, rot, on_ground) = match &arrival.saved {

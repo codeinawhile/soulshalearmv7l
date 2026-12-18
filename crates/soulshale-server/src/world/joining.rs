@@ -20,12 +20,14 @@ impl ServerWorld {
         if let Some(j) = journal
             && j.independent(self.id.0).is_err()
         {
+            self.players.stage_reload(&self.level, global, id)?;
             j.request_explicit();
             return Ok(true);
         }
         match self.players.save_data_now(&self.level, global, id) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if !self.local_cut(global) {
+                    self.players.stage_reload(&self.level, global, id)?;
                     if let Some(j) = journal {
                         j.request_explicit();
                     }

@@ -189,10 +189,10 @@ pub struct PlayerHost<'a, 'b, 'c> {
     pub entity: &'a mut EntityMut<'b>,
     pub player: &'a mut PlayerData,
     pub env: &'a mut Env<'c>,
-    /// The players among the entities that may cause the damage, with their UUIDs, for the
-    /// pvp rule of player-caused damage; empty where effects hurt without a causing entity
-    /// (ticking effects).
-    pub players: &'a [(EntityId, u128)],
+    /// The players among the entities that may cause the damage, with their UUIDs and whether
+    /// they are in creative mode, for the pvp rule of player-caused damage and
+    /// `isCreativePlayer`; empty where effects hurt without a causing entity (ticking effects).
+    pub players: &'a [(EntityId, u128, bool)],
     /// Names and positions for death messages and knockback, resolved before borrowing the player.
     pub names: &'a [(EntityId, AttackerName, Vec3)],
 }
