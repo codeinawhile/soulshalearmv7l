@@ -218,7 +218,7 @@
 //!
 //! - Client players may start with `"inventory": [[slot, item, count], ...]` (Vanilla
 //!   `Inventory` indices: 0–8 hotbar, 9–35 main, 36–39 armor, 40 off hand), a `"food"`
-//!   level and `"health"`.
+//!   level, `"health"` and `"container_counter"` (the id of the last opened menu).
 //! - `packet`: the Vanilla packet name (play state, serverbound), `data`: its body in hex
 //!   without the packet id. With `target`, the leading VarInt of the body (the entity id of
 //!   `attack`, `interact`, `player_command`, `pick_item_from_entity`) is replaced by the
@@ -661,6 +661,9 @@ pub struct EntitySpec {
     pub food: Option<i32>,
     /// The player's health at the start (`"health"`, `setHealth`).
     pub health: Option<f32>,
+    /// The id of the player's last opened menu at the start (`"container_counter"`,
+    /// `ServerPlayer.containerCounter`); `None`: 0, no menu opened yet.
+    pub container_counter: Option<i32>,
     /// The player's game mode (`"game_mode"`, default survival).
     pub game_mode: Option<String>,
     /// The tick before whose actions the player joins (`"join"`); `None` = at the start.
@@ -679,8 +682,8 @@ impl EntitySpec {
         }
     }
 
-    /// Sets the player's start stacks, food and health (`setHealth`: clamped); whether the
-    /// health changed (its entity data is then dirty).
+    /// Sets the player's start stacks, food, menu counter and health (`setHealth`: clamped);
+    /// whether the health changed (its entity data is then dirty).
     pub(crate) fn set_start_state(
         &self,
         p: &mut soulshale_game::player::PlayerData,
@@ -694,6 +697,9 @@ impl EntitySpec {
         }
         if let Some(food) = self.food {
             p.survival.food.food_level = food;
+        }
+        if let Some(counter) = self.container_counter {
+            p.inventory.container_counter = counter;
         }
         let Some(health) = self.health else {
             return Ok(false);
@@ -1163,6 +1169,11 @@ fn entity(v: &Value) -> Result<EntitySpec, String> {
             .and_then(Value::as_i64)
             .and_then(|f| i32::try_from(f).ok()),
         health: v.get("health").and_then(Value::as_f64).map(jcast::d2f),
+        container_counter: match v.get("container_counter").map(Value::as_i64) {
+            Some(Some(c @ 0..=100)) => i32::try_from(c).ok(),
+            Some(_) => return Err("container_counter needs 0..=100".to_owned()),
+            None => None,
+        },
         game_mode: s("game_mode"),
         join: match v.get("join").and_then(Value::as_u64) {
             Some(t) if t >= 1 && kind == "minecraft:player" => u32::try_from(t).ok(),
