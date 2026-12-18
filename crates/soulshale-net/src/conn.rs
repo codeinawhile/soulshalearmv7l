@@ -952,6 +952,7 @@ impl Conn {
         }
         let shared = Arc::clone(&self.shared);
         let mut threshold = self.shared.config.compression_threshold;
+        let before_key_exchange = self.before_key_exchange();
         // Set by a plugin while the hello passed the packet listeners; none after this.
         let given = self.login_profile.close();
         let profile = if let Some(profile) = self.vouched.clone() {
@@ -978,7 +979,7 @@ impl Conn {
                 profile.name
             );
             profile
-        } else if shared.keys.is_some() && self.adapter.is_some() {
+        } else if shared.keys.is_some() && before_key_exchange {
             self.legacy_encrypted_login(hello.name).await?
         } else if shared.keys.is_some() {
             self.encrypted_login(hello.name).await?
@@ -995,9 +996,9 @@ impl Conn {
         // 26.4: `setup_compression` only announces the threshold; both ends turn compression
         // on after `login_acknowledged` (the flag in `login_finished`).
         let compress = threshold >= 0 && self.vouched.is_none();
-        // Clients of older versions (the multi-version layer) turn compression on as soon as
-        // the threshold arrives.
-        let early = compress && self.adapter.is_some();
+        // Clients of versions before 26.4 (the multi-version layer) turn compression on as
+        // soon as the threshold arrives.
+        let early = compress && before_key_exchange;
         if compress {
             self.out.send(&login::SetupCompression { threshold });
         }
@@ -1035,11 +1036,9 @@ impl Conn {
     /// server join with the authentication digest, then encryption on both ends once the
     /// client confirmed `apply_options`.
     async fn encrypted_login(&mut self, name: String) -> Result<GameProfile> {
-        let exchange = soulshale_protocol::session::Exchange::server(
-            soulshale_protocol::PROTOCOL_VERSION,
-            true,
-        )
-        .map_err(|_| Error::Invalid("key exchange"))?;
+        // The exchange is bound to the client's protocol number (a translated 26.4 client's).
+        let exchange = soulshale_protocol::session::Exchange::server(self.client_protocol(), true)
+            .map_err(|_| Error::Invalid("key exchange"))?;
         self.out.send(&login::KeyRequest {
             salt: exchange.salt(),
             server_id: soulshale_protocol::session::SERVER_NAME.to_owned(),

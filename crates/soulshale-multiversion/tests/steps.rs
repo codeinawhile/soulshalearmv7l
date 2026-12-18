@@ -288,6 +288,38 @@ fn step_26_1_team() {
     );
 }
 
+/// Step 26.4 ↔ 26.4.1: `set_game_rule` names its rules by registry id; unknown rules and
+/// values longer than 26.4.1 allows are left out like 26.4 skips them.
+#[test]
+fn step_26_4_set_game_rule() {
+    let ids = Ids::load("26.4");
+    let (mut s, _) = ids.halves();
+    let mut old = varint(3);
+    for (key, value) in [
+        ("minecraft:keep_inventory", "true"),
+        ("minecraft:no_such_rule", "1"),
+        ("respawn_radius", "5"),
+    ] {
+        write_str(&mut old, key);
+        write_str(&mut old, value);
+    }
+    let mut new = varint(2);
+    write_varint(
+        &mut new,
+        ids.new_id("minecraft:game_rule", "keep_inventory"),
+    );
+    write_str(&mut new, "true");
+    write_varint(
+        &mut new,
+        ids.new_id("minecraft:game_rule", "respawn_radius"),
+    );
+    write_str(&mut new, "5");
+    assert_eq!(
+        sb(&mut s, &ids.old_sb("set_game_rule", &old)),
+        Some(ids.new_sb("set_game_rule", &new))
+    );
+}
+
 /// Step 1.21.11 ↔ 26.1: interactions split into `attack` and `interact` with a position.
 #[test]
 fn step_1_21_11_interact() {
