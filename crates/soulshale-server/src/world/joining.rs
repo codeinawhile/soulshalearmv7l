@@ -4,7 +4,10 @@
 use super::*;
 
 impl ServerWorld {
-    /// Commit the live data file of an online player in this world.
+    /// Paper's `Player.saveData`: commit the live data file of an online player in this world.
+    /// While this world shares unsaved changes with another one (a traveller, a remote menu)
+    /// only a joint save is consistent: the live state goes into the joint save this requests
+    /// (also with automatic saving off), as Paper's call does not fail there.
     pub(crate) fn save_player_data(
         &mut self,
         global: &Global,
@@ -13,10 +16,26 @@ impl ServerWorld {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {
             return Ok(false);
         };
-        self.check_save_owner(global)?;
+        let journal = global.world.level.writer().journal();
+        if let Some(j) = journal
+            && j.independent(self.id.0).is_err()
+        {
+            j.request_explicit();
+            return Ok(true);
+        }
         match self.players.save_data_now(&self.level, global, id) {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                self.commit_local(global)?;
+                if !self.local_cut(global) {
+                    if let Some(j) = journal {
+                        j.request_explicit();
+                    }
+                    return Ok(true);
+                }
+                global
+                    .world
+                    .level
+                    .writer()
+                    .publish_local(self.id.0, self.dimension.clone())?;
                 self.players.store.player_saved(uuid);
                 Ok(true)
             }
@@ -31,9 +50,16 @@ impl ServerWorld {
         Ok(())
     }
 
+    /// Whether this world's players and regions form a consistent cut of their own now.
+    fn local_cut(&mut self, global: &Global) -> bool {
+        global.world.level.writer().journal().is_some()
+            && !self.in_transit()
+            && self.capture_group(global)
+    }
+
     fn commit_local(&mut self, global: &Global) -> std::io::Result<()> {
         let writer = global.world.level.writer();
-        if writer.journal().is_none() || self.in_transit() || !self.capture_group(global) {
+        if !self.local_cut(global) {
             return Err(std::io::Error::other(
                 "incomplete player and world snapshot",
             ));
