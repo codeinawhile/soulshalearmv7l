@@ -538,7 +538,9 @@ mod tests {
     /// ticks, and back down with hysteresis.
     #[test]
     fn steps_up_under_overload_and_back_with_hysteresis() {
-        let rules = WorldRules::for_profile(Profile::Performance).overload;
+        let mut rules = WorldRules::for_profile(Profile::Performance).overload;
+        // No profile lowers the simulation distance; an operator may.
+        rules.min_simulation_distance = soulshale_config::DisabledOr::Value(5);
         let mut r = Regulator::default();
         let paths = Limited {
             paths: true,

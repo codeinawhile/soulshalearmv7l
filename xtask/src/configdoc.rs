@@ -108,10 +108,13 @@ pub fn render() -> String {
             Profile::Performance => {
                 "`balanced` plus Soulshale's strongest optimisations that change Vanilla behaviour \
                  only a little (activation range, merge radii, spawn intervals and despawn \
-                 tuning, simulation distance 8, overload protection, only the chunks of the \
+                 tuning, overload protection, only the chunks of the \
                  client's view circle loaded fully: farms and redstone in the corners of the \
-                 simulation distance stop while the player is away). Rules it does not set take \
-                 the `balanced` value."
+                 simulation distance stop while the player is away). The simulation distance \
+                 stays Vanilla's, also under overload; who lowers it \
+                 (`performance.distances.simulation-distance`, \
+                 `performance.overload.min-simulation-distance`) stops farms, redstone and chunk \
+                 loaders outside it. Rules it does not set take the `balanced` value."
             }
             Profile::Crowd => {
                 "`performance` plus crowd mode (`performance.crowd`) for thousands of players in \

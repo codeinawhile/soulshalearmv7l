@@ -109,10 +109,9 @@ fn performance_falls_back_to_paper() {
     assert_eq!(crowd.distances, performance.distances);
 }
 
-/// The spawn intervals are Vanilla's in every profile; the simulation distance deviates only
-/// in `performance`.
+/// The spawn intervals are Vanilla's in every profile.
 #[test]
-fn spawn_intervals_and_simulation_distance_by_profile() {
+fn spawn_intervals_by_profile() {
     for profile in [Profile::Vanilla, Profile::Balanced, Profile::Performance] {
         let rules = WorldRules::for_profile(profile);
         let s = &rules.spawning;
@@ -129,20 +128,37 @@ fn spawn_intervals_and_simulation_distance_by_profile() {
             [1, 400, 1, 1, 1, 1, 1],
             "{profile}"
         );
-        let vanilla_distance = profile != Profile::Performance;
+    }
+}
+
+/// Farms, redstone and chunk loaders keep ticking as far as in Vanilla: every profile takes the
+/// simulation distance of server.properties, and the overload regulator lowers it only in
+/// `spigot` (on weak hardware, where it is turned on).
+#[test]
+fn simulation_distance_is_vanillas_in_every_profile() {
+    for profile in Profile::ALL {
+        let rules = WorldRules::for_profile(profile);
         assert_eq!(
-            rules.distances.simulation_distance == VanillaOr::Vanilla,
-            vanilla_distance,
+            rules.distances.simulation_distance,
+            VanillaOr::Vanilla,
+            "{profile}"
+        );
+        let lowered = profile == Profile::Spigot;
+        assert_eq!(
+            rules.overload.min_simulation_distance,
+            if lowered {
+                DisabledOr::Value(5)
+            } else {
+                DisabledOr::Disabled
+            },
             "{profile}"
         );
     }
-    let rules = WorldRules::for_profile(Profile::Performance);
-    assert_eq!(rules.distances.simulation_distance, VanillaOr::Value(8));
 }
 
 /// `balanced` runs the overload regulator with its farm-safe steps only (#799): no slower spawn
-/// rounds, no paused wake-ups, no lower simulation distance; `performance` keeps all steps and
-/// `vanilla` has no regulator.
+/// rounds, no paused wake-ups, no lower simulation distance; `performance` also slows spawn
+/// rounds and pauses wake-ups, and `vanilla` has no regulator.
 #[test]
 fn balanced_overload_steps_are_farm_safe() {
     let (vanilla, balanced, performance) = (
@@ -166,10 +182,6 @@ fn balanced_overload_steps_are_farm_safe() {
     );
     assert_eq!(performance.overload.spawn_interval_scale, 4);
     assert!(performance.overload.pause_wake_ups);
-    assert_eq!(
-        performance.overload.min_simulation_distance,
-        DisabledOr::Value(5)
-    );
 }
 
 /// Keys of removed rules (now Vanilla game rules or `server.properties` keys) are ignored with

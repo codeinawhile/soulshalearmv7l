@@ -73,11 +73,12 @@ rules! {
             /// View distance in chunks; "vanilla" uses `view-distance` of server.properties.
             view_distance: VanillaOr<u8> = "view-distance", Performance, range = [2, 32],
                 vanilla = VanillaOr::Vanilla;
-            /// Simulation distance in chunks; "vanilla" uses `simulation-distance` of
-            /// server.properties. The performance profile sets 8: the 128-block sphere mob farms
-            /// are built for keeps ticking, a third fewer chunks tick per player.
+            /// Simulation distance in chunks; "vanilla" (every profile) uses
+            /// `simulation-distance` of server.properties. Deviation with a lower value: fewer
+            /// chunks tick per player, and farms, redstone and chunk loaders outside the
+            /// distance stand still while no player is near them.
             simulation_distance: VanillaOr<u8> = "simulation-distance", Performance,
-                range = [2, 32], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(8);
+                range = [2, 32], vanilla = VanillaOr::Vanilla;
         }
         /// Entity tracking: how far away players see entities. Ranges are in blocks and still
         /// capped by the view distance. "vanilla" uses the entity type's own range scaled by
@@ -732,10 +733,12 @@ rules! {
             /// Divisor of the path finding budget under overload; 1 = no step.
             path_budget_divisor: u16 = "path-budget-divisor", Performance, range = [1, 100],
                 vanilla = 2;
-            /// Lowest simulation distance the regulator steps down to; "disabled" keeps it.
+            /// Lowest simulation distance the regulator steps down to under overload, one chunk
+            /// per level. Deviation: farms, redstone and chunk loaders outside the lowered
+            /// distance stand still while no player is near them. "disabled" (every profile
+            /// but `spigot`) keeps the simulation distance.
             min_simulation_distance: DisabledOr<u8> = "min-simulation-distance", Performance,
-                range = [2, 32], vanilla = DisabledOr::Value(5), balanced = DisabledOr::Disabled,
-                performance = DisabledOr::Value(5);
+                range = [2, 32], vanilla = DisabledOr::Disabled, spigot = DisabledOr::Value(5);
             /// Share of the memory limit (`performance.budget.memory`, or the container's) in
             /// percent above which the memory the server holds (its resident memory without
             /// the pages of program files) lowers the view distance by one chunk once it stays
