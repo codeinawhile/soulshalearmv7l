@@ -10,6 +10,7 @@ use soulshale_world::entity::EntityId;
 use crate::commands::BookAt;
 use crate::global::Global;
 use crate::player_list::Uuid;
+use soulshale_plugin_host::EventWorlds;
 
 /// Handles the queued chat requests of a player in order. Players to kick are added to
 /// `leaving`.
@@ -30,79 +31,91 @@ pub(crate) fn handle_requests(
         None => return,
     };
     for request in requests {
-        let kicked = match request {
-            ChatRequest::Chat {
-                message,
-                timestamp,
-                salt,
-                signature,
-                last_seen,
-            } => {
-                let body = MessageBody {
-                    content: message,
-                    timestamp,
-                    salt,
-                    last_seen,
-                };
-                chat(level, global, (id, world), uuid, signature, body)
-            }
-            ChatRequest::Session(data) => {
-                session(global, uuid, data);
-                None
-            }
-            ChatRequest::Admin(request) => {
-                crate::commands::handle_admin(level, global, frame, id, world, request);
-                None
-            }
-            ChatRequest::Command { command, signed } => crate::commands::run_player_command(
-                level,
-                &global.parts(),
-                &**frame,
-                id,
-                world,
-                &command,
-                signed.as_ref(),
-            ),
-            ChatRequest::OpenBook(hand) => {
-                crate::commands::resolve_book(
-                    level,
-                    &global.parts(),
-                    &**frame,
-                    id,
-                    world,
-                    BookAt::Hand(hand),
-                );
-                None
-            }
-            ChatRequest::ResolveLecternBook(pos) => {
-                crate::commands::resolve_book(
-                    level,
-                    &global.parts(),
-                    &**frame,
-                    id,
-                    world,
-                    BookAt::Lectern(pos),
-                );
-                None
-            }
-            ChatRequest::ResolvePlacedLecternBook(pos) => {
-                crate::commands::resolve_book(
-                    level,
-                    &global.parts(),
-                    &**frame,
-                    id,
-                    world,
-                    BookAt::PlacedLectern(pos),
-                );
-                None
-            }
-        };
+        let kicked = handle_request(level, global, frame, (id, world), uuid, request);
         // The spam kicks; a plugin may keep the player.
         if let Some(reason) = kicked.and_then(|r| {
             crate::plugins::player_kick(&global.plugin.plugins, u32::from(world.0), uuid, r)
         }) {
             leaving.push((id, Some(Box::new(reason))));
             return;
+        }
+    }
+}
+
+/// One chat request of the player `id` of `world`; a kick reason when it spams.
+fn handle_request(
+    level: &mut soulshale_game::level::Level,
+    global: &Global,
+    frame: &std::sync::Arc<crate::frame::Frame>,
+    (id, world): (EntityId, crate::world::WorldId),
+    uuid: u128,
+    request: ChatRequest,
+) -> Option<Component> {
+    match request {
+        ChatRequest::Chat {
+            message,
+            timestamp,
+            salt,
+            signature,
+            last_seen,
+        } => {
+            let body = MessageBody {
+                content: message,
+                timestamp,
+                salt,
+                last_seen,
+            };
+            chat(level, global, (id, world), uuid, signature, body)
+        }
+        ChatRequest::Session(data) => {
+            session(global, uuid, data);
+            None
+        }
+        ChatRequest::Admin(request) => {
+            crate::commands::handle_admin(level, global, frame, id, world, request);
+            None
+        }
+        ChatRequest::Command { command, signed } => crate::commands::run_player_command(
+            level,
+            &global.parts(),
+            &**frame,
+            id,
+            world,
+            &command,
+            signed.as_ref(),
+        ),
+        ChatRequest::OpenBook(hand) => {
+            crate::commands::resolve_book(
+                level,
+                &global.parts(),
+                &**frame,
+                id,
+                world,
+                BookAt::Hand(hand),
+            );
+            None
+        }
+        ChatRequest::ResolveLecternBook(pos) => {
+            crate::commands::resolve_book(
+                level,
+                &global.parts(),
+                &**frame,
+                id,
+                world,
+                BookAt::Lectern(pos),
+            );
+            None
+        }
+        ChatRequest::ResolvePlacedLecternBook(pos) => {
+            crate::commands::resolve_book(
+                level,
+                &global.parts(),
+                &**frame,
+                id,
+                world,
+                BookAt::PlacedLectern(pos),
+            );
+            None
         }
     }
 }
@@ -117,6 +130,31 @@ fn chat(
     signature: Option<soulshale_protocol::chat::MessageSignature>,
     body: MessageBody,
 ) -> Option<Component> {
+    let (name, message) = unpack(level, global, id, uuid, signature, body)?;
+    // A message a plugin cancelled still counts towards the spam limit. The chat event's
+    // handlers read the player's world like Paper's (on its owner, read-only).
+    let hooks = crate::plugins::hooks_of_world(global, world);
+    let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+    deliver(
+        global,
+        EventWorlds::Own(Some(&mut view)),
+        &name,
+        uuid,
+        message,
+    );
+    chat_spam(level, global, id, uuid)
+}
+
+/// The player's name and its message unpacked from its chain; `None` when it does not decode
+/// (the player was told).
+fn unpack(
+    level: &mut soulshale_game::level::Level,
+    global: &Global,
+    id: EntityId,
+    uuid: u128,
+    signature: Option<soulshale_protocol::chat::MessageSignature>,
+    body: MessageBody,
+) -> Option<(String, ChatMessage)> {
     let player = level.entities.player_mut(id)?;
     let name = player.profile.name.clone();
     // Virtual connections (Bedrock players) cannot sign; their identity is vouched for.
@@ -126,23 +164,105 @@ fn chat(
         .chat
         .chain
         .unpack(uuid, signature, body, enforce);
-    let message = match unpacked {
-        Ok(message) => message,
+    match unpacked {
+        Ok(message) => Some((name, message)),
         Err(e) => {
             decode_failure(player.connection.sink.as_ref(), &name, e);
-            return None;
+            None
         }
-    };
-    // A message a plugin cancelled still counts towards the spam limit. The chat event's
-    // handlers read the player's world like Paper's (on its owner, read-only).
-    let hooks = crate::plugins::hooks_of_world(global, world);
-    let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
-    deliver(global, Some(&mut view), &name, uuid, message);
+    }
+}
+
+/// A delivered chat message counts towards the player's spam limit: the kick reason once it
+/// spams.
+pub(crate) fn chat_spam(
+    level: &mut soulshale_game::level::Level,
+    global: &Global,
+    id: EntityId,
+    uuid: u128,
+) -> Option<Component> {
     let player = level.entities.player_mut(id)?;
     let spam = &mut player.connection.chat.chat_spam;
     spam.increment();
     (!spam.is_under_threshold() && global.roster.access.op_level(uuid).is_none())
         .then(|| Component::translatable("disconnect.spam", vec![]))
+}
+
+/// What the server does with a player's chat request in the joint input phase.
+pub(crate) enum JointRequest {
+    /// Handled in the player's world; a kick reason when it spams.
+    Done(Option<Component>),
+    /// A chat message whose event and broadcast run with every world lent
+    /// ([`deliver`]), then [`chat_spam`].
+    Chat { name: String, message: ChatMessage },
+    /// A command whose event runs with every world lent, then in the player's world.
+    Command(soulshale_command_exec::ReadyCommand),
+    /// A plugin message for the plugins, with every world lent.
+    PluginMessage { channel: String, data: Vec<u8> },
+}
+
+/// Takes the next chat request of the player `id` of `world` in the joint input phase: handled
+/// here unless a plugin listens to its event. `None` when none is left.
+pub(crate) fn next_joint_request(
+    level: &mut soulshale_game::level::Level,
+    global: &Global,
+    frame: &std::sync::Arc<crate::frame::Frame>,
+    (id, world): (EntityId, crate::world::WorldId),
+) -> Option<JointRequest> {
+    use soulshale_abi::events::event;
+    let uuid = level.entities.store.get(id)?.uuid();
+    let requests = &mut level.entities.player_mut(id)?.connection.chat.requests;
+    if requests.is_empty() {
+        return None;
+    }
+    let request = requests.remove(0);
+    let plugins = &global.plugin.plugins;
+    Some(match request {
+        ChatRequest::Chat {
+            message,
+            timestamp,
+            salt,
+            signature,
+            last_seen,
+        } if plugins.wants(event::PLAYER_CHAT) => {
+            let body = MessageBody {
+                content: message,
+                timestamp,
+                salt,
+                last_seen,
+            };
+            match unpack(level, global, id, uuid, signature, body) {
+                Some((name, message)) => JointRequest::Chat { name, message },
+                None => JointRequest::Done(None),
+            }
+        }
+        ChatRequest::Command { command, signed } if plugins.wants(event::PLAYER_COMMAND) => {
+            match soulshale_command_exec::prepare_player_command(
+                level,
+                &global.parts(),
+                &**frame,
+                id,
+                world,
+                &command,
+                signed.as_ref(),
+            ) {
+                Ok(ready) => JointRequest::Command(ready),
+                Err(kick) => JointRequest::Done(kick.map(|k| *k)),
+            }
+        }
+        ChatRequest::Admin(soulshale_game::player::AdminRequest::PluginMessage {
+            channel,
+            data,
+        }) if plugins.wants_channel(&channel) => JointRequest::PluginMessage { channel, data },
+        request => JointRequest::Done(handle_request(
+            level,
+            global,
+            frame,
+            (id, world),
+            uuid,
+            request,
+        )),
+    })
 }
 
 /// Bukkit's `Player.chat` by a plugin: `text` as an unsigned message of the player
@@ -157,18 +277,18 @@ pub(crate) fn plugin_chat(
 ) {
     deliver(
         global,
-        Some(world),
+        EventWorlds::Own(Some(world)),
         name,
         uuid,
         ChatMessage::unsigned(uuid, text.to_owned()),
     );
 }
 
-/// The chat event (with the player's world for its handlers to read), then the broadcast of a
-/// player's message; `false` when a plugin cancelled it.
-fn deliver(
+/// The chat event (with the worlds its handlers use), then the broadcast of a player's message;
+/// `false` when a plugin cancelled it.
+pub(crate) fn deliver(
     global: &Global,
-    world: Option<&mut dyn soulshale_plugin_host::api::World>,
+    world: EventWorlds<'_>,
     name: &str,
     uuid: u128,
     mut message: ChatMessage,

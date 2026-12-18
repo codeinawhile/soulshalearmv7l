@@ -410,15 +410,7 @@ impl WorldPlayers {
         // handlers can change the level (`setBlock` with its updates) meanwhile. Nothing in
         // between adds or removes players.
         if !resume {
-            global.diagnostics.session.begin_tick(
-                world,
-                dimension_name,
-                &mut level.entities,
-                global,
-            );
-        }
-        if !resume {
-            self.chat_ahead(level, global, frame, world);
+            self.begin_input(level, global, frame, world);
         }
         let mut players = level.entities.lend_players();
         let ahead = !resume && self.collide_ahead(&mut players, level, ctx, compute);
@@ -491,20 +483,47 @@ impl WorldPlayers {
         let entities = &mut level.entities;
         send_swings(entities, blocks.tracker, swings);
         for id in std::mem::take(&mut self.chatting) {
-            crate::chat::handle_requests(level, global, frame, id, world, &mut self.leaving);
+            self.chat_requests(level, global, frame, id, world);
         }
         for (id, reason) in std::mem::take(&mut self.leaving) {
-            self.leave(level, global, frame, id, reason);
+            let how = match reason {
+                Some(reason) => super::tick::Leave::Kick(reason),
+                None => super::tick::Leave::Disconnected,
+            };
+            self.leave_now_or_joint(level, global, frame, id, how);
         }
         for id in std::mem::take(&mut self.reconfiguring) {
-            self.leave_as(level, global, frame, id, super::tick::Leave::Reconfigure);
+            self.leave_now_or_joint(level, global, frame, id, super::tick::Leave::Reconfigure);
         }
         if !resume {
+            self.began = false;
             global
                 .diagnostics
                 .session
                 .end_tick(world, &level.entities, global);
         }
+    }
+
+    /// The start of the tick's packets: the session recording's tick, then the chat messages
+    /// and commands, which run before the other packets. Once per tick.
+    pub(crate) fn begin_input(
+        &mut self,
+        level: &mut Level,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        world: crate::world::WorldId,
+    ) {
+        if std::mem::replace(&mut self.began, true) {
+            return;
+        }
+        let dimension_name = self.level.dimension.clone();
+        global.diagnostics.session.begin_tick(
+            world,
+            dimension_name.as_str(),
+            &mut level.entities,
+            global,
+        );
+        self.chat_ahead(level, global, frame, world);
     }
 
     /// The chat messages and commands of this tick's packets, handled and run before the
@@ -533,7 +552,7 @@ impl WorldPlayers {
         }
         level.entities.restore_players(players);
         for id in std::mem::take(&mut self.chatting) {
-            crate::chat::handle_requests(level, global, frame, id, world, &mut self.leaving);
+            self.chat_requests(level, global, frame, id, world);
         }
     }
 

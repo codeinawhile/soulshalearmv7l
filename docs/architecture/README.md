@@ -224,6 +224,18 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    server thread, or each on its own thread at the same time
    (`performance.tick.parallel-dimensions`). What a world asks of another world is collected
    and runs after the phase, in world order.
+   **Joint input** (`server/input.rs`, `server/joint_input.rs`): when plugins listen to the
+   events of player input, the server thread first runs every world's network in (stage 1
+   below) with all worlds lent at once (`LentWorlds`), world by world, before the worlds tick
+   in parallel. Each world's input runs in two parts, chat and commands ahead of the other
+   packets as in Vanilla; after each part the server runs what the world queued for it: joins,
+   chat, commands, plugin messages and leaves of players whose events have listeners
+   (`players/joint.rs`). Their events see every world (`EventWorlds::All`), so a handler reads
+   and changes other worlds and moves the player to another world at once, as on Paper; the
+   request then finishes in the world the player is in. The phase runs only while such
+   listeners exist and, for chat, commands and plugin messages, a request is waiting
+   (`ServerWorld::decide_shared_input`); otherwise the worlds handle their input in their own
+   tick and fire these events with their own world only.
 5. **Global post-phase**: player list and server list data, autosave countdown, backups,
    scheduled operator tasks.
 
@@ -242,6 +254,10 @@ on the world's owner thread:
    phase run on the compute pool), block entities.
 5. **What clients see**: light and block changes, chunk packets invalidated and re-encoded,
    entity tracking, chunk sending, player ticks, the connection tick, one write per connection.
+   While plugins listen to events, each world then publishes its players' positions and
+   common values (`presence::PlayerValues`, `soulshale_plugin_bridge::player_values`): a
+   callback of another world reads those players as their world ended its last tick, as Paper
+   shows a world that ticked before. Writes to them stay `WRONG_OWNER` there.
 6. **After the tick**: overload regulator, memory relief, a save round in the time left before
    the next deadline.
 
