@@ -728,7 +728,24 @@ fn counts_for_caps(level: &Level, id: EntityId, m: &MobData) -> bool {
 }
 
 /// `NaturalSpawner.spawnMobsForChunkGeneration`: the animals of a freshly generated chunk.
+/// Vanilla spawns them into the proto chunk, so they load with the chunk's other entities: a
+/// chunk that is not accessible (full but hidden, e.g. released by a pregeneration before its
+/// first tick) keeps them in its stored entities instead of live in an unloaded chunk.
 pub fn spawn_for_chunk_generation(
+    level: &mut Level,
+    table: &SpawnTable,
+    env: &Environment,
+    chunk: ChunkPos,
+    seed: i64,
+    difficulty: Difficulty,
+) {
+    spawn_animals(level, table, env, chunk, seed, difficulty);
+    if level.chunks.visibility(chunk) == soulshale_world::chunks::Visibility::Hidden {
+        level.unload_hidden_entities(chunk);
+    }
+}
+
+fn spawn_animals(
     level: &mut Level,
     table: &SpawnTable,
     env: &Environment,

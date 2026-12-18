@@ -999,7 +999,7 @@ impl Level {
     /// of a fresh chunk, and are written back and removed with them. A chunk that is not
     /// loaded loads here (Vanilla reads only its entity record); one that cannot load keeps
     /// them live.
-    fn unload_hidden_entities(&mut self, chunk: ChunkPos) {
+    pub(crate) fn unload_hidden_entities(&mut self, chunk: ChunkPos) {
         let store = &self.entities.store;
         let any = store
             .sections()

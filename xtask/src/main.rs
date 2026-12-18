@@ -490,7 +490,8 @@ pub const USAGE: &str = "usage:
       reliable runs as their base.
   cargo xtask ab <A> <B> [--rounds <n>] [--until <pct> [--max-rounds <n>]] [--a-rule <k=v>]...
                  [--b-rule <k=v>]... [--host <host>] -- loadtest <args> | bench <scenario>... <args>
-                 | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto]
+                 | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
+                   [--chunky-working <n,...>] [--b-layer <dir>] [--trace]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
       Before/after comparison of two server builds on the first free A/B machine
       (SOULSHALE_AB_HOST, SOULSHALE_NIGHTLY_HOST outside its reserved window,
@@ -529,7 +530,14 @@ pub const USAGE: &str = "usage:
       of the first five physical cores), a warm-up area, then a square of --radius blocks
       (default 1024) per --workers count (default 1,4); compares chunks/s, CPU ms per chunk and
       peak RSS; revisions are built with release and the published allocator
-      (release-allocator), so a pregen pair compares the published build.
+      (release-allocator), so a pregen pair compares the published build. --chunky also
+      pregenerates the same areas with the Bukkit plugin Chunky (Modrinth, cached; plugin chunk
+      requests through the Open Bukkit Layer the server sets up itself, so the machine needs
+      internet; its peak RSS includes the JVM); --chunky-working <n,...> adds Chunky runs with
+      that many chunks in flight (Chunky's chunky.maxWorkingCount, default 64 here);
+      --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
+      Chunky runs instead of the released layer; --trace adds each run's memory over time
+      (a sample a second: RSS, memory parts, loaded chunks, entities, chunk work, JVM heap).
       `micro` runs one micro bench binary (tools/microbench) of both revisions (release-fast,
       all features of the package) pinned to one thread of every physical core but the first,
       500 ms per benchmark, 6 rounds unless --rounds; compares each benchmark's median time per

@@ -76,17 +76,26 @@ impl ChunkSystem {
     }
 
     /// The place of a chunk in Vanilla's order of features steps (#388): Vanilla decorates
-    /// through the generation task of every chunk that must become full (`ChunkGenerationTask`,
-    /// tasks by ticket level, then position), which runs the features of its 3×3 area x first,
-    /// then z (`scheduleLayer`) once its terrain is done; a chunk is decorated by the first task
-    /// that reaches it. Features write into the neighbours, so the order changes the result
-    /// (trees, leaf litter). A chunk no full chunk needs decorates on its own.
+    /// through the generation task of every chunk that must become full (`ChunkGenerationTask`),
+    /// which runs the features of its 3×3 area x first, then z (`scheduleLayer`) once the
+    /// terrain of its area is done; a chunk is decorated by the first task that reaches it.
+    /// Features write into the neighbours, so the order changes the result (trees, leaf
+    /// litter, ticks of fluids next to structures). Tasks go by ticket level; within a level
+    /// Vanilla queues them in hash order, and the task nearer to a player finishes its area and
+    /// decorates first (measured on Vanilla 26.4.1, fresh and upgraded worlds), then the lower
+    /// position. A chunk no full chunk needs decorates on its own.
     pub(super) fn decoration_order(
         &self,
         pos: ChunkPos,
         port: &impl LivePort,
-    ) -> (u8, ChunkPos, u8) {
-        let mut order = (self.holder_level(pos, port).unwrap_or(u8::MAX), pos, 4);
+    ) -> (u8, u64, ChunkPos, u8) {
+        let centers = port.player_centers();
+        let mut order = (
+            self.holder_level(pos, port).unwrap_or(u8::MAX),
+            nearest_square(centers, pos),
+            pos,
+            4,
+        );
         for (x, dx) in (-1..=1).enumerate() {
             for (z, dz) in (-1..=1).enumerate() {
                 let task = ChunkPos::new(pos.x - dx, pos.z - dz);
@@ -95,7 +104,7 @@ impl ChunkSystem {
                 {
                     // The index in the 3×3 area, x first: at most 8.
                     let index = u8::try_from(x * 3 + z).unwrap_or(u8::MAX);
-                    order = order.min((level, task, index));
+                    order = order.min((level, nearest_square(centers, task), task, index));
                 }
             }
         }
@@ -161,4 +170,17 @@ impl ChunkSystem {
             None => port.full(pos).map(|(level, _)| level),
         }
     }
+}
+
+/// The squared distance from `pos` to the nearest of `centers` (0 without any).
+fn nearest_square(centers: &[ChunkPos], pos: ChunkPos) -> u64 {
+    centers
+        .iter()
+        .map(|c| {
+            let dx = i64::from(c.x) - i64::from(pos.x);
+            let dz = i64::from(c.z) - i64::from(pos.z);
+            (dx * dx + dz * dz).cast_unsigned()
+        })
+        .min()
+        .unwrap_or(0)
 }

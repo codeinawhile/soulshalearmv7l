@@ -556,3 +556,62 @@ fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
         "the kept jobs start once the fence is released"
     );
 }
+
+/// Empty chunks that note the order of their features steps.
+struct Decorations(WorldInfo, Mutex<Vec<ChunkPos>>);
+
+impl ChunkGenerator for Decorations {
+    fn new_chunk(&self, pos: ChunkPos) -> ProtoChunk {
+        ProtoChunk::empty(pos, &self.0)
+    }
+
+    fn generate(&self, status: ChunkStatus, chunks: &mut [ProtoChunk], _: &mut Neighbours<'_>) {
+        if status == ChunkStatus::Features {
+            self.1.lock().unwrap().extend(chunks.iter().map(|c| c.pos));
+        }
+    }
+}
+
+/// Within a ticket level, the task nearer to the player decorates first, as in every measured
+/// Vanilla 26.4.1 run around a player at 0,0 (view distance 4): 5,-4 (task 4,-3) before 5,-5
+/// (task 4,-4). By position alone 5,-5 went first, and the ticks fluids left next to a
+/// shipwreck across that border differed.
+#[test]
+fn nearer_tasks_decorate_first() {
+    soulshale_chunk::facts::install_vanilla(&[], &[], 1);
+    let info = WorldInfo {
+        dimension: "minecraft:overworld".to_owned(),
+        dir: std::env::temp_dir(),
+        min_y: 0,
+        height: 16,
+        seed: 0,
+        has_sky_light: true,
+        biomes: Arc::from(["minecraft:plains".to_owned()]),
+        default_biome: 0,
+        air: 0,
+    };
+    let pool = Arc::new(Slow::default());
+    let generator = Arc::new(Decorations(info.clone(), Mutex::new(Vec::new())));
+    let slots = ChunkSlots {
+        store: Arc::new(NullStore),
+        codec: Arc::new(NullCodec),
+        generator: generator.clone(),
+        light: Arc::new(NoLight),
+        executor: pool.clone(),
+    };
+    let settings = ChunkSettings {
+        view_distance: 4,
+        simulation_distance: 4,
+        max_jobs: 4,
+        vanilla_feature_order: true,
+        ..ChunkSettings::default()
+    };
+    let mut chunks = Chunks::new(info, settings, slots);
+    let _ticket = chunks.add_player_ticket(ChunkPos::new(0, 0));
+    let radius = chunks.player_full_radius();
+    settle(&mut chunks, &pool, -radius..=radius, -radius..=radius);
+    let order = generator.1.lock().unwrap().clone();
+    let at = |x, z| order.iter().position(|&p| p == ChunkPos::new(x, z));
+    assert!(at(5, -4) < at(5, -5), "{order:?}");
+    assert!(at(-5, 4) < at(-5, 5), "{order:?}");
+}

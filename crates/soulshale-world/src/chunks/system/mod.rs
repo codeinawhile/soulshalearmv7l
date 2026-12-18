@@ -51,6 +51,8 @@ pub(super) trait LivePort {
     fn unload_at(&self) -> u64;
     /// The level of a chunk: the lower of its ticket and generation level.
     fn level(&self, pos: ChunkPos) -> u8;
+    /// The chunks of the players' load tickets.
+    fn player_centers(&self) -> &[ChunkPos];
     /// Gives a chunk with a ticket that is being generated its generation ticket.
     fn add_generation_ticket(&mut self, pos: ChunkPos);
     /// Places, moves or (`None`) removes the generation ticket of a chunk.
@@ -318,6 +320,9 @@ pub(super) struct ChunkSystem {
     /// before left. Light updates do not count against the job budget of loading and
     /// generation.
     pub(super) relighting: FxHashSet<ChunkPos>,
+    /// The most chunks the next light update takes (at most `max_relights`): halved when most
+    /// of an update was thrown away, doubled when none was ([`Self::apply_relit`]).
+    relight_cap: usize,
     /// Blocks a features job wrote into finished chunks below full that another job held
     /// when it ended: they go in when that job is done ([`Self::patch_finished`]).
     deferred_patches: FxHashMap<ChunkPos, Vec<(BlockPos, BlockStateId, BlockStateId)>>,
@@ -366,6 +371,7 @@ impl ChunkSystem {
             promote_now: FxHashSet::default(),
             unload_candidates: FxHashSet::default(),
             relighting: FxHashSet::default(),
+            relight_cap: usize::MAX,
             deferred_patches: FxHashMap::default(),
             relights: Relights::default(),
             waste: ChunkWaste::default(),
