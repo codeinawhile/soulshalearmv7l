@@ -1469,3 +1469,26 @@ fn destroy_progress_sends_the_low_byte() {
         assert_eq!(packet.body().last(), Some(&byte), "progress {progress}");
     }
 }
+
+/// `execute if loaded` asks for the entity ticking full status (`isChunkLoaded`): around a
+/// forced chunk (level 31) the first ring is block ticking at level 32 but not loaded for it.
+#[test]
+fn entity_ticking_status_ends_at_the_forced_chunk() {
+    use crate::level::FORCED_TICKET_LEVEL;
+    let mut level = flat_level();
+    let forced = ChunkPos::new(20, 0);
+    level.chunks.add_ticket(forced, FORCED_TICKET_LEVEL);
+    level
+        .chunks
+        .add_simulation_ticket(forced, FORCED_TICKET_LEVEL);
+    for _ in 0..4 {
+        level.chunks.tick();
+    }
+    level.apply_visibility();
+    level.tick_entity_manager();
+    let (ring1, ring2) = (ChunkPos::new(20, 1), ChunkPos::new(20, 2));
+    assert!(level.chunks.is_entity_ticking_loaded(forced));
+    assert!(level.is_block_ticking(ring1));
+    assert!(!level.chunks.is_entity_ticking_loaded(ring1));
+    assert!(!level.chunks.is_entity_ticking_loaded(ring2));
+}

@@ -457,7 +457,7 @@ fn on_relation(relation: Relation, source: &CommandSource, env: &Env<'_>) -> Vec
                 .or_else(|| {
                     ents.player(own)
                         .and_then(|p| p.survival.last_hurt_by_mob)
-                        .map(|(id, _)| id)
+                        .and_then(|(id, _)| id)
                 })
                 .or_else(|| soulshale_game::decoration::last_attacker(ents, own))
                 .into_iter()
@@ -1181,7 +1181,7 @@ pub(super) fn test(
             }
             let loaded = source.world == env.world
                 && env.level.is_loaded(pos)
-                && env.level.is_block_ticking(pos.chunk());
+                && env.level.chunks.is_entity_ticking_loaded(pos.chunk());
             i32::from(loaded)
         }
         ExecuteCondition::Dimension => {

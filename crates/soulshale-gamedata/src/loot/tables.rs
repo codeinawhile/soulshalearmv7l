@@ -1,9 +1,9 @@
 //! Loading and lookup of the loot tables of the data packs.
 
 use super::{
-    BlockLootContext, Cond, Entry, EntryKind, Eval, FloatProvider, Func, FuncKind, IntProvider,
-    LootContext, LootRandom, LootTables, LootTags, Parser, Res, Table, TableRef, next_int_between,
-    object,
+    BlockLootContext, CONTENTS_OVERFLOW, Cond, Entry, EntryKind, Eval, FloatProvider, Func,
+    FuncKind, IntProvider, LootContext, LootRandom, LootTables, LootTags, Parser, Res, Table,
+    TableRef, next_int_between, object,
 };
 use crate::registry_errors::ElementError;
 use serde_json::Value;
@@ -221,8 +221,12 @@ impl LootTables {
             // `Block.getDrops` keeps stacks a function emptied: `popResource` still draws
             // their position.
             keep_empty: true,
+            failed: false,
         };
+        let mark = eval.out.len();
         eval.table(game_data, table);
+        // Breaking the block still succeeds, without drops.
+        let _ = eval.drop_failed(mark);
     }
 
     /// Whether the table `table_id` (e.g. `minecraft:chests/simple_dungeon`) is loaded.
@@ -243,7 +247,8 @@ impl LootTables {
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
     ) {
-        self.roll_with(game_data, table_id, ctx, rng, out, false);
+        // A failed roll drops nothing ([`Self::roll_keeping_empty`] reports it).
+        let _ = self.roll_with(game_data, table_id, ctx, rng, out, false);
     }
 
     /// [`Self::roll`] that keeps discarded results as empty stacks, as `/loot` gets them from
@@ -257,8 +262,8 @@ impl LootTables {
         ctx: &LootContext<'_>,
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
-    ) {
-        self.roll_with(game_data, table_id, ctx, rng, out, true);
+    ) -> Result<(), String> {
+        self.roll_with(game_data, table_id, ctx, rng, out, true)
     }
 
     fn roll_with(
@@ -269,14 +274,14 @@ impl LootTables {
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
         keep_empty: bool,
-    ) {
+    ) -> Result<(), String> {
         let Some(table) = self
             .by_name
             .get(table_id)
             .and_then(|&i| self.tables.get(usize::try_from(i).ok()?))
         else {
             log::warn!("loot tables: unknown loot table {table_id}");
-            return;
+            return Ok(());
         };
         let mut eval = Eval {
             tables: self,
@@ -287,8 +292,11 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty,
+            failed: false,
         };
+        let mark = eval.out.len();
         eval.table(game_data, table);
+        eval.drop_failed(mark)
     }
 
     /// `LootTable.getRandomItems` of the table `name` (e.g. `minecraft:spawners/trial_chamber/key`)
@@ -405,9 +413,11 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: true,
+            failed: false,
         };
+        let mark = eval.out.len();
         eval.table(game_data, &table);
-        Ok(())
+        eval.drop_failed(mark)
     }
 
     /// Whether the named predicate is loaded.
@@ -474,6 +484,7 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         Ok(eval.test(game_data, cond))
     }
@@ -521,6 +532,7 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         Ok(eval
             .int_unsafe(game_data, &provider)
@@ -557,6 +569,7 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         Ok(eval
             .float_unsafe(game_data, &provider)
@@ -613,8 +626,12 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         eval.apply(game_data, func, stack);
+        if eval.failed {
+            return Err(CONTENTS_OVERFLOW.to_owned());
+        }
         Ok(())
     }
 

@@ -941,21 +941,30 @@ pub fn container_contents(stack: &ItemStack, component: u16) -> Option<Vec<ItemS
     Some(items)
 }
 
-/// `ContainerComponentManipulator.setContents`: `copyWithContents` of the component.
-pub fn set_container_contents(stack: &mut ItemStack, component: u16, contents: Vec<ItemStack>) {
+/// The error of a loot evaluation that failed where Vanilla throws an `ArithmeticException`:
+/// a bundle's weight overflowed its 32-bit fraction.
+pub const CONTENTS_OVERFLOW: &str = "Excessive total bundle weight";
+
+/// `ContainerComponentManipulator.setContents`: `copyWithContents` of the component. A bundle
+/// whose weight overflows fails ([`CONTENTS_OVERFLOW`]) and keeps its contents.
+pub fn set_container_contents(
+    stack: &mut ItemStack,
+    component: u16,
+    contents: Vec<ItemStack>,
+) -> Result<(), soulshale_item::bundle::Overflow> {
     if component == ids::BUNDLE_CONTENTS {
         // `BundleContents.Mutable.tryInsert` of each stack.
         let mut bundle = soulshale_item::bundle::Contents::empty();
         for mut s in contents {
-            bundle.try_insert(&mut s);
+            bundle.try_insert_checked(&mut s)?;
         }
         bundle.store(stack);
-        return;
+        return Ok(());
     }
     if component == ids::CHARGED_PROJECTILES {
         let loaded: Vec<ItemStack> = contents.into_iter().filter(|s| !s.is_empty()).collect();
         soulshale_item::components::set_charged(stack, &loaded);
-        return;
+        return Ok(());
     }
     // `ItemContainerContents.fromItems`: the first 256 slots.
     let slots: Vec<soulshale_nbt::Tag> = contents
@@ -976,6 +985,7 @@ pub fn set_container_contents(stack: &mut ItemStack, component: u16, contents: V
         component,
         &soulshale_nbt::Tag::List(soulshale_nbt::List(slots)),
     );
+    Ok(())
 }
 
 /// The `source` of `copy_components` (`tool` allowed) and `copy_name`.

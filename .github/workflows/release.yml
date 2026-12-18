@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the server for Windows, Linux and macOS and publishes a GitHub release for a version
-# tag v<version>+mc<minecraft version> (e.g. v0.1.0-beta.1+mc26.4; docs/development.md,
+# tag v<version>+mc<minecraft version> (e.g. v0.1.0-beta.1+mc26.4.1; docs/development.md,
 # "Releases"). Pre-release versions become GitHub pre-releases. A manual run is a dry run: it
 # builds and uploads the archives as workflow artifacts and publishes nothing. The Docker Hub
 # image and the proxy image are built from the same Linux binaries (job docker, as OCI archives;

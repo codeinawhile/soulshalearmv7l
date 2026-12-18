@@ -416,6 +416,14 @@ pub fn read_update_block(body: &[u8]) -> Option<([i32; 3], u32, u32)> {
     Some((pos, rid, r.varu32().ok()?))
 }
 
+/// Reads `level_event`: the event, the block of its position and its data.
+pub fn read_level_event(body: &[u8]) -> Option<(i32, [i32; 3], i32)> {
+    let mut r = Reader::new(body);
+    let event = r.vari32().ok()?;
+    let pos = r.vec3().ok()?.map(|v| crate::num::floor_i32(f64::from(v)));
+    Some((event, pos, r.vari32().ok()?))
+}
+
 /// Bedrock runtime id of air.
 pub fn air_runtime_id(v: &Version) -> u32 {
     v.palette.blocks().air

@@ -365,7 +365,6 @@ impl Session {
             .collect();
         w.entities.clear();
         w.lecterns.clear();
-        w.cracking.clear();
         w.passengers.clear();
         w.vehicle = None;
         w.predicted_vehicle = None;
@@ -387,6 +386,7 @@ impl Session {
         }
         w.dead = false;
         w.breaking = None;
+        self.mining_reset(changed);
         self.equipment.clear();
         for e in ids {
             self.send(id::REMOVE_ACTOR, &bp::remove_actor(uid(e)));

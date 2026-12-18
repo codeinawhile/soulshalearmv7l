@@ -1,6 +1,6 @@
 # Golden keys, written by `cargo xtask golden regen`. Do not edit.
-minecraft = "26.4"
-jar_sha1 = "61082a6d523bb729ae1e775a0c3c74bdee576c27"
+minecraft = "26.4.1"
+jar_sha1 = "20079a472e74225dc17f924ae69eb7710b372f58"
 harness = 2
 
 [entries]

@@ -13,7 +13,7 @@
   <a href="https://github.com/hthoene/soulshale/releases"><img src="https://img.shields.io/github/v/release/hthoene/soulshale?include_prereleases&label=release" alt="Release"></a>
   <a href="https://hub.docker.com/r/thoenehannes/soulshale"><img src="https://img.shields.io/docker/v/thoenehannes/soulshale/beta?label=docker" alt="Docker"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/Minecraft-26.4-62b47a" alt="Minecraft 26.4">
+  <img src="https://img.shields.io/badge/Minecraft-26.4.1-62b47a" alt="Minecraft 26.4.1">
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ My goal with Soulshale has been, from the very beginning of development, to crea
 
 ## Try it
 
-Join the public test server with Minecraft: Java Edition 26.4 (or any version from 1.20):
+Join the public test server with Minecraft: Java Edition 26.4.1 (or any version from 1.20):
 
 ```
 soulshale.org
@@ -49,8 +49,8 @@ Or get your own free Soulshale test server at [megapanel.cloud](https://megapane
 
 ## What works
 
-- **Minecraft 26.4**, with Vanilla world generation, mobs, redstone, commands and survival.
-- **Older Java clients** from 1.20 to 26.2 can join.
+- **Minecraft 26.4.1**, with Vanilla world generation, mobs, redstone, commands and survival.
+- **Older Java clients** from 1.20 to 26.4 can join.
 - **Bedrock players** can join (built in).
 - **Paper and Spigot plugins**: put the jars into `plugins/` (optional, still beta).
   The [Open Bukkit Layer](https://github.com/hthoene/open-bukkit-layer) can also be used by other

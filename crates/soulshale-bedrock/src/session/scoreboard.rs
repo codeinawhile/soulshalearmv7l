@@ -499,6 +499,11 @@ impl Session {
                     let value = (base + add) * (1.0 + base_mul) * total_mul;
                     self.own_extra_attribute(name, value);
                 }
+                name @ ("minecraft:mining_efficiency"
+                | "minecraft:block_break_speed"
+                | "minecraft:submerged_mining_speed") => {
+                    self.mining_attribute(name, (base + add) * (1.0 + base_mul) * total_mul);
+                }
                 _ => {}
             }
             if Some(attribute) == max_health_id {
