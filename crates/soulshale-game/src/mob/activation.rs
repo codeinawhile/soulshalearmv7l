@@ -342,12 +342,16 @@ fn beat(m: &MobData, phase: u64) -> u64 {
 
 /// What an inactive mob does every tick: `tickCount` and the age of animals go on, so babies
 /// grow up and breeding cooldowns end in time (the change of size waits for the next full
-/// tick).
+/// tick), and so does the idle time of `Mob.serverAiStep` (`noActionTime`), so far idle mobs
+/// despawn by chance as in Vanilla and leave room in the mob caps for new spawns.
 pub fn age(m: &mut MobData) {
     if m.invulnerable_time > 0 {
         m.invulnerable_time -= 1;
     }
     m.tick_count += 1;
+    if m.is_alive() && !m.no_ai {
+        m.no_action_time += 1;
+    }
     if m.kind.ageable() && m.is_alive() {
         if m.age < 0 && !m.age_locked {
             m.age += 1;
@@ -462,6 +466,22 @@ mod tests {
         assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [3, 1]);
         assert_eq!(ents.mob(far).unwrap().active_until, 2417 + 99);
         assert_eq!(ents.mob(pig).unwrap().active_until, 0);
+    }
+
+    /// An inactive mob's idle time grows every tick like Vanilla's, so a far idle monster may
+    /// despawn after 600 ticks instead of keeping its place in the mob cap.
+    #[test]
+    fn inactive_mobs_stay_idle_like_vanilla() {
+        let mut ents = Entities::default();
+        let zombie = spawn(&mut ents, Kind::Zombie, 1, 100.0);
+        let m = ents.mob_mut(zombie).unwrap();
+        for _ in 0..601 {
+            age(m);
+        }
+        assert_eq!(m.no_action_time, 601);
+        m.no_ai = true;
+        age(m);
+        assert_eq!(m.no_action_time, 601);
     }
 
     #[test]

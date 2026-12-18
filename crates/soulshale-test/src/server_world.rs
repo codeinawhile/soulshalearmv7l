@@ -220,6 +220,7 @@ impl ServerWorld {
             .and_then(|b| b.chunk_storage(Box::new(MemoryStores::of(spec))))
             .map_err(|e| e.to_string())?;
         let overworld = spec.layers.clone();
+        let overworld_biome = spec.biome.clone();
         let (normal_end, normal_overworld) = (spec.normal_end, spec.snapshot.is_some());
         let nether = spec
             .snapshot_dimensions
@@ -231,6 +232,7 @@ impl ServerWorld {
             builder.wrap_chunk_generator(move |built_in| {
                 Box::new(ScenarioGenerators {
                     overworld,
+                    overworld_biome,
                     pack_dimensions,
                     built_in: Some(built_in),
                     normal_end,
@@ -242,6 +244,7 @@ impl ServerWorld {
             builder
                 .chunk_generator(Box::new(ScenarioGenerators {
                     overworld,
+                    overworld_biome,
                     pack_dimensions,
                     built_in: None,
                     normal_end: false,
