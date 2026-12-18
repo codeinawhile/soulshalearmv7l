@@ -331,8 +331,14 @@ fn items_and_vehicles_answer_their_entity_fields() {
     let stacks = crate::items::Stacks::default();
     let mut level = crate::test_level::flat_level();
     for (uuid, snbt) in [
-        (1, "{id:\"minecraft:item\",Pos:[0.5d,-59.0d,0.5d],Item:{id:\"minecraft:stone\",count:2},Fire:5s,Invulnerable:1b}"),
-        (2, "{id:\"minecraft:minecart\",Pos:[0.5d,-59.0d,2.5d],CustomNameVisible:1b,fall_distance:2.5d}"),
+        (
+            1,
+            "{id:\"minecraft:item\",Pos:[0.5d,-59.0d,0.5d],Item:{id:\"minecraft:stone\",count:2},Fire:5s,Invulnerable:1b}",
+        ),
+        (
+            2,
+            "{id:\"minecraft:minecart\",Pos:[0.5d,-59.0d,2.5d],CustomNameVisible:1b,fall_distance:2.5d}",
+        ),
     ] {
         let tag = crate::entities::parse_snbt(snbt)
             .expect("entity")
