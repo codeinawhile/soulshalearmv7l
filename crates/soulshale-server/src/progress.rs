@@ -311,6 +311,8 @@ pub(crate) fn tick(
         );
         crate::world::remote_kill::send(kills, global, frame, world);
     }
+    let awards = std::mem::take(&mut level.entities.remote_awards);
+    crate::world::remote_kill::send_awards(awards, global, frame, world);
     let spectators: Vec<EntityId> = level
         .entities
         .all_players()
