@@ -1195,7 +1195,7 @@
     },
     {
       "name": "Performance: Mobs › Villager Lobotomy",
-      "description": "Villagers that cannot walk away (no free space next to them, e.g. a 1 × 1 cell of a trading hall, or riding) skip their AI. They still trade, restock at an adjacent job site during work time, let gossip decay, age and fall. The value is the interval in ticks of the check whether a villager is trapped; a villager that is hurt or stands in a raid thinks again at once. Deviation: trapped villagers do not look at players, sleep, socialise, panic or call iron golems (iron golem farms with trapped villagers stop working). \"disabled\" = Vanilla. Applies to every world. Range: 1 to 6000. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: disabled). soulshale.toml: performance.mobs.villager-lobotomy.",
+      "description": "Villagers that cannot walk away (no free space next to them, e.g. a 1 × 1 cell of a trading hall, or riding) skip their AI. They still trade, restock at an adjacent job site during work time, let gossip decay, age and fall. The value is the interval in ticks of the check whether a villager is trapped; a villager that is hurt or stands in a raid thinks again at once. Deviation: trapped villagers do not look at players, sleep, socialise, panic or call iron golems (iron golem farms with trapped villagers stop working), so it is \"disabled\" (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 1 to 6000. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: disabled). soulshale.toml: performance.mobs.villager-lobotomy.",
       "env_variable": "SOULSHALE_PERFORMANCE__MOBS__VILLAGER_LOBOTOMY",
       "default_value": "",
       "user_viewable": true,
@@ -1835,7 +1835,7 @@
     },
     {
       "name": "Performance: Hoppers › Check Cooldown",
-      "description": "Ticks a hopper waits after it found nothing to move (Vanilla 1: it tries every tick). Saves the container and item lookups of idle hoppers. Deviation: a hopper notices new items up to this many ticks later; item sorters and clocks built on hopper timing run differently. Applies to every world. Range: 1 to 64. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.hoppers.check-cooldown.",
+      "description": "Ticks a hopper waits after it found nothing to move (Vanilla 1: it tries every tick). Above 1 it saves the container and item lookups of idle hoppers, but breaks hopper timing: a hopper notices new items up to this many ticks later, so item sorters and clocks built on hopper timing run differently. 1 in every profile (redstone and farms must work); only for admins who accept that. Applies to every world. Range: 1 to 64. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.hoppers.check-cooldown.",
       "env_variable": "SOULSHALE_PERFORMANCE__HOPPERS__CHECK_COOLDOWN",
       "default_value": "",
       "user_viewable": true,
