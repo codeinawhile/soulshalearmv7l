@@ -63,6 +63,9 @@ pub struct MissileData {
     /// The target of a shulker bullet or the attack target of fangs.
     pub target: Option<EntityId>,
     pub target_uuid: Option<u128>,
+    /// The `Presence::lives` of the player a firework rocket is attached
+    /// to (with `target_uuid`): the rocket follows that player object across worlds.
+    pub target_lives: u32,
     /// Kind specific integers (bullet flight steps and direction, fang warmup, trident
     /// loyalty and return state).
     pub ints: [i32; 4],

@@ -495,7 +495,7 @@ fn find_elsewhere(
     if by.is_some() || uuid == 0 || life == 0 {
         return None;
     }
-    elsewhere.find(uuid).filter(|r| r.life == life)
+    elsewhere.find(uuid).filter(|r| r.life() == life)
 }
 
 #[cfg(test)]

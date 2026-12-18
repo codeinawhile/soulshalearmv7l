@@ -135,6 +135,7 @@ impl Entities {
         placer: u128,
     ) -> bool {
         if self.has_hooks() {
+            self.record_spawn(id, reason);
             let mut data = self.take_spawn_data(id);
             let world = crate::hooks::HookWorld {
                 level,
@@ -1256,14 +1257,18 @@ mod tests {
                 (uuid == 1).then(|| *self.0.lock().expect("away")).flatten()
             }
         }
-        let away = |life| RemotePlayer {
+        let away = |lives| RemotePlayer {
             eye: Vec3::ZERO,
             pos: Vec3::ZERO,
             rot: (0.0, 0.0),
             alive: true,
             spectator: false,
             world: 0,
-            life,
+            velocity: Vec3::ZERO,
+            fall_flying: false,
+            rocket_hand: Vec3::ZERO,
+            network_id: 1,
+            lives,
         };
         let (mut from, mut to) = (Entities::new(), Entities::new());
         let new = |ents: &mut Entities, n: i32, uuid| {
@@ -1279,7 +1284,7 @@ mod tests {
         s.last_hurt_by_lives = (life(1, 0), life(1, 0));
         s.last_hurt_by_names.1 = Some(soulshale_protocol::text::Component::text("Attacker"));
         let (_, data) = from.despawn_player(traveller).expect("traveller");
-        let remote = Arc::new(Away(Mutex::new(Some(away(life(1, 0))))));
+        let remote = Arc::new(Away(Mutex::new(Some(away(0)))));
         to.elsewhere = Elsewhere(Some(remote.clone()));
         let arrived = to.spawn_player_as(NetworkId(2), 2, Vec3::ZERO, Rotation::default(), data);
         let credit = |to: &mut Entities| {
@@ -1292,7 +1297,7 @@ mod tests {
         };
         assert_eq!(credit(&mut to), (Some(KillCredit::Elsewhere(1, 0)), true));
         // Respawned: another player object with the same UUID.
-        *remote.0.lock().expect("away") = Some(away(life(1, 1)));
+        *remote.0.lock().expect("away") = Some(away(1));
         assert_eq!(credit(&mut to), (None, false));
         // Left the server.
         *remote.0.lock().expect("away") = None;

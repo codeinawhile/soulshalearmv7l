@@ -6,9 +6,9 @@ use super::super::select;
 use super::super::source::CommandSource;
 use super::super::tracker::Tracker;
 use super::{
-    EntitySlot, Provider, SlotsArg, block_container, count_int, entity_slot, error, hover_name,
-    is_block, item_block, item_entities, item_with_source, missing, slot_get, slot_range, slot_set,
-    slots_arg, source_items, sync_inventory,
+    EntitySlot, Known, Provider, SlotsArg, block_container, count_int, entity_slot, error,
+    hover_name, is_block, item_block, item_entities, item_with_source, missing, slot_get,
+    slot_range, slot_set, slots_arg, source_items, sync_inventory,
 };
 use crate::syntax::ItemOp;
 use select::Target;
@@ -92,7 +92,7 @@ pub fn item(
 /// The feedback of `/item replace|fill|override` on entities.
 pub fn replace_feedback(
     tracker: &Tracker<Component>,
-    known: Option<Component>,
+    known: Option<Known>,
     source: &CommandSource,
     env: &Env<'_>,
 ) -> Result<i32, CommandError> {
@@ -104,7 +104,7 @@ pub fn replace_feedback(
             false,
             Some(error(
                 "commands.item.target.failed.known_item",
-                vec![ErrArg::Component(Box::new(item.clone()))],
+                vec![ErrArg::Str(item.text.clone())],
             )),
             |one, n, total| match one {
                 Some(entity) => Component::translatable_args(
@@ -112,12 +112,12 @@ pub fn replace_feedback(
                     vec![
                         Arg::Int(total),
                         Arg::from(entity.clone()),
-                        Arg::from(item.clone()),
+                        Arg::from(item.display.clone()),
                     ],
                 ),
                 None => Component::translatable_args(
                     "commands.item.entity.replace.success.multiple.known_item",
-                    vec![Arg::Int(n), Arg::from(item.clone())],
+                    vec![Arg::Int(n), Arg::from(item.display.clone())],
                 ),
             },
         ),

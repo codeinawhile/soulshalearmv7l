@@ -19,6 +19,9 @@ impl<'t> Eval<'t, '_> {
         func: &'t Func,
         stack: &mut ItemStack,
     ) {
+        if self.failed {
+            return;
+        }
         if let Some(c) = &func.condition
             && !self.test(game_data, c)
         {
@@ -39,6 +42,9 @@ impl<'t> Eval<'t, '_> {
             FuncKind::Sequence(funcs) => {
                 for f in funcs {
                     self.apply(game_data, f, stack);
+                    if self.failed {
+                        return;
+                    }
                 }
             }
             FuncKind::SetCount { count, add } => {
@@ -555,7 +561,9 @@ impl<'t> Eval<'t, '_> {
                 let contents: Vec<ItemStack> = self.out.drain(mark..).collect();
                 self.post = saved;
                 self.keep_empty = keep;
-                set_container_contents(stack, *component, contents);
+                if !self.failed && set_container_contents(stack, *component, contents).is_err() {
+                    self.failed = true;
+                }
             }
             FuncKind::ModifyContents {
                 component,
@@ -572,13 +580,18 @@ impl<'t> Eval<'t, '_> {
                         continue;
                     }
                     self.apply(game_data, modifier, item);
+                    if self.failed {
+                        return;
+                    }
                     // `limitSize(getMaxStackSize())`.
                     let max = soulshale_item::item::max_stack_size(item);
                     if item.count > max {
                         item.count = max;
                     }
                 }
-                set_container_contents(stack, *component, contents);
+                if set_container_contents(stack, *component, contents).is_err() {
+                    self.failed = true;
+                }
             }
             FuncKind::SetLootTable(value) => {
                 if !stack.is_empty() {

@@ -174,9 +174,11 @@ pub(crate) fn handle(
                 .players
                 .set_debug_subscriptions(crate::player_list::Uuid(uuid), mask);
         }
-        AdminRequest::CustomClick { id, payload } => custom_click(global, uuid, &id, &payload),
+        AdminRequest::CustomClick { id, payload } => {
+            custom_click(level, global, world, uuid, &id, &payload);
+        }
         AdminRequest::PluginMessage { channel, data } => {
-            plugin_message(global, uuid, &channel, &data);
+            plugin_message(level, global, world, uuid, &channel, &data);
         }
         AdminRequest::CookieResponse { key, value } => cookie_response(frame, uuid, key, value),
         AdminRequest::TeleportToEntity(to) => {
@@ -223,9 +225,24 @@ fn cookie_response(
     });
 }
 
-/// A plugin message of the player `uuid`, for the plugins.
-fn plugin_message(global: &Global, uuid: u128, channel: &str, data: &[u8]) {
-    global.plugin.plugins.plugin_message(uuid, channel, data);
+/// A plugin message of the player `uuid`, for the plugins. Their handlers read the player's
+/// world like Paper's (on its owner, read-only), and other worlds' players where the server
+/// lends them.
+fn plugin_message(
+    level: &Level,
+    global: &Global,
+    world: WorldId,
+    uuid: u128,
+    channel: &str,
+    data: &[u8],
+) {
+    let plugins = &global.plugin.plugins;
+    if !plugins.wants_channel(channel) {
+        return;
+    }
+    let hooks = crate::plugins::hooks_of_world(global, world);
+    let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+    plugins.plugin_message(Some(&mut view), uuid, channel, data);
 }
 
 /// `handleTeleportToEntityPacket`: a spectator moves to the entity with the UUID `to`, in
@@ -353,8 +370,16 @@ fn short_mode_name(mode: GameMode) -> &'static str {
     }
 }
 
-/// A dialog's custom action to the plugins, its payload as SNBT.
-fn custom_click(global: &Global, uuid: u128, id: &str, payload: &[u8]) {
+/// A dialog's custom action to the plugins, its payload as SNBT; their handlers read the
+/// player's world like a plugin message's.
+fn custom_click(
+    level: &Level,
+    global: &Global,
+    world: WorldId,
+    uuid: u128,
+    id: &str,
+    payload: &[u8],
+) {
     if !global.plugin.plugins.wants_custom_click() {
         return;
     }
@@ -364,8 +389,10 @@ fn custom_click(global: &Global, uuid: u128, id: &str, payload: &[u8]) {
             .flatten()
             .map(|tag| soulshale_nbt::snbt::to_string(&tag))
             .unwrap_or_default();
+    let hooks = crate::plugins::hooks_of_world(global, world);
+    let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
     global
         .plugin
         .plugins
-        .player_custom_click(uuid, id, &payload);
+        .player_custom_click(Some(&mut view), uuid, id, &payload);
 }

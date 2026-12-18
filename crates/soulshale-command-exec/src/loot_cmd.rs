@@ -28,6 +28,15 @@ fn missing(name: &str) -> CommandError {
     )
 }
 
+/// The error of a loot evaluation: a bundle weight overflow fails as Vanilla's unexpected
+/// `ArithmeticException`, anything else is an invalid definition.
+fn loot_error(e: String) -> CommandError {
+    if e == soulshale_game::loot::CONTENTS_OVERFLOW {
+        return CommandError::new("command.failed", vec![]);
+    }
+    CommandError::new("command.exception", vec![ErrArg::Str(e)])
+}
+
 /// A `ResourceOrIdArgument` value of `name`: the id or the inline definition as JSON.
 pub fn resource_or_inline(
     args: &Args,
@@ -179,7 +188,7 @@ pub fn apply_modifier(
             rng,
         )
     })
-    .map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?;
+    .map_err(loot_error)?;
     let max = soulshale_game::item::max_stack_size(&out);
     if out.count > max {
         out.count = max;
@@ -375,15 +384,13 @@ fn roll_arg(
     };
     let mut out = Vec::new();
     let result = with_context(env, params, |data, ctx, rng| match (&id, &inline) {
-        (Some(id), _) => {
-            data.loot
-                .roll_keeping_empty(Some(data), id, ctx, rng, &mut out);
-            Ok(())
-        }
+        (Some(id), _) => data
+            .loot
+            .roll_keeping_empty(Some(data), id, ctx, rng, &mut out),
         (None, Some(json)) => data.loot.roll_inline(Some(data), json, ctx, rng, &mut out),
         (None, None) => Ok(()),
     });
-    result.map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?;
+    result.map_err(loot_error)?;
     Ok(out)
 }
 
@@ -563,8 +570,9 @@ fn kill_drops(
     let mut out = Vec::new();
     with_context(env, params, |data, ctx, rng| {
         data.loot
-            .roll_keeping_empty(Some(data), &table, ctx, rng, &mut out);
-    });
+            .roll_keeping_empty(Some(data), &table, ctx, rng, &mut out)
+    })
+    .map_err(loot_error)?;
     Ok((out, Some(table)))
 }
 

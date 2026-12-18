@@ -70,6 +70,22 @@ impl ServerWorld {
         }
     }
 
+    /// A rocket of another world attached to a player here: the boost while the player
+    /// glides, or the explosion damage in the next entity tick.
+    pub(crate) fn rocket_from_elsewhere(
+        &mut self,
+        rocket: soulshale_game::firework::RocketElsewhere,
+    ) {
+        let Some(id) = soulshale_game::firework::rocket_target(&self.level.entities, &rocket)
+        else {
+            return;
+        };
+        match rocket.hurt {
+            None => soulshale_game::firework::boost_from_elsewhere(&mut self.level.entities, id),
+            Some(hurt) => self.level.output().rocket_hurts.push((id, hurt)),
+        }
+    }
+
     /// The ender pearls here of a player that left from another world.
     pub(crate) fn add_pearls_of(&mut self, uuid: u128) {
         self.players.add_pearls(&mut self.level, uuid);
@@ -546,8 +562,8 @@ impl ServerWorld {
                 // `restoreFrom` → `setGameModeForPlayer`: the new player's abilities.
                 data.survival.update_abilities(data.game_mode);
             }
-            data.survival.respawns = data.survival.respawns.wrapping_add(1);
             // PlayerList.respawn constructs a new ServerPlayer even after the credits.
+            data.connection.presence.respawned();
             // Its UUID comes from the profile and LivingEntity draws the initial yaw.
             let seed = self.level.seeds.entity_seed();
             let _ = self.level.seeds.parity_uuid();

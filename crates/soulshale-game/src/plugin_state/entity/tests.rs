@@ -296,6 +296,60 @@ fn spawn_reason_and_origin_round_trip() {
     );
 }
 
+/// Per spawn event: the spawn reason the event's entity reads (Paper's
+/// `getEntitySpawnReason`), as the event's cause and as recorded on the entity.
+#[derive(Default)]
+struct SpawnReasons(std::sync::Mutex<Vec<(u32, Option<u8>)>>);
+
+impl crate::hooks::GameHooks for SpawnReasons {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::EntitySpawn
+    }
+
+    fn event(&self, world: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
+        let entities = world.entities.or(world.level.map(|l| &l.entities));
+        let recorded = entities.and_then(|e| {
+            let id = e.store.by_uuid(event.entity)?;
+            e.spawn_info(id).map(|i| i.reason)
+        });
+        self.0.lock().unwrap().push((event.cause, recorded));
+    }
+}
+
+/// As on Paper, a plugin's spawn reads its reason (`PLUGIN`, Bukkit's `CUSTOM`) in its
+/// spawn event already, and keeps it after.
+#[test]
+fn spawn_reason_is_readable_in_the_spawn_event() {
+    use crate::hooks::codes::spawn_reason;
+    let mut level = flat_level();
+    let hooks = std::sync::Arc::new(SpawnReasons::default());
+    level.set_hooks(hooks.clone());
+    let at = Vec3::new(0.5, -59.0, 0.5);
+    let mob = crate::mob::prepare_mob(
+        &mut level,
+        None,
+        crate::mob::Kind::Zombie,
+        at,
+        crate::survival::Difficulty::Normal,
+        true,
+        None,
+    );
+    let id = mob.spawn(&mut level, at, spawn_reason::PLUGIN, |_, _| {});
+    crate::block::tnt::spawn_primed(&mut level, at, None, Some(|_| 80));
+    let plugin = u8::try_from(spawn_reason::PLUGIN).unwrap();
+    assert_eq!(
+        *hooks.0.lock().unwrap(),
+        vec![
+            (spawn_reason::PLUGIN, Some(plugin)),
+            (spawn_reason::DEFAULT, Some(0))
+        ]
+    );
+    assert_eq!(
+        level.entities.spawn_info(id).map(|i| i.reason),
+        Some(plugin)
+    );
+}
+
 /// An entity a plugin made not persistent (`Entity.setPersistent(false)`) is left out when its
 /// chunk's entities are written; the others stay.
 #[test]

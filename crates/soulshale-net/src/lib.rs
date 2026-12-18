@@ -34,7 +34,8 @@ pub mod velocity;
 pub const PROXY_COMMAND_CHANNEL: &str = "soulshale:proxy_command";
 
 pub use auth::{
-    AuthResult, Authenticator, KeyPair, SessionServer, is_valid_player_name, off_io, server_hash,
+    AuthResult, Authenticator, KeyPair, SessionServer, changed_profile, is_valid_player_name,
+    off_io, properties_json, server_hash,
 };
 pub use config::{
     HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo, StatusAnswer,
