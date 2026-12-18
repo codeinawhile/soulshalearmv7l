@@ -1485,7 +1485,7 @@
     },
     {
       "name": "Performance: Items › Merge Radius",
-      "description": "Horizontal radius in blocks within which equal item stacks merge into one entity (vertically the radius minus 0.5). Fewer item entities to tick, track and send near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items lying apart jump together into one stack. Applies to every world. Range: 0.5 to 16. Empty: soulshale.toml decides, else the profile (balanced profile: 0.5). soulshale.toml: performance.items.merge-radius.",
+      "description": "Horizontal radius in blocks within which equal item stacks merge into one entity (vertically the radius minus 0.5). Fewer item entities to tick, track and send near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items lying apart jump together into one stack, also through walls: the items of a water stream jump into a parallel one two blocks away (a disposal next to a collection line burns them), so it is 0.5 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 0.5 to 16. Empty: soulshale.toml decides, else the profile (balanced profile: 0.5). soulshale.toml: performance.items.merge-radius.",
       "env_variable": "SOULSHALE_PERFORMANCE__ITEMS__MERGE_RADIUS",
       "default_value": "",
       "user_viewable": true,
@@ -1685,7 +1685,7 @@
     },
     {
       "name": "Performance: Spawning › Hard Despawn Range",
-      "description": "Blocks from the nearest player beyond which a mob that may despawn is removed at once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to tick. Deviation: mobs disappear closer to players. Applies to every world. Range: 8 to 512. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.spawning.hard-despawn-range.",
+      "description": "Blocks from the nearest player beyond which a mob that may despawn is removed at once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to tick. Deviation: mobs disappear closer to players, and mob farms whose spawning floors lie farther than this from the AFK spot (up to Vanilla's 128 blocks) stop producing there, so it is \"vanilla\" in every profile; only for admins who accept that. Applies to every world. Range: 8 to 512. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.spawning.hard-despawn-range.",
       "env_variable": "SOULSHALE_PERFORMANCE__SPAWNING__HARD_DESPAWN_RANGE",
       "default_value": "",
       "user_viewable": true,

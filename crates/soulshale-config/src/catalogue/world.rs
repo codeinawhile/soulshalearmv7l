@@ -493,14 +493,18 @@ rules! {
         /// collisions, ageing and damage still run every tick, and the immunities of the
         /// activation range apply (new, leashed, burning, hurt, in water, falling, riding,
         /// with a target, attacked, in love, panicking or working villagers). Bosses always
-        /// think. With the performance values a mob 16 blocks away thinks every tick, at 24
-        /// blocks every 2nd, at 32 every 4th and from 72 every 20th. Deviation: mobs away
-        /// from players react a few ticks later.
+        /// think. A mob thinks in ticks where Vanilla's goal selectors run fully, so the
+        /// interval is even: with `start-distance` 12 a mob 16 blocks away thinks every tick,
+        /// at 24 blocks every 2nd, at 32 every 4th and from 72 every 20th. Deviation: mobs
+        /// away from players react a few ticks later, and mobs 24 to 32 blocks away (the
+        /// spawning floors of mob farms seen from their AFK spot) wander less often, so the
+        /// farms produce less; it is "disabled" (Vanilla) in every profile, only for admins
+        /// who accept that.
         dynamic_activation: DynamicActivationRules = "performance.activation-range.dynamic" {
             /// Blocks from the nearest player within which mobs always think; "disabled"
             /// turns dynamic activation off (Vanilla).
             start_distance: DisabledOr<u16> = "start-distance", Performance, range = [0, 128],
-                vanilla = DisabledOr::Disabled, performance = DisabledOr::Value(12);
+                vanilla = DisabledOr::Disabled;
             /// Most ticks between two thinking ticks of a mob.
             max_interval: u8 = "max-interval", Performance, range = [1, 100], vanilla = 20;
             /// The squared distance is shifted right by this to give the interval: higher
@@ -560,9 +564,12 @@ rules! {
             /// Horizontal radius in blocks within which equal item stacks merge into one entity
             /// (vertically the radius minus 0.5). Fewer item entities to tick, track and send
             /// near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items
-            /// lying apart jump together into one stack.
+            /// lying apart jump together into one stack, also through walls: the items of a
+            /// water stream jump into a parallel one two blocks away (a disposal next to a
+            /// collection line burns them), so it is 0.5 (Vanilla) in every profile; only for
+            /// admins who accept that.
             merge_radius: f64 = "merge-radius", Performance, range = [0.5, 16.0],
-                vanilla = 0.5, performance = 2.5;
+                vanilla = 0.5;
             /// Radius in blocks within which experience orbs of the same value merge (Vanilla's
             /// scan every 20 ticks). Fewer orb entities after mob grinders. Deviation: with more
             /// than Vanilla's 0.5, orbs lying apart merge and fly to the player as one.
@@ -653,9 +660,12 @@ rules! {
                 balanced = true, performance = true;
             /// Blocks from the nearest player beyond which a mob that may despawn is removed at
             /// once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to
-            /// tick. Deviation: mobs disappear closer to players.
+            /// tick. Deviation: mobs disappear closer to players, and mob farms whose spawning
+            /// floors lie farther than this from the AFK spot (up to Vanilla's 128 blocks)
+            /// stop producing there, so it is "vanilla" in every profile; only for admins who
+            /// accept that.
             hard_despawn_range: VanillaOr<u16> = "hard-despawn-range", Gameplay,
-                range = [8, 512], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(96);
+                range = [8, 512], vanilla = VanillaOr::Vanilla;
             /// Blocks from the nearest player beyond which an idle mob may despawn by chance
             /// (Vanilla 32).
             soft_despawn_range: VanillaOr<u16> = "soft-despawn-range", Gameplay,

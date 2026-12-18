@@ -222,7 +222,9 @@ impl Activation {
             m.active_until = now;
             return self.dynamic(m, group, pos, flags, velocity, riding, phase);
         }
-        if (now + phase).is_multiple_of(INACTIVE_INTERVAL) {
+        // In step with Vanilla's full goal selector ticks, like the thinking ticks of
+        // `dynamic`.
+        if beat(m, phase).is_multiple_of(INACTIVE_INTERVAL) {
             let inactive_for = now - m.active_until;
             if let Some(ticks) = self.immunity(m, group, flags, velocity, riding, inactive_for) {
                 m.active_until = now + ticks - 1;
@@ -265,7 +267,7 @@ impl Activation {
         let distance = self.nearby.nearest_distance_sqr(pos, start * start);
         let interval = d.interval(distance);
         if interval <= 1
-            || (self.now + phase).is_multiple_of(interval)
+            || beat(m, phase).is_multiple_of(interval.next_multiple_of(2))
             || Self::doing_something(m, group, flags, velocity, riding)
             || (group == Group::Villagers
                 && m.brain
@@ -329,6 +331,13 @@ impl Activation {
         }
         None
     }
+}
+
+/// `tickCount + id` of the mob's coming tick: `Mob.serverAiStep` runs the goal selectors
+/// fully when it is even, so a mob that ticks fully only now and then must do so in such ticks,
+/// else a mob out of step with the world's ticks would never choose a goal.
+fn beat(m: &MobData, phase: u64) -> u64 {
+    u64::try_from(m.tick_count).unwrap_or(0) + 1 + phase
 }
 
 /// What an inactive mob does every tick: `tickCount` and the age of animals go on, so babies
@@ -419,6 +428,7 @@ mod tests {
                 if a.check(ents, id) == Decision::Active {
                     active[i] += 1;
                 }
+                ents.mob_mut(id).unwrap().tick_count += 1;
             }
         }
         active
@@ -444,8 +454,8 @@ mod tests {
         let ids = [near, far, in_love, leashed, villager];
         let mut a = Activation::default();
         run(&mut a, &mut ents, &ids, 1000);
-        // The villager works again only after 100 inactive ticks: 15 + its full tick.
-        assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 16]);
+        // The villager works again only after 100 inactive ticks: 14 + its full tick.
+        assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 15]);
         // Two far animals inactive for longer than `every` with the same phase: one wake-up
         // per tick.
         let pig = spawn(&mut ents, Kind::Pig, 22, 240.0);
@@ -495,6 +505,43 @@ mod tests {
         assert_eq!(hive.flower_pos, Some(flower));
         assert_eq!(hive.stored.len(), 1);
         assert!(hive.stored[0].entity_data.get_bool_or("HasNectar", false));
+    }
+
+    /// A throttled mob thinks only in ticks where Vanilla's goal selectors run fully
+    /// (`(tickCount + id) % 2 == 0`), whatever its tick count is out of step with the world's:
+    /// a mob that thought in the other ticks never chose a goal (mob farms stood still).
+    #[test]
+    fn dynamic_thinking_ticks_run_the_goal_selectors() {
+        let mut ents = Entities::default();
+        let even = spawn(&mut ents, Kind::Zombie, 7, 0.0);
+        let odd = spawn(&mut ents, Kind::Zombie, 9, 4.0);
+        ents.mob_mut(odd).unwrap().tick_count += 1;
+        let mut rules = ActivationSettings::default();
+        rules.dynamic = Some(Dynamic {
+            start_distance: 12,
+            max_interval: 20,
+            distance_shift: 8,
+        });
+        // 32 blocks above: every 4th tick.
+        let player = [(even, Vec3::new(2.0, 96.0, 0.0))];
+        let mut a = Activation::default();
+        let mut thought = [0, 0];
+        for now in 1000..1040 {
+            a.begin_tick(rules, now, &player);
+            for (i, id) in [even, odd].into_iter().enumerate() {
+                let decision = a.check(&mut ents, id);
+                let m = ents.mob_mut(id).unwrap();
+                m.tick_count += 1;
+                let nid = if i == 0 { 7 } else { 9 };
+                if decision == Decision::Active {
+                    assert_eq!((m.tick_count + nid) % 2, 0, "thinks in a selector tick");
+                    thought[i] += 1;
+                } else {
+                    assert_eq!(decision, Decision::Throttled);
+                }
+            }
+        }
+        assert_eq!(thought, [10, 10]);
     }
 
     /// The performance values: every tick within 16 blocks, every 2nd at 24, every 4th at 32,

@@ -138,3 +138,137 @@ fn respawn_settles_snapshot_chunks_before_scheduled_ticks() {
     assert_eq!(world.level().block(pos), BlockState::AIR);
     std::fs::remove_dir_all(&snapshot).unwrap();
 }
+
+/// The frames `ticks` of `json` run in the `performance` profile with `config` on top.
+fn performance_frames(
+    json: &serde_json::Value,
+    config: &str,
+    ticks: &[u32],
+) -> Vec<crate::trace::Frame> {
+    let mut scenario = Scenario::parse("performance_farm", &json.to_string()).unwrap();
+    scenario.world.profile = "performance".to_owned();
+    scenario.world.config = config.to_owned();
+    let mut frames = Vec::new();
+    crate::runner::stream(
+        &scenario,
+        crate::server_world::factory,
+        crate::world::Execution::Parallel,
+        &mut |_, frame| {
+            if ticks.contains(&frame.tick) {
+                frames.push(frame);
+            }
+            Ok(true)
+        },
+    )
+    .unwrap();
+    frames
+}
+
+/// The spawning floor of a mob farm (12 zombies at night) `afk` blocks below a creative
+/// player.
+fn mob_floor(afk: i32) -> serde_json::Value {
+    let mut entities = vec![
+        serde_json::json!({"name": "afk", "type": "minecraft:player",
+        "pos": [7.5, f64::from(afk - 40), 7.5], "game_mode": "creative"}),
+    ];
+    for i in 0..12 {
+        entities.push(
+            serde_json::json!({"name": format!("z{i}"), "type": "minecraft:zombie",
+            "pos": [f64::from(2 + 3 * (i % 4)) + 0.5, -40.0, f64::from(3 + 4 * (i / 4)) + 0.5],
+            "seed": i + 1, "baby": false}),
+        );
+    }
+    serde_json::json!({
+        "dimensions": true, "time": 18000, "region": [[0, -61, 0], [15, -36, 15]],
+        "ticks": 1500, "entities": entities,
+        "setup": [
+            {"op": "fill", "from": [0, -41, 0], "to": [15, -41, 15], "block": "minecraft:stone"},
+            {"op": "set", "pos": [7, afk - 41, 7], "block": "minecraft:glass"}
+        ]
+    })
+}
+
+/// Zombies of the frame by name with their position.
+fn zombies(frame: &crate::trace::Frame) -> std::collections::BTreeMap<String, [f64; 3]> {
+    frame
+        .entities
+        .iter()
+        .filter(|e| e.kind == "minecraft:zombie")
+        .filter_map(|e| {
+            let name = e.detail.as_ref()?.get("name")?.as_str()?;
+            Some((name.to_owned(), e.pos))
+        })
+        .collect()
+}
+
+/// The performance profile keeps mob farms working: zombies on a spawning floor 24 blocks
+/// below the AFK spot go on wandering after their first 10 seconds (Vanilla: 10 of 12 from
+/// tick 300 to 1500), also with dynamic activation on (it once thought out of step with
+/// Vanilla's goal ticks, and those mobs never chose a goal again: none walked), and a floor
+/// 100 blocks away is not despawned at once (the profile's hard despawn range was 96).
+#[test]
+fn performance_keeps_mob_farm_floors_working() {
+    let dynamic = "\n[performance.activation-range.dynamic]\nstart-distance = 12\n";
+    for config in ["", dynamic] {
+        let ticks: Vec<u32> = (300..=1500).collect();
+        let frames = performance_frames(&mob_floor(24), config, &ticks);
+        let before = zombies(&frames[0]);
+        assert_eq!(before.len(), 12, "{config}");
+        let walked = before
+            .iter()
+            .filter(|(name, at)| {
+                frames.iter().any(|f| {
+                    zombies(f)
+                        .get(*name)
+                        .is_some_and(|now| (now[0] - at[0]).abs() + (now[2] - at[2]).abs() > 0.5)
+                })
+            })
+            .count();
+        assert!(
+            walked >= 8,
+            "{walked} of 12 walked from tick 300 on {config}"
+        );
+    }
+    let frames = performance_frames(&mob_floor(100), "", &[20]);
+    assert_eq!(zombies(&frames[0]).len(), 12);
+}
+
+/// The performance profile merges item stacks like Vanilla: the items of one water stream stay
+/// there instead of jumping through the wall into a parallel stream two blocks away.
+#[test]
+fn performance_keeps_items_in_their_stream() {
+    let wall = |z: i32| {
+        serde_json::json!({"op": "fill", "from": [0, -60, z], "to": [11, -59, z],
+        "block": "minecraft:stone"})
+    };
+    let mut actions = vec![
+        serde_json::json!({"tick": 1, "op": "place", "pos": [1, -60, 2], "block": "minecraft:water"}),
+        serde_json::json!({"tick": 1, "op": "place", "pos": [1, -60, 4], "block": "minecraft:water"}),
+    ];
+    for i in 0..20 {
+        for (tick, z, count) in [(40 + i * 20, 2, 1), (50 + i * 20, 4, 3)] {
+            actions.push(serde_json::json!({"tick": tick, "op": "command", "command": format!(
+                "summon minecraft:item 1.5 -59.9 {z}.5 {{Item:{{id:\"minecraft:cobblestone\",count:{count}}}}}"
+            )}));
+        }
+    }
+    let json = serde_json::json!({
+        "dimensions": true, "region": [[0, -61, 0], [11, -57, 6]], "ticks": 600,
+        "entities": [{"name": "afk", "type": "minecraft:player", "pos": [5.5, -60.0, 9.5],
+                      "game_mode": "creative"}],
+        "setup": [wall(1), wall(3), wall(5),
+            {"op": "fill", "from": [0, -60, 1], "to": [0, -59, 5], "block": "minecraft:stone"},
+            {"op": "fill", "from": [9, -60, 1], "to": [11, -59, 5], "block": "minecraft:stone"}],
+        "actions": actions
+    });
+    let frames = performance_frames(&json, "", &[600]);
+    let in_stream = |z: f64| -> u64 {
+        frames[0]
+            .entities
+            .iter()
+            .filter(|e| e.pos[2].floor() == z)
+            .filter_map(|e| e.detail.as_ref()?.get("count")?.as_u64())
+            .sum()
+    };
+    assert_eq!([in_stream(2.0), in_stream(4.0)], [20, 60]);
+}
