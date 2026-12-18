@@ -9,8 +9,8 @@
 //! Requests without generation first look the chunk's record up in the world's store (any
 //! world format) and are put into the pipeline only when the chunk exists. At most
 //! [`MAX_ADMITTED`] chunks have a request ticket at once (the rest waits in order), at most
-//! [`MAX_WAITING`] requests are open; a world without requests costs one emptiness check per
-//! tick.
+//! [`MAX_WAITING`] requests are open; while the world's saves are backlogged no more are
+//! admitted. A world without requests costs one emptiness check per tick.
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -227,12 +227,17 @@ impl ChunkRequests {
 
     /// Runs before the world's chunk runtime ticks (and between ticks): applies the finished
     /// lookups and gives the waiting chunks their tickets while fewer than [`MAX_ADMITTED`]
-    /// have one; whether it gave any.
+    /// have one; whether it gave any. While the saves are backlogged none get one: the chunks
+    /// they would make could not unload until the disk caught up, so they would only pile up
+    /// in memory.
     pub fn admit(&mut self, chunks: &mut Chunks) -> bool {
         if self.chunks.is_empty() {
             return false;
         }
         self.apply_lookups();
+        if chunks.saves_backlogged() {
+            return false;
+        }
         let mut gave = false;
         while self.admitted.len() < MAX_ADMITTED
             && let Some(pos) = self.queue.pop_front()
