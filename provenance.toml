@@ -703,3 +703,8 @@ path = "crates/soulshale-game/src/mob/living/travel.rs"
 source = "pumpkin"
 anchor = "let mut bounced = restitution > 0.0 && (x_collision || z_collision);"
 reason = "vanilla-port"
+[[clone]]
+path = "crates/soulshale-game/src/mob/boss/dragon/mod.rs"
+source = "pumpkin"
+anchor = "pub const PARTS: [(f32, f32); 8] = ["
+reason = "vanilla-data"
