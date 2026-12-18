@@ -163,6 +163,7 @@ pub(crate) fn run(
         | SoulshaleOp::PluginsLoad => super::plugin_manager::run(op, parsed, source, server),
         SoulshaleOp::Tunnel
         | SoulshaleOp::TunnelOn
+        | SoulshaleOp::TunnelOnConfirm
         | SoulshaleOp::TunnelOff
         | SoulshaleOp::TunnelName => super::tunnel_cmd::run(op, parsed, source, frame),
         // The operator subcommands.

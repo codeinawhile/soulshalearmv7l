@@ -59,6 +59,9 @@ const PRODUCTION = {
 const RELAY_DOMAIN = 'tunnel.soulshale.org';
 const RELAY_NODE = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?\.relays\.tunnel\.soulshale\.org$/;
 const DEVELOPER = ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname);
+// The operator's relays whose `/fetch` may answer Mojang's session checks: that answer decides
+// who joins under which name, so no other relay may give it.
+const OPERATOR_API_RELAYS = ['https://tunnel.soulshale.org:25581'];
 let endpoints = { ...PRODUCTION };
 let developerEnv = {};
 let wasmUrl = new URL('./soulshale-web.wasm', import.meta.url).href;
@@ -371,7 +374,7 @@ function runOptions(value, { memoryMiB, env = {}, relay }) {
     },
     gateway: endpoints.gateway,
     preferredGateway: preferredGateway(relay),
-    apiRelay: endpoints.apiRelay,
+    apiRelay: operatorApiRelay(endpoints.apiRelay),
     spawn: (kind) => new Worker(new URL(`./${kind}.js`, import.meta.url), { type: 'module' }),
     channel: () => {
       const c = new MessageChannel();
@@ -627,6 +630,13 @@ async function launch(value, { memoryMiB, tunnelTicket, relay, compiledModule, l
   return session;
 }
 
+// Whether the console output holds the answer to `save-all`: a log line (`[time] [thread/LEVEL]: `,
+// the console's feedback behind `System chat: `) that is exactly it, so no chat line of a
+// player can fake it.
+export function confirmsSave(output) {
+  return /^\[[^\]\n]*\] \[[^\]\n]*\]: (?:System chat: )?Saved the game\r?$/m.test(output);
+}
+
 async function saveBarrier(server, listeners, work) {
   let done;
   const saved = new Promise((resolve, reject) => {
@@ -637,7 +647,7 @@ async function saveBarrier(server, listeners, work) {
     let output = '';
     const listener = (kind, payload) => {
       // The answer to `save-all flush` (a `saved` event may come from an autosave meanwhile).
-      if (kind === 'output' && /Saved the game/.test((output = (output + payload).slice(-4096)))) {
+      if (kind === 'output' && confirmsSave((output = (output + payload).slice(-4096)))) {
         clearTimeout(timer);
         listeners.delete(listener);
         resolve();
@@ -960,3 +970,16 @@ export const folder = {
 
 // Whether this page may `configure` (it runs on the developer's machine).
 export const developer = DEVELOPER;
+
+// The API relay prefix the server may use: one of the operator's relays (`/fetch?url=`), any
+// on a developer page; else none (Mojang's APIs then fail, and no one can join).
+export function operatorApiRelay(prefix, developerPage = DEVELOPER) {
+  if (!prefix || developerPage) return prefix || '';
+  try {
+    const url = new URL(prefix);
+    const ok = OPERATOR_API_RELAYS.includes(url.origin) && url.pathname === '/fetch' && url.search === '?url=' && !url.hash;
+    return ok ? prefix : '';
+  } catch {
+    return '';
+  }
+}
