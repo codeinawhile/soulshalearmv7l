@@ -947,20 +947,36 @@ impl Chunks {
     /// Applies finished jobs and ticket changes, starts new jobs and unloads unneeded chunks.
     /// With an inline executor this runs until nothing can make progress.
     pub fn tick(&mut self) {
-        self.tick_runtime(true);
+        Self::tick_runtime(self, |chunks| chunks, true, |_, _| {});
     }
 
     /// [`Chunks::tick`] while the server prepares its levels (`prepareLevels`, before the first
     /// tick): chunks load and become full, but start ticking only with the first tick, like
     /// Vanilla's ticking chunks, so their stored ticks join the queues at its game time.
     pub fn prepare_tick(&mut self) {
-        self.tick_runtime(false);
+        Self::tick_runtime(self, |chunks| chunks, false, |_, _| {});
     }
 
-    fn tick_runtime(&mut self, start_ticking: bool) {
-        self.tick += 1;
-        self.generated_full.clear();
-        self.with_system(|system, world| {
+    /// Like [`Chunks::tick`], lending the owning level read-only while the chunks selected
+    /// for removal are still live. The callback sees the same batch the runtime removes.
+    pub fn tick_with_unloads<L>(
+        level: &mut L,
+        chunks: fn(&mut L) -> &mut Self,
+        before_unload: impl FnOnce(&L, &[ChunkPos]),
+    ) {
+        Self::tick_runtime(level, chunks, true, before_unload);
+    }
+
+    fn tick_runtime<L>(
+        level: &mut L,
+        chunks: fn(&mut L) -> &mut Self,
+        start_ticking: bool,
+        before_unload: impl FnOnce(&L, &[ChunkPos]),
+    ) {
+        let runtime = chunks(level);
+        runtime.tick += 1;
+        runtime.generated_full.clear();
+        let batch = runtime.with_system(|system, world| {
             // Everything waiting goes live now.
             system.start_tick(world);
             for _ in 0..1024 {
@@ -976,13 +992,20 @@ impl Chunks {
             }
             // What changed since the last tick ended (tasks between ticks).
             system.start_relights(world);
-            world.unload(system);
+            world.ready_to_unload(system)
         });
-        self.check_visibility(false);
-        self.note_cooled();
-        self.run_cold();
-        self.trim_when_idle();
-        self.free_dead();
+        if let Some(Some((save_allowed, ready))) = batch {
+            if !ready.is_empty() {
+                before_unload(level, &ready);
+            }
+            chunks(level).with_system(|system, world| world.unload(system, save_allowed, ready));
+        }
+        let runtime = chunks(level);
+        runtime.check_visibility(false);
+        runtime.note_cooled();
+        runtime.run_cold();
+        runtime.trim_when_idle();
+        runtime.free_dead();
     }
 
     /// The visibility of a chunk (`ChunkMap.onFullChunkStatusChange`): hidden unless it is

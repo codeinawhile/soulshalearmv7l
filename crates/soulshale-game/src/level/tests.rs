@@ -242,6 +242,62 @@ impl Held {
 }
 
 #[test]
+fn chunk_unload_waits_for_light_and_fires_once() {
+    use crate::hooks::{Event, EventKind, GameHooks, HookWorld};
+    use std::sync::atomic::AtomicUsize;
+
+    const TARGET: ChunkPos = ChunkPos::new(21, 0);
+    struct Count(AtomicUsize);
+    impl GameHooks for Count {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::ChunkUnload
+        }
+
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            if event.kind == EventKind::ChunkUnload
+                && event.pos == BlockPos::new(TARGET.x, 0, TARGET.z)
+            {
+                assert!(world.level.unwrap().chunks.is_loaded_full(TARGET));
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let held = Arc::new(Held::default());
+    let mut level = level_on(
+        Behaviours::vanilla(),
+        |info| Arc::new(FlatGenerator::classic(info)),
+        held.clone(),
+    );
+    let ticket = level.chunks.add_ticket(ChunkPos::new(20, 0), 31);
+    for _ in 0..4 {
+        level.tick_chunk_runtime();
+    }
+    let count = Arc::new(Count(AtomicUsize::new(0)));
+    level.set_hooks(count.clone());
+    held.hold.store(true, Ordering::Relaxed);
+    level
+        .chunks
+        .set_block(BlockPos::new(335, -60, 8), ids::GLOWSTONE.default_state().0)
+        .unwrap();
+    level.chunks.end_tick();
+    level.chunks.remove_ticket(ticket);
+    level.tick_chunk_runtime();
+    assert!(level.chunks.request_unload(TARGET, true));
+    for _ in 0..5 {
+        level.chunks.purge_stale_tickets();
+        level.tick_chunk_runtime();
+    }
+    assert!(level.chunks.is_loaded_full(TARGET));
+    assert_eq!(count.0.load(Ordering::Relaxed), 0);
+    held.hold.store(false, Ordering::Relaxed);
+    assert!(held.run());
+    level.tick_chunk_runtime();
+    assert!(!level.chunks.is_loaded_full(TARGET));
+    assert_eq!(count.0.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn chunks_going_live_between_ticks_end_as_in_the_next_tick() {
     let far = ChunkPos::new(8, 0);
     let run = |between: bool| {

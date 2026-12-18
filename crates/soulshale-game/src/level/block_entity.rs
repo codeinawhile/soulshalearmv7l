@@ -1068,19 +1068,24 @@ impl Level {
         let mut chunks = std::mem::take(&mut self.chunk_scratch);
         chunks.clear();
         self.chunks.unloading_next_tick(&mut chunks);
-        if let Some(hooks) = self.hooks_for(crate::hooks::EventKind::ChunkUnload) {
-            for &chunk in &chunks {
-                let mut ev = crate::hooks::Event {
-                    pos: BlockPos::new(chunk.x, 0, chunk.z),
-                    ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkUnload)
-                };
-                hooks.event(crate::hooks::HookWorld::of(self), &mut ev);
-            }
-        }
         for &chunk in &chunks {
             self.write_block_entities(chunk);
         }
-        self.chunks.tick();
+        soulshale_world::chunks::Chunks::tick_with_unloads(
+            self,
+            |level| &mut level.chunks,
+            |level, ready| {
+                if let Some(hooks) = level.hooks_for(crate::hooks::EventKind::ChunkUnload) {
+                    for &chunk in ready {
+                        let mut ev = crate::hooks::Event {
+                            pos: BlockPos::new(chunk.x, 0, chunk.z),
+                            ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkUnload)
+                        };
+                        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+                    }
+                }
+            },
+        );
         for &chunk in &chunks {
             if !self.chunks.is_loaded_full(chunk) {
                 self.block_entities.remove_chunk(chunk);
