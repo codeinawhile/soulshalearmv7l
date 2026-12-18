@@ -116,7 +116,7 @@ mod world_queries;
 mod worlds;
 
 pub use bedrock_forms::BedrockForms;
-pub use chunk_requests::tick_chunk_runtime;
+pub use chunk_requests::{between_ticks, tick_chunk_runtime};
 pub use chunk_state::PluginTickets;
 pub use client_events::{connection_close, server_command, spawn_location, unknown_command};
 pub use data::registry_changes;
