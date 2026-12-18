@@ -1097,7 +1097,7 @@ fn random_spawn_mob_at<'t, R: Round>(
     if category == Category::WaterAmbient
         && table
             .biome(round.level().biome(pos))
-            .is_some_and(|b| b.is("minecraft:reduced_water_ambient_spawns"))
+            .is_some_and(|b| b.is(soulshale_data::tags::biome::REDUCE_WATER_AMBIENT_SPAWNS))
         && round.random().next_float() < 0.98
     {
         return None;

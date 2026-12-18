@@ -227,7 +227,11 @@ pub fn cold_variant_rules(
     reason: SpawnReason,
 ) -> bool {
     let can_spawn = monster_rules(kind, level, env, pos, random, reason);
-    if biome_is(level, pos, "minecraft:spawns_cold_variants_underground") {
+    if biome_is(
+        level,
+        pos,
+        soulshale_data::tags::biome::SPAWNS_COLD_VARIANTS_UNDERGROUND,
+    ) {
         return can_spawn;
     }
     let mut sky = BlockPos::new(pos.x, pos.y + 1, pos.z);
@@ -281,7 +285,11 @@ fn drowned_spawn_rules(
     if can_spawn && (is_spawner(reason) || reason == SpawnReason::Reinforcement) {
         return true;
     }
-    let frequent = biome_is(level, pos, "minecraft:more_frequent_drowned_spawns");
+    let frequent = biome_is(
+        level,
+        pos,
+        soulshale_data::tags::biome::MORE_FREQUENT_DROWNED_SPAWNS,
+    );
     if frequent {
         random.next_int_bounded(15) == 0 && can_spawn
     } else {
@@ -290,7 +298,7 @@ fn drowned_spawn_rules(
 }
 
 /// Whether the biome at `pos` is in a tag (with the installed spawn table).
-pub fn biome_is(level: &Level, pos: BlockPos, tag: &str) -> bool {
+pub fn biome_is(level: &Level, pos: BlockPos, tag: soulshale_data::tags::BiomeTag) -> bool {
     crate::mob::spawn::biome_at(level, pos).is_some_and(|b| b.is(tag))
 }
 

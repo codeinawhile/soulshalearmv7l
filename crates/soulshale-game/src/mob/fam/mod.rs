@@ -145,7 +145,7 @@ impl<'a> SpawnContext<'a> {
     }
 
     /// `biome.is(tag)`; `false` without a biome.
-    pub fn biome_is(&self, tag: &str) -> bool {
+    pub fn biome_is(&self, tag: soulshale_data::tags::BiomeTag) -> bool {
         self.biome.is_some_and(|b| b.is(tag))
     }
 }

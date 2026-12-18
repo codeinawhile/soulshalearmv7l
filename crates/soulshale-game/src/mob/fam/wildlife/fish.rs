@@ -223,7 +223,7 @@ pub(super) fn tropical_rules(level: &Level, pos: BlockPos) -> bool {
         && (crate::mob::fam::undead::zombies::biome_is(
             level,
             pos,
-            "minecraft:allows_tropical_fish_spawns_at_any_height",
+            soulshale_data::tags::biome::ALLOWS_TROPICAL_FISH_SPAWNS_AT_ANY_HEIGHT,
         ) || surface_water_rules(level, pos))
 }
 

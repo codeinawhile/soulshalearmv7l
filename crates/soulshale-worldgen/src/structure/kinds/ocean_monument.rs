@@ -70,7 +70,10 @@ pub struct OceanMonumentStructure {
 
 impl StructureType for OceanMonumentStructure {
     fn parse(_json: &Value, parser: &mut StructureParser<'_>) -> Result<Self, Error> {
-        let tag = Value::String("#minecraft:required_ocean_monument_surrounding".to_owned());
+        let tag = Value::String(format!(
+            "#{}",
+            soulshale_data::tags::biome::REQUIRED_OCEAN_MONUMENT_SURROUNDING.name()
+        ));
         Ok(Self {
             surrounding: parser.biome_filter(&tag)?,
         })

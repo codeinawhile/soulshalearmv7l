@@ -365,6 +365,12 @@ pub fn check_spawn_rules(
     random: &mut LegacyRandom,
     reason: SpawnReason,
 ) -> bool {
+    // Peaceful rejects the types built with `notInPeaceful()` before any rule draws.
+    if level.settings.difficulty == crate::rules::Difficulty::Peaceful
+        && !kind.allowed_in_peaceful()
+    {
+        return false;
+    }
     super::super::fam::check_spawn_rules(kind, level, env, pos, random, reason)
 }
 

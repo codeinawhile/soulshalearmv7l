@@ -325,7 +325,7 @@ fn drowned_finalize(
         && m.equipment.holds(items::TRIDENT.0)
         && m.random.next_float() < 0.5
         && !m.baby
-        && !ctx.biome_is("minecraft:more_frequent_drowned_spawns")
+        && !ctx.biome_is(soulshale_data::tags::biome::MORE_FREQUENT_DROWNED_SPAWNS)
     {
         let mut nautilus = MobData::new(
             Kind::ZombieNautilus,
