@@ -855,7 +855,7 @@
     },
     {
       "name": "Performance: Distances › Simulation Distance",
-      "description": "Simulation distance in chunks; \"vanilla\" uses `simulation-distance` of server.properties. The performance profile sets 8: the 128-block sphere mob farms are built for keeps ticking, a third fewer chunks tick per player. Applies to every world. Range: 2 to 32. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.distances.simulation-distance.",
+      "description": "Simulation distance in chunks; \"vanilla\" (every profile) uses `simulation-distance` of server.properties. Deviation with a lower value: fewer chunks tick per player, and farms, redstone and chunk loaders outside the distance stand still while no player is near them. Applies to every world. Range: 2 to 32. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.distances.simulation-distance.",
       "env_variable": "SOULSHALE_PERFORMANCE__DISTANCES__SIMULATION_DISTANCE",
       "default_value": "",
       "user_viewable": true,
@@ -1795,7 +1795,7 @@
     },
     {
       "name": "Performance: Overload › Min Simulation Distance",
-      "description": "Lowest simulation distance the regulator steps down to; \"disabled\" keeps it. Applies to every world. Range: 2 to 32. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: disabled). soulshale.toml: performance.overload.min-simulation-distance.",
+      "description": "Lowest simulation distance the regulator steps down to under overload, one chunk per level. Deviation: farms, redstone and chunk loaders outside the lowered distance stand still while no player is near them. \"disabled\" (every profile but `spigot`) keeps the simulation distance. Applies to every world. Range: 2 to 32. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: disabled). soulshale.toml: performance.overload.min-simulation-distance.",
       "env_variable": "SOULSHALE_PERFORMANCE__OVERLOAD__MIN_SIMULATION_DISTANCE",
       "default_value": "",
       "user_viewable": true,
