@@ -301,7 +301,8 @@ fn live_player_and_transferable_storage_conserve_items() {
             input: ContainerInput::Pickup,
             changed: Vec::new(),
             carried: soulshale_protocol::packets::play::serverbound::HashedStack { item: None },
-        },
+        }
+        .into(),
     ));
     assert!(remote.tick(&mut level, &mut second));
     assert_eq!(super::cursor(&level, viewer), Some(stack("emerald", 7)));
@@ -440,7 +441,8 @@ fn detached_storage_follows_its_players_and_never_the_replacement() {
                     carried: soulshale_protocol::packets::play::serverbound::HashedStack {
                         item: None,
                     },
-                },
+                }
+                .into(),
             ));
         assert!(binding.tick(&mut home, &mut target));
         assert_eq!(store.deposits(), [(0, 0xABCD, count)]);
