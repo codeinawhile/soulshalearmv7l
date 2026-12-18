@@ -2,7 +2,11 @@
 //! machine with the same driver for both (scripts/bench/pregen-ab.py): fresh world with a fixed
 //! seed, the server pinned to the same CPUs, a warm-up area, then the measured square area per
 //! worker count and radius. Each run of a side starts the server once per worker count and
-//! radius; `ab` alternates the sides (A B, B A, ...) under its one hold of the lock.
+//! radius; `ab` alternates the sides (A B, B A, ...) under its one hold of the lock. With
+//! `--chunky` each also pregenerates the same areas with the Bukkit plugin Chunky (plugin chunk
+//! requests through the Open Bukkit Layer, which the server sets up itself), with
+//! `--chunky-working <n,...>` also with that many chunks in flight (Chunky's
+//! `chunky.maxWorkingCount`).
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -23,14 +27,24 @@ pub(super) struct Args {
     workers: String,
     radius: String,
     cpus: String,
+    /// `--chunky`: the Chunky jar, staged in the run directory by the caller.
+    pub(super) chunky: Option<std::path::PathBuf>,
+    /// Whether `--chunky` was given.
+    pub(super) wants_chunky: bool,
+    /// `--chunky-working`: Chunky's chunks in flight of the extra Chunky runs.
+    working: Vec<String>,
 }
 
-/// Reads `pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto]`.
+/// Reads `pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
+/// [--chunky-working <n,...>]`.
 pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     let mut a = Args {
         workers: "1,4".into(),
         radius: "1024".into(),
         cpus: "auto".into(),
+        chunky: None,
+        wants_chunky: false,
+        working: Vec::new(),
     };
     let numbers = |arg: &str, v: &str| -> Result<String> {
         let ok = v.split(',').all(|n| n.parse::<u32>().is_ok_and(|n| n >= 1));
@@ -44,6 +58,10 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     };
     let mut it = inner.iter().skip(1);
     while let Some(arg) = it.next() {
+        if *arg == "--chunky" {
+            a.wants_chunky = true;
+            continue;
+        }
         let value = it
             .next()
             .copied()
@@ -51,6 +69,10 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
         match *arg {
             "--workers" => a.workers = numbers(arg, value)?,
             "--radius" => a.radius = numbers(arg, value)?,
+            "--chunky-working" => {
+                a.working = numbers(arg, value)?.split(',').map(str::to_owned).collect();
+                a.wants_chunky = true;
+            }
             "--cpus" => {
                 let list = !value.is_empty()
                     && value
@@ -65,7 +87,8 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
             }
             other => {
                 return Err(format!(
-                    "pregen: unknown argument {other} (--workers, --radius, --cpus)"
+                    "pregen: unknown argument {other} (--workers, --radius, --cpus, --chunky, \
+                     --chunky-working)"
                 ));
             }
         }
@@ -73,9 +96,14 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     Ok(a)
 }
 
-/// Puts both builds and the driver on `host` (under the pair's lock): `run/A`, `run/B`, each
-/// with the shared `cache`.
-pub(super) fn prepare(host: &str, binaries: [&Path; 2], driver: &Path) -> Result<()> {
+/// Puts both builds, the driver and the Chunky jar of `--chunky` on `host` (under the pair's
+/// lock): `run/A`, `run/B`, each with the shared `cache`.
+pub(super) fn prepare(
+    host: &str,
+    binaries: [&Path; 2],
+    driver: &Path,
+    chunky: Option<&Path>,
+) -> Result<()> {
     ssh(
         host,
         &format!(
@@ -91,6 +119,9 @@ pub(super) fn prepare(host: &str, binaries: [&Path; 2], driver: &Path) -> Result
             &format!("cat > {dest} && chmod 755 {dest}"),
             Some(binary),
         )?;
+    }
+    if let Some(jar) = chunky {
+        ssh(host, &format!("cat > {REMOTE}/run/Chunky.jar"), Some(jar))?;
     }
     ssh(
         host,
@@ -109,8 +140,16 @@ pub(super) fn cleanup(host: &str) {
 /// One run of side `label` (A or B): every worker count and radius; `{"runs": [...]}` with
 /// one driver line each. A failed run (crash, timeout) keeps the lines it got.
 pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
+    let mut modes = String::from("builtin");
+    if a.chunky.is_some() {
+        modes.push_str(",chunky");
+        for n in &a.working {
+            modes.push_str(",chunky");
+            modes.push_str(n);
+        }
+    }
     let cmd = format!(
-        "cd {REMOTE}/run && python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}'",
+        "cd {REMOTE}/run && python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' '{modes}'",
         a.cpus, a.workers, a.radius
     );
     let out = Command::new("ssh")
@@ -140,7 +179,10 @@ pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
 pub(super) fn metrics(result: &Value) -> Vec<(String, Option<f64>)> {
     let mut out = Vec::new();
     for r in result["runs"].as_array().into_iter().flatten() {
-        let n = format!("{} workers r{}", r["threads"], r["radius"]);
+        let mut n = format!("{} workers r{}", r["threads"], r["radius"]);
+        if let Some(mode) = r["mode"].as_str().filter(|&m| m != "builtin") {
+            n = format!("{mode} {n}");
+        }
         let m = &r["measured"];
         out.push((format!("{n}: chunks/s"), m["chunks_per_s"].as_f64()));
         out.push((format!("{n}: CPU ms/chunk"), m["cpu_ms_per_chunk"].as_f64()));

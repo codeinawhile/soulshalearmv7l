@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Pre-generation run of one Soulshale build for `cargo xtask ab -- pregen` (runs on the A/B machine).
 
-usage: pregen-ab.py <server dir> <cpus|auto> <workers,...> <radius,...>
+usage: pregen-ab.py <server dir> <cpus|auto> <workers,...> <radius,...> [builtin,chunky,chunky<n>]
 
 <server dir> holds the `soulshale` binary. Each run: fresh world (fixed seed), the server pinned
 to <cpus> (auto: one thread of each of the first five physical cores of this machine's cpuset),
 a warm-up area (radius 512 blocks around 0,0), then the measured area (square, radius R blocks
-around 1000000,1000000). One JSON line per worker count and radius: chunks/s, CPU ms per chunk
-(CPU time of the whole process tree), peak RSS and world size.
+around 1000000,1000000). One JSON line per mode, worker count and radius: chunks/s, CPU ms per
+chunk (CPU time of the whole process tree), peak RSS and world size. Modes: builtin (`/soulshale
+pregen`, default) and chunky (the same areas with the Bukkit plugin Chunky, `Chunky.jar` next to
+this script, through the Open Bukkit Layer the server sets up itself; its RSS includes the JVM),
+chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount).
 """
 import json, os, queue, re, shutil, subprocess, sys, threading, time
 
@@ -15,6 +18,8 @@ SEED = "114862964781274189"
 PORT = 30950
 TICK = os.sysconf("SC_CLK_TCK")
 DONE = re.compile(r"Pregeneration of .* finished: ([\d,.]+) chunks")
+CHUNKY_DONE = re.compile(r"Task finished for \S+\. Processed: ([\d,.]+) chunks")
+CHUNKY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Chunky.jar")
 READY = re.compile(r"Done \(|[Rr]eady|Listening|listening")
 
 
@@ -70,13 +75,25 @@ def rss_peak_mib(pid):
     return best
 
 
-def setup(folder):
-    for d in ("world", "logs", "soulshale-pregen.json"):
+def setup(folder, mode):
+    plugins, kept = os.path.join(folder, "plugins"), os.path.join(folder, "plugins.chunky")
+    if os.path.isdir(plugins):
+        # Left by a Chunky run that ended early: kept for the next one.
+        shutil.rmtree(kept, ignore_errors=True)
+        os.rename(plugins, kept)
+    for d in ("world", "logs", "soulshale-pregen.json", "plugins.chunky/Chunky"):
         p = os.path.join(folder, d)
         if os.path.isdir(p):
             shutil.rmtree(p)
         elif os.path.exists(p):
             os.remove(p)
+    if mode.startswith("chunky"):
+        # The layer and its Java runtime stay between Chunky runs (set up by the first); the
+        # built-in runs have no plugins.
+        if os.path.isdir(kept):
+            os.rename(kept, plugins)
+        os.makedirs(plugins, exist_ok=True)
+        shutil.copy(CHUNKY, os.path.join(plugins, "Chunky.jar"))
     with open(os.path.join(folder, "server.properties"), "w") as f:
         f.write(f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={PORT}\nlevel-seed={SEED}\n"
                 "view-distance=10\nsimulation-distance=10\nmotd=bench\npause-when-empty-seconds=-1\n")
@@ -84,10 +101,20 @@ def setup(folder):
         f.write("eula=true\n")
 
 
-def run(folder, cpus, threads, radius):
-    setup(folder)
+def commands(mode, x, z, r):
+    if mode.startswith("chunky"):
+        return ("chunky world world", f"chunky center {x} {z}", f"chunky radius {r}",
+                "chunky shape square", "chunky start"), CHUNKY_DONE
+    return (f"soulshale pregen start center {x} {z} radius {r} shape square",
+            "soulshale pregen confirm"), DONE
+
+
+def run(folder, cpus, threads, radius, mode):
+    setup(folder, mode)
     env = dict(os.environ, SOULSHALE_EULA="true", SOULSHALE_COLOR="never",
                SOULSHALE_PERFORMANCE__THREADS__COMPUTE=str(threads))
+    if mode.startswith("chunky") and mode != "chunky":
+        env["OPENBUKKIT_JVM_OPTIONS"] = f"-Dchunky.maxWorkingCount={int(mode[6:])}"
     p = subprocess.Popen(["taskset", "-c", cpus, "./soulshale"], cwd=folder, env=env,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, bufsize=1)
@@ -118,17 +145,20 @@ def run(folder, cpus, threads, radius):
                 raise SystemExit(f"timeout waiting for {rx.pattern}\n" + "\n".join(tail[-40:]))
 
     t0 = time.monotonic()
-    wait(READY, 300)
+    # The first Chunky run sets up the layer and its Java runtime (downloads).
+    wait(READY, 900 if mode.startswith("chunky") else 300)
     time.sleep(3)
-    res = {"threads": threads, "radius": radius, "cpus": cpus, "ready_s": round(time.monotonic() - t0, 1)}
+    res = {"mode": mode, "threads": threads, "radius": radius, "cpus": cpus,
+           "ready_s": round(time.monotonic() - t0, 1)}
     for name, (x, z, r) in (("warmup", (0, 0, 512)), ("measured", (1000000, 1000000, radius))):
         c0 = cpu_s(p.pid)
         s = time.monotonic()
-        for c in (f"soulshale pregen start center {x} {z} radius {r} shape square", "soulshale pregen confirm"):
+        cmds, done = commands(mode, x, z, r)
+        for c in cmds:
             p.stdin.write(c + "\n")
             p.stdin.flush()
             time.sleep(0.2)
-        t, m = wait(DONE, 7200)
+        t, m = wait(done, 7200)
         secs = t - s
         n = int(re.sub(r"[,.]", "", m.group(1)))
         used = cpu_s(p.pid) - c0
@@ -145,15 +175,19 @@ def run(folder, cpus, threads, radius):
     world = os.path.join(folder, "world")
     res["world_mib"] = round(sum(os.path.getsize(os.path.join(dp, f))
                                  for dp, _, fs in os.walk(world) for f in fs) / 2**20, 1)
+    if mode.startswith("chunky"):
+        os.rename(os.path.join(folder, "plugins"), os.path.join(folder, "plugins.chunky"))
     print(json.dumps(res), flush=True)
 
 
 def main():
     folder, cpus, workers, radii = sys.argv[1:5]
+    modes = sys.argv[5] if len(sys.argv) > 5 else "builtin"
     cpus = auto_cpus() if cpus == "auto" else cpus
-    for r in radii.split(","):
-        for t in workers.split(","):
-            run(folder, cpus, int(t), int(r))
+    for mode in modes.split(","):
+        for r in radii.split(","):
+            for t in workers.split(","):
+                run(folder, cpus, int(t), int(r), mode)
 
 
 main()

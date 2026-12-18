@@ -363,7 +363,7 @@ fn java_home() -> Option<PathBuf> {
 }
 
 /// Chunky (a common, small Bukkit plugin) from Modrinth, cached.
-fn chunky_jar(root: &Path) -> Result<PathBuf> {
+pub(crate) fn chunky_jar(root: &Path) -> Result<PathBuf> {
     let cache = soulshale_datagen::cache::cache_root(root).join("robustness");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let url = "https://api.modrinth.com/v2/project/chunky/version?loaders=%5B%22paper%22%5D";
