@@ -9,6 +9,9 @@ use soulshale_protocol::components::ids;
 
 use crate::io::{self, Reader, Result};
 
+mod tags;
+pub use tags::Tags;
+
 /// The entries of a little-endian NBT compound (Bedrock item user data), without the end tag.
 #[derive(Debug, Default)]
 struct Nbt(Vec<u8>);
@@ -242,78 +245,6 @@ impl Enchantments {
     pub fn java(&self, bedrock: u8) -> Option<i32> {
         let i = self.ids.iter().position(|&b| b == Some(bedrock))?;
         i32::try_from(i).ok()
-    }
-}
-
-/// Most tags and entries per tag kept from `update_tags`.
-const MAX_TAGS: usize = 4096;
-const MAX_TAG_ENTRIES: usize = 4096;
-
-/// The server's tags the item translation needs (`update_tags`): block tags for the
-/// can-place-on and can-break lists and the bundle items (`minecraft:bundles`, their contents
-/// are a Bedrock container). One copy is shared by all sessions with the same tags.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Tags {
-    blocks: rustc_hash::FxHashMap<Box<str>, Box<[u16]>>,
-    /// Item tags (recipes name them).
-    items: rustc_hash::FxHashMap<Box<str>, Box<[u16]>>,
-    bundles: Box<[u16]>,
-}
-
-impl Tags {
-    /// The tags of an `update_tags` packet; `None` if it has no block or item tags.
-    pub fn from_update(
-        registries: &[soulshale_protocol::packets::common::RegistryTags],
-    ) -> Option<Self> {
-        let find = |name: &str| registries.iter().find(|r| r.registry.as_str() == name);
-        let (blocks, items) = (find("minecraft:block"), find("minecraft:item"));
-        if blocks.is_none() && items.is_none() {
-            return None;
-        }
-        let ids = |e: &[i32]| -> Box<[u16]> {
-            e.iter()
-                .take(MAX_TAG_ENTRIES)
-                .filter_map(|&i| u16::try_from(i).ok())
-                .collect()
-        };
-        Some(Self {
-            blocks: blocks
-                .map(|r| {
-                    r.tags
-                        .iter()
-                        .take(MAX_TAGS)
-                        .map(|t| (Box::from(t.name.as_str()), ids(&t.entries.0)))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            items: items
-                .map(|r| {
-                    r.tags
-                        .iter()
-                        .take(MAX_TAGS)
-                        .map(|t| (Box::from(t.name.as_str()), ids(&t.entries.0)))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            bundles: items
-                .and_then(|r| {
-                    r.tags
-                        .iter()
-                        .find(|t| t.name.as_str() == "minecraft:bundles")
-                })
-                .map(|t| ids(&t.entries.0))
-                .unwrap_or_default(),
-        })
-    }
-
-    /// The Java items of an item tag (none if unknown).
-    pub fn item_tag(&self, name: &str) -> &[u16] {
-        self.items.get(name).map_or(&[], |items| items)
-    }
-
-    /// Whether a Java item is a bundle.
-    pub fn is_bundle(&self, item: u16) -> bool {
-        self.bundles.contains(&item)
     }
 }
 

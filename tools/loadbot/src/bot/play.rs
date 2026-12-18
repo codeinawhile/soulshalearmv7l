@@ -386,6 +386,8 @@ pub(super) async fn tick_moves(
         if let Some(text) = crate::control::addressed(bot.name, &text) {
             if text == "!view" {
                 conn.view.print(bot.name);
+            } else if text == "!skins" {
+                conn.view.print_skins(bot.name);
             } else if text == "!pickentity" {
                 // A middle click on the nearest mob the bot sees.
                 if let Some((id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {

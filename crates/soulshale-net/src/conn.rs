@@ -6,7 +6,7 @@ use crate::auth::{AuthResult, is_valid_player_name};
 use crate::connections::{Holds, LoginProfile};
 use crate::limits::{ByteBudget, ConnectionGuard, RateLimiter, admit_bytes, operator_exempt};
 use crate::outbound::{Out, Outbound};
-use crate::player::{Injected, Latency, LoginAnswer, LoginCheck};
+use crate::player::{Injected, Latency};
 use crate::velocity;
 
 mod forwarded;
@@ -177,9 +177,11 @@ mod handshake_tap;
 mod ping;
 use ping::status_hook;
 mod legacy_login;
+mod verdict;
 #[cfg(test)]
 use handshake_tap::handshake_protocol;
 use handshake_tap::tap_handshake;
+use verdict::login_answer;
 
 /// The packet tap's verdict on a received body: one load and branch without listeners.
 #[inline]
@@ -952,6 +954,7 @@ impl Conn {
         }
         let shared = Arc::clone(&self.shared);
         let mut threshold = self.shared.config.compression_threshold;
+        let before_key_exchange = self.before_key_exchange();
         // Set by a plugin while the hello passed the packet listeners; none after this.
         let given = self.login_profile.close();
         let profile = if let Some(profile) = self.vouched.clone() {
@@ -978,7 +981,7 @@ impl Conn {
                 profile.name
             );
             profile
-        } else if shared.keys.is_some() && self.adapter.is_some() {
+        } else if shared.keys.is_some() && before_key_exchange {
             self.legacy_encrypted_login(hello.name).await?
         } else if shared.keys.is_some() {
             self.encrypted_login(hello.name).await?
@@ -991,13 +994,13 @@ impl Conn {
             }
         };
 
-        let overridden = self.verify_login(&profile).await?;
+        let (overridden, profile) = self.verify_login(profile).await?;
         // 26.4: `setup_compression` only announces the threshold; both ends turn compression
         // on after `login_acknowledged` (the flag in `login_finished`).
         let compress = threshold >= 0 && self.vouched.is_none();
-        // Clients of older versions (the multi-version layer) turn compression on as soon as
-        // the threshold arrives.
-        let early = compress && self.adapter.is_some();
+        // Clients of versions before 26.4 (the multi-version layer) turn compression on as
+        // soon as the threshold arrives.
+        let early = compress && before_key_exchange;
         if compress {
             self.out.send(&login::SetupCompression { threshold });
         }
@@ -1035,11 +1038,9 @@ impl Conn {
     /// server join with the authentication digest, then encryption on both ends once the
     /// client confirmed `apply_options`.
     async fn encrypted_login(&mut self, name: String) -> Result<GameProfile> {
-        let exchange = soulshale_protocol::session::Exchange::server(
-            soulshale_protocol::PROTOCOL_VERSION,
-            true,
-        )
-        .map_err(|_| Error::Invalid("key exchange"))?;
+        // The exchange is bound to the client's protocol number (a translated 26.4 client's).
+        let exchange = soulshale_protocol::session::Exchange::server(self.client_protocol(), true)
+            .map_err(|_| Error::Invalid("key exchange"))?;
         self.out.send(&login::KeyRequest {
             salt: exchange.salt(),
             server_id: soulshale_protocol::session::SERVER_NAME.to_owned(),
@@ -1075,44 +1076,6 @@ impl Conn {
         self.out
             .control(Out::Encryption(*keys.server_to_client(), s2c));
         Ok(profile)
-    }
-
-    /// `verifyLoginAndFinishConnectionSetup`: the server thread admits or refuses the player
-    /// (`canPlayerLogin`, plugins) before `LoginFinished`, so a refusal is a login disconnect.
-    async fn verify_login(&mut self, profile: &GameProfile) -> Result<bool> {
-        let verdict = self.login_check(profile)?;
-        let verdict = match self.deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, verdict)
-                .await
-                .map_err(|_| End::Timeout)?,
-            None => verdict.await,
-        };
-        login_answer(verdict)
-    }
-
-    /// Hands the login of `profile` to the server thread; its answer arrives on the receiver.
-    fn login_check(
-        &self,
-        profile: &GameProfile,
-    ) -> Result<tokio::sync::oneshot::Receiver<LoginAnswer>> {
-        let (answer, verdict) = tokio::sync::oneshot::channel();
-        let check = LoginCheck {
-            profile: profile.clone(),
-            address: self.addr,
-            is_virtual: self.vouched.is_some(),
-            memory: self.memory,
-            proxy: self.standing,
-            connection: Arc::downgrade(&self.details),
-            answer,
-        };
-        if self.shared.logins.try_send(check).is_err() {
-            return Err(kick(Component::translatable(
-                "multiplayer.disconnect.server_full",
-                vec![],
-            )));
-        }
-        self.shared.wake_server();
-        Ok(verdict)
     }
 
     async fn authenticate(&mut self, name: String, hash: String) -> Result<GameProfile> {
@@ -1339,21 +1302,6 @@ enum Task {
     Plugins,
     /// `JoinWorldTask`: the client's `finish_configuration`.
     Join,
-}
-
-/// The server thread's answer to a login: whether it overrode its rules to admit it.
-fn login_answer(
-    verdict: std::result::Result<LoginAnswer, tokio::sync::oneshot::error::RecvError>,
-) -> Result<bool> {
-    match verdict {
-        Ok(LoginAnswer::Admit { overridden }) => Ok(overridden),
-        Ok(LoginAnswer::Refuse(reason)) => Err(End::Kick(reason)),
-        // The server dropped the check (it is stopping).
-        Err(_) => Err(kick(Component::translatable(
-            "multiplayer.disconnect.generic",
-            vec![],
-        ))),
-    }
 }
 
 /// `ServerboundResourcePackPacket.Action.isTerminal`.

@@ -457,7 +457,7 @@ fn on_relation(relation: Relation, source: &CommandSource, env: &Env<'_>) -> Vec
                 .or_else(|| {
                     ents.player(own)
                         .and_then(|p| p.survival.last_hurt_by_mob)
-                        .map(|(id, _)| id)
+                        .and_then(|(id, _)| id)
                 })
                 .or_else(|| soulshale_game::decoration::last_attacker(ents, own))
                 .into_iter()

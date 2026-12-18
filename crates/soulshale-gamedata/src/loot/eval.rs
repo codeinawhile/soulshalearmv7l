@@ -1,8 +1,8 @@
 //! Evaluation of tables, pools, entries and conditions.
 
 use super::{
-    Candidate, Cond, EntityTarget, Entry, EntryKind, Eval, FloatRange, Func, IntRange,
-    ItemPredicate, ItemSet, Leaf, MAX_DEPTH, Pool, Table, TableRef, all_component_types,
+    CONTENTS_OVERFLOW, Candidate, Cond, EntityTarget, Entry, EntryKind, Eval, FloatRange, Func,
+    IntRange, ItemPredicate, ItemSet, Leaf, MAX_DEPTH, Pool, Table, TableRef, all_component_types,
     any_enchantment, block_matches, entry_weight,
 };
 use soulshale_base::Vec3;
@@ -197,6 +197,17 @@ impl<'t> Eval<'t, '_> {
         }
     }
 
+    /// After a failed evaluation: drops what it put out since `mark` and gives the error
+    /// ([`CONTENTS_OVERFLOW`]), where Vanilla's evaluation throws.
+    pub(super) fn drop_failed(&mut self, mark: usize) -> Result<(), String> {
+        if !self.failed {
+            return Ok(());
+        }
+        log::warn!("loot: {CONTENTS_OVERFLOW}; the evaluation drops nothing");
+        self.out.truncate(mark);
+        Err(CONTENTS_OVERFLOW.to_owned())
+    }
+
     /// `LootPoolEntry.createItemStack`.
     pub(super) fn create(
         &mut self,
@@ -261,6 +272,9 @@ impl<'t> Eval<'t, '_> {
             if let Some(&f) = self.post.get(i) {
                 self.apply(game_data, f, &mut stack);
             }
+        }
+        if self.failed {
+            return;
         }
         if stack.is_empty() {
             if self.keep_empty {

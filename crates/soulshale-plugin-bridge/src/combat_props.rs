@@ -440,16 +440,19 @@ fn death_message(w: &mut PluginWorld<'_>, entity: u128) -> Result<String> {
     super::entity_gap_acts::in_world(w, entity, |_, ents, env, _, id| {
         use soulshale_game::mob::attacker_name;
         let credit = if let Some(p) = ents.player(id) {
+            // The name it hurt with while the credit is in another world.
             soulshale_game::survival::kill_credit(&p.survival)
+                .and_then(|c| attacker_name(ents, env, c))
+                .map(|a| a.name)
+                .or_else(|| soulshale_game::survival::kill_credit_name(&p.survival))
         } else {
             ents.mob(id)
                 .and_then(|m| m.last_hurt_by_player.or(m.last_hurt_by_mob))
+                .and_then(|c| attacker_name(ents, env, c))
+                .map(|a| a.name)
         };
         let victim = attacker_name(ents, env, id)
             .map_or_else(soulshale_protocol::text::Component::empty, |a| a.name);
-        let credit = credit
-            .and_then(|c| attacker_name(ents, env, c))
-            .map(|a| a.name);
         out = Some(t.death_message(env.types, victim, credit).to_json_string());
         true
     })?;

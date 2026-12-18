@@ -1163,6 +1163,9 @@ struct Eval<'t, 'x> {
     /// Empty results (a `discard` modifier) stay in the output as empty stacks, as
     /// `LootTable.getRandomItems` passes them on (`/loot`).
     keep_empty: bool,
+    /// A modifier failed as Vanilla's throws (a bundle weight overflow): the evaluation
+    /// stops and its results are dropped.
+    failed: bool,
 }
 
 /// An item modifier (`LootItemFunction`, a list is a sequence) parsed on its own.
@@ -1210,6 +1213,7 @@ impl<'a> LootEval<'a> {
             depth: 0,
             allow_additional_cost: self.additional_cost_allowed,
             keep_empty: false,
+            failed: false,
         }
     }
 }
@@ -1244,7 +1248,12 @@ impl LootFunction {
     ) {
         let mut out = Vec::new();
         let mut e = eval.eval(&mut out);
+        let before = stack.clone();
         e.apply(data, &self.0, stack);
+        if e.failed {
+            log::warn!("loot: an item modifier failed (bundle weight overflow)");
+            *stack = before;
+        }
     }
 }
 
