@@ -33,6 +33,17 @@ impl Chunks {
         )
     }
 
+    /// Adds the load ticket ahead of a fast player (the circle shape's lead): the chunks the
+    /// client will see there, without the simulation distance's square, since no simulation
+    /// ticket follows it.
+    pub fn add_lead_ticket(&mut self, pos: ChunkPos) -> TicketId {
+        let level = match &self.lead_shape {
+            TicketShape::Square => self.player_ticket_level(),
+            TicketShape::Area(area) => area.full_level(),
+        };
+        self.add_shaped_ticket(pos, level, self.lead_shape.clone(), Source::Player)
+    }
+
     fn add_shaped_ticket(
         &mut self,
         pos: ChunkPos,

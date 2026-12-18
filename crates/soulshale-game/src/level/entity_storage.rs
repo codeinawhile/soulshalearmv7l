@@ -36,6 +36,7 @@ use soulshale_world::chunks::Visibility;
 use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, NewEntity, Rotation};
 
 use super::Level;
+use super::tiles::Fork;
 use crate::state::entities::PERSISTENT_DATA;
 use crate::state::entities::{FallingBlockData, PrimedTntData};
 use crate::state::item_entity::ItemData;
@@ -429,8 +430,16 @@ impl Level {
     /// Writes the live entities of a chunk and its parked ones back into the chunk's stored
     /// entities (`storeChunkSections`).
     pub(super) fn write_entities(&mut self, chunk: ChunkPos) {
+        if let Some(list) = self.entity_list(chunk) {
+            self.put_entities(chunk, list);
+        }
+    }
+
+    /// The entity list [`Level::write_entities`] writes into `chunk`: `None` if it is not
+    /// loaded full. Reads only, so a save point works it out on several threads.
+    fn entity_list(&self, chunk: ChunkPos) -> Option<Vec<Arc<[u8]>>> {
         if !self.chunks.is_loaded_full(chunk) {
-            return;
+            return None;
         }
         let ids: Vec<EntityId> = self
             .entities
@@ -456,6 +465,10 @@ impl Level {
         if let Some(parked) = self.parked_entities.get(&chunk) {
             list.extend(parked.iter().cloned());
         }
+        Some(list)
+    }
+
+    fn put_entities(&mut self, chunk: ChunkPos, list: Vec<Arc<[u8]>>) {
         if list.is_empty() {
             self.entity_chunks.remove(&chunk);
         } else {
@@ -950,7 +963,7 @@ impl Level {
     }
 
     /// Writes the entities of every chunk that has or had entities back (before a save).
-    pub(super) fn write_all_entities(&mut self) {
+    pub(super) fn write_all_entities(&mut self, fork: &Fork<'_>) {
         let mut chunks: Vec<ChunkPos> = self.entity_chunks.iter().copied().collect();
         chunks.extend(
             self.entities
@@ -961,13 +974,20 @@ impl Level {
         );
         chunks.sort_unstable_by_key(|c| (c.x, c.z));
         chunks.dedup();
-        for chunk in chunks {
+        // Hidden chunks first: unloading their entities can load chunks.
+        chunks.retain(|&chunk| {
             if self.chunks.visibility(chunk) == Visibility::Hidden {
                 self.unload_hidden_entities(chunk);
-            } else if self.chunks.entities_loaded(chunk) {
-                // Chunks whose entities are still loading keep their stored entities
-                // (`storeChunkSections` of a pending chunk).
-                self.write_entities(chunk);
+                return false;
+            }
+            // Chunks whose entities are still loading keep their stored entities
+            // (`storeChunkSections` of a pending chunk).
+            self.chunks.entities_loaded(chunk)
+        });
+        let lists = super::block_entity::fork_map(fork, &chunks, |chunk| self.entity_list(chunk));
+        for (chunk, list) in chunks.into_iter().zip(lists) {
+            if let Some(list) = list {
+                self.put_entities(chunk, list);
             }
         }
         let store = &self.entities.store;

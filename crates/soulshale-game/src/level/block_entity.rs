@@ -18,6 +18,7 @@ use soulshale_nbt::{Compound, Tag};
 
 use super::Level;
 use super::game_event::Listener;
+use super::tiles::Fork;
 use super::timings::{BlockCost, Timer, Untimed};
 use crate::block::bell::Bell;
 use crate::block::lectern::Lectern;
@@ -1032,9 +1033,15 @@ impl Level {
     /// their stored data, stored data of modelled kinds without a live block entity and of
     /// blocks that no longer have that block entity goes.
     fn write_block_entities(&mut self, chunk: ChunkPos) {
-        let Some(stored) = self.chunks.stored_block_entities(chunk).map(<[_]>::to_vec) else {
-            return;
-        };
+        if let Some(list) = self.block_entity_list(chunk) {
+            self.put_block_entities(chunk, list);
+        }
+    }
+
+    /// The block entity list [`Level::write_block_entities`] writes into `chunk`: `None` if
+    /// the chunk keeps none. Reads only, so a save point works it out on several threads.
+    fn block_entity_list(&self, chunk: ChunkPos) -> Option<Vec<BlockEntityData>> {
+        let stored = self.chunks.stored_block_entities(chunk)?.to_vec();
         let mut list: Vec<BlockEntityData> = stored
             .into_iter()
             .filter(|data| {
@@ -1061,12 +1068,21 @@ impl Level {
                 nbt: bytes.into(),
             });
         }
-        let unchanged = self.chunks.stored_block_entities(chunk).is_some_and(|c| {
+        Some(list)
+    }
+
+    /// Whether `list` is what `chunk` stores already.
+    fn stores_block_entities(&self, chunk: ChunkPos, list: &[BlockEntityData]) -> bool {
+        self.chunks.stored_block_entities(chunk).is_some_and(|c| {
             c.len() == list.len()
                 && c.iter()
-                    .zip(&list)
+                    .zip(list)
                     .all(|(a, b)| a.pos == b.pos && a.kind == b.kind && a.nbt == b.nbt)
-        });
+        })
+    }
+
+    fn put_block_entities(&mut self, chunk: ChunkPos, list: Vec<BlockEntityData>) {
+        let unchanged = self.stores_block_entities(chunk, &list);
         if !unchanged && let Some(target) = self.chunks.block_entities_mut(chunk) {
             *target = list;
         }
@@ -1184,6 +1200,12 @@ impl Level {
     /// until everything is on disk and first completes the pending entity loads
     /// (`PersistentEntitySectionManager.saveAll`).
     pub fn save(&mut self, flush: bool) {
+        self.save_on(flush, &super::tiles::inline_fork);
+    }
+
+    /// [`Level::save`] whose block entities and entities are serialized on `fork`'s threads
+    /// (a joint save point between ticks); they are written back in the same order.
+    pub fn save_on(&mut self, flush: bool, fork: &Fork<'_>) {
         if flush {
             self.load_pending_entities();
         }
@@ -1191,10 +1213,21 @@ impl Level {
         chunks.extend(self.block_entities.touched.iter().copied());
         chunks.sort_unstable_by_key(|c| (c.x, c.z));
         chunks.dedup();
-        for chunk in chunks {
-            self.write_block_entities(chunk);
+        // The comparison with the stored lists runs on the threads too.
+        let lists = fork_map(fork, &chunks, |chunk| {
+            self.block_entity_list(chunk)
+                .map(|list| (self.stores_block_entities(chunk, &list), list))
+        });
+        for (chunk, list) in chunks.into_iter().zip(lists) {
+            match list {
+                Some((true, _)) => {
+                    self.block_entities.touched.remove(&chunk);
+                }
+                Some((false, list)) => self.put_block_entities(chunk, list),
+                None => {}
+            }
         }
-        self.write_all_entities();
+        self.write_all_entities(fork);
         self.write_all_poi();
         self.chunks.save_all(flush);
     }
@@ -1323,3 +1356,37 @@ fn update_tag_entries(entity: &BlockEntity, state: BlockState) -> Option<Compoun
 }
 
 // --- Components ------------------------------------------------------------------------------
+
+/// `f` of every item, worked out on `fork`'s threads in parts of [`SAVE_PART`] items, in the
+/// items' order.
+pub(super) fn fork_map<T: Send>(
+    fork: &Fork<'_>,
+    items: &[ChunkPos],
+    f: impl Fn(ChunkPos) -> T + Sync,
+) -> Vec<T> {
+    let parts: Vec<std::sync::Mutex<Vec<T>>> = items
+        .chunks(SAVE_PART)
+        .map(|_| std::sync::Mutex::default())
+        .collect();
+    fork(parts.len(), &|i| {
+        let part: Vec<T> = items
+            .iter()
+            .skip(i * SAVE_PART)
+            .take(SAVE_PART)
+            .map(|&item| f(item))
+            .collect();
+        *parts[i]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = part;
+    });
+    parts
+        .into_iter()
+        .flat_map(|part| {
+            part.into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+        .collect()
+}
+
+/// Chunks per job of [`fork_map`].
+const SAVE_PART: usize = 64;

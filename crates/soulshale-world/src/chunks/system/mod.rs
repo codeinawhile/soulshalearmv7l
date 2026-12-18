@@ -223,6 +223,20 @@ impl ProtoHolder {
     pub(super) fn unsaved(&self) -> bool {
         !self.refused && (self.saved.dirty || self.saved.entities_dirty || self.saved.poi_dirty)
     }
+
+    /// Whether this unsaved chunk holds generation alone: it is stored below full and was not
+    /// full before a relight. A full one (loaded, from a save being encoded, lit again) may
+    /// hold what players left there.
+    pub(super) fn unsaved_generation(&self) -> bool {
+        self.unsaved()
+            && self
+                .chunk
+                .as_ref()
+                .is_some_and(|chunk| chunk.status < ChunkStatus::Full)
+            && self
+                .relit_from
+                .is_none_or(|stored| stored < ChunkStatus::Full)
+    }
 }
 
 /// The place of a queued chunk in [`ChunkSystem::check`].

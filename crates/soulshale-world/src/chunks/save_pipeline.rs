@@ -276,6 +276,21 @@ impl SavePipeline {
         std::mem::take(&mut self.unsaved_unloaded)
     }
 
+    /// [`SavePipeline::start_round`] whose `first` chunks are captured ahead of those the
+    /// running round still holds.
+    pub(super) fn start_round_first(
+        &mut self,
+        first: Vec<ChunkPos>,
+        rest: impl IntoIterator<Item = ChunkPos>,
+    ) -> Vec<Snapshot> {
+        let round = self.round.get_or_insert_with(SaveRound::default);
+        for pos in first.into_iter().rev() {
+            round.pending.push_front(pos);
+        }
+        round.pending.extend(rest);
+        std::mem::take(&mut self.unsaved_unloaded)
+    }
+
     /// The next chunk of the running round to capture.
     pub(super) fn next_in_round(&mut self) -> Option<ChunkPos> {
         self.round.as_mut()?.pending.pop_front()

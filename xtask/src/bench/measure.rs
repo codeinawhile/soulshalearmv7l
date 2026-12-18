@@ -55,11 +55,12 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     if scenario.name == "join-storm" {
         result["bot_cpus"] = ctx.hardware["bots"]["cpus"].clone();
     }
-    // A vanished JVM is a measurement error, even if a capacity ramp returned earlier steps.
+    // A vanished JVM is a measurement error, unless it ended under the load of a ramp.
     if let Ok((target, _)) = target_of(server) {
         if !matches!(scenario.kind, Kind::Pregen) && small_java(ctx, target) {
             if let Err(e) = stop(ctx, target)
                 && result["status"] != "error"
+                && !stopped_under_load(&mut result, &e)
             {
                 result["status"] = json!("error");
                 result["note"] = json!(first_line(&e));
@@ -80,6 +81,38 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
         result["status"].as_str().unwrap_or("?"),
     );
     result
+}
+
+/// A reference JVM (Paper, Vanilla) that ended during a 1c1g ramp (killed for memory, stopped by
+/// its watchdog) reached its capacity there: the result is `failed` with the reason and the step
+/// under `reference_stopped`, like a server that stops answering its bots. False when the ramp
+/// measured no step or the stop failed for another reason (the result stays an error).
+fn stopped_under_load(result: &mut Value, error: &str) -> bool {
+    let Some((_, reason)) = error.split_once("stopped during measurement: ") else {
+        return false;
+    };
+    let Some(step) = result["steps"].as_array().and_then(|steps| {
+        steps
+            .iter()
+            .find(|s| s["server_stopped"] == true)
+            .or(steps.last())
+    }) else {
+        return false;
+    };
+    let reason = first_line(reason);
+    let stopped = json!({"reason": reason, "target": step["target"], "movement": step["movement"]});
+    let at = format!(
+        "the server stopped during the step with {} players ({}): {reason}",
+        step["target"],
+        step["movement"].as_str().unwrap_or("?")
+    );
+    result["note"] = match result["note"].as_str() {
+        Some(note) => json!(format!("{note}; {at}")),
+        None => json!(at),
+    };
+    result["status"] = json!("failed");
+    result["reference_stopped"] = stopped;
+    true
 }
 
 /// The spread of headlines in percent of their median: (max − min) / median.
@@ -783,6 +816,34 @@ mod tests {
         started["java_heap"] = json!("-Xms1G -Xmx6G");
         assert!(check_java(&mut limits, &started, "4c8g").is_ok());
         assert!(check_java(&mut limits, &started, "1c1g").is_err());
+    }
+
+    #[test]
+    fn a_reference_stopped_under_load_failed_at_its_step() {
+        let error = "\"ssh\" \"local\" \"soulshale-bench 'stop' 'paper' 'require-active'\" failed: \
+                     paper-loadtest.service stopped during measurement: oom-kill";
+        let mut r = json!({"status": "failed", "note": "failed at 50 players", "steps": [
+            {"target": 50, "movement": "straight:21.6", "server_stopped": false},
+            {"target": 50, "movement": "straight:elytra", "server_stopped": true}
+        ]});
+        assert!(stopped_under_load(&mut r, error));
+        assert_eq!(r["status"], "failed");
+        assert_eq!(
+            r["reference_stopped"],
+            json!({"reason": "oom-kill", "target": 50, "movement": "straight:elytra"})
+        );
+        assert!(
+            r["note"]
+                .as_str()
+                .unwrap()
+                .ends_with("(straight:elytra): oom-kill")
+        );
+        let mut ok = json!({"status": "ok", "steps": [{"target": 100, "movement": "random"}]});
+        assert!(stopped_under_load(&mut ok, error));
+        assert_eq!(ok["reference_stopped"]["target"], 100);
+        let mut startup = json!({"status": "ok"});
+        assert!(!stopped_under_load(&mut startup, error));
+        assert!(!stopped_under_load(&mut r, "ssh: connection refused"));
     }
 
     #[test]

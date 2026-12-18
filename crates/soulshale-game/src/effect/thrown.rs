@@ -108,7 +108,8 @@ pub fn throw(
     let known_movement = Game::known_movement(ents, thrower);
     let e = ents.store.get(thrower)?;
     let (pos, rot, flags) = (e.pos(), e.rot(), e.flags());
-    let eye = f64::from(e.dims().height / 1.8 * 1.62);
+    // `getEyeY()`: the pose's eye height (a crouching thrower's is 1.27, not 1.5 / 1.8 * 1.62).
+    let eye = crate::player_size::player_eye_height(ents, thrower);
     let (sound, source) = if kind == ids::SPLASH_POTION {
         ("minecraft:entity.splash_potion.throw", SoundSource::Players)
     } else {
