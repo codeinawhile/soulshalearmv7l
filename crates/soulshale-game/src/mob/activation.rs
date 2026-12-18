@@ -516,12 +516,14 @@ mod tests {
         let even = spawn(&mut ents, Kind::Zombie, 7, 0.0);
         let odd = spawn(&mut ents, Kind::Zombie, 9, 4.0);
         ents.mob_mut(odd).unwrap().tick_count += 1;
-        let mut rules = ActivationSettings::default();
-        rules.dynamic = Some(Dynamic {
-            start_distance: 12,
-            max_interval: 20,
-            distance_shift: 8,
-        });
+        let rules = ActivationSettings {
+            dynamic: Some(Dynamic {
+                start_distance: 12,
+                max_interval: 20,
+                distance_shift: 8,
+            }),
+            ..ActivationSettings::default()
+        };
         // 32 blocks above: every 4th tick.
         let player = [(even, Vec3::new(2.0, 96.0, 0.0))];
         let mut a = Activation::default();
