@@ -203,8 +203,6 @@ pub struct Survival {
     /// The worlds `lastHurtByMob` and `lastHurtByPlayer` are in while they are not in the
     /// player's ([`crate::survival::player::forget_last_hurt_by_mob`] finds them there).
     pub last_hurt_by_elsewhere: (Option<u16>, Option<u16>),
-    /// The times the player respawned since it joined ([`crate::state::presence::life`]).
-    pub respawns: u32,
     /// The display names of `lastHurtByMob` and `lastHurtByPlayer` (`getKillCredit` of the
     /// death message).
     pub last_hurt_by_names: (Option<Component>, Option<Component>),

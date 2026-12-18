@@ -672,7 +672,6 @@ impl Survival {
             // Paper keeps `getLastDamage`; a new hit sets it before it counts.
             last_hurt: self.last_hurt,
             origin: self.origin,
-            respawns: self.respawns,
             ..Survival::default()
         };
         if keep_inventory {

@@ -486,7 +486,7 @@ fn set_killer(ents: &mut Entities, id: EntityId, v: &Value) -> Result<()> {
     let life = killer
         .and_then(|k| Some((ents.store.get(k)?, ents.player(k)?)))
         .map_or(0, |(e, p)| {
-            soulshale_game::presence::life(e.network_id().0, p.survival.respawns)
+            soulshale_game::presence::life(e.network_id().0, p.connection.presence.lives())
         });
     // Paper's `setKiller`: `setLastHurtByMob` of a killer first, then the player.
     if let Some(p) = ents.player_mut(id) {

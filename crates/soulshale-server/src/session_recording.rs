@@ -25,7 +25,9 @@
 //!   starts at once with a copy of the new packs, so every session replays on exactly the
 //!   packs it ran with;
 //! - `meta.json`: `format` ([`FORMAT`]; 1: recorded the overworld alone, without
-//!   `dimension` fields and entries), `minecraft` (the version the packets are of), `soulshale` (the
+//!   `dimension` fields and entries), `minecraft` (the version the packets are of), `protocol` and
+//!   `data_version` (its protocol and data version; absent in recordings made before they were
+//!   added, whose replay reads the data version from `level/level.dat`), `soulshale` (the
 //!   server's version), `seed`, `day_time`, `game_time`, `weather`, `difficulty`,
 //!   `datapacks` (the enabled packs in load order: `id`, and for a pack of the world's folder
 //!   `copy`, its name in `level/datapacks/`, and `sha256` of its content, or `error` when it

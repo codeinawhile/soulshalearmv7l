@@ -565,7 +565,7 @@ pub(crate) fn last_hurt_by_player(
         let (Some(e), Some(p)) = (ents.store.get(id), ents.player(id)) else {
             return false;
         };
-        crate::state::presence::life(e.network_id().0, p.survival.respawns) == r.life
+        crate::state::presence::life(e.network_id().0, p.connection.presence.lives()) == r.life
     });
     if let Some(id) = here {
         return Some(LastPlayer::Here(id));

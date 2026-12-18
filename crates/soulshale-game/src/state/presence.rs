@@ -29,13 +29,6 @@ pub struct RemotePlayer {
     pub lives: u32,
 }
 
-impl RemotePlayer {
-    /// Which player object it is ([`life`]).
-    pub fn life(&self) -> u64 {
-        life(self.network_id, self.lives)
-    }
-}
-
 /// What a player's world last published of it ([`Presence::publish`]).
 #[derive(Debug, Default)]
 pub struct Presence {
@@ -76,4 +69,11 @@ pub struct Elsewhere(pub Option<Arc<dyn PlayersElsewhere>>);
 /// player, `PlayerList.respawn`). Never 0.
 pub fn life(network_id: i32, respawns: u32) -> u64 {
     (u64::from(network_id.cast_unsigned()) << 32 | u64::from(respawns)).max(1)
+}
+
+impl RemotePlayer {
+    /// Which player object it is ([`life`]).
+    pub fn life(&self) -> u64 {
+        life(self.network_id, self.lives)
+    }
 }

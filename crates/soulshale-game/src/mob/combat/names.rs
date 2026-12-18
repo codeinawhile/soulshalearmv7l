@@ -109,7 +109,7 @@ pub fn source_names(ents: &Entities, env: &Env<'_>, source: &DamageSource) -> So
     let life = |id: Option<EntityId>| {
         id.and_then(|id| Some((ents.store.get(id)?, ents.player(id)?)))
             .map_or(0, |(e, p)| {
-                crate::state::presence::life(e.network_id().0, p.survival.respawns)
+                crate::state::presence::life(e.network_id().0, p.connection.presence.lives())
             })
     };
     // A projectile's owner in another world: `getDisplayName` by its name.

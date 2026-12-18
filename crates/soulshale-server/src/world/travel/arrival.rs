@@ -562,7 +562,6 @@ impl ServerWorld {
                 // `restoreFrom` → `setGameModeForPlayer`: the new player's abilities.
                 data.survival.update_abilities(data.game_mode);
             }
-            data.survival.respawns = data.survival.respawns.wrapping_add(1);
             // PlayerList.respawn constructs a new ServerPlayer even after the credits.
             data.connection.presence.respawned();
             // Its UUID comes from the profile and LivingEntity draws the initial yaw.
