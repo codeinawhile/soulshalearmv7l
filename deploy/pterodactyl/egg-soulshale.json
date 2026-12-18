@@ -1045,7 +1045,7 @@
     },
     {
       "name": "Performance: Chunks › Vanilla Feature Order",
-      "description": "Decorates neighbouring chunks in Vanilla's order (features of chunks that must become full by ticket level, then position), so trees and leaf litter at chunk borders come out as on a Vanilla server that generated the same chunks in the same order. The order depends on when players load chunks, so Vanilla itself differs between runs there. Costs a fifth to a third of the generation throughput: chunks wait for earlier neighbours. `false`: features run as soon as a chunk's neighbours are ready. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: performance.chunks.vanilla-feature-order.",
+      "description": "Decorates neighbouring chunks in Vanilla's order (features of chunks that must become full by ticket level, then distance to the nearest player, then position), so trees and leaf litter at chunk borders come out as on a Vanilla server that generated the same chunks in the same order. The order depends on when players load chunks, so Vanilla itself differs between runs there. Costs a fifth to a third of the generation throughput: chunks wait for earlier neighbours. `false`: features run as soon as a chunk's neighbours are ready. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: performance.chunks.vanilla-feature-order.",
       "env_variable": "SOULSHALE_PERFORMANCE__CHUNKS__VANILLA_FEATURE_ORDER",
       "default_value": "default",
       "user_viewable": true,
