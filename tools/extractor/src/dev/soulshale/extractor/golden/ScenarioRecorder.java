@@ -470,6 +470,11 @@ public final class ScenarioRecorder {
     }
 
     ParityHooks.reset();
+    if (world.has("spawn_seeds")) {
+      List<Long> spawnSeeds = new ArrayList<>();
+      world.getAsJsonArray("spawn_seeds").forEach(e -> spawnSeeds.add(e.getAsLong()));
+      ParityHooks.spawnSeeds(spawnSeeds);
+    }
     Path dir = Files.createTempDirectory("soulshale-parity");
     // Across dimensions, players load chunks.
     boolean dimensions = scenario.has("dimensions") && scenario.get("dimensions").getAsBoolean();

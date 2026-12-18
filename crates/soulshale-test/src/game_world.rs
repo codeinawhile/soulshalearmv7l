@@ -430,10 +430,14 @@ impl std::fmt::Debug for GameWorld {
 pub(crate) const PARITY_SHUFFLE_SEED: i64 = 0x5348_5546;
 
 /// The seed streams of a parity scenario, shared by all its levels: the recorder seeds every
-/// shuffled behaviour list's random alike (`ParityHooks.shuffleRandom`).
-pub(crate) fn parity_seeds() -> Arc<std::sync::Mutex<soulshale_game::seeds::ParitySeeds>> {
+/// shuffled behaviour list's random alike (`ParityHooks.shuffleRandom`), and the spawn
+/// searches' randoms with `spawn` first (`ParityHooks.spawnRandom`).
+pub(crate) fn parity_seeds(
+    spawn: &[i64],
+) -> Arc<std::sync::Mutex<soulshale_game::seeds::ParitySeeds>> {
     let mut seeds = soulshale_game::seeds::ParitySeeds::default();
     seeds.set_shuffle_seed(Some(PARITY_SHUFFLE_SEED));
+    seeds.set_spawn_seeds(spawn);
     Arc::new(std::sync::Mutex::new(seeds))
 }
 
@@ -454,7 +458,7 @@ impl GameWorld {
             )?;
         }
         let (mut level, network_ids) = open_level(spec, Arc::clone(&store))?;
-        level.seeds.share_parity(parity_seeds());
+        level.seeds.share_parity(parity_seeds(&spec.spawn_seeds));
         let mut rules = GameRules::default();
         apply_rules(&mut LevelSettings::default(), &mut rules, &spec.rules)?;
         let difficulty = match spec.difficulty.as_str() {
