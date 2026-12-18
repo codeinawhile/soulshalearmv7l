@@ -121,6 +121,9 @@ pub struct LevelSettings {
     pub hopper_sleep: bool,
     /// Report partial player pickups to observers and statistics.
     pub report_partial_pickups: bool,
+    /// `hunger.invulnerable-heal-exhaustion`: invulnerable players spend exhaustion when they
+    /// heal naturally (Vanilla); `false` skips it like Paper's `causeFoodExhaustion`.
+    pub invulnerable_heal_exhaustion: bool,
     /// Radius of the experience orb merge scan (Vanilla 0.5).
     pub xp_merge_radius: f64,
     /// `performance.chunks.dragon-arena-in-background`: the dragon fight waits for its arena

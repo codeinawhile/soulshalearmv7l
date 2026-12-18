@@ -510,11 +510,14 @@ pub fn do_tick_end(
     let fast = s.food.saturation > 0.0 && s.food.food_level >= 20;
     let regen = env.rules.bool(Rule::NATURAL_HEALTH_REGENERATION);
     let (difficulty, is_hurt, health) = (env.difficulty, s.is_hurt(), s.health);
+    // Vanilla's `FoodData.tick` adds the exhaustion directly; Paper's `causeFoodExhaustion`
+    // skips invulnerable players (`hunger.invulnerable-heal-exhaustion`).
+    let exhausts = env.invulnerable_heal_exhaustion || !s.abilities.invulnerable;
     let action = if crate::hook_events::wants_food(env.hooks) {
         // A copy ticks while the player's own data goes back for the event (its food as before).
         let mut food = player.survival.food.clone();
         let uuid = entity.as_ref().uuid();
-        let action = food.tick_with(difficulty, regen, is_hurt, health, &mut |level| {
+        let action = food.tick_with(difficulty, regen, is_hurt, health, exhausts, &mut |level| {
             event_world(env, entity, player, |hooks, world| {
                 crate::hook_events::food_level(hooks, world, uuid, level, None)
             })
@@ -523,7 +526,7 @@ pub fn do_tick_end(
         action
     } else {
         let food = &mut player.survival.food;
-        food.tick_with(difficulty, regen, is_hurt, health, &mut Some)
+        food.tick_with(difficulty, regen, is_hurt, health, exhausts, &mut Some)
     };
     match action {
         FoodAction::None => {}

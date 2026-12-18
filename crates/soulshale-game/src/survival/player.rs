@@ -375,6 +375,7 @@ impl Env<'_> {
             game_time: self.game_time,
             min_y: self.min_y,
             void_damage: self.void_damage,
+            invulnerable_heal_exhaustion: self.invulnerable_heal_exhaustion,
             logical_height: self.logical_height,
             dimension: self.dimension,
             raining_at: self.raining_at,

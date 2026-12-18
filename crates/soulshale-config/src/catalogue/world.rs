@@ -192,6 +192,15 @@ rules! {
             unsent_chunk_check: bool = "unsent-chunk-check", Fix,
                 vanilla = false, balanced = true, spigot = true;
         }
+        /// Hunger of the players of this world.
+        hunger: HungerRules = "hunger" {
+            /// Invulnerable players (creative mode) spend saturation and food when they heal
+            /// naturally, like in Vanilla. Off, they heal without exhaustion like on Paper and
+            /// Spigot, which add no exhaustion for invulnerable players (and fire no
+            /// `EntityExhaustionEvent` for it). Players that can take damage always spend it.
+            invulnerable_heal_exhaustion: bool = "invulnerable-heal-exhaustion", Gameplay,
+                vanilla = true, balanced = false, spigot = false;
+        }
         /// What portals do for the players of this world.
         portals: PortalRules = "portals" {
             /// A command of the `soulshale-proxy` in front of the server (`world`, `lobby`,

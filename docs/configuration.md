@@ -449,6 +449,12 @@ view-distance = 8
 | `wrong-movement-check` | security |  | `true` | `true` | `true` | `true` | `true` | Players whose movement does not match the server's collision result ("moved wrongly") or that move into a block are teleported back, like Vanilla's `handleMovePlayer`. Off accepts every move that passes the other checks. Environment: `SOULSHALE_MOVEMENT__WRONG_MOVEMENT_CHECK`. |
 | `unsent-chunk-check` | fix |  | `false` | `true` | `true` | `true` | `true` | Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Environment: `SOULSHALE_MOVEMENT__UNSENT_CHUNK_CHECK`. |
 
+#### `[hunger]`
+
+| Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
+|---|---|---|---|---|---|---|---|---|
+| `invulnerable-heal-exhaustion` | gameplay |  | `true` | `false` | `false` | `false` | `false` | Invulnerable players (creative mode) spend saturation and food when they heal naturally, like in Vanilla. Off, they heal without exhaustion like on Paper and Spigot, which add no exhaustion for invulnerable players (and fire no `EntityExhaustionEvent` for it). Players that can take damage always spend it. Environment: `SOULSHALE_HUNGER__INVULNERABLE_HEAL_EXHAUSTION`. |
+
 #### `[portals]`
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |

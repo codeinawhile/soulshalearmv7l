@@ -368,7 +368,7 @@ impl ServerWorld {
         rules: Arc<WorldRules>,
         players: WorldPlayers,
         mut level: Level,
-        survival: crate::survival::WorldSurvival,
+        mut survival: crate::survival::WorldSurvival,
         mut mobs: crate::mobs::WorldMobs,
         data: soulshale_storage::saved_data::SavedDataStore,
         dragon_fight: bool,
@@ -386,6 +386,7 @@ impl ServerWorld {
         if let Some(climate) = survival.climate() {
             level.set_climate(Arc::clone(climate));
         }
+        survival.invulnerable_heal_exhaustion = level.settings.invulnerable_heal_exhaustion;
         level
             .entities
             .set_entity_callbacks(entry::PairAtOnce::of(&*survival.tracker));
@@ -810,6 +811,7 @@ impl ServerWorld {
     pub(crate) fn set_rules(&mut self, rules: Arc<WorldRules>, max_chained_property: i32) {
         let mut settings = self.level.settings.clone();
         crate::world_setup::apply_simulation_rules(&mut settings, &rules, max_chained_property);
+        self.survival.invulnerable_heal_exhaustion = settings.invulnerable_heal_exhaustion;
         self.level.set_settings(settings);
         self.level.chunks.set_max_relights(
             usize::try_from(rules.simulation.max_relights_per_tick).unwrap_or(usize::MAX),
