@@ -73,13 +73,11 @@ pub(super) fn die_start(
         message: env.rules.bool(Rule::SHOW_DEATH_MESSAGES).then(|| {
             let name = (env.display_name)(&player.profile.name, uuid);
             // `getKillCredit`: the player that hurt it last, else the last attacker.
-            let s = &player.survival;
-            let credit = match (s.last_hurt_by_player, s.last_hurt_by_mob) {
-                (Some(_), _) => s.last_hurt_by_names.1.clone(),
-                (None, Some(_)) => s.last_hurt_by_names.0.clone(),
-                (None, None) => None,
-            };
-            s.combat.death_message(env.types, name, credit)
+            let credit = super::kill_credit_name(&player.survival);
+            player
+                .survival
+                .combat
+                .death_message(env.types, name, credit)
         }),
         keep_inventory: env.rules.bool(Rule::KEEP_INVENTORY),
     };

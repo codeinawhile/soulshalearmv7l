@@ -1051,10 +1051,11 @@ impl Entities {
         self.departed
             .retain(|_, &mut (_, left)| now.wrapping_sub(left) < DEPARTED_TICKS);
         self.departed.insert(id, (uuid, now));
-        let (data, moved) = self.kinds.players.swap_remove(removed.kind_row)?;
+        let (mut data, moved) = self.kinds.players.swap_remove(removed.kind_row)?;
         if let Some(moved) = moved {
             self.store.set_kind_row(moved, removed.kind_row);
         }
+        crate::survival::player::left_world(&mut data.survival, &self.store);
         Some((removed, data))
     }
 
@@ -1201,6 +1202,44 @@ mod tests {
         let (_, moved) = ents.despawn_player(owner).expect("owner");
         assert!(moved.survival.fishing.is_none());
         assert!(ents.missile(hook).expect("own hook").removed);
+    }
+
+    #[test]
+    fn kill_credit_follows_the_attacker_not_its_id_into_another_world() {
+        use crate::survival::player::{forget_last_hurt_by_mob, kill_credit};
+
+        let spawn = |ents: &mut Entities, uuid: u128| {
+            let n = i32::try_from(uuid).expect("small uuid");
+            ents.spawn_player_as(
+                NetworkId(n),
+                uuid,
+                Vec3::ZERO,
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        };
+        let (mut from, mut to) = (Entities::new(), Entities::new());
+        let attacker = spawn(&mut from, 1);
+        let traveller = spawn(&mut from, 2);
+        let uninvolved = spawn(&mut to, 3);
+        assert_eq!(attacker, uninvolved, "worlds hand out the same ids");
+        let s = &mut from.player_mut(traveller).expect("traveller").survival;
+        s.last_hurt_by_mob = Some((Some(attacker), 0));
+        s.last_hurt_by_player = Some((Some(attacker), 100));
+        s.last_hurt_by_player_uuid = 0;
+        let (_, data) = from.despawn_player(traveller).expect("traveller");
+        let arrived = to.spawn_player_as(NetworkId(2), 2, Vec3::ZERO, Rotation::default(), data);
+        forget_last_hurt_by_mob(&mut to, arrived, true);
+        let s = &to.player(arrived).expect("arrived").survival;
+        assert_eq!(kill_credit(s), None);
+        assert_eq!(
+            (s.last_hurt_by_player_uuid, s.last_hurt_by_mob_uuid),
+            (1, 1)
+        );
+        let followed = spawn(&mut to, 1);
+        forget_last_hurt_by_mob(&mut to, arrived, true);
+        let s = &to.player(arrived).expect("arrived").survival;
+        assert_eq!(kill_credit(s), Some(followed));
     }
 
     #[test]

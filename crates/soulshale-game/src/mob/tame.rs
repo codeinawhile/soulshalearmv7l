@@ -268,7 +268,9 @@ fn owner_hurt_info(t: &Tick<'_, '_>, by_owner: bool) -> Option<(EntityId, i32)> 
     let owner = owner_of(t.ents, t.mob_ref())?;
     let p = t.ents.player(owner)?;
     let entry = if by_owner {
-        p.survival.last_hurt_by_mob
+        p.survival
+            .last_hurt_by_mob
+            .and_then(|(by, at)| Some((by?, at)))
     } else {
         p.survival.last_hurt_mob
     }?;
