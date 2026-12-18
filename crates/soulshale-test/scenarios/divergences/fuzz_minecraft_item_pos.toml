@@ -1,3 +1,0 @@
-tick = 90
-cause = "Random parity seed 20806684 (shrunk): a sprinting player falls onto a floating powder snow block and drops its selected stack (DropAllItems) at tick 90. The item's spawn position is equal, its throw motion is not (Soulshale x -0.206 z 0.204, Vanilla x -0.221 z 0.197): the direction and power come from createItemStackToDrop's draws of the player's own random, so that random was drawn differently before the throw (sprint particles or powder snow handling); bit-identical in 0.1.0-beta.34, an old divergence, not a regression"
-owner = "rust-developer-2 #1753"

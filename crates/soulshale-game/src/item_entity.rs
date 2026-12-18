@@ -896,7 +896,12 @@ fn check_supporting_block(
         pos: data.supporting,
         no_blocks: data.ground_no_blocks,
     };
-    s.check(block, on_ground, &body_at(pos), pos, Some(movement));
+    let snow = if data.fall_distance > 2.5 {
+        crate::mob::physics::SnowCollision::Falling
+    } else {
+        crate::mob::physics::SnowCollision::None
+    };
+    s.check(block, on_ground, &body_at(pos), pos, Some(movement), snow);
     data.supporting = s.pos;
     data.ground_no_blocks = s.no_blocks;
 }

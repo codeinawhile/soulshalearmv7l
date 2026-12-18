@@ -176,10 +176,23 @@ pub(super) fn check_supporting(
 ) {
     let aabb = entity.as_ref().dims().bounding_box(at);
     let blocks = MoveBlocks(env.blocks, env.border);
+    // `findSupportingBlock` collides in the player's context: after a fall of more than 2.5
+    // blocks powder snow has its falling shape (the server's fall distance is the one from
+    // before the move, which only the packets update).
+    let snow = snow_collision(player.survival.fall_distance);
     player
         .survival
         .supporting
-        .check(&blocks, on_ground, &aabb, at, movement);
+        .check(&blocks, on_ground, &aabb, at, movement, snow);
+}
+
+/// The powder snow shape of a player's collisions with the fall distance `fall_distance`.
+pub(super) fn snow_collision(fall_distance: f64) -> crate::physics::SnowCollision {
+    if fall_distance > 2.5 {
+        crate::physics::SnowCollision::Falling
+    } else {
+        crate::physics::SnowCollision::None
+    }
 }
 
 fn travel_in_air(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_>) {
@@ -380,7 +393,7 @@ fn simulate_move(
         was_on_ground,
         &mut scratch,
         false,
-        crate::physics::SnowCollision::None,
+        snow_collision(player.survival.fall_distance),
         true,
     );
     let length = movement.length_sqr();
