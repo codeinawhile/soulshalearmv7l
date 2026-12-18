@@ -732,7 +732,10 @@ mod tests {
         let mut a = PlayerAdvancements::load(Arc::clone(&set), None);
         let b = PlayerAdvancements::load(Arc::clone(&set), None);
         let tick = TriggerKind::TICK.index();
-        assert!(Arc::ptr_eq(&a.listeners[tick], &b.listeners[tick]));
+        assert!(Arc::ptr_eq(
+            a.listeners.get(tick).unwrap(),
+            b.listeners.get(tick).unwrap()
+        ));
         assert!(a.award(root, 0));
         assert!(!a.listens(TriggerKind::TICK) && b.listens(TriggerKind::TICK));
         let json = a.to_json();
@@ -740,8 +743,8 @@ mod tests {
         assert!(!back.listens(TriggerKind::TICK));
         let impossible = TriggerKind::IMPOSSIBLE.index();
         assert!(Arc::ptr_eq(
-            &back.listeners[impossible],
-            &b.listeners[impossible]
+            back.listeners.get(impossible).unwrap(),
+            b.listeners.get(impossible).unwrap()
         ));
     }
 
