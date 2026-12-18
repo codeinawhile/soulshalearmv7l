@@ -1111,7 +1111,7 @@ fn crossbow_shoot(
     let shooter = crate::crossbow::Shooter {
         id: player,
         pos,
-        eye_y: pos.y + f64::from(1.62_f32 * (e.dims().height / 1.8)),
+        eye_y: pos.y + crate::player::player_eye_height(ents, player),
         x_rot: rot.x_rot,
         y_rot: rot.y_rot,
         player: true,

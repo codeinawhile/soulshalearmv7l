@@ -155,9 +155,6 @@ pub struct Connection {
     /// This tick's packets are in `taken` already ([`Connection::take_ahead`]): whether the
     /// client was gone then.
     pub(crate) taken_ahead: Option<bool>,
-    /// When this connection's packets were last taken ([`Connection::take_ahead`] and the
-    /// others): a late tick handles more of them.
-    pub(crate) last_take: Option<soulshale_platform::time::Instant>,
     /// A chat packet handled ahead ([`Connection::handle_chat_ahead`]) kicks the player: the
     /// tick's other packets are not handled.
     pub(crate) kick_ahead: Option<Kick>,

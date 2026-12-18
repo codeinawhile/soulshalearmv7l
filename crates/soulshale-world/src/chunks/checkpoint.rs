@@ -198,8 +198,11 @@ impl Chunks {
     }
 
     /// [`Chunks::capture_group`] without waiting for the encoding, on a tick: the chunks are
-    /// captured and their jobs queued before generation. The caller then holds the
-    /// [`SaveFence`] until the writer took their records and calls [`Chunks::finish_group`].
+    /// captured and their jobs queued before generation. Chunks still being generated hold
+    /// nothing players left (their blocks, entities and POI come from generation alone):
+    /// they stay changed and [`Chunks::finish_group`] leaves them to a save round after the
+    /// cut, so the tick does not pack their dense blocks. The caller then holds the
+    /// [`SaveFence`] until the writer took the records and calls [`Chunks::finish_group`].
     /// Returns whether the point may be published as far as this world knows now.
     pub fn begin_group(&mut self) -> bool {
         self.wait_for_fence();
@@ -207,16 +210,28 @@ impl Chunks {
         let mut captured = Vec::with_capacity(pending.len());
         self.with_system(|system, world| {
             for pos in pending {
-                captured.extend(world.capture(pos, system));
+                if system
+                    .protos
+                    .get(&pos)
+                    .is_some_and(system::ProtoHolder::unsaved_generation)
+                {
+                    world.changed.push(pos);
+                } else {
+                    captured.extend(world.capture(pos, system));
+                }
             }
         });
         self.save.submit_group(&captured);
         self.save.group_ready()
     }
 
-    /// Commits the round of [`Chunks::begin_group`] once the fence is held.
+    /// Commits the round of [`Chunks::begin_group`] once the fence is held, then starts a
+    /// save round over the chunks it left changed.
     pub fn finish_group(&mut self) {
         self.save.finish_round(self.tick);
+        if !self.changed.is_empty() {
+            self.start_save_round(None);
+        }
     }
 
     /// Waits until a held [`SaveFence`] is released and starts the jobs it kept back.

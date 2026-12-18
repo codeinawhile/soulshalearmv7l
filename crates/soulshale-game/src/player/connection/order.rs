@@ -19,12 +19,6 @@ use crate::player::play::PlayContext;
 /// all players' actions without bound).
 pub const RESUME_ROUNDS: usize = 4;
 
-/// The most ticks' budgets one late tick takes at once ([`Connection::take_tick`]): with the
-/// default budget of 128, the 4 096 packets the network side queues at most.
-const LATE_TICKS: u128 = 32;
-/// A tick's time.
-const TICK_MS: u128 = 50;
-
 /// Packets of one tick the buffer of a player's taken packets keeps after a burst.
 const TAKEN_KEEP: usize = 16;
 
@@ -119,11 +113,9 @@ impl Connection {
         }
     }
 
-    /// Takes this tick's packets (at most `budget` per tick's time since the last take, see
-    /// [`Connection::late_budget`]) into `taken` unless they are taken already.
+    /// Takes this tick's packets (at most `budget`) into `taken` unless they are taken already.
     pub(super) fn take_tick(&mut self, budget: usize) {
         if self.taken_ahead.is_none() {
-            let budget = self.late_budget(budget);
             self.put_back_waiting();
             self.taken.clear();
             let result = self.inbound.take_with_drops(budget, &mut self.taken);
@@ -140,18 +132,6 @@ impl Connection {
                 0
             };
         }
-    }
-
-    /// `budget` once for every tick's time (50 ms) since the packets were last taken, at least
-    /// once and at most [`LATE_TICKS`] times: a server behind its tick rate handles a client's
-    /// packets as fast as they come (Vanilla handles all queued ones each tick) instead of
-    /// queueing more each tick; the network side's rate limits still bound what comes.
-    fn late_budget(&mut self, budget: usize) -> usize {
-        let now = soulshale_platform::time::now();
-        let ticks = self.last_take.replace(now).map_or(1, |last| {
-            (now.saturating_duration_since(last).as_millis() / TICK_MS).clamp(1, LATE_TICKS)
-        });
-        budget.saturating_mul(usize::try_from(ticks).unwrap_or(1))
     }
 
     /// Takes this tick's packets and handles their chat messages, commands and chat acks
@@ -371,41 +351,6 @@ mod tests {
             tx.position_dropped();
             assert_eq!(tick(true), correction);
         }
-    }
-
-    /// A tick that comes late takes a budget for each tick's time since the last take, so the
-    /// packets of a client do not pile up while the server is behind; an on-time tick takes
-    /// one budget.
-    #[test]
-    fn late_ticks_take_the_budget_of_their_time() {
-        let (tx, inbound) = inbound_queue(64);
-        let mut conn = Connection::new(
-            std::sync::Arc::new(crate::player::NoSink),
-            inbound,
-            soulshale_base::Vec3::ZERO,
-            false,
-            false,
-            &ChatSettings::default(),
-            std::sync::Arc::default(),
-        );
-        for seq in 0..64 {
-            assert!(tx.try_send(Inbound {
-                seq,
-                packet: ServerboundPlay::ClientTickEnd(
-                    soulshale_protocol::packets::play::serverbound::ClientTickEnd
-                ),
-            }));
-        }
-        let now = soulshale_platform::time::now();
-        let mut take = |since_ms| {
-            conn.last_take = now.checked_sub(std::time::Duration::from_millis(since_ms));
-            conn.taken_ahead = None;
-            conn.take_tick(4);
-            conn.taken.len()
-        };
-        assert_eq!(take(0), 4);
-        assert_eq!(take(250), 20);
-        assert_eq!(take(60_000), 40);
     }
 
     /// A command sent right after a block use in the same tick runs first, as Vanilla runs
