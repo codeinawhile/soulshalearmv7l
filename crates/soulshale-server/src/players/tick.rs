@@ -826,6 +826,11 @@ impl PlayerWalk<'_> {
         let Some(player) = ents.player_mut(id) else {
             return;
         };
+        // `ServerLevel` ticks no removed entity: a player 20 ticks after its death (`tickDeath`)
+        // or in the end credits (`removePlayerImmediately`) stops its dig and delayed break.
+        if player.survival.removed || player.survival.portal.won_game {
+            return;
+        }
         player.connection.movement.tick_client_load_timeout();
         let digging =
             player.connection.play.is_digging() || !player.connection.paper.breaks.is_empty();

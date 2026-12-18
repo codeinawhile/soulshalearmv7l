@@ -1071,13 +1071,18 @@ impl Level {
         Some(list)
     }
 
-    fn put_block_entities(&mut self, chunk: ChunkPos, list: Vec<BlockEntityData>) {
-        let unchanged = self.chunks.stored_block_entities(chunk).is_some_and(|c| {
+    /// Whether `list` is what `chunk` stores already.
+    fn stores_block_entities(&self, chunk: ChunkPos, list: &[BlockEntityData]) -> bool {
+        self.chunks.stored_block_entities(chunk).is_some_and(|c| {
             c.len() == list.len()
                 && c.iter()
-                    .zip(&list)
+                    .zip(list)
                     .all(|(a, b)| a.pos == b.pos && a.kind == b.kind && a.nbt == b.nbt)
-        });
+        })
+    }
+
+    fn put_block_entities(&mut self, chunk: ChunkPos, list: Vec<BlockEntityData>) {
+        let unchanged = self.stores_block_entities(chunk, &list);
         if !unchanged && let Some(target) = self.chunks.block_entities_mut(chunk) {
             *target = list;
         }
@@ -1208,10 +1213,18 @@ impl Level {
         chunks.extend(self.block_entities.touched.iter().copied());
         chunks.sort_unstable_by_key(|c| (c.x, c.z));
         chunks.dedup();
-        let lists = fork_map(fork, &chunks, |chunk| self.block_entity_list(chunk));
+        // The comparison with the stored lists runs on the threads too.
+        let lists = fork_map(fork, &chunks, |chunk| {
+            self.block_entity_list(chunk)
+                .map(|list| (self.stores_block_entities(chunk, &list), list))
+        });
         for (chunk, list) in chunks.into_iter().zip(lists) {
-            if let Some(list) = list {
-                self.put_block_entities(chunk, list);
+            match list {
+                Some((true, _)) => {
+                    self.block_entities.touched.remove(&chunk);
+                }
+                Some((false, list)) => self.put_block_entities(chunk, list),
+                None => {}
             }
         }
         self.write_all_entities(fork);

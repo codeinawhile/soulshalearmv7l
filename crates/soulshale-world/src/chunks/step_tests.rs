@@ -531,7 +531,7 @@ fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
     assert!(chunks.is_loaded_full(pos));
     chunks.save_all(false);
     // The pool runs nothing here: waiting for the encoding would never return.
-    assert!(chunks.begin_group());
+    assert!(chunks.begin_group(&|n, job| (0..n).for_each(job)));
     let queued = pool.queued();
     assert!(queued > 0 && !fence.drained(), "{queued} encode jobs");
     fence.hold();

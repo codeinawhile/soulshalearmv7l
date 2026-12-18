@@ -112,6 +112,15 @@ impl GameWorld {
                 continue;
             }
             if kind == ids::PLAYER {
+                // `ServerLevel` ticks no removed player (dead for 20 ticks, in the credits).
+                if self
+                    .level
+                    .entities
+                    .player(id)
+                    .is_some_and(|p| p.survival.removed || p.survival.portal.won_game)
+                {
+                    continue;
+                }
                 if let Some(p) = self.level.entities.player_mut(id) {
                     p.connection.movement.tick_client_load_timeout();
                 }

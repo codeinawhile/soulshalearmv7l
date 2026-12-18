@@ -101,7 +101,9 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   mailbox (`soulshale_platform::thread::mailbox`): a std channel polled with `try_recv` plus an
   `Event`, so a send (the chunk wake-up from a worker, a plugin task) never takes the channel's
   waker lock that a sleeping receiver would hold. `compute/pool_tests.rs` checks that every tick-side pool call returns
-  while the workers' locks are held.
+  while the workers' locks are held. Encode jobs stage their records without a lock: the
+  staging index takes new versions through an inbox, and the writer thread alone decides which
+  records join a pending cut (`journal/stage.rs` tests this).
 - **Server thread** runs a port of Vanilla's `runServer`: 50 ms deadline per tick from the tick
   rate manager (rate, freeze, step, sprint), catch-up and "Can't keep up!" after 1 s + 20 ticks,
   pause when empty (`pause-when-empty-seconds`), and between ticks it handles messages until
@@ -132,7 +134,9 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   `SaveFence` keeps the worlds' new encode jobs back, so no later record joins the group;
   synchronous saves wait for it. The cut serializes block entities and entities on the
   compute pool and writes them back in order. Chunks still being generated hold nothing
-  players left; the cut leaves them to a budgeted save round after it. The writer syncs and
+  players left; the cut leaves them to a budgeted save round after it. In the half interval
+  before a cut, budgeted save rounds capture the changed full chunks first, so the cut only
+  captures what changed since; their records join the group like any earlier record. The writer syncs and
   publishes the checksummed log before applying targets and retires it after all commits.
   Startup repeats interrupted installs before opening storage. Backups exclude staging
   files and share the publication lock.
