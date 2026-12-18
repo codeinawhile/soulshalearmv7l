@@ -560,6 +560,27 @@ fn moves_into_unsent_chunks_are_held() {
     assert!(!walk(&rules, &chunks, false, 0.8).1);
 }
 
+#[test]
+fn dimension_change_restarts_only_the_plugins_wait_for_the_client() {
+    let (mut movement, _) = start();
+    assert_eq!(movement.take_loaded_event(), Some(false));
+    // Paper hears of the client loading the new world again; Vanilla's wait stays done.
+    movement.start_changing_dimension();
+    assert!(movement.has_client_loaded());
+    movement.mark_client_loaded();
+    assert_eq!(movement.take_loaded_event(), Some(false));
+    // Without `player_loaded`, the wait ends after the timeout.
+    movement.start_changing_dimension();
+    for _ in 1..CLIENT_LOADED_TIMEOUT {
+        movement.tick_client_load_timeout();
+    }
+    assert_eq!(movement.take_loaded_event(), None);
+    movement.tick_client_load_timeout();
+    assert_eq!(movement.take_loaded_event(), Some(true));
+    movement.mark_client_loaded();
+    assert_eq!(movement.take_loaded_event(), None);
+}
+
 fn start_body() -> Body {
     start().1
 }
