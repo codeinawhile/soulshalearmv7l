@@ -130,11 +130,16 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         // `resolvePlayerResponsibleForDamage`: a causing player.
         source.responsible_player = source
             .cause
-            .filter(|c| self.players.iter().any(|(p, _)| p == c));
+            .filter(|c| self.players.iter().any(|(p, _, _)| p == c));
+        source.cause_creative_player = source.cause.is_some_and(|c| {
+            self.players
+                .iter()
+                .any(|&(p, _, creative)| p == c && creative)
+        });
         // `ServerPlayer.hurtServer`: `canHarmPlayer` of a causing player (the pvp rule).
         if !self.env.rules.bool(crate::rules::Rule::PVP)
             && let Some(cause) = source.cause
-            && self.players.iter().any(|&(p, _)| p == cause)
+            && self.players.iter().any(|&(p, _, _)| p == cause)
         {
             return false;
         }
@@ -142,7 +147,12 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         // entities are not at hand here).
         let attackers = if player::wants_attackers(self.env.hooks) {
             let uuid_of = |id: Option<EntityId>| {
-                id.and_then(|id| self.players.iter().find(|(p, _)| *p == id).map(|(_, u)| *u))
+                id.and_then(|id| {
+                    self.players
+                        .iter()
+                        .find(|(p, _, _)| *p == id)
+                        .map(|(_, u, _)| *u)
+                })
             };
             (uuid_of(source.cause), uuid_of(source.direct))
         } else {
@@ -1158,8 +1168,9 @@ pub fn with_host_from<R>(
             if let Some(n) = Game::attacker_name(ents, env, id) {
                 names.push((id, n, e.pos()));
             }
-            if ents.player(id).is_some() {
-                players.push((id, e.uuid()));
+            if let Some(p) = ents.player(id) {
+                let creative = p.game_mode == soulshale_config::GameMode::Creative;
+                players.push((id, e.uuid(), creative));
             }
         }
     }
