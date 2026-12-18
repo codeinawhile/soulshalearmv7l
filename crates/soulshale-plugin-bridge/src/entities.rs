@@ -1286,9 +1286,10 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
 
     let mut level = crate::test_level::flat_level();
     let pig = |uuid| {
-        parse_snbt(
-            r#"{id:names::entity_type::PIG,Pos:[0.5d,-59.0d,0.5d],BukkitValues:{"test:old":7}}"#,
-        )
+        parse_snbt(&format!(
+            r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d],BukkitValues:{{"test:old":7}}}}"#,
+            names::entity_type::PIG
+        ))
         .expect("pig")
         .with("UUID", Tag::uuid(uuid))
     };
