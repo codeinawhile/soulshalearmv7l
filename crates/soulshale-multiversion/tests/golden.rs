@@ -1,5 +1,5 @@
-//! Golden translations of the step 26.3 ↔ 26.2 through the server's version (26.4), one test
-//! per packet family, for what changed between 26.2 and 26.3. The newer side is what the
+//! Golden translations of the step 26.3 ↔ 26.2 through the server's version (`data/vanilla/`),
+//! one test per packet family, for what changed between 26.2 and 26.3. The newer side is what the
 //! server encodes (its typed packets where it has them); the expected 26.2 bytes are written
 //! out by hand from the 26.2 wire format, with ids from `data/multiversion/26.2/` and
 //! `data/vanilla/`.

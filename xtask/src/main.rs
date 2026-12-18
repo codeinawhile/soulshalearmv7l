@@ -5,6 +5,7 @@
 //! cargo xtask vanilla export <dir>
 //! cargo xtask version check
 //! cargo xtask version update <version> [--final [--allow-snapshot]] [--bulk] [--no-test]
+//! cargo xtask version guard (--since <rev> | --all) [--list]
 //! cargo xtask multiversion add <version>
 //! cargo xtask multiversion real-clients [--versions a,b] [--jobs N] [--port N] [--binary FILE]
 //! cargo xtask multiversion client-parity [--versions a,b] [--jobs N] [--port N] [--shard i/n]
@@ -98,6 +99,7 @@ mod size;
 mod unsafe_count;
 mod vectors;
 mod version;
+mod version_guard;
 mod weak;
 mod web;
 mod web_bundle;
@@ -136,7 +138,15 @@ pub const USAGE: &str = "usage:
       change report target/version/<version>/change-report.md (protocol, packet fields,
       registries, blocks, items, entities, data pack, goldens, failing tests, affected code
       areas, hand work checklist). --final does it in this checkout instead (only for
-      releases): the real switch. --no-test skips the tests.
+      releases): the real switch, which fails while a test fails. --no-test skips the
+      workspace tests; with --final the version-dependent ones (`version guard --all`) still
+      run.
+  cargo xtask version guard (--since <rev> | --all) [--list]
+      The tests that depend on the pinned version, the data version, the data fixes and the
+      data recorded from Vanilla (golden chunks, goldens, packet vectors, divergence lists),
+      for a change since <rev> that touches any of them; nothing for any other change. A
+      changed scenario golden or divergence list runs only its scenario. --all runs every
+      such suite, --list only prints them. The quick check runs it (#1692).
   cargo xtask multiversion add <version>...
       Extract older versions (releases or snapshots, 1.20.5 and later; obfuscated jars are
       remapped with Mojang's mappings) and keep what the multi-version layer needs to translate
@@ -148,7 +158,7 @@ pub const USAGE: &str = "usage:
                                         [--binary FILE] [--profile P] [--work DIR] [--cache DIR]
       Real Minecraft Java clients against a local server built from this checkout (offline
       mode, RCON on port + 1; default port 25570): the supported older versions 1.20.1, 1.20.2,
-      1.20.4, 1.20.6, 1.21.1, 1.21.4, 1.21.5, 1.21.8, 26.1.2, 26.2, 26.3 and the current 26.4. Each
+      1.20.4, 1.20.6, 1.21.1, 1.21.4, 1.21.5, 1.21.8, 26.1.2, 26.2, 26.3, 26.4 and the server's own. Each
       client is downloaded from Mojang into <cache> (default the data cache's clients/, never
       the repository), runs in its own Xvfb display with software OpenGL and is played with
       xdotool: join, walk, break and place a block, inventory, chest, chat, /tp, nether
@@ -681,6 +691,7 @@ fn main() -> ExitCode {
         ["vanilla", "update", rest @ ..] => vanilla_update(rest),
         ["version", "check"] => version::check(&repo_root()),
         ["version", "update", rest @ ..] => version::update(&repo_root(), rest),
+        ["version", "guard", rest @ ..] => version_guard::run(&repo_root(), rest),
         ["vanilla", "export", rest @ ..] => data::export(&repo_root(), rest),
         ["multiversion", "add", rest @ ..] => data::multiversion_add(&repo_root(), rest),
         ["multiversion", "real-clients", rest @ ..] => realclients::run(&repo_root(), rest),

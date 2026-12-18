@@ -52,6 +52,14 @@ impl Owned for PluginWorld<'_> {
     fn owns(&self, subject: &Subject) -> bool {
         owns(self, self.handle(), subject)
     }
+
+    fn last_tick(
+        &self,
+        subject: &Subject,
+        visitor: &mut dyn FnMut(&mut dyn soulshale_plugin_host::api::World),
+    ) {
+        crate::last_tick::visit(self.0.entities(), subject, visitor);
+    }
 }
 
 impl ReadWorld for LevelView<'_> {
@@ -117,6 +125,16 @@ impl Owned for LevelView<'_> {
         // The acting player lent with its inventory (an event without its level) is its own.
         matches!(*subject, Subject::Entity(uuid) if self.player_inventory(uuid.to_u128()).is_some())
             || owns(self, self.handle(), subject)
+    }
+
+    fn last_tick(
+        &self,
+        subject: &Subject,
+        visitor: &mut dyn FnMut(&mut dyn soulshale_plugin_host::api::World),
+    ) {
+        if let Ok(entities) = self.entities() {
+            crate::last_tick::visit(entities, subject, visitor);
+        }
     }
 }
 

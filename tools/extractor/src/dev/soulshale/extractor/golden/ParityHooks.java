@@ -58,6 +58,7 @@ public final class ParityHooks {
   private static boolean pinLoads;
   private static boolean flushing;
   private static final List<DeferredLoad> deferred = new ArrayList<>();
+  private static final java.util.ArrayDeque<Long> spawnSeeds = new java.util.ArrayDeque<>();
 
   private record DeferredLoad(
       EntityStorage storage, ChunkPos pos, CompletableFuture<Object> future) {}
@@ -97,9 +98,22 @@ public final class ParityHooks {
     return RandomSource.create(scenario ? SHUFFLE_SEED : seed);
   }
 
-  /** PlayerSpawnFinder uses thread-local randomness outside the unique seed stream. */
+  /**
+   * PlayerSpawnFinder uses thread-local randomness outside the unique seed stream: in a
+   * scenario, the next of {@link #spawnSeeds}, then {@link #SHUFFLE_SEED}.
+   */
   public static synchronized RandomSource spawnRandom() {
-    return scenario ? RandomSource.create(SHUFFLE_SEED) : RandomSource.createThreadLocalInstance();
+    if (!scenario) {
+      return RandomSource.createThreadLocalInstance();
+    }
+    Long seed = spawnSeeds.poll();
+    return RandomSource.create(seed != null ? seed : SHUFFLE_SEED);
+  }
+
+  /** The seeds of the next spawn searches' randoms, in order ({@code world.spawn_seeds}). */
+  public static synchronized void spawnSeeds(List<Long> seeds) {
+    spawnSeeds.clear();
+    spawnSeeds.addAll(seeds);
   }
 
   /**
@@ -183,6 +197,7 @@ public final class ParityHooks {
     seedLoads = false;
     next = null;
     pinLoads = false;
+    spawnSeeds.clear();
   }
 
   /**

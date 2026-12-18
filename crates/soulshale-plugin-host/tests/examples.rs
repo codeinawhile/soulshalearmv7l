@@ -18,7 +18,7 @@ use std::process::Command;
 mod trim;
 
 use soulshale_plugin_host::{
-    NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
+    EventWorlds, NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -247,7 +247,7 @@ fn examples_and_conformance_load_through_the_abi() {
     );
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
-    host.player_chat(None, 1, "Alex", "hi");
+    host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi");
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {
@@ -335,8 +335,13 @@ fn voice_plugin_runs_without_interventions() {
     host.enable_all(&mut NoWorlds);
     assert_sleep_safe(&host);
     assert!(host.wants_channel("voicechat:request_secret"));
-    host.plugin_message(None, 1, "voicechat:request_secret", &20i32.to_be_bytes());
-    host.plugin_message(None, 1, "voicechat:update_state", &[1]);
+    host.plugin_message(
+        EventWorlds::Own(None),
+        1,
+        "voicechat:request_secret",
+        &20i32.to_be_bytes(),
+    );
+    host.plugin_message(EventWorlds::Own(None), 1, "voicechat:update_state", &[1]);
     host.disable_all(&mut NoWorlds);
     assert_eq!(host.interventions(), 0, "the voice chat intervened");
     let _ = std::fs::remove_dir_all(&dir);
@@ -418,13 +423,18 @@ fn distant_plugin_runs_without_interventions() {
     for v in [4096i32, 50, 500] {
         config.extend_from_slice(&v.to_be_bytes());
     }
-    host.plugin_message(None, 1, channel, &message(4, &config));
-    host.plugin_message(None, 1, channel, &message(3, b"\0\x13minecraft:overworld"));
+    host.plugin_message(EventWorlds::Own(None), 1, channel, &message(4, &config));
+    host.plugin_message(
+        EventWorlds::Own(None),
+        1,
+        channel,
+        &message(3, b"\0\x13minecraft:overworld"),
+    );
     let mut request = 1i32.to_be_bytes().to_vec();
     request.extend_from_slice(b"\0\x01x");
     request.extend_from_slice(&6i64.to_be_bytes());
     request.push(0);
-    host.plugin_message(None, 1, channel, &message(7, &request));
+    host.plugin_message(EventWorlds::Own(None), 1, channel, &message(7, &request));
     host.disable_all(&mut NoWorlds);
     assert_eq!(
         host.interventions(),

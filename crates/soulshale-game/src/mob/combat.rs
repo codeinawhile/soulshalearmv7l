@@ -332,7 +332,11 @@ pub(super) fn player_source(
                 .and_then(|a| a.owner)
                 .filter(|&o| ents.player(o).is_some())
         });
-    if harmer.is_some_and(|h| !super::attack::can_harm_player(ents, env, target, h)) {
+    if harmer.is_some_and(|h| !super::attack::can_harm_player(ents, env, target, h))
+        || source
+            .remote
+            .is_some_and(|r| !super::attack::can_harm_player_elsewhere(ents, env, target, r.uuid))
+    {
         return None;
     }
     Some(source)
@@ -599,6 +603,7 @@ fn apply_hit(
         {
             m.last_hurt_by_player = owner;
             m.last_hurt_by_player_time = if owner.is_some() { 100 } else { 0 };
+            m.last_hurt_by_remote = None;
         }
         if let Some(m) = ents.mob_mut(target) {
             if living {
@@ -608,7 +613,21 @@ fn apply_hit(
             if is_player {
                 m.last_hurt_by_player = Some(cause);
                 m.last_hurt_by_player_time = 100;
+                m.last_hurt_by_remote = None;
             }
+        }
+    } else if let Some(remote) = source.remote
+        && let Some(m) = ents.mob_mut(target)
+    {
+        // A player in another world: `lastHurtByPlayer`, and as `lastHurtByMob` it replaces
+        // the attacker before (no mob of this world can reach it).
+        m.last_hurt_by_player = None;
+        m.last_hurt_by_player_time = 100;
+        m.last_hurt_by_remote = Some(Box::new(remote));
+        if angers(env.data, ents, env.types, target, &source)
+            && let Some(m) = ents.mob_mut(target)
+        {
+            m.last_hurt_by_mob = None;
         }
     }
     let Some(e) = ents.store.get(target) else {
@@ -726,16 +745,25 @@ fn apply_hit(
         };
         super::fam::after_hurt(&mut h, mob_kind, damage);
     }
-    // `PLAYER_HURT_ENTITY` of the player that caused it.
+    // `PLAYER_HURT_ENTITY` of the player that caused it, also in another world.
+    let types = env.types;
+    let event = |ents: &Entities| {
+        let victim = view::snapshot(env.data, ents, target)
+            .unwrap_or_else(|| Box::new(EntityView::new(mob_kind.name(), pos)));
+        Event::PlayerHurtEntity(
+            victim,
+            view::damage_event(env.data, ents, types, &source, damage, damage, false),
+        )
+    };
     if let Some(player) = source.cause.filter(|&c| ents.player(c).is_some()) {
-        let types = env.types;
-        view::fire(ents, player, TriggerKind::PLAYER_HURT_ENTITY, |ents| {
-            let victim = view::snapshot(env.data, ents, target)
-                .unwrap_or_else(|| Box::new(EntityView::new(mob_kind.name(), pos)));
-            Event::PlayerHurtEntity(
-                victim,
-                view::damage_event(env.data, ents, types, &source, damage, damage, false),
-            )
+        view::fire(ents, player, TriggerKind::PLAYER_HURT_ENTITY, event);
+    } else if let Some(remote) = source.remote {
+        let event = Box::new(event(ents));
+        ents.remote_awards.push(view::RemoteAward::Trigger {
+            player: remote.uuid,
+            world: remote.world,
+            kind: TriggerKind::PLAYER_HURT_ENTITY,
+            event,
         });
     }
     true
@@ -1377,17 +1405,24 @@ fn named_table_loot(
         return None;
     }
     let this = super::attack::facts(env.data, ents, target)?;
+    // A player in another world is known by its type only.
+    let remote_player = soulshale_gamedata::predicate::EntityFacts {
+        kind: Some(soulshale_data::entity::ids::PLAYER),
+        ..Default::default()
+    };
     let attacker = source
         .cause
-        .and_then(|c| super::attack::facts(env.data, ents, c));
+        .and_then(|c| super::attack::facts(env.data, ents, c))
+        .or(source.remote.map(|_| remote_player));
     let direct = source
         .direct
         .and_then(|c| super::attack::facts(env.data, ents, c));
     let m = ents.mob(target)?;
-    let last_player = m
-        .last_hurt_by_player
-        .filter(|_| m.last_hurt_by_player_time > 0)
-        .and_then(|p| super::attack::facts(env.data, ents, p));
+    let last_player = match death::last_hurt_by_player(ents, m) {
+        Some(death::LastPlayer::Here(p)) => super::attack::facts(env.data, ents, p),
+        Some(death::LastPlayer::Elsewhere(_)) => Some(remote_player),
+        None => None,
+    };
     // `ATTACKING_ENTITY`'s equipment: a mob killer's Looting counts like a player's.
     let killer_equipment = source
         .cause

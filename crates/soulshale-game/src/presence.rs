@@ -12,7 +12,9 @@ use std::sync::atomic::Ordering;
 use soulshale_base::Vec3;
 use soulshale_protocol::packets::play::serverbound::Hand;
 
-pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer, life};
+pub use crate::state::presence::{
+    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, life,
+};
 
 impl Presence {
     /// The respawns of this login: the player object an attached rocket follows across worlds.
@@ -46,15 +48,26 @@ impl Presence {
 
     /// The player as it is at the end of server tick `tick`.
     pub fn publish(&self, tick: u64, player: RemotePlayer) {
-        let mut s = self
-            .positions
+        self.positions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if s.tick != tick {
-            s.before = s.now;
-            s.tick = tick;
-        }
-        s.now = Some(player);
+            .unwrap_or_else(PoisonError::into_inner)
+            .publish(tick, player);
+    }
+
+    /// What the plugin bridge read of the player as its world ended server tick `tick`.
+    pub fn publish_values(&self, tick: u64, values: PlayerValues) {
+        self.values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .publish(tick, values);
+    }
+
+    /// The values published before server tick `tick` ([`Presence::read`]).
+    pub fn read_values(&self, tick: u64) -> Option<PlayerValues> {
+        self.values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read(tick)
     }
 
     /// The player as its world published it last.
@@ -67,11 +80,10 @@ impl Presence {
 
     /// The player as published before server tick `tick`.
     pub fn read(&self, tick: u64) -> Option<RemotePlayer> {
-        let s = self
-            .positions
+        self.positions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if s.tick >= tick { s.before } else { s.now }
+            .unwrap_or_else(PoisonError::into_inner)
+            .read(tick)
     }
 }
 
@@ -89,6 +101,27 @@ impl Elsewhere {
     /// The player `uuid` online in another world.
     pub fn find(&self, uuid: u128) -> Option<RemotePlayer> {
         self.0.as_ref()?.find(uuid)
+    }
+
+    /// [`PlayersElsewhere::values`].
+    pub fn values(&self, uuid: u128) -> Option<PlayerValues> {
+        self.0.as_ref()?.values(uuid)
+    }
+
+    /// The name of the player `uuid` online in another world.
+    pub fn name(&self, uuid: u128) -> Option<String> {
+        self.0.as_ref()?.name(uuid)
+    }
+
+    /// `getEntityInAnyDimension` of a projectile's owner `uuid` that is not in this world: a
+    /// player online in another world, the player object it is now.
+    pub fn cause(&self, uuid: Option<u128>) -> Option<crate::state::damage::RemoteCause> {
+        let uuid = uuid?;
+        self.find(uuid).map(|r| crate::state::damage::RemoteCause {
+            uuid,
+            world: r.world,
+            life: r.life(),
+        })
     }
 
     /// [`PlayersElsewhere::set_tick`].

@@ -1447,6 +1447,18 @@ fn idle_remote_menu_allows_saved_return_after_joint_save() {
     worlds.tick_menus();
     let home = worlds.world(0).unwrap();
     assert_eq!(restore(home).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    // Paper's saveData does not fail here: the live state joins the joint save it requests.
+    assert!(
+        global
+            .world
+            .level
+            .writer()
+            .journal()
+            .unwrap()
+            .independent(0)
+            .is_err()
+    );
+    assert!(home.save_player_data(&global, viewer).unwrap());
     assert_eq!(
         soulshale_game::menu::cursor(home.level(), player),
         Some(logs(7))

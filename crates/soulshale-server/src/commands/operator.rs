@@ -242,7 +242,12 @@ fn plugin_message(
     }
     let hooks = crate::plugins::hooks_of_world(global, world);
     let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
-    plugins.plugin_message(Some(&mut view), uuid, channel, data);
+    plugins.plugin_message(
+        soulshale_plugin_host::EventWorlds::Own(Some(&mut view)),
+        uuid,
+        channel,
+        data,
+    );
 }
 
 /// `handleTeleportToEntityPacket`: a spectator moves to the entity with the UUID `to`, in

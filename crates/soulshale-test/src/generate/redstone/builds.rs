@@ -5,7 +5,7 @@
     reason = "indices of the machines' few parts (under 10) as coordinates and ticks"
 )]
 
-use super::{Act, Build, Pos, Shape};
+use super::{Act, Build, Expect, Pos, Shape};
 
 const WIRE: &str = "minecraft:redstone_wire";
 const STONE: &str = "minecraft:stone";
@@ -14,6 +14,7 @@ const BRICKS: &str = "minecraft:stone_bricks";
 const SLIME: &str = "minecraft:slime_block";
 const POWER: &str = "minecraft:redstone_block";
 const AIR: &str = "minecraft:air";
+const HONEY: &str = "minecraft:honey_block";
 
 /// Every machine.
 pub fn all() -> Vec<Build> {
@@ -74,6 +75,13 @@ fn sorter() -> Build {
     );
     for (i, item) in SORTED.iter().enumerate() {
         let c = 4 * i as i32 + 2;
+        // The torch before the hopper it locks: the setup has no neighbour updates.
+        block(&mut s, [c - 2, 1, 0], STONE);
+        block(
+            &mut s,
+            [c - 1, 1, 0],
+            "minecraft:redstone_wall_torch[facing=east,lit=true]",
+        );
         block(
             &mut s,
             [c, 2, 0],
@@ -95,17 +103,12 @@ fn sorter() -> Build {
             "minecraft:comparator[facing=south,mode=compare,powered=false]",
         );
         block(&mut s, [c, 1, -1], GLASS);
+        // The glass before the wire on it: wire set on air is dropped.
         for (x, z) in [(c, -2), (c - 1, -2), (c - 2, -2), (c - 2, -1)] {
-            block(&mut s, [x, 2, z], WIRE);
             block(&mut s, [x, 1, z], GLASS);
+            block(&mut s, [x, 2, z], WIRE);
         }
         block(&mut s, [c - 2, 2, 0], WIRE);
-        block(&mut s, [c - 2, 1, 0], STONE);
-        block(
-            &mut s,
-            [c - 1, 1, 0],
-            "minecraft:redstone_wall_torch[facing=east,lit=true]",
-        );
         a.push(Act::Items(
             1,
             [c, 2, 0],
@@ -122,6 +125,29 @@ fn sorter() -> Build {
         a.push(Act::Summon(2 + i as u32, [-1, 4, 0], 0.2, item, 3));
     }
     a.push(Act::Summon(8, [-1, 4, 0], 0.2, "minecraft:cobblestone", 4));
+    let end = 420;
+    // Each item in its own slice (two in the chest, one held in the locked hopper), the
+    // filters as they were, the cobblestone in the overflow chest, nothing left anywhere else.
+    let mut e = Vec::new();
+    for (i, item) in SORTED.iter().enumerate() {
+        let c = 4 * i as i32 + 2;
+        e.push(Expect::Items(end, [c, 0, 0], vec![(item, 2)]));
+        e.push(Expect::Items(end, [c, 1, 0], vec![(item, 1)]));
+        e.push(Expect::Items(
+            end,
+            [c, 2, 0],
+            vec![(item, 88), ("minecraft:stick", 3)],
+        ));
+    }
+    for x in -1..=last {
+        e.push(Expect::Items(end, [x, 3, 0], vec![]));
+    }
+    e.push(Expect::Items(
+        end,
+        [last + 1, 3, 0],
+        vec![("minecraft:cobblestone", 4)],
+    ));
+    e.push(Expect::Entities(end, "minecraft:item", None, 0));
     Build {
         name: "sorter".into(),
         description: "A five-slice hopper item sorter (filter hoppers read by comparators, \
@@ -131,20 +157,23 @@ fn sorter() -> Build {
         shapes: s,
         actions: a,
         reach: vec![[-1, 5, 0]],
-        ticks: 420,
+        ticks: end,
         level_rng: false,
+        expect: e,
     }
 }
 
-/// A 2×2 sticky piston door: a wire bus on a stone lintel powers the upper pistons; the
-/// lower ones only by quasi-connectivity, when the upper ones' moves update them.
+/// A 2×2 sticky piston door: the lintel blocks above the upper pistons turn into redstone
+/// blocks and back (both in the same tick) and power them; the lower ones only by
+/// quasi-connectivity, when the upper ones' moves update them. (Driven by a wire bus on the
+/// lintel, the far half missed the update of the bus switching off at some places and stayed
+/// closed in Vanilla.)
 fn door() -> Build {
     let mut s = Vec::new();
     let mut a = Vec::new();
     for z in -3..=4 {
         block(&mut s, [0, 0, z], STONE);
         block(&mut s, [0, 3, z], STONE);
-        block(&mut s, [0, 4, z], WIRE);
     }
     for y in 1..=2 {
         block(
@@ -160,31 +189,71 @@ fn door() -> Build {
         );
         block(&mut s, [0, y, 2], BRICKS);
     }
-    toggles(
-        &mut a,
-        [0, 4, -4],
-        &[
-            (5, true),
-            (40, false),
-            (60, true),
-            (61, false),
-            (80, true),
-            (82, false),
-            (100, true),
-            (100, false),
-        ],
-    );
+    let schedule = [
+        (5, true),
+        (40, false),
+        (60, true),
+        (61, false),
+        (80, true),
+        (82, false),
+        (100, true),
+        (100, false),
+    ];
+    for (tick, on) in schedule {
+        for z in [-2, 3] {
+            a.push(Act::Place(tick, [0, 3, z], if on { POWER } else { STONE }));
+        }
+    }
+    // Closed (both rows pushed together, the lower ones by quasi-connectivity), open, the
+    // blocks left in the doorway by the one-tick pulse, open again.
+    let mut e = Vec::new();
+    for y in 1..=2 {
+        for (tick, closed, extended) in [
+            (7, true, true),
+            (42, false, false),
+            (63, true, false),
+            (84, false, false),
+            (140, false, false),
+        ] {
+            let (inner, outer) = if closed { (BRICKS, AIR) } else { (AIR, BRICKS) };
+            e.push(Expect::Block(tick, [0, y, 0], inner));
+            e.push(Expect::Block(tick, [0, y, 1], inner));
+            if extended {
+                e.push(Expect::Block(
+                    tick,
+                    [0, y, -1],
+                    "minecraft:piston_head[facing=south,type=sticky]",
+                ));
+                e.push(Expect::Block(
+                    tick,
+                    [0, y, 2],
+                    "minecraft:piston_head[facing=north,type=sticky]",
+                ));
+            } else {
+                e.push(Expect::Block(tick, [0, y, -1], outer));
+                e.push(Expect::Block(tick, [0, y, 2], outer));
+            }
+            let piston = if extended {
+                "minecraft:sticky_piston[extended=true]"
+            } else {
+                "minecraft:sticky_piston[extended=false]"
+            };
+            e.push(Expect::Block(tick, [0, y, -2], piston));
+            e.push(Expect::Block(tick, [0, y, 3], piston));
+        }
+    }
     Build {
         name: "door".into(),
-        description: "A 2×2 sticky piston door on a wire bus over a stone lintel, its lower \
-            pistons powered by quasi-connectivity only; opened and closed with long, two-tick, \
-            one-tick and same-tick pulses."
+        description: "A 2×2 sticky piston door powered through its lintel, its lower pistons \
+            by quasi-connectivity only; opened and closed with long, two-tick, one-tick and \
+            same-tick pulses."
             .into(),
         shapes: s,
         actions: a,
         reach: vec![],
         ticks: 140,
         level_rng: false,
+        expect: e,
     }
 }
 
@@ -237,6 +306,24 @@ fn extender(up: bool) -> Build {
     for (tick, i, on) in schedule {
         a.push(Act::Place(tick, pad(i), if on { POWER } else { AIR }));
     }
+    // Full length, all retracted (the plain piston and the blocks left where the pushes put
+    // them), extended again from the moved piston, retracted.
+    #[rustfmt::skip]
+    let states: [(u32, [&str; 8]); 4] = [
+        (11, [SP_ON, "minecraft:piston_head[type=sticky]", SP_OFF, "minecraft:piston[extended=true]",
+              "minecraft:piston_head[type=normal]", BRICKS, OBSERVER, AIR]),
+        (30, [SP_OFF, SP_OFF, AIR, AIR, P_OFF, BRICKS, OBSERVER, AIR]),
+        (63, [SP_OFF, SP_ON, "minecraft:piston_head[type=sticky]", AIR, P_OFF, AIR, BRICKS, OBSERVER]),
+        (100, [SP_OFF, SP_OFF, AIR, AIR, P_OFF, AIR, BRICKS, OBSERVER]),
+    ];
+    let e = states
+        .iter()
+        .flat_map(|(tick, line)| {
+            line.iter()
+                .enumerate()
+                .map(move |(i, state)| Expect::Block(*tick, at(i as i32), state))
+        })
+        .collect();
     Build {
         name: if up {
             "extender_up".into()
@@ -259,22 +346,25 @@ fn extender(up: bool) -> Build {
         reach: vec![at(9)],
         ticks: 100,
         level_rng: false,
+        expect: e,
     }
 }
 
-/// The two-piston slime flying machine flying 20 blocks east to an obsidian stopper with an
-/// item riding on it. As a world eater (`tnt`) it drags a redstone block over a stone field
-/// with TNT every third block: the TNT primes as the block passes and blows up the ground
-/// behind the machine.
+/// The two-piston slime flying machine flying 19 blocks east to an obsidian stopper with an
+/// item riding on its honey block (slime does not carry entities sideways). As a world eater
+/// (`tnt`) it drags a redstone block over a stone field with TNT every third block: the TNT
+/// primes as the block passes and blows up the ground behind the machine; its stopper is 8
+/// blocks farther, out of reach of the last blast.
 fn flying_machine(tnt: bool) -> Build {
     let mut s = Vec::new();
     let mut a = Vec::new();
+    let stop = if tnt { 30 } else { 22 };
     block(
         &mut s,
         [0, 0, 0],
         "minecraft:sticky_piston[extended=false,facing=east]",
     );
-    block(&mut s, [0, 1, 0], SLIME);
+    block(&mut s, [0, 1, 0], HONEY);
     block(&mut s, [1, 0, 0], SLIME);
     block(
         &mut s,
@@ -291,9 +381,46 @@ fn flying_machine(tnt: bool) -> Build {
         [-1, 1, 0],
         "minecraft:observer[facing=west,powered=false]",
     );
-    block(&mut s, [22, 0, 0], "minecraft:obsidian");
+    block(&mut s, [stop, 0, 0], "minecraft:obsidian");
     a.push(Act::Summon(1, [0, 2, 0], 0.0, "minecraft:redstone", 2));
     a.push(Act::Place(3, [-2, 1, 0], STONE));
+    let end = if tnt { 340 } else { 260 };
+    // At the stopper, all its blocks there and none left behind.
+    let mut e = vec![
+        Expect::Block(
+            end,
+            [stop - 3, 0, 0],
+            "minecraft:sticky_piston[extended=false,facing=east]",
+        ),
+        Expect::Block(end, [stop - 2, 0, 0], SLIME),
+        Expect::Block(end, [stop - 1, 0, 0], "minecraft:observer[facing=east]"),
+        Expect::Block(end, [stop - 4, 1, 0], "minecraft:observer[facing=west]"),
+        Expect::Block(end, [stop - 3, 1, 0], HONEY),
+        Expect::Block(
+            end,
+            [stop - 2, 1, 0],
+            "minecraft:sticky_piston[extended=false,facing=west]",
+        ),
+        Expect::Block(end, [0, 0, 0], AIR),
+        Expect::Block(end, [1, 1, 0], AIR),
+    ];
+    if tnt {
+        // Every TNT went off and the ground is blown up.
+        e.extend([
+            Expect::Block(end, [stop - 2, -1, 0], SLIME),
+            Expect::Block(end, [stop - 2, -2, 0], POWER),
+            Expect::AtMost(end, "minecraft:tnt", 0),
+            Expect::Entities(end, "minecraft:tnt", None, 0),
+            Expect::AtMost(end, STONE, 444),
+        ]);
+    } else {
+        e.push(Expect::Entities(
+            end,
+            "minecraft:item",
+            Some(([stop - 4, 1, 0], [stop - 2, 2, 0])),
+            1,
+        ));
+    }
     if tnt {
         block(&mut s, [1, -1, 0], SLIME);
         block(&mut s, [1, -2, 0], POWER);
@@ -311,20 +438,27 @@ fn flying_machine(tnt: bool) -> Build {
         description: if tnt {
             "A slime flying machine dragging a redstone block over a stone field with TNT \
              every third block: each TNT primes as it passes and blows up the ground (and \
-             items) behind the machine; 20 blocks to an obsidian stopper."
+             items) behind the machine; 27 blocks to an obsidian stopper."
                 .into()
         } else {
-            "A two-piston slime flying machine with an item on it flies 20 blocks east to an \
-             obsidian stopper."
+            "A two-piston slime flying machine with an item on its honey block flies 19 blocks \
+             east to an obsidian stopper."
                 .into()
         },
         shapes: s,
         actions: a,
-        reach: vec![[23, 3, 0]],
-        ticks: if tnt { 300 } else { 260 },
+        reach: vec![[stop + 1, 3, 0]],
+        ticks: end,
         level_rng: tnt,
+        expect: e,
     }
 }
+
+const SP_ON: &str = "minecraft:sticky_piston[extended=true]";
+const SP_OFF: &str = "minecraft:sticky_piston[extended=false]";
+const P_OFF: &str = "minecraft:piston[extended=false]";
+const P_ON: &str = "minecraft:piston[extended=true]";
+const OBSERVER: &str = "minecraft:observer";
 
 /// Pulses of 0 (on and off before the same tick), 1, 2 and 3 ticks on a sticky piston with a
 /// block, one with a slime block and its neighbour, a plain piston, and a sticky piston that
@@ -378,6 +512,50 @@ fn zero_tick() -> Build {
     // Bricks stuck to the slime block; a lamp next to where the redstone block is pushed to.
     block(&mut s, [4, 2, -1], BRICKS);
     block(&mut s, [12, 3, -1], "minecraft:redstone_lamp[lit=false]");
+    // Same-tick pulses do nothing; a one-tick pulse leaves the block on top of the head (the
+    // sticky pistons drop it, the slime block takes its neighbour along); two- and three-tick
+    // pulses pull it back on the sticky pistons; the redstone block pushed up powers its own
+    // piston by quasi-connectivity, which stays out. Observers light the lamps.
+    let lit = "minecraft:redstone_lamp[lit=true]";
+    let mut e = vec![
+        Expect::Block(10, [0, 2, 0], BRICKS),
+        Expect::Block(10, [4, 2, 0], SLIME),
+        Expect::Block(10, [4, 2, -1], BRICKS),
+        Expect::Block(10, [8, 2, 0], BRICKS),
+        Expect::Block(10, [12, 2, 0], POWER),
+        Expect::Block(17, [0, 2, 4], lit),
+        Expect::Block(17, [8, 2, 4], lit),
+        Expect::Block(20, [0, 2, 0], AIR),
+        Expect::Block(20, [0, 3, 0], BRICKS),
+        Expect::Block(20, [4, 2, 0], AIR),
+        Expect::Block(20, [4, 3, 0], SLIME),
+        Expect::Block(20, [4, 3, -1], BRICKS),
+        Expect::Block(20, [8, 2, 0], AIR),
+        Expect::Block(20, [8, 3, 0], BRICKS),
+        Expect::Block(20, [12, 3, 0], POWER),
+        Expect::Block(20, [12, 3, -1], lit),
+    ];
+    for tick in [10, 20, 30, 40, 69] {
+        for x in [0, 4, 8] {
+            e.push(Expect::Block(
+                tick,
+                [x, 1, 0],
+                if x == 8 { P_OFF } else { SP_OFF },
+            ));
+        }
+    }
+    for tick in [30, 40, 69] {
+        e.extend([
+            Expect::Block(tick, [0, 2, 0], BRICKS),
+            Expect::Block(tick, [0, 3, 0], AIR),
+            Expect::Block(tick, [4, 2, 0], SLIME),
+            Expect::Block(tick, [4, 3, 0], AIR),
+            Expect::Block(tick, [4, 2, -1], BRICKS),
+            Expect::Block(tick, [8, 2, 0], AIR),
+            Expect::Block(tick, [8, 3, 0], BRICKS),
+            Expect::Block(tick, [12, 1, 0], SP_ON),
+        ]);
+    }
     Build {
         name: "zero_tick".into(),
         description: "Same-tick, one-, two- and three-tick pulses on a sticky piston with a \
@@ -390,6 +568,7 @@ fn zero_tick() -> Build {
         reach: vec![[13, 4, 0]],
         ticks: 70,
         level_rng: false,
+        expect: e,
     }
 }
 
@@ -458,6 +637,51 @@ fn update_order() -> Build {
             (70, false),
         ],
     );
+    // At tick 10 one piston of each pair has pushed its row into the shared cell and the
+    // other one, finding a moving block there, has not moved; which one is the order of
+    // their block events, different by position and orientation.
+    let race = |sticky: Pos, sticky_row: [Pos; 2], plain: Pos, plain_row: [Pos; 2]| {
+        let won = |piston: Pos,
+                   row: [Pos; 2],
+                   on: &'static str,
+                   other: Pos,
+                   other_row: [Pos; 2],
+                   off: &'static str| {
+            vec![
+                Expect::Block(10, piston, on),
+                Expect::Block(10, row[0], "minecraft:piston_head"),
+                Expect::Block(10, row[1], BRICKS),
+                Expect::Block(10, beyond(row[0], row[1]), BRICKS),
+                Expect::Block(10, other, off),
+                Expect::Block(10, other_row[0], BRICKS),
+                Expect::Block(10, other_row[1], BRICKS),
+            ]
+        };
+        Expect::OneOf(vec![
+            (
+                "sticky piston wins",
+                won(sticky, sticky_row, SP_ON, plain, plain_row, P_OFF),
+            ),
+            (
+                "plain piston wins",
+                won(plain, plain_row, P_ON, sticky, sticky_row, SP_OFF),
+            ),
+        ])
+    };
+    let e = vec![
+        race(
+            [3, 1, 0],
+            [[3, 1, 1], [3, 1, 2]],
+            [0, 1, 3],
+            [[1, 1, 3], [2, 1, 3]],
+        ),
+        race(
+            [0, 1, -3],
+            [[-1, 1, -3], [-2, 1, -3]],
+            [-3, 1, 0],
+            [[-3, 1, -1], [-3, 1, -2]],
+        ),
+    ];
     Build {
         name: "update_order".into(),
         description: "A wire cross around a redstone block pad powers four pistons; two pairs \
@@ -469,5 +693,11 @@ fn update_order() -> Build {
         reach: vec![],
         ticks: 90,
         level_rng: false,
+        expect: e,
     }
+}
+
+/// The cell after `b` on the line from its neighbour `a` through it.
+fn beyond(a: Pos, b: Pos) -> Pos {
+    [2 * b[0] - a[0], 2 * b[1] - a[1], 2 * b[2] - a[2]]
 }

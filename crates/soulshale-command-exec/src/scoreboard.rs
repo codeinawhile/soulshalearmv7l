@@ -550,13 +550,13 @@ struct KillVictim<'a> {
     team: Option<&'a soulshale_game::scoreboard::Team>,
 }
 
-/// `ServerPlayer.awardKillScore` of the player `killer` of a player in another world
-/// (`victim_name`, `victim_uuid`): its kill counts, kill statistics and `handleTeamKill`.
+/// `ServerPlayer.awardKillScore` of the player `killer` of an entity in another world (its
+/// score holder name, UUID and type): its kill counts, kill statistics and `handleTeamKill`.
 pub fn award_remote_kill(
     global: &Parts<'_>,
     entities: &mut Entities,
     killer: EntityId,
-    (victim_name, victim_uuid): (&str, u128),
+    (victim_name, victim_uuid, victim_kind): (&str, u128, soulshale_data::entity::EntityTypeId),
 ) {
     let team = global
         .systems
@@ -567,8 +567,8 @@ pub fn award_remote_kill(
     let victim = KillVictim {
         name: victim_name,
         uuid: victim_uuid,
-        kind: Some(soulshale_data::entity::ids::PLAYER),
-        player: true,
+        kind: Some(victim_kind),
+        player: victim_kind == soulshale_data::entity::ids::PLAYER,
         team: team.as_ref(),
     };
     award_kill(global, entities, killer, &victim);

@@ -34,6 +34,18 @@ pub struct DamageSource {
     /// does not push the defender back generically; [`crate::mob::combat::hurt`] runs the
     /// attacker's own reaction afterwards.
     pub own_blocked_by_item: bool,
+    /// The causing entity is a player in another world (a projectile's owner found by
+    /// `getEntityInAnyDimension`); `cause` is then `None`.
+    pub remote: Option<RemoteCause>,
+}
+
+/// A player in another world that caused damage: its UUID, world number and which player
+/// object it is ([`crate::state::presence::life`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RemoteCause {
+    pub uuid: u128,
+    pub world: u16,
+    pub life: u64,
 }
 
 impl DamageSource {
@@ -51,6 +63,7 @@ impl DamageSource {
             projectile_motion: None,
             responsible_player: None,
             own_blocked_by_item: false,
+            remote: None,
         }
     }
 

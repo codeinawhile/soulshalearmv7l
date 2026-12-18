@@ -59,8 +59,8 @@ use soulshale_abi::{self as abi, Status, status};
 
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender};
 pub use events::{
-    GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts, PlayerDeath,
-    TextDecision,
+    EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts,
+    PlayerDeath, TextDecision,
 };
 pub use generator::{
     GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, MissingGeneratorGuard,
@@ -1308,6 +1308,12 @@ impl PluginHost {
     #[inline]
     pub fn wants(&self, kind: u32) -> bool {
         self.inner.events.wants(kind)
+    }
+
+    /// Whether any plugin listens to any event: its handlers may read the players of the other
+    /// worlds as those ended their last tick.
+    pub fn listens(&self) -> bool {
+        self.inner.events.any()
     }
 
     /// Runs the tasks due on the global owner (call once per tick in the global pre-phase).

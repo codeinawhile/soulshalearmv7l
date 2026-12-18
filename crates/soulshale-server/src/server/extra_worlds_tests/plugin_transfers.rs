@@ -72,17 +72,18 @@ fn plugin_transfers_recover_both_worlds_together() {
 
         let mut source = PluginWorld(worlds.world(0).unwrap(), &*frame);
         source.set_slot(a, "hotbar.0", item_stack::EMPTY).unwrap();
-        assert_eq!(source.save_live(a).unwrap_err().code, status::DENIED);
+        // Shared unsaved changes: the call only requests the next joint save.
+        source.save_live(a).unwrap();
         let mut target = PluginWorld(worlds.world(1).unwrap(), &*frame);
         target.give(b, stack).unwrap();
-        assert_eq!(target.save_live(b).unwrap_err().code, status::DENIED);
+        target.save_live(b).unwrap();
         assert_eq!(counts(&level), [5, 0]);
         worlds.save_players_now().unwrap();
         assert_eq!(counts(&level), [0, 5]);
 
         let mut source = PluginWorld(worlds.world(1).unwrap(), &*frame);
         assert_eq!(source.take_into(b, "hotbar.0", container, 0, 5).unwrap(), 5);
-        assert_eq!(source.save_live(b).unwrap_err().code, status::DENIED);
+        source.save_live(b).unwrap();
         let target = worlds.world(0).unwrap();
         target.level_mut().set_hooks(Arc::new(hooks));
         let spec = MenuSpec {
@@ -110,10 +111,7 @@ fn plugin_transfers_recover_both_worlds_together() {
             );
         })
         .unwrap();
-        assert_eq!(
-            PluginWorld(target, &*frame).save_live(a).unwrap_err().code,
-            status::DENIED
-        );
+        PluginWorld(target, &*frame).save_live(a).unwrap();
         assert_eq!(counts(&level), [0, 5]);
 
         // Interrupt installation after sealing. Replay just the durable log in a fresh directory.
@@ -145,4 +143,94 @@ fn plugin_transfers_recover_both_worlds_together() {
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// A quit handler of the joint input phase moves the leaving player to another world
+/// (`server/joint_input.rs`): the player is saved and removed once, where the handler left it,
+/// with its items, and no world keeps it.
+#[test]
+fn player_moved_while_quitting_is_saved_once_where_it_ends() {
+    use crate::players::Leave;
+    use crate::plugins::PluginWorld;
+    use soulshale_data::item::ids::OAK_LOG;
+    use soulshale_game::{inventory::PlayerInventory, item::ItemStack};
+    use soulshale_plugin_host::GlobalWorlds;
+    use soulshale_plugin_host::api::InventoriesWrite;
+    use soulshale_protocol::text::Component;
+    use soulshale_storage::player_data::{PlayerFiles, PlayerRecordStore};
+
+    let (dir, mut server) = start("quit-move", "");
+    let _a = server.join_unread("Leaver", 1, None, 2);
+    let _b = server.join_new_at(
+        "Stayer",
+        2,
+        None,
+        2,
+        ("minecraft:the_nether", [0.5, 95., 0.5], [0., 0.]),
+    );
+    server.step_until_held(WorldId(0), 1);
+    server.step_until_held(WorldId(1), 2);
+    let nether = handle(&server.services(), WorldId(1));
+    let frame = server.frame.clone();
+    let global = Arc::clone(&server.global);
+    let stack = global
+        .plugin
+        .item_stacks
+        .insert(ItemStack::new(OAK_LOG.0, 5))
+        .unwrap();
+    let a = Uuid::from_u128(1);
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    PluginWorld(worlds.world(0).unwrap(), &*frame)
+        .set_slot(a, "hotbar.0", stack)
+        .unwrap();
+
+    let reason = Box::new(Component::text("bye"));
+    let leaving = worlds
+        .world(0)
+        .unwrap()
+        .leave_start(&global, 1, Leave::Kick(reason))
+        .unwrap();
+    // The quit handler moves it (every world is lent, no player borrowed).
+    let to = Location {
+        world: nether,
+        pos: Vec3 {
+            x: 0.5,
+            y: 95.,
+            z: 0.5,
+        },
+        yaw: 0.,
+        pitch: 0.,
+    };
+    worlds.move_player_now(1, &to).unwrap();
+    assert!(!worlds.world(0).unwrap().holds_player(1));
+    worlds.world(1).unwrap().leave_end(&global, leaving, None);
+    assert!(!worlds.world(1).unwrap().holds_player(1));
+    assert!(worlds.world(1).unwrap().holds_player(2));
+    drop(worlds);
+    // The server lists it as gone at the end of the tick; then a joint save writes the rest.
+    server.step_once();
+    assert_eq!(server.world_of(1), None);
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    worlds.save_players_now().unwrap();
+
+    let data = PlayerFiles::new(&dir.join("world"))
+        .read_data(1)
+        .unwrap()
+        .unwrap();
+    let logs: i32 = PlayerInventory::load(&data)
+        .items
+        .iter()
+        .filter(|s| s.item == OAK_LOG.0)
+        .map(|s| s.count)
+        .sum();
+    assert_eq!(logs, 5);
+    assert_eq!(
+        data.get("Dimension").and_then(soulshale_nbt::Tag::as_str),
+        Some("minecraft:the_nether")
+    );
+    drop(worlds);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }
