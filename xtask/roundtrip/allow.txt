@@ -117,6 +117,11 @@ v0-xu value players/data/<uuid>.dat/*
 # counter and the player's position change.
 s0x-s0xs value */Entities[U]/*
 s0x-s0xs value players/data/<uuid>.dat/Pos[]
+# Whether the entities of its forced chunks are loaded in that tick varies the same way: when
+# they are, the leashed wolf finds its fence knot and homes at it (`PathfinderMob.whenLeashedTo`,
+# Vanilla does the same in every leash tick; the game stays frozen in the Soulshale run).
+s0x-s0xs only B */Entities[U]/home_pos
+s0x-s0xs only B */Entities[U]/home_radius
 # Whether its forced chunks are loaded and ticking in that tick varies from run to run (the s0-ss
 # baseline of one commit has their changes in some runs and not in others): then block entities
 # count (furnaces, hoppers, hives, jukeboxes), a sculk sensor takes its pending vibration, a
