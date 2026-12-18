@@ -593,6 +593,9 @@ pub struct LoginOutcome {
     pub refused: bool,
     /// The refusal message a plugin set; `None` keeps the server's.
     pub message: Option<NewText>,
+    /// The profile a pre-login handler put in place of the player's (the session server's
+    /// JSON object); `None` keeps it.
+    pub profile: Option<String>,
 }
 
 /// What the plugins changed of a player's death.

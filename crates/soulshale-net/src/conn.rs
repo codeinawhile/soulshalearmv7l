@@ -991,7 +991,7 @@ impl Conn {
             }
         };
 
-        let overridden = self.verify_login(&profile).await?;
+        let (overridden, profile) = self.verify_login(profile).await?;
         // 26.4: `setup_compression` only announces the threshold; both ends turn compression
         // on after `login_acknowledged` (the flag in `login_finished`).
         let compress = threshold >= 0 && self.vouched.is_none();
@@ -1079,7 +1079,8 @@ impl Conn {
 
     /// `verifyLoginAndFinishConnectionSetup`: the server thread admits or refuses the player
     /// (`canPlayerLogin`, plugins) before `LoginFinished`, so a refusal is a login disconnect.
-    async fn verify_login(&mut self, profile: &GameProfile) -> Result<bool> {
+    /// Returns the profile the player logs in with (as the pre-login plugins left it).
+    async fn verify_login(&mut self, profile: GameProfile) -> Result<(bool, GameProfile)> {
         let verdict = self.login_check(profile)?;
         let verdict = match self.deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, verdict)
@@ -1093,11 +1094,11 @@ impl Conn {
     /// Hands the login of `profile` to the server thread; its answer arrives on the receiver.
     fn login_check(
         &self,
-        profile: &GameProfile,
+        profile: GameProfile,
     ) -> Result<tokio::sync::oneshot::Receiver<LoginAnswer>> {
         let (answer, verdict) = tokio::sync::oneshot::channel();
         let check = LoginCheck {
-            profile: profile.clone(),
+            profile,
             address: self.addr,
             is_virtual: self.vouched.is_some(),
             memory: self.memory,
@@ -1341,12 +1342,16 @@ enum Task {
     Join,
 }
 
-/// The server thread's answer to a login: whether it overrode its rules to admit it.
+/// The server thread's answer to a login: whether it overrode its rules to admit it, and the
+/// profile the player logs in with.
 fn login_answer(
     verdict: std::result::Result<LoginAnswer, tokio::sync::oneshot::error::RecvError>,
-) -> Result<bool> {
+) -> Result<(bool, GameProfile)> {
     match verdict {
-        Ok(LoginAnswer::Admit { overridden }) => Ok(overridden),
+        Ok(LoginAnswer::Admit {
+            overridden,
+            profile,
+        }) => Ok((overridden, *profile)),
         Ok(LoginAnswer::Refuse(reason)) => Err(End::Kick(reason)),
         // The server dropped the check (it is stopping).
         Err(_) => Err(kick(Component::translatable(
