@@ -98,3 +98,20 @@ pub(super) fn remove_unordered<T: PartialEq + Copy>(list: &mut Vec<T>, id: T) {
         list.swap_remove(index);
     }
 }
+
+/// Appends to a list with one entry per viewer (an entity's `seen_by`), growing it in quarter
+/// steps of a power of two instead of doubling it: in a crowd every entity has such a list, and
+/// a doubled one can stand nearly half empty. Its capacity never exceeds what doubling gives.
+pub(super) fn push_grown<T>(list: &mut Vec<T>, value: T) {
+    if list.len() == list.capacity() {
+        let len = list.len();
+        let grown = if len < 16 {
+            (len * 2).max(4)
+        } else {
+            let step = (1usize << len.ilog2()) / 4;
+            (len / step + 1) * step
+        };
+        list.reserve_exact(grown - len);
+    }
+    list.push(value);
+}

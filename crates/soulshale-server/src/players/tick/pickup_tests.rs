@@ -209,7 +209,7 @@ fn check_pickup(profile: Profile) {
         .find(|m| m.entity == first && matches!(m.update, EntityUpdate::Data));
     assert_eq!(data.is_some(), report, "{profile}");
     if let Some(data) = data {
-        let recipients = out.viewers_of(data);
+        let recipients = out.viewers_of(data, &tracker);
         assert!(recipients.contains(&a) && recipients.contains(&b));
     }
     level.entities.player_mut(b).unwrap().inventory.items[0] = logs(63);

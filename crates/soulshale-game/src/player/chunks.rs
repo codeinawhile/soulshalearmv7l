@@ -45,6 +45,9 @@ const MIN_SPLIT_BATCH: usize = 2;
 /// The most sent and forgotten chunks [`PlayerChunks::take_reported`] keeps between two
 /// player ticks.
 const MAX_REPORTED: usize = 4096;
+/// Capacity of an emptied set of pending chunks that is kept: the chunks of a step of the
+/// view fit, those of a whole view (a join) are given back once sent.
+const KEPT_SET: usize = 128;
 
 /// Where chunk packets come from: the world runtime, or a placeholder generator until it
 /// exists. Packets are encoded once per chunk and shared by all players that receive it.
@@ -609,6 +612,7 @@ impl PlayerChunks {
         }
         chosen.clear();
         self.scratch = chosen;
+        self.release_sent_sets();
         if packets.is_empty() {
             return;
         }
@@ -631,6 +635,21 @@ impl PlayerChunks {
         }
         let count = u16::try_from(packets.len()).unwrap_or(u16::MAX);
         self.batch_quota -= f32::from(count);
+    }
+
+    /// Once every pending chunk went out, gives back the sets a large burst (the view of a
+    /// join) grew; the few chunks of a step keep theirs. Only their order of iteration could
+    /// differ, and every reader sorts what it takes from them.
+    fn release_sent_sets(&mut self) {
+        if !self.pending.is_empty() {
+            return;
+        }
+        // `unchecked` and `refreshing` only hold pending chunks.
+        for set in [&mut self.pending, &mut self.unchecked, &mut self.refreshing] {
+            if set.is_empty() && set.capacity() > KEPT_SET {
+                *set = FxHashSet::default();
+            }
+        }
     }
 
     /// Whether the chunk packet sent since the last light broadcast holds the light of the
