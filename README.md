@@ -65,7 +65,7 @@ Or get your own free Soulshale test server at [megapanel.cloud](https://megapane
   stable API; WASM plugins load through an optional layer.
 - **Paper and Spigot plugins (beta).** Put the jars into `plugins/`.
   The [Open Bukkit Layer](https://github.com/hthoene/open-bukkit-layer) can also be used by other
-  servers; its interface is still being reworked for that, so expect changes.
+  servers.
 - **Your worlds.** Vanilla, Paper and Spigot worlds open as they are.
 - **Profiles.** `balanced` (default: faster than Vanilla without changes players notice) or
   `vanilla` for the most exact Vanilla behaviour.
