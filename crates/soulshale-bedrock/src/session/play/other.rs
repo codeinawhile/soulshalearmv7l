@@ -238,6 +238,13 @@ impl Session {
         };
         let own = self.world.as_ref().is_some_and(|w| w.java_id == entity);
         if own
+            && let Some(name) = u16::try_from(effect).ok().and_then(|e| {
+                soulshale_data::registry::Registry::by_name("minecraft:mob_effect")?.name(e)
+            })
+        {
+            self.mining_effect(name, update.map(|(amplifier, _, _)| amplifier));
+        }
+        if own
             && soulshale_data::registry::Registry::by_name("minecraft:mob_effect")
                 .and_then(|r| r.id("minecraft:jump_boost"))
                 .is_some_and(|j| i32::from(j) == effect)

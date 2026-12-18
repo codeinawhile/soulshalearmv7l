@@ -1768,6 +1768,7 @@ dependencies = [
  "sha2",
  "soulshale-base",
  "soulshale-data",
+ "soulshale-item",
  "soulshale-nbt",
  "soulshale-net",
  "soulshale-platform",
