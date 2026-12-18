@@ -43,7 +43,9 @@ pub use connection::RESUME_ROUNDS;
 pub use data_sync::{DataSync, SentData};
 pub use encode::{EQUIPMENT_SLOTS, all_entity_data, encode_update, encode_update_with, pose_id};
 pub use floating::{float_tick, may_fly};
-pub use item_use::{attack_entity, hurt_vehicle, use_item, use_item_on, uses_entities_on_block};
+pub use item_use::{
+    attack_entity, hurt_vehicle, is_on_cooldown, use_item, use_item_on, uses_entities_on_block,
+};
 pub use items::Instrument;
 pub use join::{
     InfoEntry, LevelInfo, LevelPackets, display_name, game_mode_name, in_range_of_ground,

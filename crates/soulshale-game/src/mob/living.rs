@@ -990,6 +990,9 @@ pub(super) fn check_fall_damage(
                     {
                         let dims = t.core().dims();
                         if crate::block::contact::can_trample(dims.width, dims.height) {
+                            // `pushEntitiesUp` snaps the mob within its own move: it has
+                            // not moved this tick for its body rotation (the push follows).
+                            t.core_mut().set_old_pos();
                             let id = t.id;
                             t.cx.actions
                                 .push(super::WorldAction::TrampleFarmland(on_pos, id, None));

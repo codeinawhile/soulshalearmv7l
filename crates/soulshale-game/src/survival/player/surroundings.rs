@@ -308,7 +308,7 @@ fn step_on_floor(
 /// with the level random.
 #[inline]
 fn snowflakes(player: &mut PlayerData, env: &mut Env<'_>, pos: Vec3, snow_ys: &[i32]) {
-    let moved = player.connection.movement.known_movement;
+    let moved = known_movement(player);
     for &snow_y in snow_ys {
         snowflake(player, env, pos, moved, snow_y);
     }
@@ -452,6 +452,13 @@ fn melt_snow_allowed(
             air,
         )
     })
+}
+
+/// `ServerPlayer.getKnownMovement`: the client's last move, or the vehicle's movement of a
+/// passenger that does not steer it.
+fn known_movement(player: &PlayerData) -> Vec3 {
+    let m = &player.connection.movement;
+    m.vehicle_movement.unwrap_or(m.known_movement)
 }
 
 /// `Entity.applyEffectsFromBlocks` at the player's position: the floor it stands on (magma),
@@ -625,8 +632,8 @@ pub(super) fn apply_block_effects(
     }
     if inside.berry_bush == Some(true) {
         // `SweetBerryBushBlock.entityInside`: the client reports the player's movement
-        // (`getKnownMovement`).
-        let moved = player.connection.movement.known_movement;
+        // (`getKnownMovement`), a passenger's vehicle its own.
+        let moved = known_movement(player);
         if moved.x * moved.x + moved.z * moved.z > 0.0
             && (moved.x.abs() >= f64::from(0.003_f32) || moved.z.abs() >= f64::from(0.003_f32))
         {
