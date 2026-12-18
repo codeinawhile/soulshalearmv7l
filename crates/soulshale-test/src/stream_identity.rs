@@ -289,6 +289,8 @@ fn player(name: &str, pos: [f64; 3], yaw: f32, index: usize) -> EntitySpec {
         client: true,
         inventory: vec![(0, "minecraft:stone".to_owned(), 64)],
         food: None,
+        health: None,
+        container_counter: None,
         game_mode: None,
         join: None,
         op: false,
