@@ -207,6 +207,7 @@ impl Connection {
             presence: Arc::default(),
             paper: crate::state::plugin_state::extra::PaperPlayer::default(),
             drop_poses: Vec::new(),
+            last_take: None,
         }
     }
 
