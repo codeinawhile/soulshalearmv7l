@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use soulshale_base::Vec3;
 use soulshale_protocol::packets::play::serverbound::Hand;
 
-pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer};
+pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer, life};
 
 impl Presence {
     /// The respawns of this login: the player object an attached rocket follows across worlds.

@@ -87,7 +87,10 @@ mod kept;
 mod totem;
 pub mod velocity;
 use hurt::{HurtStage, HurtTail, is_invulnerable_to};
-pub use hurt::{PlayerHurt, hurt, hurt_with, kill_credit, kill_credit_name, wants_attackers};
+pub use hurt::{
+    KillCredit, PlayerHurt, hurt, hurt_with, kill_credit, kill_credit_at, kill_credit_name,
+    wants_attackers,
+};
 mod death;
 use death::{DeathDrops, DeathStart, combat_packets, die_drops, die_end, die_start};
 mod tick;
@@ -669,6 +672,7 @@ impl Survival {
             // Paper keeps `getLastDamage`; a new hit sets it before it counts.
             last_hurt: self.last_hurt,
             origin: self.origin,
+            respawns: self.respawns,
             ..Survival::default()
         };
         if keep_inventory {

@@ -433,7 +433,7 @@ fn hurt_apply(
     }
     let cause_name = names.cause.as_ref().map(|a| a.name.clone());
     let (source_ids, cause_uuid) = ((names.cause_id, names.direct_id), names.cause_uuid);
-    let responsible_uuid = names.responsible_uuid;
+    let (responsible_uuid, lives) = (names.responsible_uuid, names.lives);
     let responsible_name = names.responsible.clone();
     let s = &mut player.survival;
     let took_full = if s.cooling_down() && !types.is(kind, tag::BYPASSES_COOLDOWN) {
@@ -475,6 +475,8 @@ fn hurt_apply(
     {
         player.survival.last_hurt_by_mob = Some((Some(cause), player.survival.tick_count));
         player.survival.last_hurt_by_mob_uuid = cause_uuid.unwrap_or(0);
+        player.survival.last_hurt_by_lives.0 = lives.0;
+        player.survival.last_hurt_by_elsewhere.0 = None;
         player.survival.last_hurt_by_names.0 = cause_name;
     }
     // `resolvePlayerResponsibleForDamage`: remembered for 100 ticks.
@@ -483,6 +485,8 @@ fn hurt_apply(
     {
         player.survival.last_hurt_by_player = Some((Some(by), LAST_HURT_BY_PLAYER_MEMORY));
         player.survival.last_hurt_by_player_uuid = responsible_uuid.unwrap_or(0);
+        player.survival.last_hurt_by_lives.1 = lives.1;
+        player.survival.last_hurt_by_elsewhere.1 = None;
         player.survival.last_hurt_by_names.1 = responsible_name;
     }
     if took_full
@@ -849,22 +853,53 @@ fn apply_item_blocking(
 /// How long a player remembers the player that hurt it last (`lastHurtByPlayerMemoryTime`).
 const LAST_HURT_BY_PLAYER_MEMORY: i32 = 100;
 
+/// Where `getKillCredit` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KillCredit {
+    /// In the player's world.
+    Here(soulshale_world::entity::EntityId),
+    /// A player in another world: its UUID and world number (an `EntityReference` keeps the
+    /// player that hurt, wherever it went, until it leaves or respawns).
+    Elsewhere(u128, u16),
+}
+
+/// `getKillCredit`: `lastHurtByPlayer` where it is found, else `lastHurtByMob` (`true` for
+/// `lastHurtByPlayer`).
+fn credit_of(s: &Survival) -> Option<(KillCredit, bool)> {
+    let resolve = |by: Option<soulshale_world::entity::EntityId>, uuid, world: Option<u16>| {
+        by.map(KillCredit::Here)
+            .or_else(|| world.map(|w| KillCredit::Elsewhere(uuid, w)))
+    };
+    let (mob_world, player_world) = s.last_hurt_by_elsewhere;
+    s.last_hurt_by_player
+        .and_then(|(by, _)| resolve(by, s.last_hurt_by_player_uuid, player_world))
+        .map(|c| (c, true))
+        .or_else(|| {
+            s.last_hurt_by_mob
+                .and_then(|(by, _)| resolve(by, s.last_hurt_by_mob_uuid, mob_world))
+                .map(|c| (c, false))
+        })
+}
+
 /// The display name of `getKillCredit` for the death message, as it was when it hurt the
 /// player (also while it is in another world).
 pub fn kill_credit_name(s: &Survival) -> Option<soulshale_protocol::text::Component> {
-    match (s.last_hurt_by_player, s.last_hurt_by_mob) {
-        (Some(_), _) => s.last_hurt_by_names.1.clone(),
-        (None, Some(_)) => s.last_hurt_by_names.0.clone(),
-        (None, None) => None,
+    match credit_of(s)? {
+        (_, true) => s.last_hurt_by_names.1.clone(),
+        (_, false) => s.last_hurt_by_names.0.clone(),
     }
 }
 
 /// `LivingEntity.getKillCredit`: the player that hurt it last, else the last attacker, while
-/// remembered (`baseTick` forgets them). `None` while the remembered one is not in the
-/// player's world.
+/// remembered (`baseTick` forgets them), here or in another world.
+pub fn kill_credit_at(s: &Survival) -> Option<KillCredit> {
+    credit_of(s).map(|(c, _)| c)
+}
+
+/// [`kill_credit_at`] in the player's world: `None` while it is in another world.
 pub fn kill_credit(s: &Survival) -> Option<soulshale_world::entity::EntityId> {
-    match s.last_hurt_by_player {
-        Some((by, _)) => by,
-        None => s.last_hurt_by_mob.and_then(|(by, _)| by),
+    match kill_credit_at(s)? {
+        KillCredit::Here(id) => Some(id),
+        KillCredit::Elsewhere(..) => None,
     }
 }
