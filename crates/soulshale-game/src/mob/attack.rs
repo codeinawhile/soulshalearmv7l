@@ -33,7 +33,9 @@ use soulshale_gamedata::predicate::{EntityFacts, EntityTags, SourceFacts};
 
 mod teams;
 
-pub use teams::{can_harm_player, is_allied, team_of, teams_allow_damage};
+pub use teams::{
+    can_harm_player, can_harm_player_elsewhere, is_allied, team_of, teams_allow_damage,
+};
 mod wear;
 pub(crate) use wear::hurt_inventory_item;
 use wear::hurt_mob_equipment;

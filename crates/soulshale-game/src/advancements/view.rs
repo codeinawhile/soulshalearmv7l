@@ -299,7 +299,7 @@ pub fn damage_event(
     })
 }
 
-pub use crate::state::advancements::view::PendingCombat;
+pub use crate::state::advancements::view::{PendingCombat, RemoteAward, RemoteKill};
 
 /// Fires the triggers of a player's [`PendingCombat`] with the entities as they are now.
 pub fn resolve_combat(
@@ -344,6 +344,20 @@ pub fn resolve_combat(
                     if let Some(p) = ents.player_mut(cause) {
                         p.advancements.trigger(event);
                     }
+                } else if let Some(r) = source.remote.filter(|_| source.cause.is_none())
+                    && let Some(victim) = snapshot(data, ents, player)
+                {
+                    // The owner of a projectile in another world: its world fires it.
+                    let event = Event::PlayerHurtEntity(
+                        victim,
+                        damage_event(data, ents, types, &source, damage, damage, blocked),
+                    );
+                    ents.remote_awards.push(RemoteAward::Trigger {
+                        player: r.uuid,
+                        world: r.world,
+                        kind: TriggerKind::PLAYER_HURT_ENTITY,
+                        event: Box::new(event),
+                    });
                 }
             }
             PendingCombat::Died { source, killer } => {
@@ -383,23 +397,6 @@ pub fn resolve_combat(
     {
         p.advancements.combat.append(&mut remote);
     }
-}
-
-/// A player's death credited to a player in another world ([`PendingCombat::DiedElsewhere`]):
-/// what that world needs of the victim's for the killer's `awardKillScore`.
-#[derive(Debug)]
-pub struct RemoteKill {
-    /// The killer's UUID and world number.
-    pub killer: u128,
-    pub world: u16,
-    /// The victim's UUID, name and view (`PLAYER_KILLED_ENTITY`).
-    pub victim: u128,
-    pub victim_name: String,
-    pub victim_view: Option<Snapshot>,
-    /// The killing blow as the victim's world sees it.
-    pub damage: DamageView,
-    /// Whether the victim listens for `ENTITY_KILLED_PLAYER` (which needs the killer's view).
-    pub victim_listens: bool,
 }
 
 /// Takes the deaths of `player` whose kill credit is in another world, with its view as it is
@@ -445,6 +442,7 @@ pub fn take_remote_kills(
             world,
             victim: uuid,
             victim_name: name.clone(),
+            victim_kind: soulshale_data::entity::ids::PLAYER,
             victim_view: snapshot(data, ents, player),
             damage: damage_view(data, ents, types, &source),
             victim_listens,

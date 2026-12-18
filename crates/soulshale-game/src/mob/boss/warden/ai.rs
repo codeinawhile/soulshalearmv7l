@@ -599,6 +599,7 @@ fn sonic_boom_tick(t: &mut Tick<'_, '_>) {
         projectile_motion: None,
         responsible_player: None,
         own_blocked_by_item: false,
+        remote: None,
     };
     let hurt = combat::hurt(t.level, t.ents, t.env, t.cx, target, damage, 10.0);
     if hurt {

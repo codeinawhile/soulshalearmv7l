@@ -161,6 +161,8 @@ pub struct Entities {
     pub(crate) hooks: EntityHooks,
     /// The players of the other worlds (projectile owners that went through a portal).
     pub elsewhere: crate::state::presence::Elsewhere,
+    /// What the tick owes projectile owners in other worlds, sent there after it.
+    pub remote_awards: Vec<crate::state::advancements::view::RemoteAward>,
     /// Vehicles and their passengers (`Entity.vehicle`, `Entity.passengers`).
     pub(crate) riding: Riding,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.

@@ -353,6 +353,7 @@ fn check_respawn(setup: &Path) {
     .unwrap();
     assert_eq!(state["players"][0]["pos"], respawn["pos"]);
     assert_eq!(state["players"][0]["health"], 20.0);
+    assert_eq!(state["players"][0]["container_counter"], 0);
 }
 
 #[test]

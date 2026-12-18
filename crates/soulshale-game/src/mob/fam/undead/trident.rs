@@ -483,6 +483,13 @@ fn hit_entity(
     let kind = t.env.types.named("minecraft:trident");
     let mut source = combat::entity_source(t.ents, kind, owner, t.id);
     source.position = Some(pos);
+    // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
+    if d.owner.is_none()
+        && let Some(remote) = t.ents.elsewhere.cause(d.owner_uuid)
+    {
+        source.cause = None;
+        source.remote = Some(remote);
+    }
     let mut damage = 8.0_f32;
     if !d.item.is_empty() {
         let combat = crate::mob::attack::combat_data(t.level.game_data());

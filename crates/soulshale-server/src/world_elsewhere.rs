@@ -43,6 +43,11 @@ impl soulshale_game::presence::PlayersElsewhere for WorldElsewhere {
         presence.read_values(self.tick.load(std::sync::atomic::Ordering::Relaxed))
     }
 
+    fn name(&self, uuid: u128) -> Option<String> {
+        let global = self.global.upgrade()?;
+        global.roster.players.with(Uuid(uuid), |p| p.name.clone())
+    }
+
     fn set_tick(&self, tick: u64) {
         self.tick.store(tick, std::sync::atomic::Ordering::Relaxed);
     }
