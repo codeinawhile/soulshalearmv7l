@@ -378,7 +378,7 @@ pub const USAGE: &str = "usage:
       of `docker`, and check that the server starts and answers a status ping on port 30950.
   cargo xtask loadtest [--server soulshale|paper|folia|both] [--steps 50,100@<movement>,...]
                        [--movement <movement>] [--hold <s>] [--settle <s>]
-                       [--join-rate <per s>] [--chat <s>]
+                       [--join-rate <per s>] [--chat <s>] [--chat-mix]
                        [--view-distance <n>] [--release] [--no-deploy] [--no-gate]
                        [--limits 4c8g|10c8g|3c6g|2c4g|1c1g] [--rule <key>=<value>]...
                        [--fresh-players] [--fresh-world] [--binary <file>]
@@ -388,7 +388,8 @@ pub const USAGE: &str = "usage:
       benchmark server (SOULSHALE_BENCH_HOST) and only running
       during the run; the bots run there too, on the CPUs the server's profile leaves free. Steps default to 50,100,250,500,1000,2000,5000,
       each held 60 s after --settle seconds (default 0); chat is off by default (--chat sets
-      seconds between messages per bot). The server runs under the fixed hardware profile
+      seconds between messages per bot; --chat-mix makes every chat turn a chat message, `/list` or
+      a plugin message on `bench:ping` at random, e.g. for tools/input-bench). The server runs under the fixed hardware profile
       --limits (default 4c8g: 4 pinned CPUs, 8 GiB; 10c8g: 10 CPUs, 8 GiB; 1c1g: 1 CPU,
       1 GiB); every result records
       the test server's hardware and the host load, and runs on an overloaded host (load per

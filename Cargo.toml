@@ -8,6 +8,7 @@ members = [
     "tools/loadbot",
     "tools/microbench",
     "tools/packet-bench",
+    "tools/input-bench",
     "xtask",
 ]
 # A plugin in C, built with a C compiler.
