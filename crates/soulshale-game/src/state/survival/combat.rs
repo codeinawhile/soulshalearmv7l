@@ -37,6 +37,8 @@ pub struct SourceNames {
     pub direct_id: Option<i32>,
     /// The causing entity's UUID (for the plugins' knockback event).
     pub cause_uuid: Option<u128>,
+    /// The responsible player's UUID (`lastHurtByPlayer`'s `EntityReference`).
+    pub responsible_uuid: Option<u128>,
 }
 
 /// `CombatEntry`.
