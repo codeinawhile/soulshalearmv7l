@@ -585,10 +585,12 @@ rules! {
             /// their movement, fluid and fire checks only every this many ticks; in between
             /// they only age, so they despawn and can be picked up at Vanilla's times, and
             /// merging keeps Vanilla's rhythm. Deviation: an item falls up to this many ticks
-            /// late when the block below it goes, and notices fire or lava that late. 1 =
-            /// Vanilla.
-            idle_interval: u8 = "idle-interval", Performance, range = [1, 20], vanilla = 1,
-                balanced = 4, performance = 4;
+            /// late when the block below it goes, and notices water, fire or lava that late:
+            /// in a flush farm the resting items fall behind the water front and stay on the
+            /// floor (a 10-tick flush brought none of six to the hopper, Vanilla all), and
+            /// items survive lava that is gone again within that time, so it is 1 (Vanilla) in
+            /// every profile; only for admins who accept that.
+            idle_interval: u8 = "idle-interval", Performance, range = [1, 20], vanilla = 1;
         }
         /// Natural mob spawning and despawning (`NaturalSpawner`). Values per category
         /// replace Vanilla's mob caps (per 17 × 17 chunks around players, also per player).
