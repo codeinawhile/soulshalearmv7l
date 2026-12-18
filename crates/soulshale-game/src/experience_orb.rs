@@ -1037,7 +1037,9 @@ fn follow_nearby_player(
     let keep = following.and_then(|p| {
         let player = entities.player(p)?;
         let at = entities.store.get(p)?.pos();
-        (!player.unseen() && distance_sqr(at, pos) <= 64.0).then_some(at)
+        // `isRemoved`: a dead player leaves the level after its death animation.
+        (!player.survival.removed && !player.unseen() && distance_sqr(at, pos) <= 64.0)
+            .then_some(at)
     });
     let mut cancelled = false;
     if keep.is_none() {
@@ -1070,7 +1072,7 @@ fn follow_nearby_player(
     Some(player)
 }
 
-/// `level.getNearestPlayer(orb, 8.0)` of a player that is no spectator and alive.
+/// `level.getNearestPlayer(orb, 8.0)` of a player in the level that is no spectator and alive.
 fn nearest_player(entities: &Entities, pos: Vec3) -> Option<EntityId> {
     let d = MAX_FOLLOW_DIST;
     let area = Aabb::new(
@@ -1086,7 +1088,8 @@ fn nearest_player(entities: &Entities, pos: Vec3) -> Option<EntityId> {
         let Some(player) = entities.player(id) else {
             return;
         };
-        if player.unseen() {
+        // `level.players()` holds no removed (dead after the animation) player.
+        if player.unseen() || player.survival.removed {
             return;
         }
         let Some(at) = entities.store.get(id).map(|e| e.pos()) else {

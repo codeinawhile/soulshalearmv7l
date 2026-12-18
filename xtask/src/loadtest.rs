@@ -135,6 +135,8 @@ pub(crate) struct Options {
     pub(crate) settle: Duration,
     pub(crate) join_rate: f64,
     pub(crate) chat_interval: f64,
+    /// The bots' chat turns also send `/list` and plugin messages on `bench:ping`.
+    pub(crate) chat_mix: bool,
     pub(crate) view_distance: u8,
     pub(crate) profile: &'static str,
     /// Hardware profile of the server under test (`soulshale-bench limit`).
@@ -182,6 +184,7 @@ fn parse(args: &[&str]) -> Result<Options> {
         settle: Duration::ZERO,
         join_rate: 20.0,
         chat_interval: 0.0,
+        chat_mix: false,
         view_distance: 10,
         profile: "release-fast",
         limits: LIMITS.to_owned(),
@@ -229,6 +232,7 @@ fn parse(args: &[&str]) -> Result<Options> {
             "--settle" => o.settle = Duration::from_secs_f64(num(value()?)?),
             "--join-rate" => o.join_rate = num(value()?)?,
             "--chat" => o.chat_interval = num(value()?)?,
+            "--chat-mix" => o.chat_mix = true,
             "--view-distance" => {
                 o.view_distance = value()?.parse().map_err(|e| format!("{arg}: {e}"))?;
             }
@@ -367,6 +371,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
                 "hold_s": o.hold.as_secs_f64(),
                 "join_rate": o.join_rate,
                 "chat_interval_s": o.chat_interval,
+                "chat_mix": o.chat_mix,
                 "view_distance": o.view_distance,
             },
             "hardware": hw,
@@ -721,6 +726,7 @@ impl Session {
                 "--view-distance",
                 &o.view_distance.to_string(),
             ])
+            .args(o.chat_mix.then_some("--chat-mix"))
             .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -343,7 +343,7 @@ final class ScenarioEntities {
       // A real client accepts after the server's first connection tick, which starts the
       // movement checks from where the player stands (`resetPosition`).
       player.connection.resetPosition();
-      if (spec.has("dig")) {
+      if (spec.has("dig") && spec.get("dig").isJsonObject()) {
         resumeDig(player, spec.getAsJsonObject("dig"));
       }
       untrack(player);
@@ -351,17 +351,29 @@ final class ScenarioEntities {
   }
 
   // The start packet preceded the checkpoint. Replaying it here would attack the block twice.
+  // Without "active", "crack" and "delayed" (inferred from the packets) the dig still runs.
   private static void resumeDig(ServerPlayer player, JsonObject dig) {
-    JsonArray at = dig.getAsJsonArray("pos");
-    BlockPos pos = new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
     var mode = player.gameMode;
     Class<?> c = net.minecraft.server.level.ServerPlayerGameMode.class;
-    int start = (int) field(c, mode, "gameTicks") - dig.get("elapsed").getAsInt();
-    setField(c, mode, "destroyProgressStart", start);
-    setField(c, mode, "destroyPos", pos);
+    int ticks = (int) field(c, mode, "gameTicks");
+    setField(c, mode, "destroyProgressStart", ticks - dig.get("elapsed").getAsInt());
+    setField(c, mode, "destroyPos", blockPos(dig.getAsJsonArray("pos")));
     setField(c, mode, "destroyDirection",
         net.minecraft.core.Direction.from3DDataValue(dig.get("face").getAsInt()));
-    setField(c, mode, "isDestroyingBlock", true);
+    setField(c, mode, "isDestroyingBlock", !dig.has("active") || dig.get("active").getAsBoolean());
+    if (dig.has("crack")) {
+      setField(c, mode, "lastSentState", dig.get("crack").getAsInt());
+    }
+    if (dig.has("delayed") && dig.get("delayed").isJsonObject()) {
+      JsonObject delayed = dig.getAsJsonObject("delayed");
+      setField(c, mode, "hasDelayedDestroy", true);
+      setField(c, mode, "delayedDestroyPos", blockPos(delayed.getAsJsonArray("pos")));
+      setField(c, mode, "delayedTickStart", ticks - delayed.get("elapsed").getAsInt());
+    }
+  }
+
+  private static BlockPos blockPos(JsonArray at) {
+    return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
   }
 
   /**

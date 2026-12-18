@@ -795,7 +795,7 @@
     },
     {
       "name": "Performance: Redstone › Implementation",
-      "description": "The redstone wire implementation. \"vanilla\" is tick-exact. \"alternate-current\" follows Alternate Current (by Space Walker, MIT): a change computes the power of the whole connected wire network in one pass and then updates every block around the changed wires once, instead of Vanilla's recursive updates with thousands of redundant ones. Final wire powers are the same as Vanilla's, but the order of the neighbour and shape updates differs: it follows the direction power flows in (front, back, right, left, down, up of each wire, wires nearest the change first) instead of Vanilla's location-dependent hash order, so a circuit behaves the same in every rotation and place, but contraptions that depend on Vanilla's update order (some piston and observer builds) can behave differently. Wires powered only by blocks update north first. Only the `performance` profile uses it (Paper's own default is its vanilla wire); set \"vanilla\" there if such a contraption breaks. default: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.redstone.implementation.",
+      "description": "The redstone wire implementation. \"vanilla\" (every profile's default) is tick-exact. \"alternate-current\" follows Alternate Current (by Space Walker, MIT): a change computes the power of the whole connected wire network in one pass and then updates every block around the changed wires once, instead of Vanilla's recursive updates with thousands of redundant ones, which makes large dust networks several times cheaper. Final wire powers are the same as Vanilla's, but the order of the neighbour and shape updates differs: it follows the direction power flows in (front, back, right, left, down, up of each wire, wires nearest the change first) instead of Vanilla's location-dependent hash order, and wires powered only by blocks update north first. Contraptions that depend on Vanilla's update order then behave differently: piston doors (such as a 2x2 door driven by quasi-connectivity) can end in another state, comparator circuits can keep another output, and pistons and observers racing for the same update fire in another order, pushing other blocks. Use it only where no such builds exist. default: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.redstone.implementation.",
       "env_variable": "SOULSHALE_PERFORMANCE__REDSTONE__IMPLEMENTATION",
       "default_value": "default",
       "user_viewable": true,
@@ -1485,7 +1485,7 @@
     },
     {
       "name": "Performance: Items › Merge Radius",
-      "description": "Horizontal radius in blocks within which equal item stacks merge into one entity (vertically the radius minus 0.5). Fewer item entities to tick, track and send near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items lying apart jump together into one stack. Applies to every world. Range: 0.5 to 16. Empty: soulshale.toml decides, else the profile (balanced profile: 0.5). soulshale.toml: performance.items.merge-radius.",
+      "description": "Horizontal radius in blocks within which equal item stacks merge into one entity (vertically the radius minus 0.5). Fewer item entities to tick, track and send near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items lying apart jump together into one stack, also through walls: the items of a water stream jump into a parallel one two blocks away (a disposal next to a collection line burns them), so it is 0.5 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 0.5 to 16. Empty: soulshale.toml decides, else the profile (balanced profile: 0.5). soulshale.toml: performance.items.merge-radius.",
       "env_variable": "SOULSHALE_PERFORMANCE__ITEMS__MERGE_RADIUS",
       "default_value": "",
       "user_viewable": true,
@@ -1525,7 +1525,7 @@
     },
     {
       "name": "Performance: Spawning › Monster Interval",
-      "description": "Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts, which cost a lot with many players. Deviation: the cap refills more slowly after monsters die (mob farms produce less). Applies to every world. Range: 1 to 24000. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.spawning.monster-interval.",
+      "description": "Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts, which cost a lot with many players. Deviation: the cap refills more slowly after monsters die (mob farms with a quick kill produce about half at 2), so it is 1 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 1 to 24000. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.spawning.monster-interval.",
       "env_variable": "SOULSHALE_PERFORMANCE__SPAWNING__MONSTER_INTERVAL",
       "default_value": "",
       "user_viewable": true,
@@ -1545,7 +1545,7 @@
     },
     {
       "name": "Performance: Spawning › Ambient Interval",
-      "description": "Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts fail (bats need dark caves), so they cost a lot; bats come back more slowly. Applies to every world. Range: 1 to 24000. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.spawning.ambient-interval.",
+      "description": "Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts fail (bats need dark caves), so they cost a lot. Deviation: bats come back more slowly. The same holds for the other water and cave categories below: their farms produce about 1/n at an interval of n, so all are 1 (Vanilla) in every profile. Applies to every world. Range: 1 to 24000. Empty: soulshale.toml decides, else the profile (balanced profile: 1). soulshale.toml: performance.spawning.ambient-interval.",
       "env_variable": "SOULSHALE_PERFORMANCE__SPAWNING__AMBIENT_INTERVAL",
       "default_value": "",
       "user_viewable": true,
@@ -1595,7 +1595,7 @@
     },
     {
       "name": "Performance: Spawning › Monster Cap",
-      "description": "Mob cap of monsters (Vanilla 70). Fewer mobs to tick; fewer monsters at night. Applies to every world. Range: 0 to 1000. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.spawning.monster-cap.",
+      "description": "Mob cap of monsters (Vanilla 70). Lower values: fewer mobs to tick, fewer monsters at night, and mob farms that fill the cap produce less (about 30 % at 50), so it is \"vanilla\" in every profile. The same holds for the other caps. Applies to every world. Range: 0 to 1000. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.spawning.monster-cap.",
       "env_variable": "SOULSHALE_PERFORMANCE__SPAWNING__MONSTER_CAP",
       "default_value": "",
       "user_viewable": true,
@@ -1685,7 +1685,7 @@
     },
     {
       "name": "Performance: Spawning › Hard Despawn Range",
-      "description": "Blocks from the nearest player beyond which a mob that may despawn is removed at once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to tick. Deviation: mobs disappear closer to players. Applies to every world. Range: 8 to 512. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.spawning.hard-despawn-range.",
+      "description": "Blocks from the nearest player beyond which a mob that may despawn is removed at once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to tick. Deviation: mobs disappear closer to players, and mob farms whose spawning floors lie farther than this from the AFK spot (up to Vanilla's 128 blocks) stop producing there, so it is \"vanilla\" in every profile; only for admins who accept that. Applies to every world. Range: 8 to 512. Also accepts vanilla. Empty: soulshale.toml decides, else the profile (balanced profile: vanilla). soulshale.toml: performance.spawning.hard-despawn-range.",
       "env_variable": "SOULSHALE_PERFORMANCE__SPAWNING__HARD_DESPAWN_RANGE",
       "default_value": "",
       "user_viewable": true,

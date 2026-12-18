@@ -400,6 +400,68 @@ fn checkpoint_preserves_a_dig_until_the_matching_stop() {
 }
 
 #[test]
+fn checkpoint_dig_state_resumes_a_delayed_destroy() {
+    use soulshale_test::session::{Start, scenario_from};
+    let dir = std::env::temp_dir().join(format!("soulshale-delayed-{}", std::process::id()));
+    let checkpoint = dir.join("checkpoints/12");
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::create_dir_all(checkpoint.join("world")).unwrap();
+    std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+    let player = r#""pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20,"inventory":[[0,"minecraft:wooden_pickaxe",1]]"#;
+    // The stop after 4 of the 23 ticks a wooden pickaxe needs for stone leaves the destroy
+    // delayed past the checkpoint, as the recorder keeps it there.
+    std::fs::write(
+        checkpoint.join("state.json"),
+        format!(
+            r#"{{"players":[{{"name":"p0",{player},"dig":{{"pos":[8,-60,8],"face":1,"elapsed":10,"active":false,"crack":4,"delayed":{{"pos":[8,-60,8],"elapsed":10}}}}}}]}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("packets.jsonl"),
+        format!(
+            r#"{{"tick":0,"join":"p0",{player}}}
+{{"tick":1,"player":"p0","packet":"move_player_status_only","data":"01"}}
+{{"tick":2,"player":"p0","packet":"player_action","data":"000000020000008fc40101"}}
+{{"tick":6,"player":"p0","packet":"player_action","data":"030000020000008fc40102"}}
+"#
+        ),
+    )
+    .unwrap();
+    let stone = |start: &Start| {
+        let mut json = scenario_from(&dir, start, Some(40), None, None).unwrap();
+        json["world"] = serde_json::json!({"seed":1});
+        json["setup"] = serde_json::json!([{"op":"set","pos":[8,-60,8],"block":"minecraft:stone"}]);
+        let scenario = Scenario::parse("delayed_dig", &json.to_string()).unwrap();
+        let trace = soulshale_test::runner::record(
+            &scenario,
+            soulshale_test::server_world::factory,
+            Execution::Serial,
+        )
+        .unwrap();
+        let index = trace
+            .index_of(soulshale_base::BlockPos::new(8, -60, 8))
+            .unwrap();
+        trace
+            .frames
+            .iter()
+            .map(|f| {
+                trace.palette[usize::try_from(f.blocks.get(index).unwrap()).unwrap()]
+                    == "minecraft:stone"
+            })
+            .collect::<Vec<_>>()
+    };
+    let whole = stone(&Start::session(&dir));
+    let resumed = stone(&Start::checkpoint(12, &checkpoint).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+    // Frame k of the segment is frame 12 + k of the whole session.
+    let broken = whole.iter().position(|s| !s).unwrap();
+    let n = resumed.len().min(whole.len() - 12);
+    assert!(broken > 13 && broken < 12 + n, "broken at frame {broken}");
+    assert_eq!(whole[12..12 + n], resumed[..n]);
+}
+
+#[test]
 fn checkpoint_health_reaches_the_scenario_and_old_states_keep_full_health() {
     use soulshale_test::session::{Start, scenario_from};
     let player = |health: &str| {

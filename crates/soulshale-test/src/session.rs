@@ -50,8 +50,10 @@
 //! after a divergence starts the rest of a segment the same way from Vanilla's state at the
 //! divergent tick (`"checkpoint"` of the Vanilla recorder).
 
+mod digs;
+
+use digs::{checkpoint_digs, observe_dig, resume_digs};
 use soulshale_base::jcast;
-use soulshale_protocol::packets::play::serverbound::{DigAction, PlayerActionPacket};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -951,125 +953,6 @@ fn checkpoint_players(
     Ok(())
 }
 
-/// Checkpoints omit unfinished digs. Only resume a start followed by a stop at the
-/// same block across the boundary. Replaying the start would attack the block twice.
-#[derive(Default)]
-struct PendingDig {
-    start: Option<(u64, soulshale_base::BlockPos, u8)>,
-    grounded: bool,
-    matched: Option<Value>,
-}
-
-fn checkpoint_digs(players: &[Value]) -> BTreeMap<String, PendingDig> {
-    players
-        .iter()
-        .filter(|p| p["game_mode"] == "survival")
-        .filter_map(|p| Some((p["name"].as_str()?.to_owned(), PendingDig::default())))
-        .collect()
-}
-
-fn observe_dig(digs: &mut BTreeMap<String, PendingDig>, entry: &Value, tick: u64, boundary: u64) {
-    use soulshale_protocol::codec::{Decode, Reader};
-    if digs.is_empty() {
-        return;
-    }
-    if entry.get("untracked").is_some() {
-        for dig in digs.values_mut() {
-            *dig = PendingDig::default();
-        }
-        return;
-    }
-    let Some(name) = entry["player"]
-        .as_str()
-        .or_else(|| entry["leave"].as_str())
-        .or_else(|| entry["join"].as_str())
-    else {
-        return;
-    };
-    let Some(dig) = digs.get_mut(name) else {
-        return;
-    };
-    if dig.matched.is_some() {
-        return;
-    }
-    if entry.get("dimension").is_some()
-        || entry.get("leave").is_some()
-        || entry.get("join").is_some()
-    {
-        *dig = PendingDig::default();
-        return;
-    }
-    if tick < boundary
-        && entry["packet"]
-            .as_str()
-            .is_some_and(|p| p.starts_with("move_player_"))
-    {
-        // Every player move ends with MoveFlags, bit zero is onGround.
-        dig.grounded = entry["data"]
-            .as_str()
-            .and_then(|s| s.chars().next_back()?.to_digit(16))
-            .is_some_and(|f| f & 1 != 0);
-    }
-    if entry["packet"] != "player_action" {
-        return;
-    }
-    let packet = entry["data"]
-        .as_str()
-        .and_then(crate::trace::unhex)
-        .and_then(|b| PlayerActionPacket::decode(&mut Reader::new(&b)).ok());
-    let Some(p) = packet else {
-        dig.start = None;
-        return;
-    };
-    match p.action {
-        DigAction::StartDestroyBlock if tick < boundary => {
-            dig.start = Some((tick, p.pos, p.direction));
-        }
-        DigAction::ChangeDestroyDirection if tick < boundary => {
-            if let Some((_, _, face)) = dig.start.as_mut() {
-                *face = p.direction;
-            }
-        }
-        DigAction::AbortDestroyBlock | DigAction::StartDestroyBlock => dig.start = None,
-        DigAction::StopDestroyBlock => {
-            if let Some((start, pos, face)) = dig.start.take()
-                && tick >= boundary
-                && pos == p.pos
-                && let Ok(elapsed) = i32::try_from(boundary - start)
-            {
-                dig.matched =
-                    Some(json!({"pos":[pos.x,pos.y,pos.z],"face":face,"elapsed":elapsed}));
-            }
-        }
-        _ => {}
-    }
-}
-
-fn resume_digs(
-    mut digs: BTreeMap<String, PendingDig>,
-    players: &mut [Value],
-    actions: &mut Vec<Value>,
-) {
-    let mut ground = Vec::new();
-    for player in players {
-        let Some(name) = player["name"].as_str() else {
-            continue;
-        };
-        let Some(dig) = digs.remove(name) else {
-            continue;
-        };
-        if let Some(state) = dig.matched {
-            // Accepting the harness's join teleport clears onGround before the stop.
-            if dig.grounded {
-                ground.push(json!({"tick":1,"op":"packet","entity":name,
-                    "packet":"move_player_status_only","data":"01"}));
-            }
-            player["dig"] = state;
-        }
-    }
-    actions.splice(0..0, ground);
-}
-
 /// A checkpoint does not keep the hotbar slot its `players` selected: the actions that select
 /// it again before their first packet (the `set_carried_item` each sent last before recording
 /// tick `start` in `packets`), or they would dig and use with the item of slot 0.
@@ -1162,6 +1045,10 @@ fn client_player(name: &str, v: &Value) -> Value {
     }
     if let Some(dimension) = v["dimension"].as_str().filter(|d| *d != OVERWORLD) {
         player["dimension"] = json!(dimension);
+    }
+    // A checkpoint's own dig (`null`: none); older ones are inferred from the packets.
+    if let Some(dig) = v.get("dig") {
+        player["dig"] = dig.clone();
     }
     player
 }
