@@ -726,6 +726,7 @@ mod tests {
                     alive: true,
                     spectator: false,
                     world: 1,
+                    life: 1,
                 })
             }
         }

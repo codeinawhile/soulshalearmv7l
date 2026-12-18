@@ -39,6 +39,9 @@ pub struct SourceNames {
     pub cause_uuid: Option<u128>,
     /// The responsible player's UUID (`lastHurtByPlayer`'s `EntityReference`).
     pub responsible_uuid: Option<u128>,
+    /// Which player objects the causing entity and the responsible player are
+    /// ([`crate::state::presence::life`]; 0 for no player).
+    pub lives: (u64, u64),
 }
 
 /// `CombatEntry`.

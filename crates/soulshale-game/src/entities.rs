@@ -1242,6 +1242,63 @@ mod tests {
         assert_eq!(kill_credit(s), Some(followed));
     }
 
+    /// An attacker that stays in the world the player left keeps the kill credit there, as
+    /// long as it is the same player (not after it respawned or left the server).
+    #[test]
+    fn kill_credit_stays_with_the_attacker_left_behind() {
+        use crate::state::presence::{Elsewhere, PlayersElsewhere, RemotePlayer, life};
+        use crate::survival::player::{KillCredit, forget_last_hurt_by_mob, kill_credit_at};
+        use std::sync::{Arc, Mutex};
+
+        struct Away(Mutex<Option<RemotePlayer>>);
+        impl PlayersElsewhere for Away {
+            fn find(&self, uuid: u128) -> Option<RemotePlayer> {
+                (uuid == 1).then(|| *self.0.lock().expect("away")).flatten()
+            }
+        }
+        let away = |life| RemotePlayer {
+            eye: Vec3::ZERO,
+            pos: Vec3::ZERO,
+            rot: (0.0, 0.0),
+            alive: true,
+            spectator: false,
+            world: 0,
+            life,
+        };
+        let (mut from, mut to) = (Entities::new(), Entities::new());
+        let new = |ents: &mut Entities, n: i32, uuid| {
+            let data = PlayerData::placeholder();
+            ents.spawn_player_as(NetworkId(n), uuid, Vec3::ZERO, Rotation::default(), data)
+        };
+        let attacker = new(&mut from, 1, 1);
+        let traveller = new(&mut from, 2, 2);
+        let s = &mut from.player_mut(traveller).expect("traveller").survival;
+        s.last_hurt_by_mob = Some((Some(attacker), 0));
+        s.last_hurt_by_player = Some((Some(attacker), 100));
+        (s.last_hurt_by_mob_uuid, s.last_hurt_by_player_uuid) = (1, 1);
+        s.last_hurt_by_lives = (life(1, 0), life(1, 0));
+        s.last_hurt_by_names.1 = Some(soulshale_protocol::text::Component::text("Attacker"));
+        let (_, data) = from.despawn_player(traveller).expect("traveller");
+        let remote = Arc::new(Away(Mutex::new(Some(away(life(1, 0))))));
+        to.elsewhere = Elsewhere(Some(remote.clone()));
+        let arrived = to.spawn_player_as(NetworkId(2), 2, Vec3::ZERO, Rotation::default(), data);
+        let credit = |to: &mut Entities| {
+            forget_last_hurt_by_mob(to, arrived, true);
+            let s = &to.player(arrived).expect("arrived").survival;
+            (
+                kill_credit_at(s),
+                crate::survival::kill_credit_name(s).is_some(),
+            )
+        };
+        assert_eq!(credit(&mut to), (Some(KillCredit::Elsewhere(1, 0)), true));
+        // Respawned: another player object with the same UUID.
+        *remote.0.lock().expect("away") = Some(away(life(1, 1)));
+        assert_eq!(credit(&mut to), (None, false));
+        // Left the server.
+        *remote.0.lock().expect("away") = None;
+        assert_eq!(credit(&mut to), (None, false));
+    }
+
     #[test]
     fn players_ride_in_front() {
         let mut ents = Entities::new();

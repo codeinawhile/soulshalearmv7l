@@ -243,11 +243,13 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
                 .is_some_and(|e| e.flags().contains(EntityFlags::POSE_FIXED)),
         ),
         prop::KILLER => match ents.player(id) {
-            // `lastHurtByPlayer` also while that player is in another world.
+            // `getLastHurtByPlayer`, also while that player is in another world.
             Some(p) => match p.survival.last_hurt_by_player {
                 Some((Some(k), _)) => uuid_of(ents, Some(k)),
-                Some((None, _)) => uuid(p.survival.last_hurt_by_player_uuid),
-                None => uuid(0),
+                Some((None, _)) if p.survival.last_hurt_by_elsewhere.1.is_some() => {
+                    uuid(p.survival.last_hurt_by_player_uuid)
+                }
+                _ => uuid(0),
             },
             None => uuid_of(ents, mob(ents, id)?.last_hurt_by_player),
         },
@@ -480,14 +482,25 @@ fn set_killer(ents: &mut Entities, id: EntityId, v: &Value) -> Result<()> {
                 .ok_or(status::INVALID_ARGUMENT)?,
         )
     };
+    // Which player it is, kept when one of them changes worlds.
+    let life = killer
+        .and_then(|k| Some((ents.store.get(k)?, ents.player(k)?)))
+        .map_or(0, |(e, p)| {
+            soulshale_game::presence::life(e.network_id().0, p.survival.respawns)
+        });
     // Paper's `setKiller`: `setLastHurtByMob` of a killer first, then the player.
     if let Some(p) = ents.player_mut(id) {
+        let s = &mut p.survival;
         if let Some(k) = killer {
-            p.survival.last_hurt_by_mob = Some((Some(k), p.survival.tick_count));
-            p.survival.last_hurt_by_mob_uuid = v.uuid.to_u128();
+            s.last_hurt_by_mob = Some((Some(k), s.tick_count));
+            s.last_hurt_by_mob_uuid = v.uuid.to_u128();
+            s.last_hurt_by_lives.0 = life;
+            s.last_hurt_by_elsewhere.0 = None;
         }
-        p.survival.last_hurt_by_player = killer.map(|k| (Some(k), KILLER_MEMORY));
-        p.survival.last_hurt_by_player_uuid = v.uuid.to_u128();
+        s.last_hurt_by_player = killer.map(|k| (Some(k), KILLER_MEMORY));
+        s.last_hurt_by_player_uuid = v.uuid.to_u128();
+        s.last_hurt_by_lives.1 = life;
+        s.last_hurt_by_elsewhere.1 = None;
         return Ok(());
     }
     let m = ents.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;

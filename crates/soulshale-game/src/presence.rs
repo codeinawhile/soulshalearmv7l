@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use soulshale_base::Vec3;
 use soulshale_protocol::packets::play::serverbound::Hand;
 
-pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer};
+pub use crate::state::presence::{Elsewhere, PlayersElsewhere, Presence, RemotePlayer, life};
 
 impl Presence {
     /// The connection's live item use hand, independent of tick-end positions.
@@ -107,6 +107,7 @@ pub fn publish(entities: &crate::state::Entities, world: u16, tick: u64) {
                 alive: !p.survival.is_dead_or_dying(),
                 spectator: p.game_mode == soulshale_config::GameMode::Spectator,
                 world,
+                life: life(e.network_id().0, p.survival.respawns),
             },
         );
     }
@@ -122,6 +123,7 @@ mod tests {
     fn readers_see_the_tick_before() {
         let p = Presence::default();
         let at = |x: f64| RemotePlayer {
+            life: 1,
             eye: Vec3::new(x, 0.0, 0.0),
             pos: Vec3::new(x, 0.0, 0.0),
             rot: (0.0, 0.0),
