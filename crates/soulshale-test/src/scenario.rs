@@ -631,8 +631,8 @@ pub struct Divergence {
 /// A scenario entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntitySpec {
-    /// Target, face and ticks already spent digging at a session checkpoint.
-    pub dig: Option<(BlockPos, u8, i32)>,
+    /// The dig of a player at a session checkpoint.
+    pub dig: Option<soulshale_game::player::DigState>,
     /// Player random at a recorded join or checkpoint.
     pub random_state: Option<i64>,
     /// Name in the trace.
@@ -672,8 +672,8 @@ pub struct EntitySpec {
 
 impl EntitySpec {
     pub(crate) fn resume_dig(&self, player: &mut soulshale_game::player::PlayerData) {
-        if let Some((pos, face, elapsed)) = self.dig {
-            player.connection.play.resume_dig(pos, face, elapsed);
+        if let Some(dig) = &self.dig {
+            player.connection.play.resume_dig(dig);
         }
     }
 
@@ -1069,6 +1069,38 @@ fn vec3(v: Option<&Value>) -> Result<[f64; 3], String> {
     Ok([c(0)?, c(1)?, c(2)?])
 }
 
+/// A player's `"dig"` at a checkpoint. Inferred from the packets it is a running dig without
+/// a crack stage sent; a recorded one also says whether it runs and its delayed destroy.
+fn dig(dig: Option<&Value>) -> Result<Option<soulshale_game::player::DigState>, String> {
+    let Some(dig) = dig else {
+        return Ok(None);
+    };
+    let ticks = |v: &Value| {
+        v["elapsed"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or("bad dig duration")
+    };
+    let delayed = match dig.get("delayed").filter(|d| !d.is_null()) {
+        Some(d) => Some((pos(d.get("pos"))?, ticks(d)?)),
+        None => None,
+    };
+    Ok(Some(soulshale_game::player::DigState {
+        pos: pos(dig.get("pos"))?,
+        face: dig["face"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or("bad dig face")?,
+        elapsed: ticks(dig)?,
+        active: dig["active"].as_bool().unwrap_or(true),
+        crack: dig["crack"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(-1),
+        delayed,
+    }))
+}
+
 fn entity(v: &Value) -> Result<EntitySpec, String> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     let kind = s("type").ok_or("an entity needs a type")?;
@@ -1082,19 +1114,7 @@ fn entity(v: &Value) -> Result<EntitySpec, String> {
         )
     };
     Ok(EntitySpec {
-        dig: if let Some(dig) = v.get("dig") {
-            let face = dig["face"]
-                .as_u64()
-                .and_then(|n| u8::try_from(n).ok())
-                .ok_or("bad dig face")?;
-            let elapsed = dig["elapsed"]
-                .as_u64()
-                .and_then(|n| i32::try_from(n).ok())
-                .ok_or("bad dig duration")?;
-            Some((pos(dig.get("pos"))?, face, elapsed))
-        } else {
-            None
-        },
+        dig: dig(v.get("dig").filter(|d| !d.is_null()))?,
         random_state: v.get("random_state").and_then(Value::as_i64),
         name: s("name").ok_or("an entity needs a name")?,
         pos: vec3(v.get("pos"))?,

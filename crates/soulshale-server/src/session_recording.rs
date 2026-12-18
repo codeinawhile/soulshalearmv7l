@@ -83,7 +83,8 @@
 //!   with the full chunks within the view distance of the recorded players in that dimension,
 //!   their block entities, entities and POI, and
 //!   `state.json` (`tick`, `day_time`, `game_time`, `weather`, `difficulty`, `players`: per
-//!   recorded player its anonymous `name` and the fields of its join entry, and what it cost:
+//!   recorded player its anonymous `name`, the fields of its join entry and its `dig`
+//!   ([`dig_json`]), and what it cost:
 //!   `chunks`, `bytes`, `capture_ms` on the world threads, `write_ms` in the background). The
 //!   world threads only take shared references to the chunks; background threads encode
 //!   and write them into `checkpoints/<tick>.tmp/`, the last one renames that when done. No
@@ -529,6 +530,28 @@ fn player_fields(
         player.game_mode.name(),
         player.survival.food.food_level,
         if bedrock { "bedrock" } else { "java" },
+    )
+}
+
+/// A checkpointed player's `"dig"`: the target of its last start (`"pos"`, `"face"`), the ticks
+/// since that start (`"elapsed"`), whether it still digs (`"active"`), the crack stage last sent
+/// (`"crack"`) and a delayed destroy (`"delayed"`: `"pos"`, `"elapsed"`), or `null`.
+fn dig_json(dig: Option<soulshale_game::player::DigState>) -> String {
+    let Some(d) = dig else {
+        return "null".to_owned();
+    };
+    let pos = |p: soulshale_base::BlockPos| format!("[{},{},{}]", p.x, p.y, p.z);
+    let delayed = d.delayed.map_or_else(
+        || "null".to_owned(),
+        |(p, elapsed)| format!("{{\"pos\":{},\"elapsed\":{elapsed}}}", pos(p)),
+    );
+    format!(
+        "{{\"pos\":{},\"face\":{},\"elapsed\":{},\"active\":{},\"crack\":{},\"delayed\":{delayed}}}",
+        pos(d.pos),
+        d.face,
+        d.elapsed,
+        d.active,
+        d.crack
     )
 }
 
