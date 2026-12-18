@@ -7261,6 +7261,12 @@ struct SoulSuggestRequest {
      * Since 1.6. Pitch of the command source in degrees.
      */
     float pitch;
+    /**
+     * Since 1.7. Where the suggestions begin: the provider may set the byte offset into
+     * `remaining` (a character boundary, at most its length) from which its suggestions
+     * replace the typed text; 0 = the argument's start. Other values are ignored.
+     */
+    uint32_t *start;
 };
 
 /**
@@ -11435,7 +11441,7 @@ struct SoulEvents {
 /* Tier: core. */
 #define SOUL_COMMANDS_NAME "soulshale.commands"
 #define SOUL_COMMANDS_MAJOR 1
-#define SOUL_COMMANDS_MINOR 6
+#define SOUL_COMMANDS_MINOR 7
 struct SoulCommands {
     uint32_t size;
     uint16_t major;

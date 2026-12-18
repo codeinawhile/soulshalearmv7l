@@ -368,7 +368,8 @@ unsafe extern "C" fn suggest<P: Send + 'static, M: Mode<P>>(
             if size < std::mem::offset_of!(cmd::SuggestRequest, has_rotation) {
                 return status::INVALID_ARGUMENT;
             }
-            let rotation = (size >= size_of::<cmd::SuggestRequest>() && (*raw).has_rotation != 0)
+            let rotation = (size >= std::mem::offset_of!(cmd::SuggestRequest, start)
+                && (*raw).has_rotation != 0)
                 .then(|| ((*raw).yaw, (*raw).pitch));
             (
                 usize::try_from((*raw).provider).unwrap_or(0),
