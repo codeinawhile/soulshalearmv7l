@@ -60,8 +60,8 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     if let Ok((target, _)) = target_of(server) {
         if !matches!(scenario.kind, Kind::Pregen) && small_java(ctx, target) {
             if let Err(e) = stop(ctx, target)
+                && !reference_stop(&mut result, &e, matches!(scenario.kind, Kind::Built { .. }))
                 && result["status"] != "error"
-                && !stopped_under_load(&mut result, &e, matches!(scenario.kind, Kind::Built { .. }))
             {
                 result["status"] = json!("error");
                 result["note"] = json!(first_line(&e));
@@ -90,6 +90,21 @@ pub(super) fn stop_reason(error: &str) -> Option<String> {
     error
         .split_once("stopped during measurement: ")
         .map(|(_, reason)| first_line(reason))
+}
+
+/// [`stopped_under_load`] for any result, and for one that is already an error (its setup lost
+/// the connection) only when the kernel killed the JVM for memory or its watchdog ended it
+/// while a built scenario set up its load (summoning 4 000 animals): a start or configuration
+/// error stays an error.
+fn reference_stop(result: &mut Value, error: &str, built: bool) -> bool {
+    if result["status"] == "error"
+        && !(built
+            && stop_reason(error)
+                .is_some_and(|reason| reason == "oom-kill" || reason.ends_with("(watchdog)")))
+    {
+        return false;
+    }
+    stopped_under_load(result, error, built)
 }
 
 /// A reference JVM (Paper, Vanilla) that ended during a 1c1g ramp or a built scenario (`built`:
@@ -875,6 +890,24 @@ mod tests {
             "ssh: connection refused",
             true
         ));
+        // The farm's setup lost RCON because the JVM was killed for memory meanwhile.
+        let mut farm = json!({"status": "error", "note": "ssh: Broken pipe (os error 32)"});
+        assert!(!reference_stop(&mut farm, error, false));
+        assert!(!reference_stop(
+            &mut farm,
+            &error.replace("oom-kill", "exit-code"),
+            true
+        ));
+        assert_eq!(farm["status"], "error");
+        assert!(reference_stop(&mut farm, error, true));
+        assert_eq!(farm["status"], "failed");
+        assert_eq!(farm["reference_stopped"], json!({"reason": "oom-kill"}));
+        assert!(
+            farm["note"]
+                .as_str()
+                .unwrap()
+                .starts_with("ssh: Broken pipe")
+        );
     }
 
     #[test]
