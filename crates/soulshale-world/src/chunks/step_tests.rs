@@ -483,3 +483,26 @@ fn empty_section_hides_stored_cave_air_until_filled_again() {
         assert_eq!(reads, [Some(expected)]);
     }
 }
+
+/// A pregeneration's hold shortens the wait before unloading only while no player ticket is in
+/// the world, and never beyond the unload delay; without a hold the delay applies.
+#[test]
+fn pregen_hold_applies_only_without_players() {
+    let (mut chunks, _pool) = world();
+    let delay = chunks.settings().unload_delay;
+    let now = chunks.tick;
+    assert_eq!(chunks.unload_at(), now + delay);
+    chunks.set_pregen_hold(Some(7));
+    assert_eq!(chunks.unload_at(), now + 7);
+    chunks.set_pregen_hold(Some(0));
+    assert_eq!(chunks.unload_at(), now + 1);
+    chunks.set_pregen_hold(Some(delay * 10));
+    assert_eq!(chunks.unload_at(), now + delay);
+    chunks.set_pregen_hold(Some(7));
+    let player = chunks.add_player_ticket(ChunkPos::new(100, 100));
+    assert_eq!(chunks.unload_at(), now + delay);
+    chunks.remove_ticket(player);
+    assert_eq!(chunks.unload_at(), now + 7);
+    chunks.set_pregen_hold(None);
+    assert_eq!(chunks.unload_at(), now + delay);
+}
