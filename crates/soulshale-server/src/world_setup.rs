@@ -242,7 +242,7 @@ impl WorldGen {
                 flat_settings::registry_has(packs, r, id)
             })
             && let Some(serde_json::Value::Object(overworld)) =
-                dimensions.get_mut(names::worldgen::flat_level_generator_preset::OVERWORLD)
+                dimensions.get_mut(names::dimension::OVERWORLD)
         {
             overworld.insert("generator".to_owned(), generator);
         }
@@ -382,7 +382,7 @@ impl WorldGen {
     /// The total height of the overworld's flat layers (`FlatLevelSource.getSpawnHeight` takes
     /// it); `None` for other generators.
     pub(crate) fn flat_spawn_height(&self) -> Option<i32> {
-        self.flat_spawn_height_of(names::worldgen::flat_level_generator_preset::OVERWORLD)
+        self.flat_spawn_height_of(names::dimension::OVERWORLD)
     }
 
     /// The total height of a dimension's flat layers; `None` for other generators.
@@ -421,7 +421,7 @@ impl WorldGen {
 
     /// Whether the overworld uses the flat generator (`is_flat` of the login packet).
     pub(crate) fn is_flat(&self) -> bool {
-        self.is_flat_of(names::worldgen::flat_level_generator_preset::OVERWORLD)
+        self.is_flat_of(names::dimension::OVERWORLD)
     }
 
     /// Whether a dimension uses no noise generator (`is_flat` of the login packet).

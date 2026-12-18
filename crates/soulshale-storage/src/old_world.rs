@@ -599,10 +599,7 @@ fn generators(data: &Compound) -> BTreeMap<String, String> {
         }
         _ => names::worldgen::chunk_generator::NOISE,
     };
-    out.insert(
-        names::worldgen::flat_level_generator_preset::OVERWORLD.to_owned(),
-        overworld.to_owned(),
-    );
+    out.insert(names::dimension::OVERWORLD.to_owned(), overworld.to_owned());
     out
 }
 

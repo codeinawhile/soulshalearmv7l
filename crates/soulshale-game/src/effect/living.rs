@@ -88,16 +88,9 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         if !wants(self.env.hooks, action::EFFECT_TICK) {
             return true;
         }
-        let uuid = self.entity.as_ref().uuid();
+        let (uuid, kind) = (self.entity.as_ref().uuid(), names::entity_type::PLAYER);
         player::event_world(self.env, self.entity, self.player, |hooks, world| {
-            effect_tick(
-                hooks,
-                world,
-                uuid,
-                names::entity_type::PLAYER,
-                effect,
-                amplifier,
-            )
+            effect_tick(hooks, world, uuid, kind, effect, amplifier)
         })
     }
     fn effect_change(
@@ -108,15 +101,9 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         if !self.wants_effect_changes() {
             return active::EffectVerdict::Go { replace: true };
         }
-        let uuid = self.entity.as_ref().uuid();
+        let (uuid, kind) = (self.entity.as_ref().uuid(), names::entity_type::PLAYER);
         player::event_world(self.env, self.entity, self.player, |hooks, world| {
-            crate::gameplay_actions::effect_change(
-                hooks,
-                world,
-                uuid,
-                names::entity_type::PLAYER,
-                change,
-            )
+            crate::gameplay_actions::effect_change(hooks, world, uuid, kind, change)
         })
     }
     fn health(&self) -> f32 {
