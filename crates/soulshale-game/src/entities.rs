@@ -135,6 +135,7 @@ impl Entities {
         placer: u128,
     ) -> bool {
         if self.has_hooks() {
+            self.record_spawn(id, reason);
             let mut data = self.take_spawn_data(id);
             let world = crate::hooks::HookWorld {
                 level,
