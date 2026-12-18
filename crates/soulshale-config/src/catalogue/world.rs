@@ -594,39 +594,45 @@ rules! {
         spawning: SpawningRules = "performance.spawning" {
             /// Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts,
             /// which cost a lot with many players. Deviation: the cap refills more slowly after
-            /// monsters die (mob farms produce less).
+            /// monsters die (mob farms with a quick kill produce about half at 2), so it is 1
+            /// (Vanilla) in every profile; only for admins who accept that.
             monster_interval: u16 = "monster-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 2;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of animals (`creature`, Vanilla 400).
             creature_interval: u16 = "creature-interval", Performance, range = [1, 24000],
                 vanilla = 400;
             /// Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts
-            /// fail (bats need dark caves), so they cost a lot; bats come back more slowly.
+            /// fail (bats need dark caves), so they cost a lot. Deviation: bats come back more
+            /// slowly. The same holds for the other water and cave categories below: their
+            /// farms produce about 1/n at an interval of n, so all are 1 (Vanilla) in every
+            /// profile.
             ambient_interval: u16 = "ambient-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 20;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of axolotls (Vanilla 1).
             axolotls_interval: u16 = "axolotls-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 20;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of glow squids (`underground_water_creature`,
             /// Vanilla 1).
             underground_water_creature_interval: u16 = "underground-water-creature-interval",
-                Performance, range = [1, 24000], vanilla = 1, performance = 20;
+                Performance, range = [1, 24000], vanilla = 1;
             /// Ticks between natural spawn rounds of squids and dolphins (`water_creature`,
             /// Vanilla 1).
             water_creature_interval: u16 = "water-creature-interval", Performance,
-                range = [1, 24000], vanilla = 1, performance = 10;
+                range = [1, 24000], vanilla = 1;
             /// Ticks between natural spawn rounds of fish (`water_ambient`, Vanilla 1).
             water_ambient_interval: u16 = "water-ambient-interval", Performance,
-                range = [1, 24000], vanilla = 1, performance = 10;
-            /// Mob cap of monsters (Vanilla 70). Fewer mobs to tick; fewer monsters at night.
+                range = [1, 24000], vanilla = 1;
+            /// Mob cap of monsters (Vanilla 70). Lower values: fewer mobs to tick, fewer
+            /// monsters at night, and mob farms that fill the cap produce less (about 30 % at
+            /// 50), so it is "vanilla" in every profile. The same holds for the other caps.
             monster_cap: VanillaOr<u16> = "monster-cap", Gameplay, range = [0, 1000],
-                vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(50);
+                vanilla = VanillaOr::Vanilla;
             /// Mob cap of animals (`creature`, Vanilla 10).
             creature_cap: VanillaOr<u16> = "creature-cap", Gameplay, range = [0, 1000],
                 vanilla = VanillaOr::Vanilla;
             /// Mob cap of bats (`ambient`, Vanilla 15).
             ambient_cap: VanillaOr<u16> = "ambient-cap", Gameplay, range = [0, 1000],
-                vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(5);
+                vanilla = VanillaOr::Vanilla;
             /// Mob cap of axolotls (Vanilla 5).
             axolotls_cap: VanillaOr<u16> = "axolotls-cap", Gameplay, range = [0, 1000],
                 vanilla = VanillaOr::Vanilla;
@@ -638,7 +644,7 @@ rules! {
                 range = [0, 1000], vanilla = VanillaOr::Vanilla;
             /// Mob cap of fish (`water_ambient`, Vanilla 20).
             water_ambient_cap: VanillaOr<u16> = "water-ambient-cap", Gameplay,
-                range = [0, 1000], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(10);
+                range = [0, 1000], vanilla = VanillaOr::Vanilla;
             /// Players moving faster than this many blocks per second (horizontally, averaged
             /// over about a second; teleports do not count) do not make the chunks around
             /// them spawn mobs naturally, so fast flight (elytra, creative flight, boats on

@@ -82,9 +82,20 @@ fn performance_falls_back_to_paper() {
         performance.spawning.creature_interval,
         vanilla.spawning.creature_interval
     );
-    // `performance` sets its own.
+    // No profile changes the mob caps (farms must keep their rates).
     assert_eq!(balanced.spawning.monster_cap, VanillaOr::Vanilla);
-    assert_eq!(performance.spawning.monster_cap, VanillaOr::Value(50));
+    let caps = |s: &SpawningRules| {
+        [
+            s.monster_cap,
+            s.creature_cap,
+            s.ambient_cap,
+            s.axolotls_cap,
+            s.underground_water_creature_cap,
+            s.water_creature_cap,
+            s.water_ambient_cap,
+        ]
+    };
+    assert_eq!(caps(&performance.spawning), [VanillaOr::Vanilla; 7]);
     assert!(balanced.region_threading.enabled && performance.region_threading.enabled);
     assert!(!vanilla.region_threading.enabled);
     assert!(
@@ -99,10 +110,11 @@ fn performance_falls_back_to_paper() {
     assert_eq!(crowd.distances, performance.distances);
 }
 
-/// The spawn intervals and the simulation distance deviate only in `performance`.
+/// The spawn intervals are Vanilla's in every profile; the simulation distance deviates only
+/// in `performance`.
 #[test]
 fn spawn_intervals_and_simulation_distance_by_profile() {
-    for profile in [Profile::Vanilla, Profile::Balanced] {
+    for profile in [Profile::Vanilla, Profile::Balanced, Profile::Performance] {
         let rules = WorldRules::for_profile(profile);
         let s = &rules.spawning;
         assert_eq!(
@@ -118,11 +130,14 @@ fn spawn_intervals_and_simulation_distance_by_profile() {
             [1, 400, 1, 1, 1, 1, 1],
             "{profile}"
         );
-        assert_eq!(rules.distances.simulation_distance, VanillaOr::Vanilla);
+        let vanilla_distance = profile != Profile::Performance;
+        assert_eq!(
+            rules.distances.simulation_distance == VanillaOr::Vanilla,
+            vanilla_distance,
+            "{profile}"
+        );
     }
     let rules = WorldRules::for_profile(Profile::Performance);
-    assert_eq!(rules.spawning.ambient_interval, 20);
-    assert_eq!(rules.spawning.water_ambient_interval, 10);
     assert_eq!(rules.distances.simulation_distance, VanillaOr::Value(8));
 }
 
