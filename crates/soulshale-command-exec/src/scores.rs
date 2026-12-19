@@ -43,10 +43,10 @@ impl<'a> Holder<'a> {
         }
     }
 
-    fn of(target: &select::Target) -> Holder<'a> {
+    fn of(target: select::Target) -> Holder<'a> {
         Holder {
             name: Cow::Owned(target.score_name()),
-            shown: Shown::Entity(target.clone()),
+            shown: Shown::Entity(target),
         }
     }
 
@@ -120,7 +120,7 @@ pub fn holders<'a>(
     };
     let found = match arg {
         ScoreHolderArg::Selector(selector) => select::optional(env, source, selector)?
-            .iter()
+            .into_iter()
             .map(Holder::of)
             .collect(),
         ScoreHolderArg::Wildcard => {
@@ -143,9 +143,9 @@ pub fn holders<'a>(
             }
             tracked
         }
-        ScoreHolderArg::Name(text) => vec![
-            named(env, source, text).map_or_else(|| Holder::name_only(text), |t| Holder::of(&t)),
-        ],
+        ScoreHolderArg::Name(text) => {
+            vec![named(env, source, text).map_or_else(|| Holder::name_only(text), Holder::of)]
+        }
     };
     if found.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.entity", vec![]));
@@ -752,7 +752,7 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     }
     let display = target.map_or_else(
         || Component::text(&*holder),
-        |t| Holder::of(&t).display(env.global),
+        |t| Holder::of(t).display(env.global),
     );
     let Some(value) = value else {
         return Err(CommandError::new(
