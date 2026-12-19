@@ -57,6 +57,9 @@ version shows its section.
 - Plugins can make item displays glow when a mob takes damage in the same world.
   Clearing a plugin's glow setting no longer removes a potion's glow.
 - Plugins can spawn temporary projectiles that disappear when the world reloads.
+- Native plugins can read and write every packet as named values that stay the same across
+  Minecraft versions, and the Rust SDK builds the common packets (chat, titles, entity data,
+  equipment, spawns, teleports, block updates, container slots, player list, scores).
 - World editing plugins now load server biomes at startup and paste them at the selected
   height. Copying, cutting, pasting and undoing edits preserve chest contents.
   Cutting and pasting a selection now preserves armor stands and their equipment, even
@@ -72,8 +75,17 @@ version shows its section.
 - World generators written with the Rust plugin SDK can have villages, monuments and other
   structures follow their own biomes, and can add entities and block entities while
   populating chunks.
+- The distant terrain plugin now generates far-away terrain nobody has explored yet when a
+  player's Distant Horizons mod asks for it, in the background after the chunks players need
+  and within configurable limits (`generate`, 32 chunks per second by default). The world's
+  files grow with the generated land; `generate = false` keeps the previous behaviour.
+- Rust plugins can request chunks without waiting, optionally generating them
+  (`World::request_chunk`).
 - World generators written with the Rust plugin SDK can read the id a world passes to them
   (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
+- Native plugins can use all of Paper's command argument types, such as worlds, registry
+  entries, colours, ranges, item and block predicates, signed messages and player profiles.
+  A removed plugin command can be registered again with a new syntax.
 
 ### Fixes
 

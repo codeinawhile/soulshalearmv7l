@@ -20,6 +20,7 @@ mod limits;
 mod outbound;
 mod oversized;
 mod player;
+pub mod profiles;
 pub mod query;
 pub mod rcon;
 mod sent_log;

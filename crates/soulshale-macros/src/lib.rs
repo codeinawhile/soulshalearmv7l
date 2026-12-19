@@ -42,6 +42,11 @@ pub fn derive_cut_tracked(input: TokenStream) -> TokenStream {
 /// that takes the rest of the packet (with `max_len`), `max_len = N` for
 /// strings, lists, byte arrays, NBT and components (mandatory for those types, SEC-02),
 /// `finite` for floating values, `range = "a..=b"` for a checked range.
+///
+/// The derive also gives the packet its value form (`soulshale_protocol::value::PacketFields`):
+/// `registry = names::registry::ENTITY_TYPE` (or `value::BLOCK_STATE`) names a registry id field by its
+/// entry, `form = "path"` takes the field's form from `path::to_tag`/`path::from_tag`, and
+/// `alias = "old"` keeps reading a renamed field under its old name (value names are stable).
 #[proc_macro_derive(Packet, attributes(packet, field))]
 pub fn derive_packet(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
