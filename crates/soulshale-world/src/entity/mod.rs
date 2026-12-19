@@ -29,6 +29,11 @@ use soulshale_data::entity::{EntityTypeId, ids};
 pub use dense::Dense;
 pub use sections::{EntityClass, KindSet, SectionIndex};
 pub use store::{EntityStore, Loc};
+
+/// The synched data item of the shared flags (`Entity.DATA_SHARED_FLAGS_ID`).
+pub const SHARED_FLAGS_ITEM: u8 = 0;
+/// The synched data item of the pose (`Entity.DATA_POSE`).
+pub const POSE_ITEM: u8 = 6;
 pub use tick_order::TickCursor;
 
 soulshale_base::define_slot_key!(
@@ -669,7 +674,7 @@ impl EntityMut<'_> {
         let before = *current;
         current.set(flags, on);
         if EntityFlags::has_shared(flags) && current.shared_byte() != before.shared_byte() {
-            current.set(EntityFlags::DATA_DIRTY, true);
+            self.force_data_item(SHARED_FLAGS_ITEM);
         }
     }
 
@@ -688,7 +693,18 @@ impl EntityMut<'_> {
         let core = self.core();
         if core.pose[row] != pose {
             core.pose[row] = pose;
-            core.flags[row].set(EntityFlags::DATA_DIRTY, true);
+            self.force_data_item(POSE_ITEM);
+        }
+    }
+
+    /// Marks the synched data item `index` dirty: the next update sends it also when its value
+    /// is back to the one sent last (a value set and reset, Vanilla's `set` with `forceDirty`).
+    pub fn force_data_item(&mut self, index: u8) {
+        let row = self.row;
+        let id = self.store.core.id[row];
+        self.core().flags[row].set(EntityFlags::DATA_DIRTY, true);
+        if let Some(bit) = 1u64.checked_shl(u32::from(index)) {
+            *self.store.forced_data.entry(id).or_default() |= bit;
         }
     }
 

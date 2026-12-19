@@ -819,6 +819,7 @@ pub fn apply_nbt(
     }
     fresh.extra.remove("Tags");
     // Interaction records survive a load that does not name them.
+    let display = matches!(fresh.data, DecorData::Display(_));
     *d = fresh;
     let _ = old_frame_item;
     let rot = match ents.decor(id).map(|d| &d.data) {
@@ -839,6 +840,9 @@ pub fn apply_nbt(
             e.set_rot(rot);
         }
         e.mark_data_dirty();
+        if display {
+            e.force_data_item(display::START_INTERPOLATION_ITEM);
+        }
     }
     refresh_box(game_data, ents, id);
     true

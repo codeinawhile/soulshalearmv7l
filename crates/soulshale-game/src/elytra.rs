@@ -104,9 +104,10 @@ pub fn start_fall_flying(
     let f = data.survival.fluids;
     let flying = entity.as_ref().flags().contains(EntityFlags::FALL_FLYING);
     let start = !flying && can_glide(&entity.as_ref(), data) && !f.in_water() && !f.in_lava();
-    // `stopFallFlying` sets the flag and clears it: the client hears it is off.
+    // `stopFallFlying` sets the flag and clears it: the client hears it is off also when it
+    // was off already (the client set it itself before it asked).
     entity.set_flags(EntityFlags::FALL_FLYING, start);
-    entity.mark_data_dirty();
+    entity.force_data_item(soulshale_world::entity::SHARED_FLAGS_ITEM);
 }
 
 /// Bukkit's `EntityToggleGlideEvent` of a gliding player about to stop (the world lent with

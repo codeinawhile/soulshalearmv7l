@@ -118,6 +118,17 @@ impl FanOut {
         self.data.restore(id, sent);
     }
 
+    /// Viewers paired with the entities at their entry ([`DataSync::paired`]).
+    pub(crate) fn paired_at_entry<'a>(
+        &mut self,
+        entities: &Entities,
+        ids: impl IntoIterator<Item = &'a EntityId>,
+    ) {
+        for &id in ids {
+            self.data.paired(entities, id);
+        }
+    }
+
     fn run(
         &mut self,
         entities: &Entities,
@@ -253,6 +264,9 @@ impl FanOut {
             // know the vehicle at this point: the others get them with the vehicle's spawn,
             // or never (`sendToTrackingPlayers` of the vehicle).
             let rider = known.split(entities, updates, tracker, index, message);
+            if matches!(message.update, EntityUpdate::Spawn { .. }) {
+                self.data.paired(entities, message.entity);
+            }
             let packets = if matches!(message.update, EntityUpdate::Data) {
                 self.data
                     .changes(entities, message.entity, message.network_id.0)
