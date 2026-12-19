@@ -282,4 +282,8 @@ impl SlotsHost for HostCall<'_> {
         }
         self.inner.provide_player_data(self.plugin, spec)
     }
+
+    fn mark_post_processing(&self, chunk: &GenChunk, positions: &[BlockPos]) -> Result<()> {
+        crate::generator::mark_post_processing(chunk, positions)
+    }
 }

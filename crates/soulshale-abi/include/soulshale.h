@@ -13949,7 +13949,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 6
+#define SOUL_SLOTS_MINOR 7
 struct SoulSlots {
     uint32_t size;
     uint16_t major;
@@ -13978,6 +13978,18 @@ struct SoulSlots {
      * Since 1.6. Registers a location-aware provider in the same slot as `permissions`.
      */
     SoulStatus (*permissions_with_location)(SoulPluginId plugin, SoulPermissionWithLocationFn provider, const void *user);
+    /**
+     * Since 1.7. Marks blocks of a generator call's record for post-processing when their
+     * chunk becomes full, as Vanilla's generation marks fluids and connecting blocks
+     * (`ProtoChunk.markPosForPostProcessing`): a marked fluid schedules its tick (a water
+     * source next to air flows), another marked block takes its shape from its neighbours
+     * (fences, walls, vines). `chunk` is a record of the `run_step` or `populate` call that
+     * runs on the calling thread (not in the biome step); `positions` are absolute, those
+     * outside the record's area (its chunks and height) are ignored. Marks of a failed
+     * call are dropped. `status::WRONG_PHASE` outside such a call,
+     * `status::INVALID_ARGUMENT` for a record of another call.
+     */
+    SoulStatus (*mark_post_processing)(SoulPluginId plugin, const SoulGenChunk *chunk, SoulItems_BlockPos positions);
 };
 
 /**

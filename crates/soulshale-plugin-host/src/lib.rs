@@ -63,8 +63,8 @@ pub use events::{
     PlayerDeath, TextDecision,
 };
 pub use generator::{
-    GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, MissingGeneratorGuard,
-    PluginPopulator,
+    GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,
+    MissingGeneratorGuard, PluginPopulator,
 };
 pub use goals::PluginGoal;
 pub use loader::{Manifest, Threading};
