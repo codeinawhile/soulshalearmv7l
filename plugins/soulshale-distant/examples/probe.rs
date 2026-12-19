@@ -8,8 +8,8 @@
 //! It asks for the block-detail sections in a square of `sections` (default 3) around the
 //! player, for a coarser section (must be split), one far away (out of range) and whether the
 //! player's section changed (sync, both sides of the plugin's start), then prints what it got.
-//! With a third argument it then waits that many seconds for changed terrain (change a block
-//! near the player and save meanwhile). Sections the server generates first and refuses while
+//! With a third argument it then stays that many seconds and counts the changed terrain pushed
+//! (change a block near the player and save meanwhile). Sections the server generates first and refuses while
 //! too many wait ("rate limited (generating)") are asked for again. Exit code 0 when every
 //! answer is as the protocol says.
 
@@ -293,7 +293,8 @@ fn main() {
     let mut next_id = 0i32;
     let limit = Duration::from_secs(900 + wait_update.unwrap_or(0));
     let (mut terrain, mut not_generated, mut retries) = (0, 0, 0);
-    while start.elapsed() < limit {
+    let mut stay_until: Option<Instant> = None;
+    while start.elapsed() < limit && stay_until.is_none_or(|t| Instant::now() < t) {
         let frame = client.recv_raw().unwrap();
         let mut r = McReader::new(&frame);
         let id = r.varint().unwrap();
@@ -434,8 +435,16 @@ fn main() {
                         ask(&mut client, key, next_id, section, None);
                         expected.insert(next_id, ("terrain", section));
                     }
-                    if expected.is_empty() && wait_update.is_none() {
-                        break;
+                    if expected.is_empty() && waiting.is_empty() {
+                        println!(
+                            "all answered after {:.1} s (unix time {})",
+                            start.elapsed().as_secs_f64(),
+                            millis() / 1000
+                        );
+                        match wait_update {
+                            None => break,
+                            Some(w) => stay_until = Some(Instant::now() + Duration::from_secs(w)),
+                        }
                     }
                 }
                 9 => {
@@ -455,9 +464,6 @@ fn main() {
                         rec.points
                     );
                     updates += 1;
-                    if expected.is_empty() {
-                        break;
-                    }
                 }
                 other => println!("message {other} ({} bytes)", m.0.len()),
             }
