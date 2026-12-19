@@ -270,7 +270,8 @@ impl Level {
         entities.item_obfuscation = settings.item_obfuscation;
         let mut level = Level {
             chunks,
-            entities,
+            entities: Box::new(entities),
+            spare_entities: None,
             tracking_effects: Vec::new(),
             updater: NeighborUpdater::new(settings.max_chained_neighbor_updates),
             settings,

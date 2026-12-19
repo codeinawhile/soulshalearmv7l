@@ -91,8 +91,8 @@ impl ReadWorld for LevelView<'_> {
             .and_then(|d| d.read().entities)
             .or(self.death_entities.as_deref())
             .or(world.entities)
-            .or(world.level.map(|l| &l.entities))
-            .or(self.lent_level().map(|l| &l.entities))
+            .or(world.level.map(|l| &*l.entities))
+            .or(self.lent_level().map(|l| &*l.entities))
             .ok_or(soulshale_abi::status::WRONG_OWNER)
     }
 

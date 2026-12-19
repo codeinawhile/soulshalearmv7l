@@ -81,9 +81,9 @@ impl WorldMobs {
             if !level.chunks.in_entity_ticking_range(chunk) {
                 return;
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             self.tick_bolt(level, survival, global, frame, dimension, id);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             return;
         }
         if kind == ids::OMINOUS_ITEM_SPAWNER {
@@ -91,9 +91,9 @@ impl WorldMobs {
             if !level.chunks.in_entity_ticking_range(chunk) {
                 return;
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             soulshale_game::block::tick_item_spawner(level, id);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             return;
         }
         if kind == ids::ITEM {
@@ -130,9 +130,9 @@ impl WorldMobs {
             };
             if !burn.is_none() {
                 // Rare: the item took fire or lava damage.
-                std::mem::swap(&mut level.entities, ents);
+                std::mem::swap(&mut *level.entities, ents);
                 soulshale_game::item_entity::burn_effects(level, id, &burn);
-                std::mem::swap(&mut level.entities, ents);
+                std::mem::swap(&mut *level.entities, ents);
             }
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
             return;
@@ -189,9 +189,9 @@ impl WorldMobs {
             if portal::tick_portal(level, &mut *ents, id, in_end, &mut self.cx.travel) {
                 return;
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             soulshale_game::entities::tick_entity(level, id, kind);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
             return;
         }
@@ -291,9 +291,9 @@ impl WorldMobs {
         level.restore_random(random);
         self.cx.ai_throttled = false;
         if !self.cx.actions.is_empty() || !self.cx.dragon_events.is_empty() {
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             self.apply_actions(level, survival, global, frame, dimension);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
         }
         if !throwable && !think {
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);

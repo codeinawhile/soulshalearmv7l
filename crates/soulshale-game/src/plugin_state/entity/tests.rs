@@ -307,7 +307,7 @@ impl crate::hooks::GameHooks for SpawnReasons {
     }
 
     fn event(&self, world: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
-        let entities = world.entities.or(world.level.map(|l| &l.entities));
+        let entities = world.entities.or(world.level.map(|l| &*l.entities));
         let recorded = entities.and_then(|e| {
             let id = e.store.by_uuid(event.entity)?;
             e.spawn_info(id).map(|i| i.reason)

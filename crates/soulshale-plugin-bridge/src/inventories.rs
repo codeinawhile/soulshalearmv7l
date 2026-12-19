@@ -1040,7 +1040,7 @@ fn pick_writes_only_the_pickers_cursor_and_crafting_inputs() {
     let other = Uuid::from_u128(2);
     {
         let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
-        view.damage = Some(DamageWorld::Split(None, &mut level.entities));
+        view.damage = Some(DamageWorld::Split(None, &mut *level.entities));
         view.picker = Some(1);
         view.set_menu_cursor(picker, cursor).expect("set cursor");
         view.set_menu_slot(picker, 1, input).expect("set input");
@@ -1071,7 +1071,7 @@ fn pick_writes_only_the_pickers_cursor_and_crafting_inputs() {
     )
     .expect("open menu");
     let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
-    view.damage = Some(DamageWorld::Split(None, &mut level.entities));
+    view.damage = Some(DamageWorld::Split(None, &mut *level.entities));
     view.picker = Some(2);
     assert!(view.set_menu_cursor(other, cursor).is_err());
     assert!(view.set_menu_slot(other, 1, input).is_err());

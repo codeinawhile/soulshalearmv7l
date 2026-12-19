@@ -545,6 +545,9 @@ typedef struct SoulItemsMut_ChunkSection { SoulChunkSection *ptr; size_t len; } 
 typedef struct SoulItemsMut_EnchantOffer { SoulEnchantOffer *ptr; size_t len; } SoulItemsMut_EnchantOffer;
 
 /** A caller-owned array the callee fills. */
+typedef struct SoulItemsMut_EntityInfo { SoulEntityInfo *ptr; size_t len; } SoulItemsMut_EntityInfo;
+
+/** A caller-owned array the callee fills. */
 typedef struct SoulItemsMut_ItemStack { SoulItemStack *ptr; size_t len; } SoulItemsMut_ItemStack;
 
 /** A caller-owned array the callee fills. */
@@ -12992,7 +12995,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 20
+#define SOUL_ENTITIES_MINOR 21
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13225,6 +13228,18 @@ struct SoulEntities {
      * Since 1.20. Prepared fields as an SNBT compound for an entity snapshot.
      */
     SoulStatus (*prepared_data)(SoulPluginId plugin, uint64_t draft, SoulStrBuf *out);
+    /**
+     * Since 1.21. `in_box` into `found` instead of one push per entity: writes the first
+     * entities into `found` and how many there are, more than `found` holds when it was
+     * too short (the caller asks again with room for all).
+     */
+    SoulStatus (*in_box_into)(SoulContext *ctx, SoulWorldHandle world, SoulAabb area, SoulKey kind, SoulItemsMut_EntityInfo found, uint32_t *out);
+    /**
+     * Since 1.21. Every entity of the world (`ServerLevel.getAllEntities`, without the
+     * ones being moved between worlds) of one type (`key::NONE`: any), as
+     * `in_box_into` writes them.
+     */
+    SoulStatus (*all_into)(SoulContext *ctx, SoulWorldHandle world, SoulKey kind, SoulItemsMut_EntityInfo found, uint32_t *out);
 };
 
 /**

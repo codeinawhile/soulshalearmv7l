@@ -606,7 +606,7 @@ pub fn player_knockback(
         .and_then(|by| {
             world
                 .entities
-                .or(world.level.map(|l| &l.entities))?
+                .or(world.level.map(|l| &*l.entities))?
                 .store
                 .get(by)
         })

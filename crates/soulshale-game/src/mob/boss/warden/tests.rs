@@ -84,7 +84,7 @@ fn with_tick<R>(level: &mut Level, id: EntityId, f: impl FnOnce(&mut Tick<'_, '_
         };
         let mut t = Tick {
             level: level_ref,
-            ents: &mut ents,
+            ents: &mut *ents,
             env: &mut env,
             cx: &mut cx,
             id,

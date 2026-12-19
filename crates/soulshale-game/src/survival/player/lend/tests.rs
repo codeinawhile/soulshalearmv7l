@@ -36,7 +36,7 @@ impl Witness {
         if entity != self.player {
             return;
         }
-        let entities = world.entities.or(world.level.map(|l| &l.entities));
+        let entities = world.entities.or(world.level.map(|l| &*l.entities));
         let readable = entities.is_some_and(|e| {
             let Some(id) = e.store.by_uuid(self.player) else {
                 return false;

@@ -846,9 +846,9 @@ impl PlayerWalk<'_> {
         let digging =
             player.connection.play.is_digging() || !player.connection.paper.breaks.is_empty();
         if digging {
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             self.dig(level, id, None);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
         } else {
             player.connection.play.tick_counters();
         }
@@ -858,9 +858,9 @@ impl PlayerWalk<'_> {
         soulshale_game::block::tick_player_tracker(player);
         soulshale_game::survival::tick_entity(player);
         if player.inventory.container.is_some() {
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             soulshale_game::menu::broadcast_container_slots(level, id);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
         }
         soulshale_game::player::spectator_tick(ents, id);
     }
