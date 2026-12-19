@@ -67,7 +67,7 @@ impl Default for State {
             heal_cooldown: 0,
             speed_before_drinking: None,
             charging_crossbow: false,
-            inventory: None,
+            inventory: crate::state::cut::Tracked::new(None),
             crossbow_sounds: crate::state::crossbow::UseFlags::default(),
             johnny: false,
             spell_ticks: 0,
@@ -688,7 +688,7 @@ impl FamilyHooks for Hooks {
                         let stack = soulshale_item::item_nbt::stack_from_nbt(c);
                         let _ = crate::mob::fam::village::merchant::container_add(&mut inv, stack);
                     }
-                    s.inventory = inv.iter().any(|i| !i.is_empty()).then(|| Box::new(inv));
+                    *s.inventory = inv.iter().any(|i| !i.is_empty()).then(|| Box::new(inv));
                 }
             }
             Kind::Shulker => {

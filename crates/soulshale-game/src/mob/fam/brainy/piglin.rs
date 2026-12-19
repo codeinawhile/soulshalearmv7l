@@ -134,7 +134,7 @@ pub fn init(m: &mut MobData) {
     m.can_pick_up_loot = true;
     m.nav.can_open_doors = true;
     if m.kind == Kind::Piglin {
-        state_mut(m).inventory = vec![ItemStack::default(); 8];
+        *state_mut(m).inventory = vec![ItemStack::default(); 8];
     }
 }
 
@@ -1186,13 +1186,13 @@ fn cancel_admiring(t: &mut Tick<'_, '_>) {
 
 /// `dropCustomDeathLoot` / conversion: the inventory falls out.
 pub fn drop_inventory(t: &mut Tick<'_, '_>) {
-    let items = std::mem::take(&mut state_mut(t.mob()).inventory);
+    let items = std::mem::take(&mut *state_mut(t.mob()).inventory);
     for s in items {
         if !s.is_empty() {
             equipment::spawn_at_location(t, s, 0.0);
         }
     }
-    state_mut(t.mob()).inventory = vec![ItemStack::default(); 8];
+    *state_mut(t.mob()).inventory = vec![ItemStack::default(); 8];
 }
 
 /// `PiglinAi.mobInteract`: an adult takes a gold ingot to admire.
@@ -1310,7 +1310,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
         s.immune_to_zombification = tag.get_bool_or("IsImmuneToZombification", false);
         s.time_in_overworld = nbt_int(tag, "TimeInOverworld", 0);
         s.cannot_hunt = tag.get_bool_or("CannotHunt", false);
-        s.inventory = vec![ItemStack::default(); 8];
+        *s.inventory = vec![ItemStack::default(); 8];
     }
     if m.kind == Kind::Piglin {
         m.baby = baby;

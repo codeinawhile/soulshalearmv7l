@@ -90,6 +90,8 @@ pub(crate) struct WorldSurvival {
     pub(crate) min_y: i32,
     /// Paper's void damage of the world (a copy of the level's, set with it).
     pub(crate) void_damage: soulshale_game::level::VoidDamage,
+    /// The level's `invulnerable_heal_exhaustion` (a copy, set with the world's rules).
+    pub(crate) invulnerable_heal_exhaustion: bool,
     /// `logicalHeight` of the dimension type.
     pub(crate) logical_height: i32,
     /// The world's entity tracker (its `seen_by` are the receivers of tracking effects).
@@ -350,6 +352,7 @@ impl WorldSurvival {
             climate: climate.map(Arc::new),
             min_y,
             void_damage: soulshale_game::level::VoidDamage::default(),
+            invulnerable_heal_exhaustion: true,
             logical_height,
             player_range: tracker.range(soulshale_data::entity::ids::PLAYER).max(0),
             tracker,
@@ -472,6 +475,7 @@ impl WorldSurvival {
             raining_at,
             border: None,
             void_damage: self.void_damage,
+            invulnerable_heal_exhaustion: self.invulnerable_heal_exhaustion,
             enter_gateway,
             random,
             out: &mut self.effects,
@@ -715,6 +719,7 @@ impl WorldSurvival {
                 raining_at: &raining,
                 border: None,
                 void_damage: level.settings.void_damage,
+                invulnerable_heal_exhaustion: level.settings.invulnerable_heal_exhaustion,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
                 out: &mut out,
@@ -835,6 +840,7 @@ impl WorldSurvival {
                 raining_at: &raining,
                 border: None,
                 void_damage: soulshale_game::level::VoidDamage::default(),
+                invulnerable_heal_exhaustion: true,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
                 out: &mut out,

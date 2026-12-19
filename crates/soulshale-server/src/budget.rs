@@ -484,10 +484,13 @@ impl Budget {
 
     /// [`Budget::release_memory`] for a server nobody plays on: the program's own code and
     /// constant tables leave memory as well. The system reads them from the program file
-    /// again when they are used, so this is not for a busy server.
+    /// again when they are used, so this is not for a busy server. Not under a cgroup memory
+    /// limit: the pages the process reads back count against its own limit from then on
+    /// (where they counted elsewhere or not at all before), and the ticks of an empty server
+    /// read most of them back at once.
     pub fn release_idle_memory(&self) {
         self.release_memory();
-        if !self.keeps_rebuildable() {
+        if !self.keeps_rebuildable() && platform::limits::limited_memory().is_none() {
             platform::limits::page_out_program();
         }
     }

@@ -1,0 +1,568 @@
+//! The incremental journal cut ([`super::cut`]): what it writes, what it leaves to the record
+//! round, and the shadow check against a full cut (which runs in every test build).
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "small random test values"
+)]
+
+use soulshale_base::{BlockPos, ChunkPos, Vec3};
+use soulshale_world::entity::EntityId;
+
+use super::Level;
+use super::tests::flat_level;
+use crate::level::tiles::inline_fork;
+
+fn spawn(level: &mut Level, snbt: &str) -> EntityId {
+    let before: Vec<EntityId> = level.entities.store.ids().collect();
+    assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(snbt).expect("snbt")));
+    level
+        .entities
+        .store
+        .ids()
+        .find(|id| !before.contains(id))
+        .expect("spawned")
+}
+
+fn marked(level: &Level) -> Vec<ChunkPos> {
+    let mut chunks: Vec<ChunkPos> = level.entities.cut_chunks().into_iter().collect();
+    chunks.sort_unstable_by_key(|c| (c.x, c.z));
+    chunks
+}
+
+/// Moving inside a chunk is left to the record round; an item change, a chunk change and
+/// riding go into the cut, which then agrees with a full one.
+#[test]
+fn cut_takes_item_membership_and_riding_changes_only() {
+    let mut level = flat_level();
+    let (a, b) = (ChunkPos::new(0, 0), ChunkPos::new(1, 0));
+    let pig = spawn(
+        &mut level,
+        "{id:\"minecraft:pig\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;1,2,3,4]}",
+    );
+    let item = spawn(
+        &mut level,
+        "{id:\"minecraft:item\",Pos:[20.5d,-60.0d,4.5d],UUID:[I;5,6,7,8],\
+         Item:{id:\"minecraft:diamond\",count:3}}",
+    );
+    level.save_cut(&inline_fork);
+    assert_eq!(marked(&level).len(), 0);
+    assert_eq!(level.chunks.stored_entities(a).len(), 1);
+    assert_eq!(level.chunks.stored_entities(b).len(), 1);
+
+    if let Some(mut e) = level.entities.store.get_mut(pig) {
+        e.set_pos(Vec3::new(6.5, -60.0, 6.5));
+    }
+    assert_eq!(marked(&level).len(), 0, "a move inside the chunk is state");
+
+    if let Some(data) = level.entities.item_mut(item) {
+        data.stack.shrink(1);
+    }
+    assert_eq!(marked(&level), [b]);
+    level.save_cut(&inline_fork);
+    assert_eq!(marked(&level).len(), 0);
+
+    if let Some(mut e) = level.entities.store.get_mut(pig) {
+        e.set_pos(Vec3::new(18.5, -60.0, 6.5));
+    }
+    assert_eq!(marked(&level), [a, b]);
+    level.save_cut(&inline_fork);
+    assert_eq!(level.chunks.stored_entities(a).len(), 0);
+    assert_eq!(level.chunks.stored_entities(b).len(), 2);
+
+    let chicken = spawn(
+        &mut level,
+        "{id:\"minecraft:chicken\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;9,9,9,9]}",
+    );
+    level.save_cut(&inline_fork);
+    level.entities.add_passenger(chicken, pig, false);
+    assert!(marked(&level).contains(&a) && marked(&level).contains(&b));
+    level.save_cut(&inline_fork);
+    assert_eq!(
+        level.chunks.stored_entities(a).len(),
+        0,
+        "the rider went with the pig"
+    );
+}
+
+/// The record round writes what the cut left out; a despawned entity's marks go.
+#[test]
+fn record_round_writes_the_rest() {
+    let mut level = flat_level();
+    let pig = spawn(
+        &mut level,
+        "{id:\"minecraft:pig\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;1,2,3,4]}",
+    );
+    level.save_cut(&inline_fork);
+    let stored = level.chunks.stored_entities(ChunkPos::new(0, 0)).to_vec();
+    if let Some(mut e) = level.entities.store.get_mut(pig) {
+        e.set_pos(Vec3::new(6.5, -60.0, 6.5));
+    }
+    level.save_cut(&inline_fork);
+    assert_eq!(
+        level.chunks.stored_entities(ChunkPos::new(0, 0)),
+        &stored[..]
+    );
+    level.start_record_round();
+    level.step_record_round(std::time::Duration::from_secs(1));
+    assert_ne!(
+        level.chunks.stored_entities(ChunkPos::new(0, 0)),
+        &stored[..]
+    );
+
+    level.entities.cut_mark(pig);
+    level.entities.despawn_kept(pig);
+    level.save_cut(&inline_fork);
+    assert_eq!(level.entities.cut.entities.len(), 0);
+    assert_eq!(marked(&level).len(), 0);
+}
+
+/// Block entities: only chunks with a change since their list was written.
+#[test]
+fn cut_takes_changed_block_entities() {
+    let mut level = flat_level();
+    let pos = BlockPos::new(3, -60, 3);
+    let chest = soulshale_data::block::ids::CHEST.default_state();
+    assert!(level.set_block(pos, chest, crate::update::ALL));
+    level.save_cut(&inline_fork);
+    assert_eq!(level.block_entities.cut_chunks().len(), 0);
+    assert!(level.block_entities.get_mut(pos).is_some());
+    assert_eq!(level.block_entities.cut_chunks(), [ChunkPos::new(0, 0)]);
+    level.save_cut(&inline_fork);
+    assert_eq!(level.block_entities.cut_chunks().len(), 0);
+}
+
+/// The shadow check finds a record whose items differ from the live entity.
+#[test]
+fn shadow_check_finds_a_stale_record() {
+    let mut level = flat_level();
+    let item = spawn(
+        &mut level,
+        "{id:\"minecraft:item\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;5,6,7,8],\
+         Item:{id:\"minecraft:diamond\",count:3}}",
+    );
+    level.save_cut(&inline_fork);
+    assert!(level.cut_divergence().is_none());
+    if let Some(data) = level.entities.item_mut(item) {
+        data.stack.shrink(2);
+    }
+    level.entities.cut_written(ChunkPos::new(0, 0), &[item]);
+    let found = level.cut_divergence().expect("divergence");
+    assert!(found.contains("diamond"), "{found}");
+}
+
+/// Random item changes, moves over the chunk line, riding, chest changes, despawns and record
+/// rounds: every cut agrees with a full one in items, entities and riding (the shadow check
+/// inside [`Level::save_cut`] fails the test otherwise).
+#[test]
+fn random_changes_keep_every_cut_equal_to_a_full_one() {
+    use crate::level::block_entity::BlockEntity;
+    let mut level = flat_level();
+    let chests = [BlockPos::new(3, -60, 3), BlockPos::new(19, -60, 3)];
+    let chest = soulshale_data::block::ids::CHEST.default_state();
+    for pos in chests {
+        assert!(level.set_block(pos, chest, crate::update::ALL));
+    }
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut ids: Vec<EntityId> = Vec::new();
+    for step in 0..600u32 {
+        let pick = |ids: &[EntityId], r: u64| ids.get(r as usize % ids.len().max(1)).copied();
+        match next(9) {
+            0 => {
+                let (x, z, count) = (next(32), next(16), 1 + next(64));
+                let kind = ["item", "pig", "chicken"][next(3) as usize];
+                let extra = if kind == "item" {
+                    format!(",Item:{{id:\"minecraft:diamond\",count:{count}}}")
+                } else {
+                    String::new()
+                };
+                ids.push(spawn(
+                    &mut level,
+                    &format!(
+                        "{{id:\"minecraft:{kind}\",Pos:[{x}.5d,-60.0d,{z}.5d],\
+                         UUID:[I;7,7,{step},1]{extra}}}"
+                    ),
+                ));
+            }
+            1 => {
+                if let Some(id) = pick(&ids, next(1000))
+                    && let Some(data) = level.entities.item_mut(id)
+                {
+                    data.stack.grow(1);
+                }
+            }
+            2 => {
+                let (x, z) = (next(32), next(16));
+                if let Some(id) = pick(&ids, next(1000))
+                    && let Some(mut e) = level.entities.store.get_mut(id)
+                {
+                    e.set_pos(Vec3::new(x as f64 + 0.5, -60.0, z as f64 + 0.5));
+                }
+            }
+            3 => {
+                if let (Some(a), Some(b)) = (pick(&ids, next(1000)), pick(&ids, next(1000)))
+                    && a != b
+                    && level.entities.store.contains(a)
+                    && level.entities.store.contains(b)
+                    && level.entities.vehicle_of(a).is_none()
+                    && level.entities.passengers_of(a).is_empty()
+                    && crate::mob::root_vehicle(&level.entities, b) != a
+                {
+                    level.entities.add_passenger(a, b, false);
+                }
+            }
+            4 => {
+                if let Some(id) = pick(&ids, next(1000)) {
+                    level.entities.remove_passenger(id);
+                }
+            }
+            5 => {
+                let pos = chests[next(2) as usize];
+                let slot = next(27) as usize;
+                if let Some(BlockEntity::Container(c)) = level.block_entities.get_mut(pos) {
+                    c.items[slot] = crate::item::ItemStack::new(
+                        soulshale_data::item::ids::DIAMOND.0,
+                        1 + next(64) as i32,
+                    );
+                }
+            }
+            6 => {
+                if let Some(id) = pick(&ids, next(1000))
+                    && level.entities.passengers_of(id).is_empty()
+                {
+                    level.entities.remove_passenger(id);
+                    level.entities.despawn_kept(id);
+                    ids.retain(|&i| i != id);
+                }
+            }
+            7 => {
+                level.start_record_round();
+                level.step_record_round(std::time::Duration::from_micros(next(200)));
+            }
+            _ => {
+                level.save_cut(&inline_fork);
+                // What recovery would find in this group: exactly the live diamonds.
+                assert_eq!(
+                    stored_diamonds(&level),
+                    live_diamonds(&level, &chests),
+                    "step {step}"
+                );
+            }
+        }
+    }
+    level.save_cut(&inline_fork);
+    assert!(level.cut_divergence().is_none());
+    assert!(live_diamonds(&level, &chests) > 1000);
+    assert_eq!(stored_diamonds(&level), live_diamonds(&level, &chests));
+}
+
+/// The diamonds the live items and chests hold, read from the live state.
+fn live_diamonds(level: &Level, chests: &[BlockPos]) -> i64 {
+    use crate::level::block_entity::BlockEntity;
+    let diamond = soulshale_data::item::ids::DIAMOND.0;
+    let count = |s: &crate::item::ItemStack| {
+        if s.item == diamond {
+            i64::from(s.count)
+        } else {
+            0
+        }
+    };
+    let items: i64 = level
+        .entities
+        .all_items()
+        .map(|(_, d)| count(&d.stack))
+        .sum();
+    let in_chests: i64 = chests
+        .iter()
+        .filter_map(|&p| match level.block_entities.get(p) {
+            Some(BlockEntity::Container(c)) => Some(c.items.iter().map(count).sum::<i64>()),
+            _ => None,
+        })
+        .sum();
+    items + in_chests
+}
+
+/// The diamonds in the stored entity and block entity lists of the level's chunks.
+fn stored_diamonds(level: &Level) -> i64 {
+    fn sum(tag: &soulshale_nbt::Tag) -> i64 {
+        use soulshale_nbt::Tag;
+        match tag {
+            Tag::Compound(c) => {
+                if let (Some(Tag::String(id)), Some(Tag::Int(n))) = (c.get("id"), c.get("count"))
+                    && id == "minecraft:diamond"
+                {
+                    return i64::from(*n);
+                }
+                c.iter().map(|(_, v)| sum(v)).sum()
+            }
+            Tag::List(l) => l.0.iter().map(sum).sum(),
+            _ => 0,
+        }
+    }
+    let read = |data: &[u8]| {
+        let mut input = data;
+        soulshale_nbt::read::read_network(
+            &mut input,
+            &mut soulshale_nbt::Budget::record(data.len()),
+        )
+        .ok()
+        .flatten()
+        .map_or(0, |t| sum(&t))
+    };
+    let mut total = 0;
+    for x in -2..4 {
+        for z in -2..3 {
+            let chunk = ChunkPos::new(x, z);
+            total += level
+                .chunks
+                .stored_entities(chunk)
+                .iter()
+                .map(|b| read(b))
+                .sum::<i64>();
+            total += level
+                .chunks
+                .stored_block_entities(chunk)
+                .unwrap_or(&[])
+                .iter()
+                .map(|d| read(&d.nbt))
+                .sum::<i64>();
+        }
+    }
+    total
+}
+
+/// Replacing an entity's kind data whole marks it: a new or cloned `Tracked` starts marked.
+#[test]
+fn whole_replacement_marks_the_record() {
+    let mut level = flat_level();
+    let item = spawn(
+        &mut level,
+        "{id:\"minecraft:item\",Pos:[20.5d,-60.0d,4.5d],UUID:[I;5,6,7,8],\
+         Item:{id:\"minecraft:diamond\",count:3}}",
+    );
+    level.save_cut(&inline_fork);
+    let copy = level.entities.item(item).expect("item").clone();
+    if let Some(data) = level.entities.item_mut(item) {
+        *data = copy;
+    }
+    assert_eq!(marked(&level), [ChunkPos::new(1, 0)]);
+    let taken = level
+        .entities
+        .item_mut(item)
+        .map(|d| std::mem::take(&mut d.stack));
+    level.save_cut(&inline_fork);
+    assert!(taken.is_some());
+    assert!(level.cut_divergence().is_none());
+}
+
+/// Moving two written fields between entities without touching their values (`mem::swap` of
+/// the wrappers) sets no bit: the shadow check finds it.
+#[test]
+fn swapped_wrappers_are_found_by_the_shadow_check() {
+    let mut level = flat_level();
+    let a = spawn(
+        &mut level,
+        "{id:\"minecraft:item\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;1,1,1,1],\
+         Item:{id:\"minecraft:diamond\",count:3}}",
+    );
+    let b = spawn(
+        &mut level,
+        "{id:\"minecraft:item\",Pos:[20.5d,-60.0d,4.5d],UUID:[I;2,2,2,2],\
+         Item:{id:\"minecraft:diamond\",count:9}}",
+    );
+    level.save_cut(&inline_fork);
+    let mut held = crate::state::cut::Tracked::new(crate::item::ItemStack::EMPTY);
+    held.clean();
+    for id in [a, b, a] {
+        if let Some(d) = level.entities.item_mut(id) {
+            std::mem::swap(&mut d.stack, &mut held);
+        }
+    }
+    assert_eq!(marked(&level).len(), 0);
+    assert!(level.cut_divergence().is_some());
+}
+
+/// After a cut no record stays marked: a kind whose data counts as always changed (an
+/// untracked stack or compound) would put every chunk with it into every cut.
+#[test]
+fn written_records_of_every_kind_are_clean() {
+    let mut level = flat_level();
+    let kinds = [
+        "pig",
+        "item",
+        "chest_minecart",
+        "hopper_minecart",
+        "oak_chest_boat",
+        "armor_stand",
+        "arrow",
+        "trident",
+        "villager",
+        "allay",
+        "horse",
+        "llama",
+        "tnt",
+        "experience_orb",
+        "item_display",
+        "block_display",
+        "area_effect_cloud",
+        "snowball",
+        "zombie",
+        "skeleton",
+        "enderman",
+        "piglin",
+        "pillager",
+        "fox",
+        "sheep",
+        "goat",
+        "chicken",
+        "falling_block",
+        "fireball",
+        "wither_skull",
+        "end_crystal",
+        "interaction",
+        "text_display",
+    ];
+    let mut loaded = 0;
+    for (i, kind) in kinds.iter().enumerate() {
+        let (x, z) = (1 + i % 14, 1 + i / 14 * 4);
+        let snbt = format!(
+            "{{id:\"minecraft:{kind}\",Pos:[{x}.5d,-60.0d,{z}.5d],UUID:[I;3,3,{i},3],\
+             Item:{{id:\"minecraft:diamond\",count:2}}}}"
+        );
+        let nbt = soulshale_nbt::snbt::parse_compound(&snbt).expect("snbt");
+        loaded += usize::from(level.load_entity(nbt));
+    }
+    assert!(loaded > 25, "{loaded} kinds loaded");
+    level.save_cut(&inline_fork);
+    assert_eq!(marked(&level).len(), 0, "{:?}", level.entities.cut_chunks());
+}
+
+fn record(snbt: &str) -> std::sync::Arc<[u8]> {
+    let nbt = soulshale_nbt::snbt::parse_compound(snbt).expect("snbt");
+    let mut out = Vec::new();
+    soulshale_nbt::write::write_network_compound(&nbt, &mut out).expect("write");
+    out.into()
+}
+
+/// A record whose load changes what the chunk holds (here a duplicate UUID discarded) is not
+/// what the record says: the next cut rewrites it, as a full one would, so the stale copy
+/// does not stay in the journal.
+#[test]
+fn records_changed_by_their_load_go_into_the_cut() {
+    let mut level = flat_level();
+    let a = ChunkPos::new(0, 0);
+    let item = |x: f64, count: i32| {
+        record(&format!(
+            "{{id:\"minecraft:item\",Pos:[{x}d,-60.0d,4.5d],UUID:[I;1,2,3,4],\
+             Item:{{id:\"minecraft:diamond\",count:{count}}}}}"
+        ))
+    };
+    level
+        .chunks
+        .set_stored_entities(a, vec![item(4.5, 3), item(5.5, 5)]);
+    level.load_entities(a);
+    assert_eq!(level.entities.store.ids().count(), 1);
+    assert_eq!(marked(&level), [a], "the discarded duplicate");
+    level.save_cut(&inline_fork);
+    assert_eq!(level.chunks.stored_entities(a).len(), 1);
+}
+
+/// [`records_changed_by_their_load_go_into_the_cut`] of an entity that lies in another chunk
+/// than its record: it is written into that chunk and leaves the record's.
+#[test]
+fn a_record_whose_entity_lies_elsewhere_goes_into_the_cut() {
+    let (a, b) = (ChunkPos::new(0, 0), ChunkPos::new(1, 0));
+    let item = record(
+        "{id:\"minecraft:item\",Pos:[20.5d,-60.0d,4.5d],UUID:[I;1,2,3,4],\
+         Item:{id:\"minecraft:diamond\",count:3}}",
+    );
+    let mut level = flat_level();
+    level.chunks.set_stored_entities(a, vec![item]);
+    level.load_entities(a);
+    assert_eq!(marked(&level), [a, b], "the entity left the record's chunk");
+    level.save_cut(&inline_fork);
+    assert_eq!(level.chunks.stored_entities(a).len(), 0);
+    assert_eq!(level.chunks.stored_entities(b).len(), 1);
+}
+
+/// A player's side tables never mark a chunk: no chunk record holds the player, whose data
+/// is written whole at every cut.
+#[test]
+fn player_changes_mark_no_chunk() {
+    let mut level = flat_level();
+    let player = crate::block::spawner_tests::add_player(
+        &mut level,
+        Vec3::new(4.5, -60.0, 4.5),
+        soulshale_config::GameMode::Survival,
+    );
+    level.save_cut(&inline_fork);
+    assert!(level.entities.add_tag(player, "x"));
+    assert_eq!(marked(&level).len(), 0);
+    level.save_cut(&inline_fork);
+    assert_eq!(marked(&level).len(), 0);
+}
+
+/// A chunk's last chest goes and drops its items: the cut writes the chunk's now empty block
+/// entity list with the dropped items, so no stored chest keeps a copy of them.
+#[test]
+fn the_last_removed_block_entity_goes_into_the_cut() {
+    use crate::level::block_entity::BlockEntity;
+    let mut level = flat_level();
+    let pos = BlockPos::new(3, -60, 3);
+    let chest = soulshale_data::block::ids::CHEST.default_state();
+    assert!(level.set_block(pos, chest, crate::update::ALL));
+    if let Some(BlockEntity::Container(c)) = level.block_entities.get_mut(pos) {
+        c.items[0] = crate::item::ItemStack::new(soulshale_data::item::ids::DIAMOND.0, 5);
+    }
+    level.save_cut(&inline_fork);
+    assert_eq!(stored_diamonds(&level), 5);
+    let air = soulshale_data::block::ids::AIR.default_state();
+    assert!(level.set_block(pos, air, crate::update::ALL));
+    assert!(level.block_entities.get(pos).is_none());
+    assert_eq!(
+        live_diamonds(&level, &[pos]),
+        5,
+        "the chest dropped its items"
+    );
+    level.save_cut(&inline_fork);
+    assert_eq!(stored_diamonds(&level), 5);
+    assert_eq!(
+        level
+            .chunks
+            .stored_block_entities(ChunkPos::new(0, 0))
+            .map(<[_]>::len),
+        Some(0)
+    );
+}
+
+/// `storage.journal-cut = "full"` writes every record at every cut, moves inside a chunk too,
+/// and leaves no mark behind.
+#[test]
+fn full_mode_writes_every_record() {
+    let mut level = flat_level();
+    level.set_journal_cut(soulshale_config::JournalCut::Full, false);
+    let pig = spawn(
+        &mut level,
+        "{id:\"minecraft:pig\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;1,2,3,4]}",
+    );
+    level.save_cut(&inline_fork);
+    let stored = level.chunks.stored_entities(ChunkPos::new(0, 0)).to_vec();
+    if let Some(mut e) = level.entities.store.get_mut(pig) {
+        e.set_pos(Vec3::new(6.5, -60.0, 6.5));
+    }
+    level.save_cut(&inline_fork);
+    assert_ne!(
+        level.chunks.stored_entities(ChunkPos::new(0, 0)),
+        &stored[..]
+    );
+    assert_eq!(marked(&level).len(), 0);
+    level.start_record_round();
+    assert_eq!(level.record_cut.round.len(), 0);
+}

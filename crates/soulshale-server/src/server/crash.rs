@@ -138,7 +138,7 @@ pub(super) fn emergency_save(
             let done = done.clone();
             let state = Arc::clone(&global);
             let task = Box::new(move |world: &mut crate::world::ServerWorld| {
-                world.save(true, skip_chunks);
+                world.save(true, skip_chunks, true);
                 if state.world.level.writer().journal().is_none()
                     || (!world.in_transit() && !world.level().chunks.outstanding_writes())
                 {

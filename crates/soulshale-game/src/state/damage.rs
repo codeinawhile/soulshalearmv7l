@@ -44,7 +44,7 @@ pub struct DamageSource {
 
 /// A player in another world that caused damage: its UUID, world number and which player
 /// object it is ([`crate::state::presence::life`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, soulshale_macros::CutTracked)]
 pub struct RemoteCause {
     pub uuid: u128,
     pub world: u16,

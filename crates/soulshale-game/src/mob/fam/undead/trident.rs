@@ -37,7 +37,7 @@ pub fn throw(t: &mut Tick<'_, '_>, start: Vec3, dir: Vec3, item: ItemStack, unce
     let mut d = MissileData::new(MissileKind::Trident);
     d.ints[3] = loyalty(&t.level.seeds, t.level.game_data(), &item);
     d.foil = has_foil(&item);
-    d.item = item;
+    *d.item = item;
     d.random_state = own.state();
     crate::mob::missile::spawn_shot(t, start, velocity, rot, d);
 }
@@ -693,7 +693,7 @@ pub fn load(
         .map_or(0, |v| u8::try_from(v).unwrap_or(0).min(2));
     // `AbstractArrow.readAdditionalSaveData`: a missing item is the default pickup item.
     if d.item.is_empty() {
-        d.item = match tag.get("item") {
+        *d.item = match tag.get("item") {
             Some(Tag::Compound(c)) => crate::inventory::stack_from_nbt(c),
             _ => crate::mob::equipment::stack(names::entity_type::TRIDENT),
         };
@@ -753,7 +753,7 @@ mod tests {
         d.owner_uuid = Some(OWNER);
         d.in_ground = true;
         d.pickup = 1;
-        d.item = ItemStack::new(soulshale_data::item::ids::TRIDENT.0, 1);
+        *d.item = ItemStack::new(soulshale_data::item::ids::TRIDENT.0, 1);
         let network_ids = std::sync::Arc::clone(level.network_ids_arc());
         let trident = crate::mob::missile::spawn(
             &mut level.entities,

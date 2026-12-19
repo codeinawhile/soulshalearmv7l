@@ -3,7 +3,7 @@ use soulshale_data::block::BlockState;
 use soulshale_world::entity::EntityId;
 
 /// The kind data of an arrow or spectral arrow.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct ArrowData {
     pub owner: Option<EntityId>,
     /// The owner's UUID (`EntityReference`): the owner is looked up again by it every tick,
@@ -33,7 +33,7 @@ pub struct ArrowData {
     pub fluid_tracked: bool,
     /// The item it is picked up as (`pickupItemStack`): an arrow, a tipped arrow with its
     /// `potion_contents`, or a spectral arrow.
-    pub item: crate::item::ItemStack,
+    pub item: crate::state::cut::Tracked<crate::item::ItemStack>,
     /// `inGroundTime`.
     pub in_ground_time: i32,
     /// The glowing ticks of a spectral arrow (`duration`).
@@ -51,7 +51,7 @@ pub struct ArrowData {
     /// `entity.arrow.hit`.
     pub crossbow_sound: bool,
     /// The bow or crossbow it was shot from (`firedFromWeapon`).
-    pub weapon: Option<crate::item::ItemStack>,
+    pub weapon: crate::state::cut::Tracked<Option<crate::item::ItemStack>>,
     /// `Projectile.lastDeflectedBy`.
     pub last_deflected: Option<EntityId>,
 }

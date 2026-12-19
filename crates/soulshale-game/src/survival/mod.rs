@@ -25,7 +25,7 @@ pub use clock::{Clock, Clocks, MoveResult, TimeMarker, TimelineInfo};
 pub use combat::{CombatEntry, CombatTracker, FallLocation, SourceNames, fall_location};
 pub use damage::{DamageSource, DamageType, DamageTypes, DeathMessageType, Effects, Scaling, tag};
 pub use food::MAX_FOOD;
-pub use player::client_travel::server_step_solids;
+pub use player::client_travel::{note_vehicle_movement, server_step_solids};
 pub use player::velocity::dying_velocity;
 pub use player::{
     AheadWorld, Env, KillCredit, LendSpares, MAX_AIR, PlayerAhead, PlayerHurt, PlayerLend,

@@ -176,7 +176,7 @@ fn partial_pickup_by_hoppers_syncs_the_remainder_even_in_vanilla() {
             assert!(!super::add_item_entity(&mut level, into, drop));
             assert_eq!(into.get(&level, 0), logs(if cancel { 59 } else { 64 }));
             assert_eq!(
-                level.entities.item(drop).unwrap().stack,
+                *level.entities.item(drop).unwrap().stack,
                 logs(if cancel { 6 } else { 1 })
             );
             assert_eq!(

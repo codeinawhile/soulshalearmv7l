@@ -238,8 +238,8 @@ pub(super) fn metrics_of(name: &str) -> Vec<Metric> {
                 r["teleports"].clone()
             }),
         ],
-        "redstone" | "mobs" | "farm" | "monsters" | "villagers" | "mobs-far" | "items"
-        | "hoppers" | "smelters" | "tnt" | "fluids" | "light" => vec![
+        "redstone" | "mobs" | "farm" | "monsters" | "cramming" | "villagers" | "mobs-far"
+        | "items" | "hoppers" | "smelters" | "tnt" | "fluids" | "light" => vec![
             m("mspt_p95", "MSPT p95", "ms", Better::Lower, |r| {
                 r["mspt"]["p95"].clone()
             }),

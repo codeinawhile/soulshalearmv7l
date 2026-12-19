@@ -16,7 +16,9 @@ use crate::state::MobData;
 use crate::state::PlayerData;
 
 mod access;
+#[macro_use]
 mod kinds;
+pub(crate) mod cut;
 mod membership;
 
 pub use access::{Riding, SplitWorld};
@@ -55,7 +57,7 @@ impl FallingBlockData {
             water_touched: false,
             stuck: soulshale_base::Vec3::ZERO,
             seed,
-            block_data: None,
+            block_data: crate::state::cut::Tracked::new(None),
         }
     }
 }
@@ -680,7 +682,11 @@ impl Entities {
     /// The plugins' persistent data of a live entity, for changing (created empty).
     #[inline]
     pub fn persistent_data_mut(&mut self, id: EntityId) -> Option<&mut soulshale_nbt::Compound> {
-        Some(self.kinds_of_mut(id)?.persistent.entry(id).or_default())
+        Some(
+            self.kinds_of_mut(id)?
+                .persistent
+                .get_or_insert_with(id, Default::default),
+        )
     }
 
     /// `Entity.customData` of an entity (NBT `data`), if it has any.
@@ -765,7 +771,7 @@ impl Entities {
         let Some(kinds) = self.kinds_of_mut(id) else {
             return false;
         };
-        let tags = kinds.tags.entry(id).or_default();
+        let tags = kinds.tags.get_or_insert_with(id, Vec::new);
         if tags.len() >= 1024 || tags.iter().any(|t| t == tag) {
             return false;
         }

@@ -112,8 +112,11 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   there: the scheduler sets one pending flag and sends one `ServerMsg::PluginTasks`, the server
   drains them in its wait (worlds lent only when exclusive ones wait), and at the latest at the
   start of the wait and before G1 when the server has no time to wait.
-- **Server tick**: G1 (console commands and global tasks, `&mut Server`) → world phase →
-  cross-world hand-offs in world order → G2 (player list, autosave).
+- **Server tick**: G1 (console commands and global tasks, `&mut Server`) → joint input (when
+  the tick has it) → the plugins' global tasks → clocks → joins → world phase → cross-world
+  hand-offs in world order → G2 (player list, autosave). The plugins' tasks keep this place
+  whether or not the tick has joint input, as Paper's scheduler runs after the packets and
+  before the time advances.
 - **Parallel chunk ticks** (`performance.parallel-chunk-ticks`, on in the `balanced`, `performance` and
   `crowd` profiles): natural spawning and random ticks of one world run per tile on the
   compute pool; see `parallel-chunk-ticks.md`.
@@ -136,8 +139,10 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   pool, and the writer's marker (`FileWriter::publish_when`) takes the records of every
   encode job started before the cut ahead of later jobs. Until then the shared
   `SaveFence` keeps the worlds' new encode jobs back, so no later record joins the group;
-  synchronous saves wait for it. The cut serializes block entities and entities on the
-  compute pool and writes them back in order. Chunks still being generated hold nothing
+  synchronous saves wait for it. The cut serializes the block entities and entities whose
+  items, chunk membership or riding changed on the compute pool and writes them back in order;
+  record rounds before it write the rest ([journal cut](journal-cut.md)). Chunks still being
+  generated hold nothing
   players left; the cut leaves them to a budgeted save round after it. In the half interval
   before a cut, budgeted save rounds capture the changed full chunks first, so the cut only
   captures what changed since; their records join the group like any earlier record. The writer syncs and

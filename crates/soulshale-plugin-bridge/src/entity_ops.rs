@@ -119,11 +119,14 @@ pub(super) fn set_velocity(w: &mut PluginWorld<'_>, entity: u128, v: [f64; 3]) -
     Ok(())
 }
 
+/// A plugin's spawn of `kind` with the summon data `nbt`; `finalize` runs `finalizeSpawn` on a
+/// mob (a random baby, jockey, equipment and spawn bonus), as `/summon` without data does.
 pub(super) fn spawn_entity(
     w: &mut PluginWorld<'_>,
     kind: &str,
     pos: [f64; 3],
     nbt: &Compound,
+    finalize: bool,
 ) -> Result<u128> {
     let pos = position(pos)?;
     let source = server_source(w, pos);
@@ -134,7 +137,7 @@ pub(super) fn spawn_entity(
         &qualify(kind),
         pos,
         nbt,
-        true,
+        finalize,
         soulshale_abi::events::spawn_reason::PLUGIN,
     )
     .map(|target| target.uuid)

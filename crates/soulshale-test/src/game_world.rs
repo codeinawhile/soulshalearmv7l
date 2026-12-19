@@ -590,6 +590,7 @@ impl GameWorld {
                 raining_at: &raining,
                 border: None,
                 void_damage: soulshale_game::level::VoidDamage::default(),
+                invulnerable_heal_exhaustion: level.settings.invulnerable_heal_exhaustion,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
                 out: &mut self.effects,

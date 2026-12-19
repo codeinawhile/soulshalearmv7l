@@ -73,6 +73,7 @@ fn with_tick<R>(level: &mut Level, id: EntityId, f: impl FnOnce(&mut Tick<'_, '_
             raining_at: &raining,
             border: None,
             void_damage: crate::level::VoidDamage::default(),
+            invulnerable_heal_exhaustion: true,
             enter_gateway: &mut no_gateway,
             display_name: &names,
             entity_team: &|_| None,

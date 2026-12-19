@@ -534,7 +534,7 @@ pub fn on_die(h: &mut Hurt<'_, '_>) {
     let Some(m) = h.ents.mob_mut(h.target) else {
         return;
     };
-    let mut drops: Vec<ItemStack> = std::mem::take(&mut st_mut(m).inventory)
+    let mut drops: Vec<ItemStack> = std::mem::take(&mut *st_mut(m).inventory)
         .into_iter()
         .filter(|s| !s.is_empty() && !equipment::prevents_drop(h.level.game_data(), s))
         .collect();
@@ -1176,7 +1176,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
                 }
             }
         }
-        st_mut(m).inventory = inv;
+        *st_mut(m).inventory = inv;
     }
 }
 

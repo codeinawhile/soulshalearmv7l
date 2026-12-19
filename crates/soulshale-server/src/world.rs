@@ -56,6 +56,7 @@ mod entry;
 mod initial_spawn;
 mod joining;
 mod joint_input;
+pub(crate) use joint_input::{clear_shared_input, decide_shared_input, shared_input};
 mod lead;
 mod night_skip;
 mod portal_command;
@@ -64,6 +65,7 @@ mod raids;
 mod recording;
 mod refresh;
 pub(crate) mod remote_kill;
+mod save;
 mod tickets;
 mod tracker_overload;
 mod travel;
@@ -243,57 +245,6 @@ macro_rules! lap {
 
 mod tick_phases;
 
-/// Whether this tick handles the players' input in the joint input phase (`server/input.rs`):
-/// while plugins listen to the input's events, and for chat messages, commands and plugin
-/// messages only while one waits for it. Decided once per tick by the server thread before the
-/// worlds tick.
-pub(crate) fn decide_shared_input(global: &Global) -> bool {
-    use soulshale_abi::events::event;
-    use std::sync::atomic::Ordering;
-    let plugins = &global.plugin.plugins;
-    let joint = listens_to_input(global)
-        || ([
-            event::PLAYER_CHAT,
-            event::PLAYER_COMMAND,
-            event::PLAYER_PLUGIN_MESSAGE,
-        ]
-        .into_iter()
-        .any(|kind| plugins.wants(kind))
-            && global.plugin.input_waiting.swap(false, Ordering::AcqRel));
-    global.plugin.joint_input.store(joint, Ordering::Release);
-    joint
-}
-
-/// Whether the players' input of this tick runs in the joint input phase.
-pub(crate) fn shared_input(global: &Global) -> bool {
-    global
-        .plugin
-        .joint_input
-        .load(std::sync::atomic::Ordering::Acquire)
-}
-
-/// Whether plugins listen to input events that always use the joint input phase.
-fn listens_to_input(global: &Global) -> bool {
-    use soulshale_abi::events::event;
-    [
-        event::PLAYER_JOIN,
-        event::PLAYER_LEAVE,
-        event::PLAYER_INTERACT,
-        event::PLAYER_INTERACT_ENTITY,
-        event::PLAYER_ATTACK_ENTITY,
-        event::BLOCK_BREAK,
-        event::PLAYER_TOGGLE_SNEAK,
-        event::PLAYER_TOGGLE_SPRINT,
-        event::PLAYER_TOGGLE_FLIGHT,
-        event::PLAYER_ITEM_HELD,
-        event::PLAYER_SWAP_HANDS,
-        event::PLAYER_DROP_ITEM,
-        event::ENTITY_DAMAGE,
-    ]
-    .into_iter()
-    .any(|kind| global.plugin.plugins.wants(kind))
-}
-
 impl fmt::Debug for ServerWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ServerWorld")
@@ -369,7 +320,7 @@ impl ServerWorld {
         rules: Arc<WorldRules>,
         players: WorldPlayers,
         mut level: Level,
-        survival: crate::survival::WorldSurvival,
+        mut survival: crate::survival::WorldSurvival,
         mut mobs: crate::mobs::WorldMobs,
         data: soulshale_storage::saved_data::SavedDataStore,
         dragon_fight: bool,
@@ -387,6 +338,7 @@ impl ServerWorld {
         if let Some(climate) = survival.climate() {
             level.set_climate(Arc::clone(climate));
         }
+        survival.invulnerable_heal_exhaustion = level.settings.invulnerable_heal_exhaustion;
         level
             .entities
             .set_entity_callbacks(entry::PairAtOnce::of(&*survival.tracker));
@@ -819,6 +771,7 @@ impl ServerWorld {
     pub(crate) fn set_rules(&mut self, rules: Arc<WorldRules>, max_chained_property: i32) {
         let mut settings = self.level.settings.clone();
         crate::world_setup::apply_simulation_rules(&mut settings, &rules, max_chained_property);
+        self.survival.invulnerable_heal_exhaustion = settings.invulnerable_heal_exhaustion;
         self.level.set_settings(settings);
         self.level.chunks.set_max_relights(
             usize::try_from(rules.simulation.max_relights_per_tick).unwrap_or(usize::MAX),
@@ -954,9 +907,7 @@ impl ServerWorld {
         self.report_rules();
         // Save rounds take only the time left in the tick (#47).
         let left = ctx.deadline.saturating_sub(ctx.global.ticking.clock.now());
-        self.level
-            .chunks
-            .autosave_step(std::time::Duration::from_nanos(left));
+        self.step_save_round(Duration::from_nanos(left));
         lap!(self, Saving);
         self.phase.end();
         let left = ctx.deadline.saturating_sub(ctx.global.ticking.clock.now());
@@ -1218,62 +1169,14 @@ impl ServerWorld {
         self.level.chunks.pending_full()
     }
 
-    /// Takes the running save round's chunks for at most `budget` in a tick that runs no
-    /// world (paused, plugin reload), as the world tick does after its work.
+    /// Takes the journal cut's record round, then the running save round's chunks, for at
+    /// most `budget`: after the world tick's work, or alone in a tick that runs no world.
     pub(crate) fn step_save_round(&mut self, budget: Duration) {
-        self.level.chunks.autosave_step(budget);
-    }
-
-    /// Saves the world like Vanilla (`saveEverything`): the players always, the chunks and the
-    /// dimension's saved data unless `skip_chunks` (`/save-off`). `flush` waits until the
-    /// chunks are written and committed (shutdown, `/save-all flush`); otherwise a save round
-    /// starts that captures them from the remaining time of the next ticks.
-    pub(crate) fn save(&mut self, flush: bool, skip_chunks: bool) {
-        log::debug!("Saving {} (flush: {flush})", self.dimension);
-        self.players.save_all(&self.level);
-        if !skip_chunks {
-            self.fire_save();
-            self.save_world(flush);
-        }
-    }
-
-    pub(crate) fn fire_save(&self) {
-        if let Some(hooks) = self
-            .level
-            .hooks_for(soulshale_game::hooks::EventKind::WorldSave)
-        {
-            hooks.event(
-                soulshale_game::hooks::HookWorld::NONE,
-                &mut soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldSave),
-            );
-        }
-    }
-
-    pub(crate) fn save_world(&mut self, flush: bool) {
-        if let Some(border) = self.level.border.take_dirty() {
-            self.data.write(crate::border::SAVED_DATA, border.to_nbt());
-        }
-        if self.level.structure_refs().take_dirty() {
-            self.data.write(
-                soulshale_game::level::STRUCTURE_REFS_SAVED_DATA,
-                self.level.structure_refs().to_nbt(),
-            );
-        }
-        if self.level.forced.take_dirty() | std::mem::take(&mut self.tickets_dirty) {
-            crate::chunk_tickets::save(&self.data, &self.level, &self.saved_tickets());
-        }
-        if let (Some(extra), Some(spawn)) = (&mut self.extra_spawn, self.level.own_spawn)
-            && extra.submitted != spawn
-        {
-            extra.save(
-                spawn,
-                &self.dimension,
-                &self.data,
-                &self.frame.global.world.level,
-            );
-        }
-        self.data.save();
-        self.level.save(flush);
+        let started = soulshale_platform::time::now();
+        self.level.step_record_round(budget);
+        self.level
+            .chunks
+            .autosave_step(budget.saturating_sub(started.elapsed()));
     }
 
     pub(crate) fn in_transit(&self) -> bool {
@@ -1303,7 +1206,7 @@ impl ServerWorld {
                 return false;
             }
         }
-        self.level.save_on(false, fork);
+        self.level.save_cut(fork);
         // Pending chunks keep their disk entities. Wait for the normal load before
         // committing, or a stack moved into such a chunk would be missing.
         let store = &self.level.entities.store;

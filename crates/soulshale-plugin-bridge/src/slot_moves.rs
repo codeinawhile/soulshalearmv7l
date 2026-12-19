@@ -124,7 +124,7 @@ impl SlotDrop {
         if level
             .entities
             .item(drop)
-            .is_none_or(|d| d.stack != self.item)
+            .is_none_or(|d| *d.stack != self.item)
             || !replace(level, &self.source, rest)
         {
             level.entities.despawn_unspawned(drop);
@@ -151,7 +151,7 @@ pub(super) fn drop_slot(
     let slot = EntitySlot::Inventory(slot as usize);
     let source = items::slot_get(entities, id, slot);
     let drop = SlotDrop::prepare(source, expected, count, nbt)?;
-    let uuid = super::entity_ops::spawn_entity(w, names::entity_type::ITEM, pos, nbt)
+    let uuid = super::entity_ops::spawn_entity(w, names::entity_type::ITEM, pos, nbt, true)
         .map_err(Error::code)?;
     let level = w.0.level_mut();
     drop.commit(level, uuid, |level, source, rest| {

@@ -720,11 +720,9 @@ fn summon_one(
     if source.world != env.world || kind == ids::PLAYER {
         return Err(failed());
     }
-    // Decorations, armor stands, mannequins and mobs take their seed when their data is
-    // created.
-    let decor = soulshale_game::decoration::is_decor_kind(kind)
-        || soulshale_game::mob::Kind::by_name(id)
-            .is_some_and(|k| k.family() == soulshale_game::mob::Family::Decor);
+    // Armor stands, mannequins and mobs take their seed when their data is created.
+    let decor = soulshale_game::mob::Kind::by_name(id)
+        .is_some_and(|k| k.family() == soulshale_game::mob::Family::Decor);
     let own_seed = decor || soulshale_game::mob::Kind::by_name(id).is_some();
     // The seed a fresh UUID's new entity took (its own random).
     let mut fresh_seed = None;
@@ -941,9 +939,11 @@ fn summon_with_data(
         ]),
     );
     full.insert("UUID", Tag::uuid(uuid));
-    // A projectile's own random starts from the seed its constructor took.
+    // A projectile's or decoration's own random starts from the seed its constructor took.
     let seed = fresh_seed.filter(|_| {
-        soulshale_game::mob::is_arrow_kind(kind) || soulshale_game::mob::is_missile_kind(kind)
+        soulshale_game::mob::is_arrow_kind(kind)
+            || soulshale_game::mob::is_missile_kind(kind)
+            || soulshale_game::decoration::is_decor_kind(kind)
     });
     if !env.level.load_entity_seeded(full, seed) {
         return Err(failed());
@@ -1043,7 +1043,7 @@ fn load_plain(
         }
         data.cancel_drop = nbt.get_bool_or("CancelDrop", false);
         if let Some(Tag::Compound(c)) = nbt.get("TileEntityData") {
-            data.block_data = Some(Box::new(c.clone()));
+            *data.block_data = Some(Box::new(c.clone()));
         }
         entities.spawn_falling_block(new, data)
     } else if kind == ids::TNT {

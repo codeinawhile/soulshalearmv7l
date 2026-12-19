@@ -250,6 +250,7 @@ impl Movement {
             moves: Vec::new(),
             passenger: false,
             known_movement: Vec3::ZERO,
+            vehicle_movement: None,
             received_movement_this_tick: false,
             chunk_move: false,
             path: Vec::new(),

@@ -268,7 +268,7 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
             crate::effect::thrown::ThrownPotion {
                 owner: Some(owner),
                 owner_uuid: Some(owner_uuid),
-                stack,
+                stack: stack.into(),
                 left_owner: false,
                 tick_count: 0,
                 has_been_shot: false,

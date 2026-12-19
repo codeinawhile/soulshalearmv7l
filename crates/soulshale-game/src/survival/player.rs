@@ -376,6 +376,7 @@ impl Env<'_> {
             game_time: self.game_time,
             min_y: self.min_y,
             void_damage: self.void_damage,
+            invulnerable_heal_exhaustion: self.invulnerable_heal_exhaustion,
             logical_height: self.logical_height,
             dimension: self.dimension,
             raining_at: self.raining_at,
@@ -501,6 +502,10 @@ impl Survival {
             seed: int(data, "XpSeed").unwrap_or(0),
             resend: false,
         };
+        // `Player.readAdditionalSaveData`: a seed of 0 is drawn anew from the player's random.
+        if s.xp.seed == 0 {
+            s.xp.seed = s.random.next_int();
+        }
         s.score = int(data, "Score").unwrap_or(0);
         s.origin = crate::state::plugin_state::load_origin(data);
         if let Some(Tag::Compound(abilities)) = data.get("abilities") {

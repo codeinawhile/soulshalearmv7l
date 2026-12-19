@@ -47,7 +47,7 @@ impl Decor {
             silent: false,
             invulnerable: false,
             tick_count: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             random: soulshale_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(seeds)),
         }
     }
@@ -63,7 +63,7 @@ impl Decor {
             silent: false,
             invulnerable: false,
             tick_count: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             random: soulshale_base::random::LegacyRandom::new(0),
         }
     }
@@ -676,10 +676,13 @@ pub fn save(ents: &Entities, id: EntityId) -> Option<Compound> {
     Some(out)
 }
 
-/// `EntityType.create` + `load` of stored decoration data; `None` for other kinds.
+/// `EntityType.create` + `load` of stored decoration data; `None` for other kinds. Its random
+/// starts from `seed` (the seed its constructor took, or the stored entity's), else from a new
+/// entity seed.
 pub fn load(
     seeds: &crate::seeds::Seeds,
     tag: &Compound,
+    seed: Option<i64>,
 ) -> Option<(
     EntityTypeId,
     crate::mob::nbt::LoadedEntity,
@@ -693,9 +696,15 @@ pub fn load(
     let base = crate::mob::nbt::load_entity_base(tag)?;
     let mut flags = EntityFlags::EMPTY;
     let data = read_data(kind, tag, base.pos, &mut flags)?;
-    let mut d = Decor::new(seeds, data);
+    let mut d = match seed {
+        Some(seed) => Decor {
+            random: soulshale_base::random::LegacyRandom::new(seed),
+            ..Decor::new_without_seed(data)
+        },
+        None => Decor::new(seeds, data),
+    };
     read_base(&mut d, tag, &mut flags);
-    d.extra = tag.clone();
+    *d.extra = tag.clone();
     for k in BASE_KEYS.iter().chain(kind_keys(kind)) {
         d.extra.remove(k);
     }
@@ -804,7 +813,7 @@ pub fn apply_nbt(
     };
     read_base(&mut fresh, tag, &mut flags);
     fresh.tick_count = tick;
-    fresh.extra = tag.clone();
+    *fresh.extra = tag.clone();
     for k in BASE_KEYS.iter().chain(kind_keys(kind)) {
         fresh.extra.remove(k);
     }

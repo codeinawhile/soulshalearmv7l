@@ -1316,7 +1316,8 @@ impl PluginHost {
         self.inner.events.any()
     }
 
-    /// Runs the tasks due on the global owner (call once per tick in the global pre-phase).
+    /// Runs the tasks due on the global owner (call once per tick, after the packets of the
+    /// time between ticks and before the time advances, as Paper's scheduler runs).
     pub fn run_global_tasks(&self, tick: u64, worlds: &mut dyn GlobalWorlds) {
         self.inner.tick.store(tick, Ordering::Release);
         self.inner.tasks.run_global(&self.inner, tick, worlds);

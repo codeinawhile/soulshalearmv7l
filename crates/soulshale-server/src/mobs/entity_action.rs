@@ -61,6 +61,14 @@ fn with_held<R>(
     r
 }
 
+/// A player's attack or interaction may change what the target holds or may drop next
+/// (shearing, feeding, trading, a name tag): its record goes into the next journal cut.
+fn cut_mark_target(ents: &mut Entities, network_id: i32) {
+    if let Some(&target) = ents.by_network_id.get(&network_id) {
+        ents.cut_mark(target);
+    }
+}
+
 fn entity_action(
     level: &Level,
     ents: &mut Entities,
@@ -236,6 +244,7 @@ fn attack(
     network_id: i32,
     pose: &soulshale_game::player::AttackPose,
 ) {
+    cut_mark_target(ents, network_id);
     // `handleAttack` runs when the packet arrives: the attacker as it was then.
     soulshale_game::mob::with_attack_pose(ents, player, pose, |ents| {
         if let Some(target) = begin_attack(level, ents, env, player, network_id) {
@@ -304,6 +313,7 @@ fn interact(
         Vec3,
     ),
 ) {
+    cut_mark_target(ents, entity);
     let Some(target) = in_reach_bordered(level, ents, player, entity) else {
         return;
     };
@@ -329,7 +339,10 @@ fn interact(
         .store
         .get(target)
         .is_some_and(|e| e.kind() == ids::LEASH_KNOT);
-    let r = if spectator && (knot || ents.decor(target).is_some()) {
+    // `Player.interactOn`: a held item on cooldown (a thrown ender pearl's) does nothing.
+    let cooling =
+        !spectator && player::is_on_cooldown(ents, player, &mob::held(ents, player, hand));
+    let r = if cooling || spectator && (knot || ents.decor(target).is_some()) {
         mob::Interaction::Pass
     } else if knot {
         mob::knot_interact(ents, env, &mut cx.discarded, player, target, hand, sneaking)

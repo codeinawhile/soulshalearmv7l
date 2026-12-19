@@ -353,3 +353,106 @@ fn spawn_costs_read_the_biome_only_for_types_some_biome_charges() {
     }
     assert!(spawn_cost(&level, &table, e::ZOMBIE, BlockPos::new(0, -61, 0)).is_some());
 }
+
+/// The first pack of a fresh chunk's animals (`spawnMobsForChunkGeneration`) when the chunk
+/// has exactly one: its start column, from the chunk's decoration random.
+fn only_pack_start(seed: i64, chunk: ChunkPos, probability: f32, total: i32) -> Option<(i32, i32)> {
+    let mut random = LegacyRandom::new(seed);
+    let a = random.next_long() | 1;
+    let c = random.next_long() | 1;
+    random.set_seed(
+        i64::from(chunk.x * 16)
+            .wrapping_mul(a)
+            .wrapping_add(i64::from(chunk.z * 16).wrapping_mul(c))
+            ^ seed,
+    );
+    if random.next_float() >= probability {
+        return None;
+    }
+    let _ = random.next_int_bounded(total);
+    let x = chunk.x * 16 + random.next_int_bounded(16);
+    let z = chunk.z * 16 + random.next_int_bounded(16);
+    // A pack stuck on its start draws nothing more: the next roll ends the chunk.
+    (random.next_float() >= probability).then_some((x, z))
+}
+
+/// The classic flat world with, if given, dirt instead of grass in one column, and its
+/// ground heightmaps filled (the test block facts know no motion blocking blocks).
+struct GroundGenerator(soulshale_chunk::slots::FlatGenerator, Option<(i32, i32)>);
+
+impl soulshale_chunk::slots::ChunkGenerator for GroundGenerator {
+    fn new_chunk(&self, pos: ChunkPos) -> soulshale_chunk::ProtoChunk {
+        use soulshale_chunk::HeightmapKind;
+        let mut chunk = self.0.new_chunk(pos);
+        if let Some((x, z)) = self.1
+            && ChunkPos::new(x >> 4, z >> 4) == pos
+        {
+            let dirt = soulshale_data::block::ids::DIRT.default_state().0;
+            chunk.chunk.set_block(
+                (x & 15).cast_unsigned(),
+                -61,
+                (z & 15).cast_unsigned(),
+                dirt,
+            );
+        }
+        for kind in [
+            HeightmapKind::MotionBlocking,
+            HeightmapKind::MotionBlockingNoLeaves,
+        ] {
+            if let Some(map) = chunk.chunk.heightmaps_mut().get_mut(kind) {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        map.set(x, z, 4);
+                    }
+                }
+            }
+        }
+        chunk
+    }
+
+    fn generate(
+        &self,
+        status: soulshale_chunk::slots::ChunkStatus,
+        targets: &mut [soulshale_chunk::ProtoChunk],
+        n: &mut soulshale_chunk::slots::Neighbours<'_>,
+    ) {
+        self.0.generate(status, targets, n);
+    }
+}
+
+/// Chunk generation tries a blocked spot or one that fails the spawn rules again instead of
+/// moving on (Vanilla's `continue` skips the step): a pack that starts off grass spawns no
+/// animal at all, although grass surrounds its start.
+#[test]
+fn chunk_generation_packs_stay_on_a_failed_start() {
+    let mut table = table();
+    let probability = 0.1;
+    if let Some(b) = table.biomes.first_mut() {
+        b.creature_probability = probability;
+    }
+    let seed = 20_261_218;
+    let (chunk, start) = (-2..=2)
+        .flat_map(|cx| (-2..=2).map(move |cz| ChunkPos::new(cx, cz)))
+        .find_map(|c| only_pack_start(seed, c, probability, 20).map(|s| (c, s)))
+        .expect("a chunk with one pack");
+    let run = |dirt: Option<(i32, i32)>| {
+        let mut level =
+            crate::level::tests::level_with(crate::block::Behaviours::vanilla(), |info| {
+                std::sync::Arc::new(GroundGenerator(
+                    soulshale_chunk::slots::FlatGenerator::classic(info),
+                    dirt,
+                ))
+            });
+        spawn_for_chunk_generation(
+            &mut level,
+            &table,
+            &Environment::default(),
+            chunk,
+            seed,
+            Difficulty::Normal,
+        );
+        level.entities.all_mobs().count()
+    };
+    assert!(run(None) > 0, "the pack spawns on grass");
+    assert_eq!(run(Some(start)), 0, "the pack stays on its start");
+}

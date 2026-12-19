@@ -689,7 +689,7 @@ fn mob_data(
             match mob.kind {
                 Kind::Sheep => {
                     let color = crate::mob::fam::classic::sheep(mob).color;
-                    let wool = (color & 0x0F) | if mob.sheared { 0x10 } else { 0 };
+                    let wool = (color & 0x0F) | if *mob.sheared { 0x10 } else { 0 };
                     if all || wool != 0 {
                         item(out, data_id::KIND_18, serializer::BYTE, |o| o.push(wool));
                     }

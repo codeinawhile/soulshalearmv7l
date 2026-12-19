@@ -263,3 +263,15 @@ fn the_server_step_enters_an_end_portal() {
         Some((PortalKind::End, portal))
     );
 }
+
+/// Like Vanilla, a new player saves `XpSeed` 0; only loading a 0 draws a seed, a saved one stays.
+#[test]
+fn new_player_saves_xp_seed_zero_and_load_draws_one() {
+    let mut nbt = Compound::new();
+    Survival::default().save(&mut nbt);
+    assert_eq!(nbt.get("XpSeed"), Some(&Tag::Int(0)));
+    let drawn: Vec<i32> = (0..4).map(|_| Survival::load(&nbt).xp.seed).collect();
+    assert!(drawn.iter().any(|&s| s != 0), "{drawn:?}");
+    nbt.insert("XpSeed", Tag::Int(12345));
+    assert_eq!(Survival::load(&nbt).xp.seed, 12345);
+}

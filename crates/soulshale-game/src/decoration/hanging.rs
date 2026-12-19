@@ -48,7 +48,7 @@ impl Frame {
                 direction,
                 checks: 0,
             },
-            item: ItemStack::EMPTY,
+            item: crate::state::cut::Tracked::new(ItemStack::EMPTY),
             rotation: 0,
             drop_chance: 1.0,
             fixed: false,
@@ -566,7 +566,7 @@ fn set_item(
         stack.with_count(1)
     };
     let added = !stack.is_empty();
-    f.item = stack;
+    *f.item = stack;
     let pos = f.attached.pos;
     if let Some(mut e) = ents.store.get_mut(id) {
         e.mark_data_dirty();
@@ -597,7 +597,7 @@ pub fn set_frame_item(
     let Some(DecorData::Frame(f)) = ents.decor_mut(id).map(|d| &mut d.data) else {
         return false;
     };
-    f.item = if stack.is_empty() {
+    *f.item = if stack.is_empty() {
         ItemStack::EMPTY
     } else {
         stack.with_count(1)
@@ -767,7 +767,7 @@ pub fn hurt_frame(
             return false;
         };
         if let Some(DecorData::Frame(f)) = ents.decor(id).map(|d| &d.data)
-            && dropped != f.item
+            && dropped != *f.item
         {
             let old = f.item.clone();
             remove_framed_map(level, ents, id, &old);
@@ -1015,7 +1015,7 @@ pub fn save_frame(f: &Frame, invisible: bool, out: &mut Compound) {
 pub fn load_frame(tag: &Compound, pos: Vec3) -> (Frame, bool) {
     let direction = super::int(tag, "Facing").map_or(Direction::Down, from_3d);
     let mut f = Frame::new(attached_pos(tag, pos), direction);
-    f.item = match tag.get("Item") {
+    *f.item = match tag.get("Item") {
         Some(Tag::Compound(c)) => {
             let s = crate::inventory::stack_from_nbt(c);
             if s.is_empty() { s } else { s.with_count(1) }

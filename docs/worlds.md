@@ -292,6 +292,9 @@ at the start) stops the start.
   recovery finishes. Startup and offline export replay this file under the session lock.
   If recovery reports an error, keep the journal, correct the disk problem or restore a
   consistent backup. Use the server backup command for a running world.
+  Each group holds every item exactly as it was at its point in time. Positions and timers of
+  entities and block entities whose items did not change may be up to about a second older
+  (`storage.journal-cut`).
 - **Small files** (`level.dat`, player data, `data/`) are written to a temporary file, synced
   and renamed over the old one; `level.dat_old` and `<uuid>.dat_old` keep the previous version
   as in Vanilla.

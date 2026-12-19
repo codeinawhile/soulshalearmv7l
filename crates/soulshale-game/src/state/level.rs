@@ -221,6 +221,8 @@ pub struct Level {
     /// Stored entities of kinds the game does not model, per live chunk; written back
     /// unchanged.
     pub(crate) parked_entities: FxHashMap<ChunkPos, Vec<Arc<[u8]>>>,
+    /// The journal cut's settings and running record round ([`crate::level::cut`]).
+    pub(crate) record_cut: crate::state::cut::RecordCut,
     /// Live chunks whose stored entities are not empty.
     pub(crate) entity_chunks: FxHashSet<ChunkPos>,
     /// `blockEvents`, a linked set: an event already queued is not queued again.

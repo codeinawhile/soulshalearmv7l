@@ -84,7 +84,7 @@ pub fn spawn_shot(
         SpecialData::ThrownPotion(Box::new(ThrownPotion {
             owner: None,
             owner_uuid: None,
-            stack: potion,
+            stack: potion.into(),
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
@@ -162,7 +162,7 @@ pub fn throw(
         SpecialData::ThrownPotion(Box::new(ThrownPotion {
             owner: Some(thrower),
             owner_uuid,
-            stack: potion,
+            stack: potion.into(),
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
@@ -516,7 +516,7 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
     ThrownPotion {
         owner: None,
         owner_uuid,
-        stack,
+        stack: stack.into(),
         left_owner: tag.get_bool_or("LeftOwner", false),
         tick_count: 0,
         has_been_shot: tag.get_bool_or("HasBeenShot", false),

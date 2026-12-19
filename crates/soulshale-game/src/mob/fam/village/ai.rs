@@ -982,10 +982,14 @@ fn no_blocks_above(t: &Tick<'_, '_>, pos: BlockPos) -> bool {
         ) <= t.pos().y
 }
 
-/// `BehaviorUtils.targetIsValid(brain, memory, VILLAGER)`.
-fn target_is_villager(t: &Tick<'_, '_>, memory: M) -> Option<EntityId> {
+/// `BehaviorUtils.targetIsValid(brain, memory, VILLAGER)`: a living villager the brain still
+/// sees (`entityIsVisible`).
+fn target_is_villager(t: &mut Tick<'_, '_>, memory: M) -> Option<EntityId> {
     let id = brain_ref(t).entity(memory)?;
-    (is_villager(t, id) && bh::is_alive(t, id)).then_some(id)
+    (is_villager(t, id)
+        && bh::is_alive(t, id)
+        && crate::mob::brain::sensing::entity_is_visible(t, id))
+    .then_some(id)
 }
 
 /// `CropBlock.getMaxAge` of a crop block.

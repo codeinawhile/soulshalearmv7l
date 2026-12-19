@@ -240,7 +240,7 @@ impl Regulator {
 
 /// The view distance under memory pressure (`performance.overload.memory-percent`): while
 /// the memory the server holds ([`crate::budget::held_memory`]: with a cgroup limit the cgroup's
-/// memory without file pages, else the process's) stays above that share
+/// memory without the file pages it can drop, else the process's) stays above that share
 /// of the memory limit for [`PRESSURE_SAMPLES`] seconds, the view distance goes down one chunk,
 /// at most one chunk per [`DOWN_GAP_SECS`] (per `step-seconds` while the memory is above the
 /// middle between the share and the limit), to `min-view-distance`. A chunk comes back only

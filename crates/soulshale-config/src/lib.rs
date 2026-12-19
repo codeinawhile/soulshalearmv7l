@@ -31,7 +31,7 @@ pub use properties::{
 };
 pub use rule::{
     AntiXrayMode, AutoOr, BackupFormat, ColdChunks, DisabledOr, ExtraData, FullRingShape,
-    GeneratorEngine, HardwareClass, HugePages, Kind, PluginRuntime, Profile,
+    GeneratorEngine, HardwareClass, HugePages, JournalCut, Kind, PluginRuntime, Profile,
     RedstoneImplementation, RuleInfo, RuleSet, RuleValue, StorageLayout, ValueShape, ValueType,
     VanillaOr, WorldFormat,
 };

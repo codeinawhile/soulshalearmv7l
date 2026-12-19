@@ -1805,7 +1805,7 @@
     },
     {
       "name": "Performance: Overload › Memory Percent",
-      "description": "Share of the memory limit (`performance.budget.memory`, or the container's) in percent above which the memory the server holds (its resident memory without the pages of program files) lowers the view distance by one chunk once it stays above for 3 seconds, at most one chunk a minute (every `step-seconds` while the memory is above the middle between this share and the limit), down to `min-view-distance`. A chunk comes back only after the memory stayed below this share minus 10 (minus 5 below 192 MiB) for 5 minutes without interruption (1 minute before the first lowering); a chunk that brings the pressure back is tried again only after twice that calm, up to an hour. Each change makes the clients redraw their view edge, so it changes rarely. Checked once a second, only with a memory limit. Below 192 MiB of memory it starts at `min-view-distance` and gives chunks back only while players are in the world, as a join fills a whole view faster than the steps follow. The simulation distance takes effect only as far as the view distance reaches (as in Vanilla): with the view distance, the effective simulation distance drops, and farms and redstone beyond it stand still while memory is short (view distance 6: chunks tick only up to 6 chunks, 96 blocks, from the player). \"disabled\": the view distance never changes. Applies to every world. Range: 20 to 100. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: 85). soulshale.toml: performance.overload.memory-percent.",
+      "description": "Share of the memory limit (`performance.budget.memory`, or the container's) in percent above which the memory the server holds (its resident memory without the pages of program files, unless the container counts them) lowers the view distance by one chunk once it stays above for 3 seconds, at most one chunk a minute (every `step-seconds` while the memory is above the middle between this share and the limit), down to `min-view-distance`. A chunk comes back only after the memory stayed below this share minus 10 (minus 5 below 192 MiB) for 5 minutes without interruption (1 minute before the first lowering); a chunk that brings the pressure back is tried again only after twice that calm, up to an hour. Each change makes the clients redraw their view edge, so it changes rarely. Checked once a second, only with a memory limit. Below 192 MiB of memory it starts at `min-view-distance` and gives chunks back only while players are in the world, as a join fills a whole view faster than the steps follow. The simulation distance takes effect only as far as the view distance reaches (as in Vanilla): with the view distance, the effective simulation distance drops, and farms and redstone beyond it stand still while memory is short (view distance 6: chunks tick only up to 6 chunks, 96 blocks, from the player). \"disabled\": the view distance never changes. Applies to every world. Range: 20 to 100. Also accepts disabled. Empty: soulshale.toml decides, else the profile (balanced profile: 85). soulshale.toml: performance.overload.memory-percent.",
       "env_variable": "SOULSHALE_PERFORMANCE__OVERLOAD__MEMORY_PERCENT",
       "default_value": "",
       "user_viewable": true,
@@ -1941,6 +1941,26 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|integer|between:5,300",
+      "field_type": "text"
+    },
+    {
+      "name": "Storage: Journal Cut",
+      "description": "What a commit writes of the live entities and block entities: `\"incremental\"` takes only those whose items, inventories, chunk or riding changed since they were last written, the save rounds before it write the rest from the time left in the ticks (their positions and timers are then up to a second older); `\"full\"` writes all of them at every commit, which costs more the bigger the world is. default: soulshale.toml decides, else the profile (balanced profile: incremental). soulshale.toml: storage.journal-cut.",
+      "env_variable": "SOULSHALE_STORAGE__JOURNAL_CUT",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,incremental,full",
+      "field_type": "text"
+    },
+    {
+      "name": "Storage: Journal Cut Verify",
+      "description": "Checks every incremental commit against a full one: a difference in items, entities or riding is logged as an error and that commit is written in full. For test servers; costs as much as a full commit. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: storage.journal-cut-verify.",
+      "env_variable": "SOULSHALE_STORAGE__JOURNAL_CUT_VERIFY",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {
@@ -3121,6 +3141,16 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|integer|between:0,384",
+      "field_type": "text"
+    },
+    {
+      "name": "Hunger: Invulnerable Heal Exhaustion",
+      "description": "Invulnerable players (creative mode) spend saturation and food when they heal naturally, like in Vanilla. Off, they heal without exhaustion like on Paper and Spigot, which add no exhaustion for invulnerable players (and fire no `EntityExhaustionEvent` for it). Players that can take damage always spend it. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: hunger.invulnerable-heal-exhaustion.",
+      "env_variable": "SOULSHALE_HUNGER__INVULNERABLE_HEAL_EXHAUSTION",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {

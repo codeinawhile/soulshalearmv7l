@@ -486,7 +486,7 @@ pub fn player_throw(
     let eye = crate::mob::missile::eye_height(ents, player);
     let start = Vec3::new(pos.x, pos.y + eye - f64::from(0.1_f32), pos.z);
     let mut data = MissileData::new(kind);
-    data.item = stack.with_count(1);
+    *data.item = stack.with_count(1);
     let (y_offset, pow) = if kind == MissileKind::ExperienceBottle {
         (-20.0, 0.7)
     } else {
@@ -587,7 +587,7 @@ fn egg_or_bottle_hit(
         };
         if hatching {
             let y_rot = t.core().map_or(0.0, |e| e.rot().y_rot);
-            let variant = egg_variant(t.ents.missile(t.id).map(|d| &d.item));
+            let variant = egg_variant(t.ents.missile(t.id).map(|d| &*d.item));
             for _ in 0..count {
                 if hatched != Kind::Chicken {
                     spawn_hatched(t, hatched, at, y_rot);

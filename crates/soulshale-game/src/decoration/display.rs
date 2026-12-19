@@ -180,10 +180,10 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> Option<Display> {
         )
     } else if kind == ids::ITEM_DISPLAY {
         Shown::Item {
-            item: match tag.get("item") {
+            item: crate::state::cut::Tracked::new(match tag.get("item") {
                 Some(Tag::Compound(c)) => crate::inventory::stack_from_nbt(c),
                 _ => ItemStack::EMPTY,
-            },
+            }),
             context: name_index(tag.get("item_display"), &ITEM_CONTEXTS).unwrap_or(0),
         }
     } else if kind == ids::TEXT_DISPLAY {

@@ -67,7 +67,7 @@ impl ArrowData {
             fire: 0,
             touching_water: false,
             fluid_tracked: false,
-            item,
+            item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: 200,
             has_been_shot: false,
@@ -75,7 +75,7 @@ impl ArrowData {
             pierced: Vec::new(),
             pierced_killed: Vec::new(),
             crossbow_sound: false,
-            weapon: None,
+            weapon: crate::state::cut::Tracked::new(None),
             last_deflected: None,
         }
     }
@@ -182,7 +182,7 @@ pub fn shoot_arrow(
     let (kind, item) = arrow_of(ammo);
     let mut data = ArrowData::shot(owner, 2.0, pickup, own.state(), item);
     data.crit = crit;
-    data.weapon = weapon.cloned();
+    *data.weapon = weapon.cloned();
     if let Some(w) = weapon {
         // Flame (`onProjectileSpawned`); Power and Punch apply at the hit.
         if super::attack::combat_data(game_data)
@@ -323,7 +323,7 @@ pub fn skeleton_shoot(t: &mut Tick<'_, '_>, target: EntityId, power: f32) {
     {
         return;
     }
-    data.weapon = weapon;
+    *data.weapon = weapon;
     let mut new = NewEntity::new(kind, t.level.network_ids().next(), uuid, start);
     new.velocity = velocity;
     new.rot = rot;

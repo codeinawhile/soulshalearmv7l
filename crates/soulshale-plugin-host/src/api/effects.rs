@@ -274,6 +274,9 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "components",
             "set_components",
             "reset_component",
+            "wire_len",
+            "from_wire",
+            "to_wire",
         ],
     ),
     (
