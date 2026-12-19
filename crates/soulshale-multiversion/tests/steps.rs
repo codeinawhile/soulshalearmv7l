@@ -629,7 +629,7 @@ fn hashed_click_predictions_and_inventory() {
         }
     }
 
-    for dir in ["26.3", "26.2", "1.21.5"] {
+    for dir in ["26.3", "26.2", "26.1.2", "1.21.5"] {
         let ids = Ids::load(dir);
         let (mut server, _) = ids.halves();
         let rocket = ids.new_id("minecraft:item", "firework_rocket");
@@ -1280,6 +1280,38 @@ fn container_and_book_items_down_every_step() {
             cb(&mut c, &slot(true, written(true))),
             Some(slot(false, written(false))),
             "written book for {dir}"
+        );
+    }
+}
+
+/// The carried stack and player inventory slots get the older item ids on every version that
+/// has their packets (a 26.1 client showed a carried oak log as another item).
+#[test]
+fn cursor_and_player_inventory_items_down_every_step() {
+    for dir in ALL {
+        let ids = Ids::load(dir);
+        if !Ids::has(&ids.old_packets["play"]["clientbound"], "set_cursor_item") {
+            continue;
+        }
+        let (_, mut c) = ids.halves();
+        let log = |new: bool| {
+            let id = if new {
+                ids.new_id("minecraft:item", "oak_log")
+            } else {
+                ids.old_id("minecraft:item", "oak_log")
+            };
+            [varint(5), varint(id), vec![0, 0]].concat()
+        };
+        assert_eq!(
+            cb(&mut c, &ids.new_cb("set_cursor_item", &log(true))),
+            Some(ids.old_cb("set_cursor_item", &log(false))),
+            "cursor for {dir}"
+        );
+        let slot = |new: bool| [varint(9), log(new)].concat();
+        assert_eq!(
+            cb(&mut c, &ids.new_cb("set_player_inventory", &slot(true))),
+            Some(ids.old_cb("set_player_inventory", &slot(false))),
+            "player inventory for {dir}"
         );
     }
 }
