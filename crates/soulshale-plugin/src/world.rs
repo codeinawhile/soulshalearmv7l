@@ -475,6 +475,27 @@ impl World {
         raw::chunks::capture_queued(self.0, &packed, &mut handles)?;
         Ok(handles.into_iter().map(ChunkCapture).collect())
     }
+
+    /// Loads a chunk without waiting, from any thread (also the plugin's own): the world loads
+    /// it in its parallel chunk pipeline after the chunks its players need, and with `generate`
+    /// generates (and later saves) it when it never was, as Vanilla does. `f` runs once on the
+    /// chunk's owner when the request ended, while the chunk is held loaded; it is not loaded
+    /// then when it was never generated (without `generate`) or could not be read. Dropped
+    /// unrun with the plugin.
+    pub fn request_chunk(
+        &self,
+        x: i32,
+        z: i32,
+        generate: bool,
+        f: impl FnOnce(&Ctx<'_>) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let flags = if generate {
+            abi::chunks::chunk_request_flag::GENERATE
+        } else {
+            0
+        };
+        crate::scheduler::request_chunk(self.0, (x, z), flags, f)
+    }
 }
 
 /// A captured chunk ([`WorldMut::capture_chunk`], [`World::capture_chunks`]): complete it on

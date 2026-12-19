@@ -1,521 +1,607 @@
-//! Just enough binary NBT for the plugin data of worlds and chunks
-//! ([`soulshale_abi::worlds::Worlds::plugin_data`]): the entries of a named root compound with their raw
-//! payloads, kept as they are when one entry changes, and the conversion of a payload to and
-//! from the bytes of a [`soulshale_abi::DataValue`] (little-endian, UTF-8); and a whole tree
-//! ([`Tag`]) for the typed views of block entities.
-
-use soulshale_abi::data_type as t;
+//! NBT values: what [`crate::network::decode`] gives and [`crate::network::encode`] takes, in
+//! the binary form of the ABI (a compound with an empty name, as Vanilla saves item stacks).
 
 use crate::error::{Error, ErrorCode, Result};
 
-const END: u8 = 0;
-const COMPOUND: u8 = 10;
-
-/// One entry of a compound: its name, tag id and payload.
-pub(crate) struct Entry {
-    pub(crate) name: String,
-    pub(crate) id: u8,
-    pub(crate) payload: Vec<u8>,
-}
-
-fn bad() -> Error {
-    Error::new(
-        ErrorCode::InvalidArgument,
-        "the host sent data that is no NBT compound",
-    )
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        if n > self.0.len() {
-            return Err(bad());
-        }
-        let (head, rest) = self.0.split_at(n);
-        self.0 = rest;
-        Ok(head)
-    }
-
-    fn u8(&mut self) -> Result<u8> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Result<usize> {
-        let b = self.take(2)?;
-        Ok(usize::from(u16::from_be_bytes([b[0], b[1]])))
-    }
-
-    fn len(&mut self) -> Result<usize> {
-        let b = self.take(4)?;
-        usize::try_from(i32::from_be_bytes([b[0], b[1], b[2], b[3]]).max(0)).map_err(|_| bad())
-    }
-
-    fn name(&mut self) -> Result<String> {
-        let n = self.u16()?;
-        mutf8_decode(self.take(n)?).ok_or_else(bad)
-    }
-
-    /// Skips the payload of a tag, at most `depth` levels deep.
-    fn skip(&mut self, id: u8, depth: u32) -> Result<()> {
-        if depth > 512 {
-            return Err(bad());
-        }
-        match id {
-            1 => drop(self.take(1)?),
-            2 => drop(self.take(2)?),
-            3 | 5 => drop(self.take(4)?),
-            4 | 6 => drop(self.take(8)?),
-            7 => {
-                let n = self.len()?;
-                self.take(n)?;
-            }
-            8 => {
-                let n = self.u16()?;
-                self.take(n)?;
-            }
-            9 => {
-                let item = self.u8()?;
-                for _ in 0..self.len()? {
-                    self.skip(item, depth + 1)?;
-                }
-            }
-            COMPOUND => loop {
-                let id = self.u8()?;
-                if id == END {
-                    break;
-                }
-                let n = self.u16()?;
-                self.take(n)?;
-                self.skip(id, depth + 1)?;
-            },
-            11 => {
-                let n = self.len()?;
-                self.take(n.checked_mul(4).ok_or_else(bad)?)?;
-            }
-            12 => {
-                let n = self.len()?;
-                self.take(n.checked_mul(8).ok_or_else(bad)?)?;
-            }
-            _ => return Err(bad()),
-        }
-        Ok(())
-    }
-}
-
-/// The entries of a named root compound; none for empty bytes.
-pub(crate) fn read_compound(nbt: &[u8]) -> Result<Vec<Entry>> {
-    if nbt.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut r = Reader(nbt);
-    if r.u8()? != COMPOUND {
-        return Err(bad());
-    }
-    r.name()?;
-    let mut entries = Vec::new();
-    loop {
-        let id = r.u8()?;
-        if id == END {
-            return Ok(entries);
-        }
-        let name = r.name()?;
-        let start = r.0;
-        r.skip(id, 0)?;
-        let payload = start[..start.len() - r.0.len()].to_vec();
-        entries.push(Entry { name, id, payload });
-    }
-}
-
-/// A tag of binary NBT, read whole ([`read_tree`]).
+/// An NBT value.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Tag {
+pub enum Nbt {
     Byte(i8),
     Short(i16),
     Int(i32),
     Long(i64),
     Float(f32),
     Double(f64),
-    Bytes(Vec<i8>),
+    ByteArray(Vec<i8>),
     String(String),
-    List(Vec<Tag>),
-    Compound(Vec<(String, Tag)>),
-    Ints(Vec<i32>),
-    Longs(Vec<i64>),
+    List(Vec<Nbt>),
+    Compound(Compound),
+    IntArray(Vec<i32>),
+    LongArray(Vec<i64>),
 }
 
-impl Reader<'_> {
-    fn array<const N: usize, T>(&mut self, of: fn([u8; N]) -> T) -> Result<Vec<T>> {
-        let n = self.len()?;
-        let bytes = self.take(n.checked_mul(N).ok_or_else(bad)?)?;
-        Ok(bytes.as_chunks::<N>().0.iter().map(|c| of(*c)).collect())
+/// An NBT compound; entries keep their order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Compound(Vec<(String, Nbt)>);
+
+impl Compound {
+    /// An empty compound.
+    pub fn new() -> Compound {
+        Compound(Vec::new())
     }
 
-    fn fixed<const N: usize>(&mut self) -> Result<[u8; N]> {
-        self.take(N)?.try_into().map_err(|_| bad())
-    }
-
-    /// The payload of a tag, at most `depth` levels deep.
-    fn tag(&mut self, id: u8, depth: u32) -> Result<Tag> {
-        if depth > 512 {
-            return Err(bad());
-        }
-        Ok(match id {
-            1 => Tag::Byte(i8::from_be_bytes(self.fixed()?)),
-            2 => Tag::Short(i16::from_be_bytes(self.fixed()?)),
-            3 => Tag::Int(i32::from_be_bytes(self.fixed()?)),
-            4 => Tag::Long(i64::from_be_bytes(self.fixed()?)),
-            5 => Tag::Float(f32::from_be_bytes(self.fixed()?)),
-            6 => Tag::Double(f64::from_be_bytes(self.fixed()?)),
-            7 => Tag::Bytes(self.array(i8::from_be_bytes)?),
-            8 => Tag::String(self.name()?),
-            9 => {
-                let item = self.u8()?;
-                let n = self.len()?;
-                let mut items = Vec::with_capacity(n.min(1024));
-                for _ in 0..n {
-                    items.push(self.tag(item, depth + 1)?);
-                }
-                Tag::List(items)
-            }
-            COMPOUND => {
-                let mut entries = Vec::new();
-                loop {
-                    let id = self.u8()?;
-                    if id == END {
-                        break;
-                    }
-                    let name = self.name()?;
-                    entries.push((name, self.tag(id, depth + 1)?));
-                }
-                Tag::Compound(entries)
-            }
-            11 => Tag::Ints(self.array(i32::from_be_bytes)?),
-            12 => Tag::Longs(self.array(i64::from_be_bytes)?),
-            _ => return Err(bad()),
-        })
-    }
-}
-
-impl Tag {
-    /// The entry of a compound.
-    pub(crate) fn get(&self, name: &str) -> Option<&Tag> {
-        match self {
-            Tag::Compound(entries) => entries.iter().find(|(n, _)| n == name).map(|(_, t)| t),
-            _ => None,
+    /// Sets an entry (replacing one of the same name).
+    pub fn insert(&mut self, name: impl Into<String>, value: impl Into<Nbt>) {
+        let name = name.into();
+        let value = value.into();
+        match self.0.iter_mut().find(|(n, _)| *n == name) {
+            Some(entry) => entry.1 = value,
+            None => self.0.push((name, value)),
         }
     }
 
-    /// A whole number.
-    pub(crate) fn int(&self) -> Option<i64> {
+    /// With an entry set.
+    #[must_use]
+    pub fn with(mut self, name: impl Into<String>, value: impl Into<Nbt>) -> Compound {
+        self.insert(name, value);
+        self
+    }
+
+    /// An entry.
+    pub fn get(&self, name: &str) -> Option<&Nbt> {
+        self.0.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+
+    /// An entry to change.
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Nbt> {
+        self.0.iter_mut().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+
+    /// Removes an entry.
+    pub fn remove(&mut self, name: &str) -> Option<Nbt> {
+        let i = self.0.iter().position(|(n, _)| n == name)?;
+        Some(self.0.remove(i).1)
+    }
+
+    /// The entries.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Nbt)> {
+        self.0.iter().map(|(n, v)| (n.as_str(), v))
+    }
+
+    /// The number of entries.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether it has no entries.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The binary form: a compound with an empty name.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = vec![10, 0, 0];
+        write_compound(self, &mut out);
+        out
+    }
+
+    /// Reads the binary form.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Compound> {
+        let mut r = Reader(bytes);
+        if r.u8()? != 10 {
+            return Err(bad("the root is no compound"));
+        }
+        r.string()?;
+        let c = read_compound(&mut r, 0)?;
+        if r.0.is_empty() {
+            Ok(c)
+        } else {
+            Err(bad("bytes after the root"))
+        }
+    }
+}
+
+impl Nbt {
+    /// An integer value (also of a byte, short or long).
+    pub fn as_i64(&self) -> Option<i64> {
         match *self {
-            Tag::Byte(v) => Some(i64::from(v)),
-            Tag::Short(v) => Some(i64::from(v)),
-            Tag::Int(v) => Some(i64::from(v)),
-            Tag::Long(v) => Some(v),
+            Nbt::Byte(v) => Some(i64::from(v)),
+            Nbt::Short(v) => Some(i64::from(v)),
+            Nbt::Int(v) => Some(i64::from(v)),
+            Nbt::Long(v) => Some(v),
             _ => None,
         }
+    }
+
+    /// A number (any numeric value).
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "like Java's NumericTag.getAsDouble"
+    )]
+    pub fn as_f64(&self) -> Option<f64> {
+        match *self {
+            Nbt::Float(v) => Some(f64::from(v)),
+            Nbt::Double(v) => Some(v),
+            _ => self.as_i64().map(|v| v as f64),
+        }
+    }
+
+    /// A boolean (a non-zero integer).
+    pub fn as_bool(&self) -> Option<bool> {
+        self.as_i64().map(|v| v != 0)
     }
 
     /// A string.
-    pub(crate) fn str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
-            Tag::String(v) => Some(v),
+            Nbt::String(s) => Some(s),
             _ => None,
         }
     }
 
-    /// The items of a list (none for another tag).
-    pub(crate) fn list(&self) -> &[Tag] {
+    /// A compound.
+    pub fn as_compound(&self) -> Option<&Compound> {
         match self {
-            Tag::List(items) => items,
-            _ => &[],
+            Nbt::Compound(c) => Some(c),
+            _ => None,
         }
     }
 
-    /// The tag as JSON, as a text component reads: bytes 0 and 1 (the flags) as booleans.
-    pub(crate) fn to_json(&self, out: &mut String) {
-        let list = |out: &mut String, items: &mut dyn Iterator<Item = String>| {
-            out.push('[');
-            out.push_str(&items.collect::<Vec<_>>().join(","));
-            out.push(']');
+    /// A list.
+    pub fn as_list(&self) -> Option<&[Nbt]> {
+        match self {
+            Nbt::List(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// A UUID as an int array of four (Vanilla's form).
+    pub fn uuid(uuid: soulshale_abi::Uuid) -> Nbt {
+        let v = uuid.to_u128();
+        let part = |shift: u32| {
+            let bytes = (v >> shift).to_be_bytes();
+            i32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]])
         };
+        Nbt::IntArray(vec![part(96), part(64), part(32), part(0)])
+    }
+
+    /// The UUID of an int array of four.
+    pub fn as_uuid(&self) -> Option<soulshale_abi::Uuid> {
         match self {
-            Tag::Byte(0) => out.push_str("false"),
-            Tag::Byte(1) => out.push_str("true"),
-            Tag::Byte(v) => out.push_str(&v.to_string()),
-            Tag::Short(v) => out.push_str(&v.to_string()),
-            Tag::Int(v) => out.push_str(&v.to_string()),
-            Tag::Long(v) => out.push_str(&v.to_string()),
-            Tag::Float(v) => out.push_str(&finite(f64::from(*v))),
-            Tag::Double(v) => out.push_str(&finite(*v)),
-            Tag::Bytes(v) => list(out, &mut v.iter().map(i8::to_string)),
-            Tag::Ints(v) => list(out, &mut v.iter().map(i32::to_string)),
-            Tag::Longs(v) => list(out, &mut v.iter().map(i64::to_string)),
-            Tag::String(v) => json_string(out, v),
-            Tag::List(items) => list(
-                out,
-                &mut items.iter().map(|t| {
-                    let mut s = String::new();
-                    t.to_json(&mut s);
-                    s
-                }),
-            ),
-            Tag::Compound(entries) => {
-                out.push('{');
-                for (i, (name, tag)) in entries.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    json_string(out, name);
-                    out.push(':');
-                    tag.to_json(out);
+            Nbt::IntArray(v) if v.len() == 4 => Some(soulshale_abi::Uuid::from_u128(
+                v.iter()
+                    .fold(0u128, |acc, p| (acc << 32) | u128::from(p.cast_unsigned())),
+            )),
+            _ => None,
+        }
+    }
+
+    /// The NBT form of JSON (a text component in JSON, as [`crate::Text::json`] holds it):
+    /// objects become compounds, arrays lists, booleans bytes, whole numbers ints or longs,
+    /// other numbers doubles.
+    pub fn from_json(json: &str) -> Result<Nbt> {
+        let mut p = Json(json.trim_start());
+        let v = p.value(0)?;
+        if p.0.trim().is_empty() {
+            Ok(v)
+        } else {
+            Err(bad("text after the JSON value"))
+        }
+    }
+
+    fn id(&self) -> u8 {
+        match self {
+            Nbt::Byte(_) => 1,
+            Nbt::Short(_) => 2,
+            Nbt::Int(_) => 3,
+            Nbt::Long(_) => 4,
+            Nbt::Float(_) => 5,
+            Nbt::Double(_) => 6,
+            Nbt::ByteArray(_) => 7,
+            Nbt::String(_) => 8,
+            Nbt::List(_) => 9,
+            Nbt::Compound(_) => 10,
+            Nbt::IntArray(_) => 11,
+            Nbt::LongArray(_) => 12,
+        }
+    }
+}
+
+macro_rules! from_value {
+    ($($t:ty => $v:ident),* $(,)?) => {$(
+        impl From<$t> for Nbt {
+            fn from(v: $t) -> Nbt {
+                Nbt::$v(v.into())
+            }
+        }
+    )*};
+}
+
+from_value!(i8 => Byte, i16 => Short, i32 => Int, i64 => Long, f32 => Float, f64 => Double,
+    String => String, &str => String, Compound => Compound, Vec<Nbt> => List,
+    Vec<i8> => ByteArray, Vec<i32> => IntArray, Vec<i64> => LongArray);
+
+impl From<bool> for Nbt {
+    fn from(v: bool) -> Nbt {
+        Nbt::Byte(i8::from(v))
+    }
+}
+
+fn bad(why: &str) -> Error {
+    Error::new(ErrorCode::InvalidArgument, format!("NBT: {why}"))
+}
+
+/// The deepest nesting read (Vanilla's limit).
+const MAX_DEPTH: u32 = 512;
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        let (head, tail) = self.0.split_at_checked(n).ok_or_else(|| bad("too short"))?;
+        self.0 = tail;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let mut a = [0; N];
+        a.copy_from_slice(self.take(N)?);
+        Ok(a)
+    }
+
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    fn len(&mut self, unit: usize) -> Result<usize> {
+        let n = usize::try_from(i32::from_be_bytes(self.array()?))
+            .map_err(|_| bad("negative length"))?;
+        // Every element takes at least `unit` bytes: a length beyond the input is a lie.
+        if n.saturating_mul(unit) > self.0.len() {
+            return Err(bad("length beyond the input"));
+        }
+        Ok(n)
+    }
+
+    fn string(&mut self) -> Result<String> {
+        let n = usize::from(u16::from_be_bytes(self.array()?));
+        mutf8_decode(self.take(n)?)
+    }
+}
+
+fn read_payload(r: &mut Reader<'_>, id: u8, depth: u32) -> Result<Nbt> {
+    if depth > MAX_DEPTH {
+        return Err(bad("nested too deep"));
+    }
+    Ok(match id {
+        1 => Nbt::Byte(i8::from_be_bytes(r.array()?)),
+        2 => Nbt::Short(i16::from_be_bytes(r.array()?)),
+        3 => Nbt::Int(i32::from_be_bytes(r.array()?)),
+        4 => Nbt::Long(i64::from_be_bytes(r.array()?)),
+        5 => Nbt::Float(f32::from_be_bytes(r.array()?)),
+        6 => Nbt::Double(f64::from_be_bytes(r.array()?)),
+        7 => {
+            let n = r.len(1)?;
+            Nbt::ByteArray(r.take(n)?.iter().map(|b| b.cast_signed()).collect())
+        }
+        8 => Nbt::String(r.string()?),
+        9 => {
+            let element = r.u8()?;
+            let n = r.len(1)?;
+            let mut list = Vec::with_capacity(n);
+            for _ in 0..n {
+                list.push(unwrap_element(read_payload(r, element, depth + 1)?));
+            }
+            Nbt::List(list)
+        }
+        10 => Nbt::Compound(read_compound(r, depth + 1)?),
+        11 => {
+            let n = r.len(4)?;
+            Nbt::IntArray(
+                (0..n)
+                    .map(|_| r.array().map(i32::from_be_bytes))
+                    .collect::<Result<_>>()?,
+            )
+        }
+        12 => {
+            let n = r.len(8)?;
+            Nbt::LongArray(
+                (0..n)
+                    .map(|_| r.array().map(i64::from_be_bytes))
+                    .collect::<Result<_>>()?,
+            )
+        }
+        _ => return Err(bad("unknown tag type")),
+    })
+}
+
+/// A list element wrapped as `{"": value}` (Vanilla's form of mixed lists) unwrapped.
+fn unwrap_element(v: Nbt) -> Nbt {
+    match v {
+        Nbt::Compound(mut c) if c.len() == 1 && c.get("").is_some() => {
+            c.remove("").unwrap_or(Nbt::Compound(c))
+        }
+        v => v,
+    }
+}
+
+fn read_compound(r: &mut Reader<'_>, depth: u32) -> Result<Compound> {
+    let mut c = Compound::new();
+    loop {
+        let id = r.u8()?;
+        if id == 0 {
+            return Ok(c);
+        }
+        let name = r.string()?;
+        let value = read_payload(r, id, depth)?;
+        c.insert(name, value);
+    }
+}
+
+fn write_len(out: &mut Vec<u8>, n: usize) {
+    out.extend_from_slice(&i32::try_from(n).unwrap_or(i32::MAX).to_be_bytes());
+}
+
+fn write_string(s: &str, out: &mut Vec<u8>) {
+    let bytes = mutf8_encode(s);
+    let n = u16::try_from(bytes.len()).unwrap_or(u16::MAX);
+    out.extend_from_slice(&n.to_be_bytes());
+    out.extend_from_slice(bytes.get(..usize::from(n)).unwrap_or(&bytes));
+}
+
+fn write_payload(v: &Nbt, out: &mut Vec<u8>) {
+    match v {
+        Nbt::Byte(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Nbt::Short(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Nbt::Int(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Nbt::Long(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Nbt::Float(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Nbt::Double(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Nbt::ByteArray(v) => {
+            write_len(out, v.len());
+            out.extend(v.iter().map(|b| b.cast_unsigned()));
+        }
+        Nbt::String(s) => write_string(s, out),
+        Nbt::List(l) => {
+            let first = l.first().map_or(0, Nbt::id);
+            if l.iter().all(|e| e.id() == first) {
+                out.push(first);
+                write_len(out, l.len());
+                for e in l {
+                    write_payload(e, out);
                 }
-                out.push('}');
+            } else {
+                // Mixed lists as Vanilla writes them: every element in a compound.
+                out.push(10);
+                write_len(out, l.len());
+                for e in l {
+                    match e {
+                        Nbt::Compound(c) => write_compound(c, out),
+                        e => write_compound(&Compound::new().with("", e.clone()), out),
+                    }
+                }
+            }
+        }
+        Nbt::Compound(c) => write_compound(c, out),
+        Nbt::IntArray(v) => {
+            write_len(out, v.len());
+            for i in v {
+                out.extend_from_slice(&i.to_be_bytes());
+            }
+        }
+        Nbt::LongArray(v) => {
+            write_len(out, v.len());
+            for i in v {
+                out.extend_from_slice(&i.to_be_bytes());
             }
         }
     }
 }
 
-/// A number JSON can hold (0 for infinities and NaN).
-fn finite(v: f64) -> String {
-    if v.is_finite() {
-        v.to_string()
-    } else {
-        "0".to_owned()
+fn write_compound(c: &Compound, out: &mut Vec<u8>) {
+    for (name, v) in c.iter() {
+        out.push(v.id());
+        write_string(name, out);
+        write_payload(v, out);
     }
+    out.push(0);
 }
 
-/// A JSON (and SNBT) string literal.
-pub(crate) fn json_string(out: &mut String, text: &str) {
-    use std::fmt::Write as _;
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
+/// Java's modified UTF-8: NUL as two bytes, characters beyond the BMP as two surrogates.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "each byte takes the masked bits of one UTF-16 unit"
+)]
+fn mutf8_encode(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut units = [0u16; 2];
+    for ch in s.chars() {
+        for &u in ch.encode_utf16(&mut units).iter() {
+            let u = u32::from(u);
+            match u {
+                1..=0x7f => out.push(u as u8),
+                0 | 0x80..=0x7ff => {
+                    out.push(0xc0 | (u >> 6) as u8);
+                    out.push(0x80 | (u & 0x3f) as u8);
+                }
+                _ => {
+                    out.push(0xe0 | (u >> 12) as u8);
+                    out.push(0x80 | ((u >> 6) & 0x3f) as u8);
+                    out.push(0x80 | (u & 0x3f) as u8);
+                }
             }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-/// The root compound of binary NBT (a named root with any name); an empty compound for empty
-/// bytes.
-pub(crate) fn read_tree(nbt: &[u8]) -> Result<Tag> {
-    if nbt.is_empty() {
-        return Ok(Tag::Compound(Vec::new()));
-    }
-    let mut r = Reader(nbt);
-    if r.u8()? != COMPOUND {
-        return Err(bad());
-    }
-    r.name()?;
-    r.tag(COMPOUND, 0)
-}
-
-/// A named root compound (empty name) of entries; empty bytes for none.
-pub(crate) fn write_compound(entries: &[Entry]) -> Result<Vec<u8>> {
-    if entries.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut out = vec![COMPOUND, 0, 0];
-    for e in entries {
-        out.push(e.id);
-        let name = mutf8_encode(&e.name);
-        let len = u16::try_from(name.len())
-            .map_err(|_| Error::new(ErrorCode::InvalidArgument, "the key is too long"))?;
-        out.extend_from_slice(&len.to_be_bytes());
-        out.extend_from_slice(&name);
-        out.extend_from_slice(&e.payload);
-    }
-    out.push(END);
-    Ok(out)
-}
-
-/// Reverses the byte order of each `width`-byte number.
-fn swap(bytes: &[u8], width: usize) -> Vec<u8> {
-    bytes
-        .chunks(width)
-        .flat_map(|c| c.iter().rev().copied())
-        .collect()
-}
-
-/// The [`soulshale_abi::DataValue`] kind and bytes of a payload; `None` for lists and compounds (the
-/// host passes them as SNBT, which this module does not write).
-pub(crate) fn to_value(id: u8, payload: &[u8]) -> Option<(u32, Vec<u8>)> {
-    let (kind, width) = match id {
-        1 => (t::BYTE, 1),
-        2 => (t::SHORT, 2),
-        3 => (t::INT, 4),
-        4 => (t::LONG, 8),
-        5 => (t::FLOAT, 4),
-        6 => (t::DOUBLE, 8),
-        7 => return Some((t::BYTE_ARRAY, payload.get(4..)?.to_vec())),
-        8 => {
-            let text = mutf8_decode(payload.get(2..)?)?;
-            return Some((t::STRING, text.into_bytes()));
-        }
-        11 => return Some((t::INT_ARRAY, swap(payload.get(4..)?, 4))),
-        12 => return Some((t::LONG_ARRAY, swap(payload.get(4..)?, 8))),
-        _ => return None,
-    };
-    Some((kind, swap(payload, width)))
-}
-
-/// The tag id and payload of an [`soulshale_abi::DataValue`]'s kind and bytes.
-pub(crate) fn from_value(kind: u32, bytes: &[u8]) -> Result<(u8, Vec<u8>)> {
-    let invalid = |m: &str| Error::new(ErrorCode::InvalidArgument, m);
-    let fixed = |id: u8, width: usize| {
-        (bytes.len() == width)
-            .then(|| (id, swap(bytes, width)))
-            .ok_or_else(|| invalid("the bytes do not fit the value's type"))
-    };
-    let array = |id: u8, width: usize| -> Result<(u8, Vec<u8>)> {
-        if !bytes.len().is_multiple_of(width) {
-            return Err(invalid("the bytes do not fit the value's type"));
-        }
-        let n = i32::try_from(bytes.len() / width).map_err(|_| invalid("the value is too long"))?;
-        let mut out = n.to_be_bytes().to_vec();
-        out.extend(swap(bytes, width));
-        Ok((id, out))
-    };
-    match kind {
-        t::BYTE => fixed(1, 1),
-        t::SHORT => fixed(2, 2),
-        t::INT => fixed(3, 4),
-        t::LONG => fixed(4, 8),
-        t::FLOAT => fixed(5, 4),
-        t::DOUBLE => fixed(6, 8),
-        t::BYTE_ARRAY => array(7, 1),
-        t::INT_ARRAY => array(11, 4),
-        t::LONG_ARRAY => array(12, 8),
-        t::STRING => {
-            let text =
-                std::str::from_utf8(bytes).map_err(|_| invalid("the string is not UTF-8"))?;
-            let encoded = mutf8_encode(text);
-            let len =
-                u16::try_from(encoded.len()).map_err(|_| invalid("the string is too long"))?;
-            let mut out = len.to_be_bytes().to_vec();
-            out.extend(encoded);
-            Ok((8, out))
-        }
-        t::LIST | t::COMPOUND => Err(Error::new(
-            ErrorCode::Unsupported,
-            "lists and compounds of world and chunk data: raw::worlds::set_plugin_data",
-        )),
-        _ => Err(invalid("no such data type")),
-    }
-}
-
-/// Java's modified UTF-8 of a string: NUL as two bytes, characters beyond the BMP as two
-/// three-byte surrogates.
-fn mutf8_encode(text: &str) -> Vec<u8> {
-    // The low byte of a value below 256.
-    let byte = |v: u16| v.to_le_bytes()[0];
-    let mut out = Vec::with_capacity(text.len());
-    for unit in text.encode_utf16() {
-        match unit {
-            0x0001..=0x007F => out.push(byte(unit)),
-            0x0000 | 0x0080..=0x07FF => {
-                out.extend([0xC0 | byte(unit >> 6), 0x80 | byte(unit & 0x3F)]);
-            }
-            _ => out.extend([
-                0xE0 | byte(unit >> 12),
-                0x80 | byte((unit >> 6) & 0x3F),
-                0x80 | byte(unit & 0x3F),
-            ]),
         }
     }
     out
 }
 
-/// A string of Java's modified UTF-8.
-fn mutf8_decode(bytes: &[u8]) -> Option<String> {
-    let mut units = Vec::with_capacity(bytes.len());
+fn mutf8_decode(b: &[u8]) -> Result<String> {
+    let mut units = Vec::with_capacity(b.len());
     let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        let cont = |k: usize| bytes.get(i + k).map(|c| u16::from(c & 0x3F));
-        let (unit, n) = match b {
-            0x00..=0x7F => (u16::from(b), 1),
-            0xC0..=0xDF => ((u16::from(b & 0x1F) << 6) | cont(1)?, 2),
-            0xE0..=0xEF => ((u16::from(b & 0x0F) << 12) | (cont(1)? << 6) | cont(2)?, 3),
-            _ => return None,
+    let at = |i: usize| {
+        b.get(i)
+            .copied()
+            .map(u16::from)
+            .ok_or_else(|| bad("broken string"))
+    };
+    while i < b.len() {
+        let c = at(i)?;
+        let (unit, n) = match c {
+            0..=0x7f => (c, 1),
+            0xc0..=0xdf => (((c & 0x1f) << 6) | (at(i + 1)? & 0x3f), 2),
+            0xe0..=0xef => (
+                ((c & 0x0f) << 12) | ((at(i + 1)? & 0x3f) << 6) | (at(i + 2)? & 0x3f),
+                3,
+            ),
+            _ => return Err(bad("broken string")),
         };
         units.push(unit);
         i += n;
     }
-    String::from_utf16(&units).ok()
+    String::from_utf16(&units).map_err(|_| bad("broken string"))
+}
+
+/// A small JSON reader for [`Nbt::from_json`].
+struct Json<'a>(&'a str);
+
+impl Json<'_> {
+    fn skip_ws(&mut self) {
+        self.0 = self.0.trim_start();
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        self.skip_ws();
+        match self.0.strip_prefix(c) {
+            Some(rest) => {
+                self.0 = rest;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn value(&mut self, depth: u32) -> Result<Nbt> {
+        if depth > MAX_DEPTH {
+            return Err(bad("JSON nested too deep"));
+        }
+        self.skip_ws();
+        if self.eat('{') {
+            let mut c = Compound::new();
+            if self.eat('}') {
+                return Ok(Nbt::Compound(c));
+            }
+            loop {
+                self.skip_ws();
+                let key = self.string()?;
+                if !self.eat(':') {
+                    return Err(bad("JSON: expected ':'"));
+                }
+                c.insert(key, self.value(depth + 1)?);
+                if self.eat('}') {
+                    return Ok(Nbt::Compound(c));
+                }
+                if !self.eat(',') {
+                    return Err(bad("JSON: expected ',' or '}'"));
+                }
+            }
+        }
+        if self.eat('[') {
+            let mut l = Vec::new();
+            if self.eat(']') {
+                return Ok(Nbt::List(l));
+            }
+            loop {
+                l.push(self.value(depth + 1)?);
+                if self.eat(']') {
+                    return Ok(Nbt::List(l));
+                }
+                if !self.eat(',') {
+                    return Err(bad("JSON: expected ',' or ']'"));
+                }
+            }
+        }
+        if self.0.starts_with('"') {
+            return self.string().map(Nbt::String);
+        }
+        for (word, v) in [("true", Nbt::Byte(1)), ("false", Nbt::Byte(0))] {
+            if let Some(rest) = self.0.strip_prefix(word) {
+                self.0 = rest;
+                return Ok(v);
+            }
+        }
+        let end = self
+            .0
+            .find(|c: char| !(c.is_ascii_digit() || "+-.eE".contains(c)))
+            .unwrap_or(self.0.len());
+        let (num, rest) = self.0.split_at(end);
+        self.0 = rest;
+        if let Ok(v) = num.parse::<i64>() {
+            return Ok(i32::try_from(v).map_or(Nbt::Long(v), Nbt::Int));
+        }
+        num.parse::<f64>()
+            .map(Nbt::Double)
+            .map_err(|_| bad("JSON: unexpected text"))
+    }
+
+    fn string(&mut self) -> Result<String> {
+        let rest = self
+            .0
+            .strip_prefix('"')
+            .ok_or_else(|| bad("JSON: expected a string"))?;
+        let mut out = String::new();
+        let mut chars = rest.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => {
+                    self.0 = &rest[i + 1..];
+                    return Ok(out);
+                }
+                '\\' => match chars.next().map(|(_, e)| e) {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some('r') => out.push('\r'),
+                    Some('b') => out.push('\u{8}'),
+                    Some('f') => out.push('\u{c}'),
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take(4).map(|(_, h)| h).collect();
+                        let unit =
+                            u32::from_str_radix(&hex, 16).map_err(|_| bad("JSON: bad escape"))?;
+                        out.push(char::from_u32(unit).unwrap_or('\u{fffd}'));
+                    }
+                    Some(e) => out.push(e),
+                    None => return Err(bad("JSON: unterminated string")),
+                },
+                c => out.push(c),
+            }
+        }
+        Err(bad("JSON: unterminated string"))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Compound, Nbt};
 
     #[test]
-    fn values_round_trip_through_a_compound() {
-        let values: [(u32, Vec<u8>); 5] = [
-            (t::INT, 7i32.to_le_bytes().to_vec()),
-            (t::DOUBLE, 1.5f64.to_le_bytes().to_vec()),
-            (t::STRING, "a\0b😀".as_bytes().to_vec()),
-            (
-                t::LONG_ARRAY,
-                [1i64, -2].iter().flat_map(|v| v.to_le_bytes()).collect(),
-            ),
-            (t::BYTE_ARRAY, vec![1, 2, 3]),
-        ];
-        let entries: Vec<Entry> = values
-            .iter()
-            .enumerate()
-            .map(|(i, (kind, bytes))| {
-                let (id, payload) = from_value(*kind, bytes).unwrap();
-                Entry {
-                    name: format!("p:k{i}"),
-                    id,
-                    payload,
-                }
-            })
-            .collect();
-        let nbt = write_compound(&entries).unwrap();
-        assert_eq!(&nbt[..7], &[COMPOUND, 0, 0, 3, 0, 4, b'p']);
-        let read = read_compound(&nbt).unwrap();
-        for (e, (kind, bytes)) in read.iter().zip(&values) {
-            assert_eq!(to_value(e.id, &e.payload), Some((*kind, bytes.clone())));
-        }
-        assert!(read_compound(&nbt[..nbt.len() - 1]).is_err());
+    fn binary_round_trip() {
+        let c = Compound::new()
+            .with("a", 1i8)
+            .with("text", "Grüße \u{0} 🎉")
+            .with("list", vec![Nbt::Int(1), Nbt::String("x".into())])
+            .with("ints", vec![1i32, -2])
+            .with("nested", Compound::new().with("d", 0.5f64));
+        assert_eq!(Compound::from_bytes(&c.to_bytes()).expect("read"), c);
+        assert!(Compound::from_bytes(&[10, 0, 0, 9, 0, 1, 1, 0x7f, 0xff, 0xff, 0xff]).is_err());
     }
 
     #[test]
-    fn a_tree_reads_and_turns_into_json() {
-        // {t:{m:[{text:"a\""},{bold:1b}],g:1b,i:[I;1,-1]}}
-        let nbt: Vec<u8> = [
-            &[COMPOUND, 0, 0, COMPOUND, 0, 1, b't'][..],
-            &[9, 0, 1, b'm', COMPOUND, 0, 0, 0, 2],
-            &[8, 0, 4, b't', b'e', b'x', b't', 0, 2, b'a', b'"', END],
-            &[1, 0, 4, b'b', b'o', b'l', b'd', 1, END],
-            &[1, 0, 1, b'g', 1],
-            &[
-                11, 0, 1, b'i', 0, 0, 0, 2, 0, 0, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF,
-            ],
-            &[END, END],
-        ]
-        .concat();
-        let tree = read_tree(&nbt).unwrap();
-        let t = tree.get("t").unwrap();
-        assert_eq!(t.get("g").and_then(Tag::int), Some(1));
-        assert_eq!(t.get("i"), Some(&Tag::Ints(vec![1, -1])));
-        let mut json = String::new();
-        t.to_json(&mut json);
-        assert_eq!(
-            json,
-            r#"{"m":[{"text":"a\""},{"bold":true}],"g":true,"i":[1,-1]}"#
-        );
-        assert!(read_tree(&nbt[..nbt.len() - 1]).is_err());
+    fn json_text() {
+        let v =
+            Nbt::from_json(r#"{"text":"Hi \"you\"","bold":true,"extra":[{"text":"!"}],"n":1.5}"#)
+                .expect("json");
+        let c = v.as_compound().expect("compound");
+        assert_eq!(c.get("text").and_then(Nbt::as_str), Some("Hi \"you\""));
+        assert_eq!(c.get("bold"), Some(&Nbt::Byte(1)));
+        assert_eq!(c.get("n"), Some(&Nbt::Double(1.5)));
     }
 }

@@ -7,10 +7,10 @@ use std::sync::OnceLock;
 use soulshale_abi::{self as abi, BlockPos, WorldHandle, data_type as t};
 
 use crate::ctx::Ctx;
+use crate::data_nbt as nbt;
 use crate::entity::EntityMut;
 use crate::error::{Error, ErrorCode, Result};
 use crate::item::ItemStack;
-use crate::nbt;
 use crate::raw;
 
 /// A type persistent data stores: its [`abi::data_type`] and bytes (little-endian numbers,

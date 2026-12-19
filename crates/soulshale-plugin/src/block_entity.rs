@@ -10,7 +10,7 @@ use soulshale_abi::{self as abi, Uuid};
 use crate::data_holder::BlockEntityMut;
 use crate::error::Result;
 use crate::item::ItemStack;
-use crate::nbt::{self, Tag, json_string};
+use crate::nbt::{Compound, Nbt};
 use crate::props::{BlockAction, Props};
 use crate::raw;
 use crate::text::Text;
@@ -145,10 +145,12 @@ impl BlockEntityMut<'_> {
     }
 
     /// Its data as an NBT tree.
-    fn tree(&self) -> Result<Tag> {
-        nbt::read_tree(&raw::blocks::entity_nbt_bytes(
-            self.ctx, self.world, self.pos,
-        )?)
+    fn tree(&self) -> Result<Compound> {
+        let bytes = raw::blocks::entity_nbt_bytes(self.ctx, self.world, self.pos)?;
+        if bytes.is_empty() {
+            return Ok(Compound::new());
+        }
+        Compound::from_bytes(&bytes)
     }
 
     /// Its custom name (`CustomName`), as a JSON text component.
@@ -173,14 +175,14 @@ impl BlockEntityMut<'_> {
         for (line, tag) in side
             .lines
             .iter_mut()
-            .zip(text.get("messages").map(Tag::list).unwrap_or_default())
+            .zip(text.get("messages").map(Field::list).unwrap_or_default())
         {
             *line = text_of(tag);
         }
-        if let Some(color) = text.get("color").and_then(Tag::str) {
+        if let Some(color) = text.get("color").and_then(Nbt::as_str) {
             color.clone_into(&mut side.color);
         }
-        side.glowing = text.get("has_glowing_text").and_then(Tag::int) == Some(1);
+        side.glowing = text.get("has_glowing_text").and_then(Nbt::as_i64) == Some(1);
         Ok(side)
     }
 
@@ -201,7 +203,7 @@ impl BlockEntityMut<'_> {
 
     /// Whether a sign is waxed (no player can edit it).
     pub fn sign_waxed(&self) -> Result<bool> {
-        Ok(self.tree()?.get("is_waxed").and_then(Tag::int) == Some(1))
+        Ok(self.tree()?.get("is_waxed").and_then(Nbt::as_i64) == Some(1))
     }
 
     /// Waxes a sign or takes its wax off.
@@ -250,7 +252,7 @@ impl BlockEntityMut<'_> {
             .get("SpawnData")
             .and_then(|d| d.get("entity"))
             .and_then(|e| e.get("id"))
-            .and_then(Tag::str);
+            .and_then(Nbt::as_str);
         Ok(id.map(str::to_owned))
     }
 
@@ -268,7 +270,7 @@ impl BlockEntityMut<'_> {
         let tree = self.tree()?;
         let mut values = SpawnerSettings::default().fields();
         for (value, key) in values.iter_mut().zip(SPAWNER_KEYS) {
-            if let Some(v) = tree.get(key).and_then(Tag::int) {
+            if let Some(v) = tree.get(key).and_then(Nbt::as_i64) {
                 *value = i16::try_from(v).unwrap_or(*value);
             }
         }
@@ -355,17 +357,17 @@ impl BlockEntityMut<'_> {
     /// The pattern layers of a banner, bottom first.
     pub fn banner_patterns(&self) -> Result<Vec<BannerPattern>> {
         let tree = self.tree()?;
-        let layers = tree.get("patterns").map(Tag::list).unwrap_or_default();
+        let layers = tree.get("patterns").map(Field::list).unwrap_or_default();
         Ok(layers
             .iter()
             .filter_map(|layer| {
                 let pattern = layer.get("pattern")?;
                 let pattern = pattern
-                    .str()
-                    .or_else(|| pattern.get("asset_id").and_then(Tag::str))?;
+                    .as_str()
+                    .or_else(|| pattern.get("asset_id").and_then(Nbt::as_str))?;
                 Some(BannerPattern {
                     pattern: pattern.to_owned(),
-                    color: layer.get("color").and_then(Tag::str)?.to_owned(),
+                    color: layer.get("color").and_then(Nbt::as_str)?.to_owned(),
                 })
             })
             .collect())
@@ -391,9 +393,9 @@ fn side_key(front: bool) -> &'static str {
 }
 
 /// A text component of NBT as JSON.
-fn text_of(tag: &Tag) -> Text {
+fn text_of(tag: &Nbt) -> Text {
     let mut json = String::new();
-    tag.to_json(&mut json);
+    to_json(tag, &mut json);
     Text::json(json)
 }
 
@@ -408,38 +410,140 @@ fn snbt_text(text: &Text) -> String {
 }
 
 /// A `ResolvableProfile` of NBT: a name alone or a compound.
-fn profile_of(tag: &Tag) -> SkullProfile {
-    if let Some(name) = tag.str() {
+fn profile_of(tag: &Nbt) -> SkullProfile {
+    if let Some(name) = tag.as_str() {
         return SkullProfile {
             name: Some(name.to_owned()),
             ..SkullProfile::default()
         };
     }
-    let id = match tag.get("id") {
-        Some(Tag::Ints(words)) if words.len() == 4 => {
-            let id = words
-                .iter()
-                .fold(0u128, |id, w| (id << 32) | u128::from(w.cast_unsigned()));
-            Some(Uuid::from_u128(id))
-        }
-        _ => None,
-    };
+    let id = tag.get("id").and_then(Nbt::as_uuid);
     let properties = tag
         .get("properties")
-        .map(Tag::list)
+        .map(Field::list)
         .unwrap_or_default()
         .iter()
         .filter_map(|p| {
             Some(ProfileProperty {
-                name: p.get("name")?.str()?.to_owned(),
-                value: p.get("value")?.str()?.to_owned(),
-                signature: p.get("signature").and_then(Tag::str).map(str::to_owned),
+                name: p.get("name")?.as_str()?.to_owned(),
+                value: p.get("value")?.as_str()?.to_owned(),
+                signature: p.get("signature").and_then(Nbt::as_str).map(str::to_owned),
             })
         })
         .collect();
     SkullProfile {
-        name: tag.get("name").and_then(Tag::str).map(str::to_owned),
+        name: tag.get("name").and_then(Nbt::as_str).map(str::to_owned),
         id,
         properties,
+    }
+}
+
+/// Entries and items of NBT values as the views read them.
+trait Field {
+    /// The entry of a compound.
+    fn get(&self, name: &str) -> Option<&Nbt>;
+    /// The items of a list (none for another value).
+    fn list(&self) -> &[Nbt];
+}
+
+impl Field for Nbt {
+    fn get(&self, name: &str) -> Option<&Nbt> {
+        self.as_compound()?.get(name)
+    }
+
+    fn list(&self) -> &[Nbt] {
+        self.as_list().unwrap_or_default()
+    }
+}
+
+/// NBT as JSON, as a text component reads: bytes 0 and 1 (the flags) as booleans.
+fn to_json(tag: &Nbt, out: &mut String) {
+    fn list<T: ToString>(out: &mut String, items: &[T]) {
+        let items: Vec<String> = items.iter().map(T::to_string).collect();
+        out.push('[');
+        out.push_str(&items.join(","));
+        out.push(']');
+    }
+    match tag {
+        Nbt::Byte(0) => out.push_str("false"),
+        Nbt::Byte(1) => out.push_str("true"),
+        Nbt::Byte(v) => out.push_str(&v.to_string()),
+        Nbt::Short(v) => out.push_str(&v.to_string()),
+        Nbt::Int(v) => out.push_str(&v.to_string()),
+        Nbt::Long(v) => out.push_str(&v.to_string()),
+        Nbt::Float(v) => out.push_str(&finite(f64::from(*v))),
+        Nbt::Double(v) => out.push_str(&finite(*v)),
+        Nbt::ByteArray(v) => list(out, v),
+        Nbt::IntArray(v) => list(out, v),
+        Nbt::LongArray(v) => list(out, v),
+        Nbt::String(v) => json_string(out, v),
+        Nbt::List(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                to_json(item, out);
+            }
+            out.push(']');
+        }
+        Nbt::Compound(entries) => {
+            out.push('{');
+            for (i, (name, value)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_string(out, name);
+                out.push(':');
+                to_json(value, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// A number JSON can hold (0 for infinities and NaN).
+fn finite(v: f64) -> String {
+    if v.is_finite() {
+        v.to_string()
+    } else {
+        "0".to_owned()
+    }
+}
+
+/// A JSON (and SNBT) string literal.
+fn json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_components_of_nbt_turn_into_json() {
+        let line = Compound::new()
+            .with("text", "a\"")
+            .with("bold", true)
+            .with("ids", vec![1, -1]);
+        let tag = Nbt::List(vec![Nbt::Compound(line), Nbt::from("b")]);
+        assert_eq!(
+            text_of(&tag).as_str(),
+            r#"[{"text":"a\"","bold":true,"ids":[1,-1]},"b"]"#
+        );
     }
 }

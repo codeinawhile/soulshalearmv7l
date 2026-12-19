@@ -569,16 +569,39 @@ impl PlayersGlobal for Services {
             log::warn!("Cannot list the players' data: {e}");
             Error::new(status::ERROR, "cannot list the players' data")
         })?;
-        let names = global.parts().roster.access.known_names();
+        let roster = &global.parts().roster;
+        let users = roster.access.known_users();
+        let now = super::profiles::now_millis();
         for uuid in players {
-            let name = names.get(&uuid).map_or("", String::as_str);
+            let (name, seen) = users.get(&uuid).map_or(("", 0), |(n, s)| (n.as_str(), *s));
+            let online = roster.players.contains(Uuid(uuid));
             out(&KnownPlayer {
                 size: soulshale_abi::size_of::<KnownPlayer>(),
                 player: AbiUuid::from_u128(uuid),
                 name: Str::new(name),
+                last_seen: if online { now } else { seen },
             });
         }
         Ok(())
+    }
+
+    fn find_known(
+        &self,
+        _caller: &Caller<'_>,
+        name: &str,
+        out: &mut dyn FnMut(&KnownPlayer),
+    ) -> Result<()> {
+        super::profiles::find_known(self, name, out)
+    }
+
+    fn lookup_profile(
+        &self,
+        caller: &Caller<'_>,
+        name: &str,
+        id: AbiUuid,
+        flags: u32,
+    ) -> Result<String> {
+        super::profiles::lookup_profile(self, caller.may_wait(), name, id, flags)
     }
 
     fn play_times(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<PlayTimes> {
