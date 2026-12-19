@@ -41,6 +41,7 @@ use crate::vanilla::{download, http_json, java_tool, remove_dir, run, sha256_fil
 mod diff;
 mod moddata;
 mod old;
+mod settle;
 use diff::{Groups, diff_worlds, render};
 
 /// The name the load bot's first player gets.
@@ -1128,15 +1129,8 @@ fn session(
         server
             .wait_for(JOINED, Duration::from_secs(60))
             .map_err(|e| format!("{PLAYER} did not join ({e}); see bot.log and the server log"))?;
-        // On a loaded host the view comes later: wait for all of it so that every server saves
-        // the same generated area, not what a fixed time allowed.
         let joined_at = Instant::now();
-        if !full_view(server, &dir.join("bot.log"), Duration::from_secs(60)) {
-            println!(
-                "roundtrip: {}: {PLAYER} had no full view after 60 s",
-                dir.display()
-            );
-        }
+        settle::wait_generated(server, dir);
         let rest = |secs| Duration::from_secs(secs).saturating_sub(joined_at.elapsed());
         if phase == Phase::Seed {
             server.pause(rest(3));
@@ -1176,24 +1170,6 @@ fn session(
     // The server closes RCON while it stops; no reply is needed.
     let _ = rc(server, "stop");
     Ok(())
-}
-
-/// Waits until the load bot has logged its whole view (it logs a sample each second); false
-/// after `limit`.
-fn full_view(server: &mut Server, bot_log: &Path, limit: Duration) -> bool {
-    let until = Instant::now() + limit;
-    while Instant::now() < until {
-        let log = std::fs::read_to_string(bot_log).unwrap_or_default();
-        if log
-            .split("\"full_view_ms\":[")
-            .skip(1)
-            .any(|rest| !rest.starts_with(']'))
-        {
-            return true;
-        }
-        server.pause(Duration::from_millis(200));
-    }
-    false
 }
 
 /// The world and the player commands for a server; `bukkit` adds the PDC tags.
