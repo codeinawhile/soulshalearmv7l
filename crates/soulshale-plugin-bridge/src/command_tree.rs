@@ -27,8 +27,52 @@ pub fn register<C: Copy>(
                 continue;
             }
         }
+        if let Some(bad) = unknown_registry(&tree.root) {
+            log::error!(
+                "[{}] The argument <{}> of /{name} names no registry clients know ({:?}); the command is skipped",
+                tree.plugin,
+                bad.name,
+                bad.registry.as_deref().unwrap_or_default(),
+            );
+            continue;
+        }
         dispatcher.register(build(&tree.root, &key));
     }
+}
+
+/// The registry name of a `RESOURCE` (`client`: one the client has, built-in or sent in the
+/// configuration) or `RESOURCE_KEY` argument; without a namespace it is `minecraft`'s.
+fn registry(name: &str, client: bool) -> Option<&'static str> {
+    use soulshale_data::dynamic_registries::{SYNCHRONIZED, WORLD};
+    let name = soulshale_data::registry::qualify(name);
+    let name = name.as_ref();
+    soulshale_data::registry::Registry::by_name(name)
+        .map(|r| r.name)
+        .or_else(|| SYNCHRONIZED.iter().copied().find(|r| *r == name))
+        .or_else(|| {
+            (!client)
+                .then(|| WORLD.iter().copied().find(|r| *r == name))
+                .flatten()
+        })
+}
+
+/// The first node of a tree whose registry no client knows.
+fn unknown_registry(node: &CommandNode) -> Option<&CommandNode> {
+    let resource = match node.argument {
+        Some(arg::RESOURCE) => Some(true),
+        Some(arg::RESOURCE_KEY) => Some(false),
+        _ => None,
+    };
+    if let Some(client) = resource
+        && node
+            .registry
+            .as_deref()
+            .and_then(|r| registry(r, client))
+            .is_none()
+    {
+        return Some(node);
+    }
+    node.children.iter().find_map(unknown_registry)
 }
 
 fn leak(s: &str) -> &'static str {
@@ -101,6 +145,41 @@ fn argument_type(node: &CommandNode, kind: u32) -> ArgumentType {
         arg::GAME_MODE => ArgumentType::GameMode,
         arg::TIME => ArgumentType::Time { min: 0 },
         arg::UUID => ArgumentType::Uuid,
+        arg::WORLD => ArgumentType::Dimension,
+        arg::FINE_POSITION => ArgumentType::Vec3 { center: false },
+        arg::RESOURCE | arg::RESOURCE_KEY => {
+            // Checked by `unknown_registry` before the tree is built.
+            let client = kind == arg::RESOURCE;
+            let registry = node
+                .registry
+                .as_deref()
+                .and_then(|r| registry(r, client))
+                .unwrap_or(soulshale_data::names::registry::ITEM);
+            if client {
+                ArgumentType::Resource { registry }
+            } else {
+                ArgumentType::ResourceKey { registry }
+            }
+        }
+        arg::NAMED_COLOR => ArgumentType::TeamColor,
+        arg::HEX_COLOR => ArgumentType::HexColor,
+        arg::ITEM_PREDICATE => ArgumentType::ItemPredicate,
+        arg::BLOCK_PREDICATE => ArgumentType::BlockPredicate,
+        arg::INTEGER_RANGE => ArgumentType::IntRange,
+        arg::DOUBLE_RANGE => ArgumentType::FloatRange,
+        arg::SIGNED_MESSAGE => ArgumentType::Message,
+        arg::SCOREBOARD_DISPLAY_SLOT => ArgumentType::ScoreboardSlot,
+        arg::OBJECTIVE_CRITERIA => ArgumentType::ObjectiveCriteria,
+        arg::ANGLE => ArgumentType::Angle,
+        arg::AXES => ArgumentType::Swizzle,
+        arg::COLUMN_BLOCK_POS => ArgumentType::ColumnPos,
+        arg::COLUMN_FINE_POSITION => ArgumentType::Vec2 { center: false },
+        arg::PLAYER_PROFILES => ArgumentType::GameProfile,
+        arg::TEMPLATE_MIRROR => ArgumentType::TemplateMirror,
+        arg::TEMPLATE_ROTATION => ArgumentType::TemplateRotation,
+        arg::HEIGHTMAP => ArgumentType::Heightmap,
+        arg::ENTITY_ANCHOR => ArgumentType::EntityAnchor,
+        arg::STYLE => ArgumentType::Style,
         _ => ArgumentType::BlockPos,
     }
 }
@@ -131,6 +210,7 @@ mod tests {
             permission: None,
             executes,
             suggests: None,
+            registry: None,
             children: Vec::new(),
         };
         let mut root = node(name, None, None);

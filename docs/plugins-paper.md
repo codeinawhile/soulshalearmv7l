@@ -30,7 +30,7 @@ of Paper's API:
 | `ItemStack`, `ItemMeta`, data components | `ItemStack` with components and persistent data |
 | `Inventory`, custom inventories | `slot`, `set_slot`, `give`, `Menu` |
 | `Scoreboard`, `BossBar` | `raw::scoreboard`, `raw::bossbars` |
-| `getNewScoreboard`, `Bukkit.createBossBar`, `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client` ([Client views](plugins-packets.md#client-views)) |
+| `getNewScoreboard`, `Bukkit.createBossBar`, `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client`; `PlayerView`, `FakeEntity`, `TabEntry` ([Client views](plugins-packets.md#client-views)) |
 | `ServicesManager` | `provide_service`, `find_service` |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
 | Adventure components, MiniMessage | `Text`, `text!` markup |
