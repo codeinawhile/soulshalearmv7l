@@ -58,7 +58,7 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use soulshale_abi::{self as abi, Status, status};
 
-pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender};
+pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
 pub use density::PluginDensity;
 pub use events::{
     EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts,

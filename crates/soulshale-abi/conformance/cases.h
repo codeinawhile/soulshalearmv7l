@@ -324,6 +324,7 @@ static void conf_fill_Sender(ConfCall *c, SoulSender *r);
 static void conf_fill_ServerLink(ConfCall *c, SoulServerLink *r);
 static void conf_fill_ShownEffect(ConfCall *c, SoulShownEffect *r);
 static void conf_fill_SignSpec(ConfCall *c, SoulSignSpec *r);
+static void conf_fill_SlotContent(ConfCall *c, SoulSlotContent *r);
 static void conf_fill_SlotItem(ConfCall *c, SoulSlotItem *r);
 static void conf_fill_SoundSpec(ConfCall *c, SoulSoundSpec *r);
 static void conf_fill_SpawnSpec(ConfCall *c, SoulSpawnSpec *r);
@@ -541,6 +542,9 @@ static void conf_fill_CommandSpec(ConfCall *c, SoulCommandSpec *r) {
     r->suggest = conf_cb_SuggestFn;
     r->user = conf_user(c);
     r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    { SoulStr *e8 = (SoulStr *)conf_alloc(c, 1 * sizeof *e8);
+    e8[0] = conf_str(c);
+    r->registries.ptr = e8; r->registries.len = conf_count(c, 1); }
 }
 static void conf_fill_ContextGoalSpec(ConfCall *c, SoulContextGoalSpec *r) {
     memset(r, 0, sizeof *r);
@@ -994,6 +998,12 @@ static void conf_fill_SignSpec(ConfCall *c, SoulSignSpec *r) {
     r->back.ptr = e4; r->back.len = conf_count(c, 1); }
     r->color = conf_str(c);
     r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
+}
+static void conf_fill_SlotContent(ConfCall *c, SoulSlotContent *r) {
+    memset(r, 0, sizeof *r);
+    r->item = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->count = (int32_t)conf_int(c, sizeof(int32_t));
+    r->stack = conf_stack(c);
 }
 static void conf_fill_SlotItem(ConfCall *c, SoulSlotItem *r) {
     memset(r, 0, sizeof *r);
@@ -5533,6 +5543,35 @@ static SoulStatus conf_call_Inventories_set_holder_max_stack(ConfCall *c, const 
     return conf_done(c, t->set_holder_max_stack(conf_ctx(c), a1, a2));
 }
 
+static SoulStatus conf_call_Inventories_slot_contents(ConfCall *c, const void *table) {
+    const SoulInventories *t = (const SoulInventories *)table;
+    const SoulHolder *a1;
+    { SoulHolder *p1 = (SoulHolder *)conf_alloc(c, sizeof *p1);
+    conf_fill_Holder(c, &(*p1));
+    a1 = p1; }
+    uint32_t a2;
+    a2 = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    SoulItemsMut_SlotContent a3;
+    { SoulSlotContent *e7 = (SoulSlotContent *)conf_alloc(c, 4 * sizeof *e7);
+    a3.ptr = e7; a3.len = conf_count(c, 4); }
+    return conf_done(c, t->slot_contents(conf_ctx(c), a1, a2, a3));
+}
+
+static SoulStatus conf_call_Inventories_set_slot_contents(ConfCall *c, const void *table) {
+    const SoulInventories *t = (const SoulInventories *)table;
+    const SoulHolder *a1;
+    { SoulHolder *p1 = (SoulHolder *)conf_alloc(c, sizeof *p1);
+    conf_fill_Holder(c, &(*p1));
+    a1 = p1; }
+    uint32_t a2;
+    a2 = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    SoulItems_SlotContent a3;
+    { SoulSlotContent *e7 = (SoulSlotContent *)conf_alloc(c, 1 * sizeof *e7);
+    conf_fill_SlotContent(c, &e7[0]);
+    a3.ptr = e7; a3.len = conf_count(c, 1); }
+    return conf_done(c, t->set_slot_contents(conf_ctx(c), a1, a2, a3));
+}
+
 static SoulStatus conf_call_MenuTargets_identity(ConfCall *c, const void *table) {
     const SoulMenuTargets *t = (const SoulMenuTargets *)table;
     SoulWorldHandle a1;
@@ -7126,7 +7165,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.trim", SOUL_TRIM_MAJOR, SOUL_TRIM_MINOR, sizeof(SoulTrim), CONF_TIER_EXTENSION},
 };
 
-#define CONF_FUNCTIONS 564
+#define CONF_FUNCTIONS 566
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -7547,6 +7586,8 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {14, "set_offers", offsetof(SoulInventories, set_offers), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_Inventories_set_offers},
     {14, "holder_max_stack", offsetof(SoulInventories, holder_max_stack), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX, conf_call_Inventories_holder_max_stack},
     {14, "set_holder_max_stack", offsetof(SoulInventories, set_holder_max_stack), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_Inventories_set_holder_max_stack},
+    {14, "slot_contents", offsetof(SoulInventories, slot_contents), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX, conf_call_Inventories_slot_contents},
+    {14, "set_slot_contents", offsetof(SoulInventories, set_slot_contents), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_Inventories_set_slot_contents},
     {15, "identity", offsetof(SoulMenuTargets, identity), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX | CONF_F_WORLD_IN | CONF_F_SUBJECT_WORLD, conf_call_MenuTargets_identity},
     {15, "open_target", offsetof(SoulMenuTargets, open_target), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX | CONF_F_STR_IN, conf_call_MenuTargets_open_target},
     {15, "close_target", offsetof(SoulMenuTargets, close_target), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_MenuTargets_close_target},

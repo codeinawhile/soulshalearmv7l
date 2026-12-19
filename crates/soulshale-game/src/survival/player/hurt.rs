@@ -450,7 +450,7 @@ fn hurt_apply(
     let cause_name = names.cause.as_ref().map(|a| a.name.clone());
     let (source_ids, cause_uuid) = ((names.cause_id, names.direct_id), names.cause_uuid);
     let (responsible_uuid, lives) = (names.responsible_uuid, names.lives);
-    let responsible_name = names.responsible.clone();
+    let responsible_name = names.responsible.as_deref().cloned();
     let s = &mut player.survival;
     let took_full = if s.cooling_down() && !types.is(kind, tag::BYPASSES_COOLDOWN) {
         if damage <= s.last_hurt {

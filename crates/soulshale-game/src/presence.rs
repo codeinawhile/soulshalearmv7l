@@ -78,6 +78,16 @@ impl Presence {
             .now
     }
 
+    /// Where the player's feet were as its world published it last ([`Presence::latest`]).
+    pub fn latest_pos(&self) -> Option<Vec3> {
+        self.positions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .now
+            .as_ref()
+            .map(|p| p.pos)
+    }
+
     /// The player as published before server tick `tick`.
     pub fn read(&self, tick: u64) -> Option<RemotePlayer> {
         self.positions
