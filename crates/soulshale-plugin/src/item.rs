@@ -94,19 +94,15 @@ impl ItemStack {
         Ok(self)
     }
 
-    /// A value of its persistent data (`namespace:key`).
+    /// A value of its persistent data (`namespace:key`); `None` without one. Typed:
+    /// [`DataHolder::get_data`](crate::DataHolder::get_data).
     pub fn data(&self, key: &str) -> Result<Option<(u32, Vec<u8>)>> {
-        let mut found = None;
-        raw::items::data(self.0, key, &mut |v: &DataValue| {
-            // SAFETY: the host's bytes are valid during the push.
-            let bytes = unsafe { v.bytes.as_slice() };
-            found = Some((v.kind, bytes.to_vec()));
-        })?;
-        Ok(found)
+        crate::data_holder::found(|out| raw::items::data(self.0, key, out))
     }
 
-    /// Sets a value of its persistent data (`kind` from [`abi::data_type`], the value in
-    /// binary NBT payload form).
+    /// Sets a value of its persistent data (`kind` from [`abi::data_type`], the bytes as it
+    /// says: little-endian numbers, UTF-8 strings). Typed:
+    /// [`DataHolder::put_data`](crate::DataHolder::put_data).
     pub fn set_data(&self, key: &str, kind: u32, bytes: &[u8]) -> Result<()> {
         raw::items::set_data(
             self.0,

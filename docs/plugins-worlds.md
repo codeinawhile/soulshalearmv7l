@@ -27,9 +27,17 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
 - `block_entity` and `merge_block_entity` read and change a block entity's data as SNBT.
   Since `soulshale.blocks` 1.10 `entity_nbt_bytes` and `merge_entity_nbt_bytes` do the same with
   binary NBT, without formatting and parsing text.
-- Since `soulshale.blocks` 1.10 block entities have persistent data as entities and items do
-  (`data`, `set_data`, `remove_data`, `data_keys`), saved in `PublicBukkitValues` as Bukkit
-  servers save it.
+- Since `soulshale.blocks` 1.10 block entities have persistent data as entities and items do,
+  saved in `PublicBukkitValues` as Bukkit servers save it: `block_entity_at(pos)` gives the
+  block entity as a `DataHolder`.
+- Persistent data is the same everywhere: entities, item stacks, block entities
+  (`block_entity_at(pos)`), the world (`world_data()`) and loaded chunks (`chunk_data(x, z)`)
+  are each a `DataHolder` (in the prelude) with typed values: `get_data::<i32>("kills")`,
+  `put_data("kills", 3)`, `has_data`, `remove_data`, `data_keys`, for `i8` to `i64`, `f32`,
+  `f64`, `bool`, `String` and `Vec<u8>`/`Vec<i32>`/`Vec<i64>`. Keys without a namespace are the
+  plugin's. The world's and chunks' data is Paper's `BukkitValues` and `ChunkBukkitValues`,
+  shared with every plugin; its lists and compounds are reached through
+  `raw::worlds::plugin_data`.
 - Since `soulshale.blocks` 1.10 `heights` reads one of Vanilla's four heightmaps
   (`heightmap::WORLD_SURFACE`, `OCEAN_FLOOR`, `MOTION_BLOCKING`, `MOTION_BLOCKING_NO_LEAVES`)
   of a loaded chunk in one call: 256 heights, the first Y above the highest matching block.

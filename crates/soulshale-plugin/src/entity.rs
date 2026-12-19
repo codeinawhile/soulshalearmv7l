@@ -33,6 +33,10 @@ impl<'c> EntityMut<'c> {
         self.uuid
     }
 
+    pub(crate) fn ctx(&self) -> &'c Ctx<'c> {
+        self.ctx
+    }
+
     /// Where it is.
     pub fn location(&self) -> Result<Location> {
         raw::entities::location(self.ctx, self.uuid)
@@ -163,25 +167,22 @@ impl<'c> EntityMut<'c> {
         raw::entities::merge_nbt(self.ctx, self.uuid, snbt)
     }
 
-    /// A value of its persistent data (`namespace:key`): its type and payload bytes.
+    /// A value of its persistent data (`namespace:key`): its type and bytes; `None` without
+    /// one. Typed: [`DataHolder::get_data`](crate::DataHolder::get_data).
     pub fn data(&self, key: &str) -> Result<Option<(u32, Vec<u8>)>> {
-        let mut found = None;
-        raw::entities::data(self.ctx, self.uuid, key, &mut |v: &abi::DataValue| {
-            // SAFETY: the host's bytes are valid during the push.
-            found = Some((v.kind, unsafe { v.bytes.as_slice() }.to_vec()));
-        })?;
-        Ok(found)
+        crate::data_holder::found(|out| raw::entities::data(self.ctx, self.uuid, key, out))
     }
 
     /// An `int` of its persistent data.
     pub fn data_int(&self, key: &str) -> Result<Option<i32>> {
         Ok(self.data(key)?.and_then(|(kind, bytes)| {
-            (kind == abi::data_type::INT).then(|| bytes.try_into().ok().map(i32::from_be_bytes))?
+            (kind == abi::data_type::INT).then(|| bytes.try_into().ok().map(i32::from_le_bytes))?
         }))
     }
 
-    /// Sets a value of its persistent data (`kind` from [`abi::data_type`], the payload in
-    /// binary NBT form).
+    /// Sets a value of its persistent data (`kind` from [`abi::data_type`], the bytes as it
+    /// says: little-endian numbers, UTF-8 strings). Typed:
+    /// [`DataHolder::put_data`](crate::DataHolder::put_data).
     pub fn set_data(&self, key: &str, kind: u32, bytes: &[u8]) -> Result<()> {
         let value = abi::DataValue {
             kind,
@@ -192,7 +193,7 @@ impl<'c> EntityMut<'c> {
 
     /// Sets an `int` of its persistent data.
     pub fn set_data_int(&self, key: &str, value: i32) -> Result<()> {
-        self.set_data(key, abi::data_type::INT, &value.to_be_bytes())
+        self.set_data(key, abi::data_type::INT, &value.to_le_bytes())
     }
 
     /// Removes a value of its persistent data.

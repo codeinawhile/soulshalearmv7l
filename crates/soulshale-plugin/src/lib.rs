@@ -48,6 +48,7 @@
 mod command;
 mod ctx;
 mod data;
+mod data_holder;
 mod entity;
 mod entry;
 mod error;
@@ -55,6 +56,7 @@ pub mod event;
 mod item;
 mod key;
 mod load;
+mod nbt;
 pub mod network;
 mod owner_local;
 mod player;
@@ -73,6 +75,7 @@ pub use data::{
     provide_service, registry_entries, registry_entry, registry_tags, server_rule, tag_entries,
     withdraw_service,
 };
+pub use data_holder::{BlockEntityMut, DataHolder, DataType, PluginData};
 pub use entity::{EntityMut, Goal};
 pub use entry::{Concurrent, Mode, Serialized};
 pub use error::{Error, ErrorCode, Result};
@@ -96,9 +99,9 @@ pub use world::{BlockState, ChunkCapture, World, WorldMut};
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
-        ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, Error, ItemStack, Key, Load, Location,
-        Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
-        World, WorldHandle, event, event::Event as _, prop, scheduler, text,
+        ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, DataHolder, Error, ItemStack, Key, Load,
+        Location, Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid,
+        Value, Vec3, World, WorldHandle, event, event::Event as _, prop, scheduler, text,
     };
 }
 
