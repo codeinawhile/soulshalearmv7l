@@ -93,6 +93,15 @@ impl Callback {
             self.fire_one(env, success, value);
             return;
         }
+        // A chain of two plain callbacks (the usual depth) needs no walk.
+        if let Callback::Chain(pair) = self
+            && !pair.0.is_nested()
+            && !pair.1.is_nested()
+        {
+            pair.0.fire_one(env, success, value);
+            pair.1.fire_one(env, success, value);
+            return;
+        }
         let mut pending = vec![self];
         while let Some(callback) = pending.pop() {
             match callback {
@@ -186,6 +195,15 @@ impl Drop for Callback {
                 }
                 _ => {}
             }
+        }
+        // Only a nested callback this one alone holds has links to undo.
+        let alone = match self {
+            Callback::Chain(pair) => Arc::strong_count(pair) == 1,
+            Callback::Announce(inner) => Arc::strong_count(inner) == 1,
+            _ => false,
+        };
+        if !alone {
+            return;
         }
         let mut pending = Vec::new();
         unlink(self, &mut pending);

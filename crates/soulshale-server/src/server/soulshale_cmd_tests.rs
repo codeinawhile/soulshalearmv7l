@@ -492,13 +492,19 @@ fn prepared_score_lines_run_like_the_interpreter() {
     let board = global.parts().systems.game.scoreboard();
     let mut scores = [Vec::new(), Vec::new()];
     for holder in board.holders() {
-        for (objective, score) in board.scores_of(holder).into_iter().flat_map(|s| s.iter()) {
+        for (objective, score) in board
+            .scores_of(holder)
+            .into_iter()
+            .flat_map(soulshale_game::scoreboard::HolderScores::iter)
+        {
             let k = usize::from(objective.starts_with('p'));
             scores[k].push((holder.to_owned(), objective[1..].to_owned(), score.value));
         }
     }
-    scores.iter_mut().for_each(|s| s.sort());
-    assert!(!scores[0].is_empty());
+    for s in &mut scores {
+        s.sort();
+    }
+    assert_ne!(scores[0].len(), 0);
     assert_eq!(scores[0], scores[1]);
     drop(board);
     let _ = fs::remove_dir_all(&dir);

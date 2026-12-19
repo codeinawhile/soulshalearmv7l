@@ -64,6 +64,7 @@ mod eval_num;
 pub use eval_num::*;
 mod parse;
 mod parse_func;
+mod scores_only;
 mod tables;
 mod validate;
 
@@ -512,6 +513,8 @@ pub struct LootTables {
     predicates: Vec<Cond>,
     /// Named item modifiers (`data/<ns>/item_modifier/`), referenced by index.
     modifiers: Vec<Func>,
+    /// Whether each named predicate reads only scores ([`LootTables::reads_only_scores`]).
+    scores_only: Box<[bool]>,
     /// Predicate and item modifier indices by id.
     predicate_ids: FxHashMap<String, u32>,
     modifier_ids: FxHashMap<String, u32>,

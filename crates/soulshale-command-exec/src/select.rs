@@ -144,20 +144,17 @@ fn last_part(key: &str) -> &str {
 /// The words of a path (`oak_log`), capitalised (`Oak Log`).
 fn title_words(path: &str) -> String {
     if path.is_ascii() {
+        let mut out = String::with_capacity(path.len());
         let mut first = true;
-        let out: Vec<u8> = path
-            .bytes()
-            .map(|b| {
-                let up = first;
-                first = b == b'_';
-                match b {
-                    b'_' => b' ',
-                    _ if up => b.to_ascii_uppercase(),
-                    _ => b,
-                }
-            })
-            .collect();
-        return String::from_utf8(out).unwrap_or_default();
+        for b in path.bytes() {
+            out.push(match b {
+                b'_' => ' ',
+                _ if first => char::from(b.to_ascii_uppercase()),
+                _ => char::from(b),
+            });
+            first = b == b'_';
+        }
+        return out;
     }
     let mut out = String::with_capacity(path.len());
     let mut first = true;

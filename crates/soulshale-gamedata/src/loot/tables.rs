@@ -821,10 +821,11 @@ impl LootTables {
             .into_iter()
             .filter_map(|(id, json)| Some((id, json.ok()?)))
             .collect();
-        LootTables {
+        let mut tables = LootTables {
             tables: parsed_tables,
             by_name,
             by_block,
+            scores_only: Box::default(),
             predicates: parsed_predicates,
             modifiers: parsed_modifiers,
             predicate_ids,
@@ -840,7 +841,9 @@ impl LootTables {
             tags,
             slot_sources: HashMap::new(),
             slot_source_tags: HashMap::new(),
-        }
+        };
+        tables.scores_only = tables.find_scores_only();
+        tables
     }
 
     /// The JSON of the slot source `id` (`data/<ns>/slot_source/`).
