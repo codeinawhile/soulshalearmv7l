@@ -24,7 +24,7 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 | [Worlds, blocks and entities](plugins-worlds.md) | Blocks, boxes of blocks, chunks, entities, AI, extra worlds. |
 | [Scheduler](plugins-scheduler.md) | Tasks on owners, periodic and background tasks. |
 | [Packets](plugins-packets.md) | Packet listeners, sending packets, plugin channels, services off the tick (voice, web), transactions, anti-cheat checks. |
-| [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, services between plugins. |
+| [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, the standard contracts (placeholders, economy, groups, protection), services between plugins. |
 | [C plugins](plugins-c.md) | Writing a plugin in C (or any language with a C interface). |
 | [Coming from Paper](plugins-paper.md) | Paper's API and its counterparts here. |
 | [Build a host](plugins-host.md) | Running Soulshale plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |

@@ -342,7 +342,7 @@ impl Objective {
         let slot = slot.to_raw();
         raw::scoreboard::objectives(&mut |o: &ObjectiveInfo| {
             // SAFETY: the host's list is valid during the push.
-            if unsafe { raw::slice(o.slots) }.contains(&slot) {
+            if unsafe { o.slots.as_slice() }.contains(&slot) {
                 found = Some(Objective::of(&string(o.name)));
             }
         })?;
@@ -370,7 +370,7 @@ impl Objective {
         raw::scoreboard::objectives(&mut |o: &ObjectiveInfo| {
             if found.is_none() && string(o.name) == self.name {
                 // SAFETY: the host's list is valid during the push.
-                let slots = unsafe { raw::slice(o.slots) };
+                let slots = unsafe { o.slots.as_slice() };
                 found = Some(ObjectiveState {
                     criterion: string(o.criterion),
                     display: Text::json(string(o.display)),
@@ -553,7 +553,7 @@ impl Team {
     pub fn members(&self) -> Result<Vec<String>> {
         self.info(|t| {
             // SAFETY: the host's list is valid during the push.
-            unsafe { raw::slice(t.members) }
+            unsafe { t.members.as_slice() }
                 .iter()
                 .map(|s| string(*s))
                 .collect()

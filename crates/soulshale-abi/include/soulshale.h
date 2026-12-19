@@ -364,6 +364,14 @@ typedef struct SoulTrimArea SoulTrimArea;
 typedef struct SoulTrimRemoved SoulTrimRemoved;
 typedef struct SoulTrimRestored SoulTrimRestored;
 typedef struct SoulTrimRun SoulTrimRun;
+typedef struct SoulPlaceholderSpec SoulPlaceholderSpec;
+typedef struct SoulEconomySpec SoulEconomySpec;
+typedef struct SoulEconomyResult SoulEconomyResult;
+typedef struct SoulGroupsSpec SoulGroupsSpec;
+typedef struct SoulGroupsListener SoulGroupsListener;
+typedef struct SoulProtectionQuery SoulProtectionQuery;
+typedef struct SoulProtectionSpec SoulProtectionSpec;
+typedef struct SoulServiceProvider SoulServiceProvider;
 typedef struct SoulLifecycle SoulLifecycle;
 typedef struct SoulData SoulData;
 typedef struct SoulEvents SoulEvents;
@@ -395,6 +403,7 @@ typedef struct SoulWorldgen SoulWorldgen;
 typedef struct SoulClient SoulClient;
 typedef struct SoulStructures SoulStructures;
 typedef struct SoulTrim SoulTrim;
+typedef struct SoulServices SoulServices;
 
 /**
  * Result of a call: `status::OK` or an error code of `status`.
@@ -645,6 +654,9 @@ typedef struct SoulListSink_ScoreInfo { uint32_t size; void *state; void (*push)
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_ServerCommand { uint32_t size; void *state; void (*push)(void *state, const SoulServerCommand *item); } SoulListSink_ServerCommand;
+
+/** Receives a list one element after another. */
+typedef struct SoulListSink_ServiceProvider { uint32_t size; void *state; void (*push)(void *state, const SoulServiceProvider *item); } SoulListSink_ServiceProvider;
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_Str { uint32_t size; void *state; void (*push)(void *state, const SoulStr *item); } SoulListSink_Str;
@@ -960,6 +972,69 @@ typedef SoulStatus (*SoulTransformBlockFn)(void *user, SoulBlockPos pos, SoulBlo
  * and may replace its SNBT through `data_out` (an unreadable one keeps the old).
  */
 typedef SoulStatus (*SoulTransformEntityFn)(void *user, SoulStr data, const SoulTextOut *data_out, SoulBool *keep);
+
+/**
+ * Writes the value of a placeholder of the provider's namespace to `out`: `params` is
+ * what follows `<namespace>_` (`%<namespace>_<params>%`, empty for `%<namespace>%`),
+ * `player` the player it is resolved for, null without one.
+ * `status::NOT_FOUND`: no such placeholder (the text stays as it is).
+ */
+typedef SoulStatus (*SoulPlaceholderFn)(void *user, const SoulUuid *player, SoulStr params, const SoulByteSink *out);
+
+/**
+ * Writes whether `account` has an account to `out`.
+ */
+typedef SoulStatus (*SoulEconomyHasFn)(void *user, SoulUuid account, SoulBool *out);
+
+/**
+ * Creates the account of `account`; `status::OK` also when it exists.
+ */
+typedef SoulStatus (*SoulEconomyCreateFn)(void *user, SoulUuid account);
+
+/**
+ * Writes the balance of `account` in `currency` (empty: the default currency) to
+ * `out`; `status::NOT_FOUND` without an account.
+ */
+typedef SoulStatus (*SoulEconomyBalanceFn)(void *user, SoulUuid account, SoulStr currency, double *out);
+
+/**
+ * Changes balances (`kind`, one of `economy_change`; `other` receives a transfer)
+ * and writes the outcome to `result`. `status::OK` also for a refused change (its
+ * `EconomyResult::reason` says why); `status::UNSUPPORTED` for a kind the provider
+ * does not offer.
+ */
+typedef SoulStatus (*SoulEconomyChangeFn)(void *user, uint32_t kind, SoulUuid account, SoulUuid other, SoulStr currency, double amount, SoulEconomyResult *result);
+
+/**
+ * Writes a text (`kind`, one of `economy_text`) to `out`: `amount` is read by
+ * `economy_text::FORMAT`, `currency` (empty: the default) by every kind but
+ * `economy_text::NAME`.
+ */
+typedef SoulStatus (*SoulEconomyTextFn)(void *user, uint32_t kind, SoulStr currency, double amount, const SoulByteSink *out);
+
+/**
+ * Pushes the groups of `player` to `out`, its primary group first; with a null
+ * `player` every group. `world` names the world they apply in, empty: everywhere.
+ */
+typedef SoulStatus (*SoulGroupsListFn)(void *user, const SoulUuid *player, SoulStr world, const SoulListSink_Str *out);
+
+/**
+ * Writes a value (`kind`, one of `group_value`; `key` names a meta value) of
+ * `player`, or with a null `player` of the group `group`, to `out`.
+ * `status::NOT_FOUND`: it has none.
+ */
+typedef SoulStatus (*SoulGroupsValueFn)(void *user, const SoulUuid *player, SoulStr group, SoulStr world, uint32_t kind, SoulStr key, const SoulByteSink *out);
+
+/**
+ * The groups or meta of `player` changed; with a null `player` those of the group
+ * `group`, with an empty `group` too: of anyone.
+ */
+typedef void (*SoulGroupsChangedFn)(void *user, const SoulUuid *player, SoulStr group);
+
+/**
+ * Answers a protection query: writes one of `protection_answer` to `out`.
+ */
+typedef SoulStatus (*SoulProtectionFn)(void *user, const SoulProtectionQuery *query, uint32_t *out);
 
 /**
  * A borrowed UTF-8 string, valid for the call.
@@ -11450,6 +11525,237 @@ struct SoulTrimRun {
 };
 
 /**
+ * A placeholder namespace.
+ */
+struct SoulPlaceholderSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `service_priority`.
+     */
+    uint32_t priority;
+    /**
+     * The namespace: 1 to 64 bytes of ASCII letters, digits, `-` and `.`, compared
+     * without case (`%<namespace>_<params>%`).
+     */
+    SoulStr namespace;
+    /**
+     * Passed to `resolve`.
+     */
+    void *user;
+    /**
+     * Frees `user` when the namespace goes away; null: nothing to free.
+     */
+    SoulDropFn drop;
+    /**
+     * Resolves a placeholder.
+     */
+    SoulPlaceholderFn resolve;
+};
+
+/**
+ * An economy provider.
+ */
+struct SoulEconomySpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `service_priority`.
+     */
+    uint32_t priority;
+    /**
+     * Digits after the decimal point amounts have; -1: any.
+     */
+    int32_t fractional_digits;
+    /**
+     * Passed to every function.
+     */
+    void *user;
+    /**
+     * Frees `user` when the provider goes away; null: nothing to free.
+     */
+    SoulDropFn drop;
+    /**
+     * Whether an account exists.
+     */
+    SoulEconomyHasFn has_account;
+    /**
+     * Creates an account.
+     */
+    SoulEconomyCreateFn create_account;
+    /**
+     * A balance.
+     */
+    SoulEconomyBalanceFn balance;
+    /**
+     * Changes balances.
+     */
+    SoulEconomyChangeFn change;
+    /**
+     * The economy's texts.
+     */
+    SoulEconomyTextFn text;
+};
+
+/**
+ * The outcome of a balance change.
+ */
+struct SoulEconomyResult {
+    /**
+     * Size of this record in bytes (set by the host).
+     */
+    uint32_t size;
+    /**
+     * One of `economy_reason`.
+     */
+    uint32_t reason;
+    /**
+     * The balance of `account` afterwards; NaN when unknown.
+     */
+    double balance;
+};
+
+/**
+ * A groups provider: groups, prefixes, suffixes and meta values of players and groups.
+ * It adds to the permission provider of `soulshale.slots`, which still answers
+ * permission checks.
+ */
+struct SoulGroupsSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `service_priority`.
+     */
+    uint32_t priority;
+    /**
+     * Passed to every function.
+     */
+    void *user;
+    /**
+     * Frees `user` when the provider goes away; null: nothing to free.
+     */
+    SoulDropFn drop;
+    /**
+     * Lists groups.
+     */
+    SoulGroupsListFn list;
+    /**
+     * A value.
+     */
+    SoulGroupsValueFn value;
+};
+
+/**
+ * A listener for changes of groups and meta (`groups_changed`).
+ */
+struct SoulGroupsListener {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Passed to `changed`.
+     */
+    void *user;
+    /**
+     * Frees `user` when the listener goes away; null: nothing to free.
+     */
+    SoulDropFn drop;
+    /**
+     * Called on the thread that reports the change.
+     */
+    SoulGroupsChangedFn changed;
+};
+
+/**
+ * A protection query.
+ */
+struct SoulProtectionQuery {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `protection_action`.
+     */
+    uint32_t action;
+    /**
+     * The player who acts; all zero for none (a machine, an explosion).
+     */
+    SoulUuid player;
+    /**
+     * The world.
+     */
+    SoulWorldHandle world;
+    /**
+     * The block position.
+     */
+    SoulBlockPos pos;
+    /**
+     * The entity a `protection_action::DAMAGE` hits; all zero otherwise.
+     */
+    SoulUuid target;
+};
+
+/**
+ * A protection provider.
+ */
+struct SoulProtectionSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `service_priority`.
+     */
+    uint32_t priority;
+    /**
+     * Passed to `check`.
+     */
+    void *user;
+    /**
+     * Frees `user` when the provider goes away; null: nothing to free.
+     */
+    SoulDropFn drop;
+    /**
+     * Answers a query.
+     */
+    SoulProtectionFn check;
+};
+
+/**
+ * A registered provider (`providers`).
+ */
+struct SoulServiceProvider {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `contract`.
+     */
+    uint32_t contract;
+    /**
+     * One of `service_priority`.
+     */
+    uint32_t priority;
+    /**
+     * The id of the plugin that provides it.
+     */
+    SoulStr plugin;
+    /**
+     * The namespace of a placeholder provider; empty for the other contracts.
+     */
+    SoulStr name;
+};
+
+/**
  * The plugin's folder, the other plugins and services.
  */
 /* Tier: core. */
@@ -14947,6 +15253,118 @@ struct SoulTrim {
 };
 
 /**
+ * Standard contracts between plugins: placeholders, economy, groups, protection.
+ */
+/* Tier: common. */
+#define SOUL_SERVICES_NAME "soulshale.services"
+#define SOUL_SERVICES_MAJOR 1
+#define SOUL_SERVICES_MINOR 0
+struct SoulServices {
+    uint32_t size;
+    uint16_t major;
+    uint16_t minor;
+    /**
+     * Registers a placeholder namespace; replaces the plugin's earlier provider of it.
+     */
+    SoulStatus (*placeholder_register)(SoulPluginId plugin, const SoulPlaceholderSpec *spec);
+    /**
+     * Removes the plugin's provider of a namespace.
+     */
+    SoulStatus (*placeholder_unregister)(SoulPluginId plugin, SoulStr namespace);
+    /**
+     * Replaces the placeholders in `text` (`%<namespace>_<params>%`, with
+     * `placeholder_flag::BRACKETS` `{<namespace>_<params>}`) for `player` (null: none).
+     * Placeholders nobody resolves stay as they are.
+     */
+    SoulStatus (*placeholder_resolve)(SoulPluginId plugin, const SoulUuid *player, SoulStr text, uint32_t flags, SoulStrBuf *out);
+    /**
+     * The value of one placeholder; `status::NOT_FOUND` when nobody resolves it.
+     */
+    SoulStatus (*placeholder_value)(SoulPluginId plugin, SoulStr namespace, SoulStr params, const SoulUuid *player, SoulStrBuf *out);
+    /**
+     * Becomes an economy provider; replaces the plugin's earlier one.
+     */
+    SoulStatus (*economy_register)(SoulPluginId plugin, const SoulEconomySpec *spec);
+    /**
+     * Removes the plugin's economy provider.
+     */
+    SoulStatus (*economy_unregister)(SoulPluginId plugin);
+    /**
+     * Whether `account` has an account. `status::NOT_FOUND` for every economy call
+     * without a provider.
+     */
+    SoulStatus (*economy_has_account)(SoulPluginId plugin, SoulUuid account, SoulBool *out);
+    /**
+     * Creates the account of `account`.
+     */
+    SoulStatus (*economy_create_account)(SoulPluginId plugin, SoulUuid account);
+    /**
+     * The balance of `account` in `currency` (empty: the default currency).
+     */
+    SoulStatus (*economy_balance)(SoulPluginId plugin, SoulUuid account, SoulStr currency, double *out);
+    /**
+     * Changes balances (one of `economy_change`; `other` receives a transfer). A
+     * negative or non-finite amount is refused with `economy_reason::INVALID_AMOUNT`.
+     * A provider without its own transfer gets a withdrawal and a deposit; when the
+     * deposit fails, the withdrawal is paid back.
+     */
+    SoulStatus (*economy_change)(SoulPluginId plugin, uint32_t kind, SoulUuid account, SoulUuid other, SoulStr currency, double amount, SoulEconomyResult *out);
+    /**
+     * A text of the economy (one of `economy_text`).
+     */
+    SoulStatus (*economy_text)(SoulPluginId plugin, uint32_t kind, SoulStr currency, double amount, SoulStrBuf *out);
+    /**
+     * Digits after the decimal point amounts have; -1: any.
+     */
+    SoulStatus (*economy_digits)(SoulPluginId plugin, int32_t *out);
+    /**
+     * Becomes a groups provider; replaces the plugin's earlier one.
+     */
+    SoulStatus (*groups_register)(SoulPluginId plugin, const SoulGroupsSpec *spec);
+    /**
+     * Removes the plugin's groups provider.
+     */
+    SoulStatus (*groups_unregister)(SoulPluginId plugin);
+    /**
+     * The groups of `player` (primary first), with null every group, in `world` (empty:
+     * everywhere). `status::NOT_FOUND` for every groups call without a provider.
+     */
+    SoulStatus (*groups_list)(SoulPluginId plugin, const SoulUuid *player, SoulStr world, const SoulListSink_Str *out);
+    /**
+     * A value (one of `group_value`) of `player`, with null of the group `group`.
+     */
+    SoulStatus (*groups_value)(SoulPluginId plugin, const SoulUuid *player, SoulStr group, SoulStr world, uint32_t kind, SoulStr key, SoulStrBuf *out);
+    /**
+     * Adds a listener for changes of groups and meta.
+     */
+    SoulStatus (*groups_listen)(SoulPluginId plugin, const SoulGroupsListener *listener);
+    /**
+     * Tells the listeners that the groups or meta of `player` (null: of the group
+     * `group`; empty too: of anyone) changed, on this thread. Only for a plugin with a
+     * groups provider (`status::DENIED` otherwise).
+     */
+    SoulStatus (*groups_changed)(SoulPluginId plugin, const SoulUuid *player, SoulStr group);
+    /**
+     * Becomes a protection provider; replaces the plugin's earlier one.
+     */
+    SoulStatus (*protection_register)(SoulPluginId plugin, const SoulProtectionSpec *spec);
+    /**
+     * Removes the plugin's protection provider.
+     */
+    SoulStatus (*protection_unregister)(SoulPluginId plugin);
+    /**
+     * Whether the query's action is allowed: the providers are asked by priority until one
+     * allows or denies; allowed when none decides (also without providers). A provider
+     * that fails denies.
+     */
+    SoulStatus (*may)(SoulPluginId plugin, const SoulProtectionQuery *query, SoulBool *out);
+    /**
+     * The providers of a contract (one of `contract`), the one that answers first.
+     */
+    SoulStatus (*providers)(SoulPluginId plugin, uint32_t contract, const SoulListSink_ServiceProvider *out);
+};
+
+/**
  * Result codes (`Status`).
  */
 #define SOUL_STATUS_OK 0
@@ -17222,6 +17640,78 @@ struct SoulTrim {
  */
 #define SOUL_TRIM_FORMAT_ANVIL 0u
 #define SOUL_TRIM_FORMAT_SOULSHALE 1u
+
+/**
+ * The order of providers of a contract, as Bukkit's `ServicePriority`: the highest
+ * answers.
+ */
+#define SOUL_SERVICE_PRIORITY_LOWEST 0u
+#define SOUL_SERVICE_PRIORITY_LOW 1u
+#define SOUL_SERVICE_PRIORITY_NORMAL 2u
+#define SOUL_SERVICE_PRIORITY_HIGH 3u
+#define SOUL_SERVICE_PRIORITY_HIGHEST 4u
+
+/**
+ * The contracts (`ServiceProvider::contract`).
+ */
+#define SOUL_CONTRACT_PLACEHOLDERS 1u
+#define SOUL_CONTRACT_ECONOMY 2u
+#define SOUL_CONTRACT_GROUPS 3u
+#define SOUL_CONTRACT_PROTECTION 4u
+
+/**
+ * Flags of `placeholder_resolve`.
+ */
+#define SOUL_PLACEHOLDER_FLAG_BRACKETS 1u
+
+/**
+ * Balance changes.
+ */
+#define SOUL_ECONOMY_CHANGE_DEPOSIT 1u
+#define SOUL_ECONOMY_CHANGE_WITHDRAW 2u
+#define SOUL_ECONOMY_CHANGE_TRANSFER 3u
+
+/**
+ * Why a balance change was refused (`EconomyResult::reason`).
+ */
+#define SOUL_ECONOMY_REASON_SUCCESS 0u
+#define SOUL_ECONOMY_REASON_INSUFFICIENT_FUNDS 1u
+#define SOUL_ECONOMY_REASON_NO_ACCOUNT 2u
+#define SOUL_ECONOMY_REASON_INVALID_AMOUNT 3u
+#define SOUL_ECONOMY_REASON_LIMIT 4u
+#define SOUL_ECONOMY_REASON_FAILED 5u
+
+/**
+ * Texts of an economy.
+ */
+#define SOUL_ECONOMY_TEXT_NAME 1u
+#define SOUL_ECONOMY_TEXT_CURRENCY_SINGULAR 2u
+#define SOUL_ECONOMY_TEXT_CURRENCY_PLURAL 3u
+#define SOUL_ECONOMY_TEXT_FORMAT 4u
+
+/**
+ * Values of a player or group.
+ */
+#define SOUL_GROUP_VALUE_PRIMARY_GROUP 1u
+#define SOUL_GROUP_VALUE_PREFIX 2u
+#define SOUL_GROUP_VALUE_SUFFIX 3u
+#define SOUL_GROUP_VALUE_META 4u
+
+/**
+ * What a protection query asks about (`ProtectionQuery::action`).
+ */
+#define SOUL_PROTECTION_ACTION_PLACE 1u
+#define SOUL_PROTECTION_ACTION_BREAK 2u
+#define SOUL_PROTECTION_ACTION_INTERACT 3u
+#define SOUL_PROTECTION_ACTION_DAMAGE 4u
+#define SOUL_PROTECTION_ACTION_ENTER 5u
+
+/**
+ * A protection provider's answer.
+ */
+#define SOUL_PROTECTION_ANSWER_ABSTAIN 0u
+#define SOUL_PROTECTION_ANSWER_ALLOW 1u
+#define SOUL_PROTECTION_ANSWER_DENY 2u
 
 #ifdef __cplusplus
 }

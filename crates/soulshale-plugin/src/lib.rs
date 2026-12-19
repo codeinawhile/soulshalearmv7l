@@ -76,6 +76,7 @@ pub mod raw;
 pub mod scheduler;
 pub mod scoreboard;
 pub mod server;
+pub mod services;
 pub mod slots;
 mod text;
 mod value;
