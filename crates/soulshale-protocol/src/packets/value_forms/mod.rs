@@ -14,6 +14,13 @@ use crate::codec::{Error, Result};
 use crate::text::{Component, Style};
 use crate::value::{Names, PacketFields, PacketValue, get, int, put, variant_of, variant_tag};
 
+mod chat;
+mod commands;
+mod config;
+mod play;
+mod recipes;
+mod world;
+
 crate::value_enum!(Hand { MainHand, OffHand });
 crate::value_enum!(GameMode {
     Survival,
@@ -49,6 +56,18 @@ crate::value_packet!(SetPlayerInventory { slot, item });
 fn compound(tag: &Tag) -> Result<&Compound> {
     tag.as_compound()
         .ok_or(Error::Invalid("expected a compound"))
+}
+
+/// A compound of an enum variant with data: `{type: name, ..}`.
+fn typed(name: &str) -> Compound {
+    Compound::new().with("type", name)
+}
+
+/// The variant name of a [`typed`] compound.
+fn kind(c: &Compound) -> Result<&str> {
+    c.get("type")
+        .and_then(Tag::as_str)
+        .ok_or(Error::Invalid("missing field type"))
 }
 
 /// A field that may be left out, with its default.

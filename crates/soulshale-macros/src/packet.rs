@@ -220,6 +220,16 @@ fn fields_impl(
 ) -> TokenStream {
     let ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    // A newtype packet's value is its one field's compound itself.
+    let newtype = matches!(&input.data, Data::Struct(d) if matches!(&d.fields, Fields::Unnamed(f) if f.unnamed.len() == 1));
+    let (flatten, wrap) = if newtype {
+        (
+            quote!(let c = #krate::value::flatten_newtype(c);),
+            quote!(let c = &*#krate::value::wrap_newtype(c);),
+        )
+    } else {
+        (TokenStream::new(), TokenStream::new())
+    };
     quote! {
         #[allow(
             unused_imports,
@@ -233,6 +243,7 @@ fn fields_impl(
                 use #krate::value::{Structured as _, Wire as _};
                 let mut c = #krate::value::Compound::new();
                 #(#value_puts)*
+                #flatten
                 c
             }
 
@@ -241,6 +252,7 @@ fn fields_impl(
                 names: #krate::value::Names<'_>,
             ) -> #krate::codec::Result<Self> {
                 use #krate::value::{Structured as _, Wire as _};
+                #wrap
                 #(#value_gets)*
                 Ok(#construct)
             }

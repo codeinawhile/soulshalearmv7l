@@ -50,9 +50,17 @@ network::listen(true, packet_state::PLAY, title_id).handle(|packet| {
   serializer (`byte`, `int`, `float`, `string`, `component`, `optional_component`,
   `item_stack`, `boolean`, `block_state`, `pose`, `vector3`, `quaternion`, …); `index` is
   Vanilla's index of the server's version.
-- A field of a type without a value form yet is a byte array of its wire bytes; `encode`
+- Variants with data are compounds with a `type` (`boss_event` `operation: {type: "add", name,
+  progress, color, overlay, flags}`, slot displays, recipe displays, movement paths, waypoint
+  targets, command nodes); a packet with one wrapped field (`commands`, `client_information`,
+  `player_input`, `chat_session_update`, `seen_advancements`) is that field's compound itself.
+  Signatures and bit sets are byte arrays, item sets `#tag` or a list of items.
+- Every packet of every state has a value form. Payloads without structure the client could
+  read field by field stay byte arrays: chunk and light data (`level_chunk_with_light` and
+  `light_update` `data`, `chunks_biomes` `buffer`), particle options (`level_particles`
+  `particle.options`, `explode` `effects`), map colours, favicons and public keys. `encode`
   checks every body with the server's decoder, so a wrong value is `INVALID_ARGUMENT`, never a
-  broken packet. Packets without a value form are `UNSUPPORTED`; their raw bodies still work.
+  broken packet; `UNSUPPORTED` only answers a packet id the state does not have.
 - The calls run on the calling thread without world access, also in listeners, and cost
   nothing while no plugin makes them. C plugins pass `packet_value::SNBT` to use SNBT text
   instead of binary NBT.

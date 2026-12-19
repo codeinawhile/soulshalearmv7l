@@ -34,6 +34,21 @@ macro_rules! by_id {
             )*
             Err(crate::codec::Error::UnknownPacket { id })
         }
+
+        /// Every packet with a value form: (state, direction, name, fields kept as wire bytes).
+        #[cfg(test)]
+        pub(crate) fn all() -> Vec<(State, Direction, &'static str, Vec<&'static str>)> {
+            let mut v = Vec::new();
+            $($(
+                v.push((
+                    State::$state,
+                    Direction::$dir,
+                    <$ty as Packet>::NAME,
+                    <$ty as crate::value::PacketFields>::wire_fields(),
+                ));
+            )*)*
+            v
+        }
     };
 }
 
@@ -83,6 +98,7 @@ by_id! {
     Configuration Clientbound {
         configuration::clientbound::ClearDialog,
         configuration::clientbound::CodeOfConduct,
+        configuration::clientbound::Commands,
         configuration::clientbound::CookieRequest,
         configuration::clientbound::CustomPayload,
         configuration::clientbound::CustomReportDetails,
@@ -121,13 +137,17 @@ by_id! {
         play::serverbound::CommandSuggestion,
         play::serverbound::ConfigurationAcknowledged,
         play::serverbound::ContainerButtonClick,
+        play::serverbound::ContainerClick,
         play::serverbound::ContainerClose,
+        play::serverbound::ContainerSlotStateChanged,
         play::serverbound::CookieResponse,
         play::serverbound::CustomClickAction,
         play::serverbound::CustomPayload,
         play::serverbound::DebugSubscriptionRequest,
+        play::serverbound::EditBook,
         play::serverbound::EntityTagQuery,
         play::serverbound::Interact,
+        play::serverbound::JigsawGenerate,
         play::serverbound::KeepAlive,
         play::serverbound::LockDifficulty,
         play::serverbound::MovePlayerPos,
@@ -147,14 +167,26 @@ by_id! {
         play::serverbound::PlayerLoaded,
         play::serverbound::Pong,
         play::serverbound::Punch,
+        play::serverbound::RecipeBookChangeSettings,
         play::serverbound::RecipeBookSeenRecipe,
         play::serverbound::RenameItem,
         play::serverbound::ResourcePack,
         play::serverbound::SeenAdvancementsPacket,
         play::serverbound::SelectBundleItem,
         play::serverbound::SelectTrade,
+        play::serverbound::SetBeacon,
         play::serverbound::SetCarriedItem,
+        play::serverbound::SetCommandBlock,
+        play::serverbound::SetCommandMinecart,
+        play::serverbound::SetCreativeModeSlot,
+        play::serverbound::SetGameRule,
+        play::serverbound::SetJigsawBlock,
+        play::serverbound::SetStructureBlock,
+        play::serverbound::SetTestBlock,
+        play::serverbound::SignUpdate,
+        play::serverbound::SpectatorAction,
         play::serverbound::TeleportToEntity,
+        play::serverbound::TestInstanceBlockAction,
         play::serverbound::UseItem,
         play::serverbound::UseItemOn,
     }
@@ -166,11 +198,15 @@ by_id! {
         play::clientbound::AwardStats,
         play::clientbound::BlockChangedAck,
         play::clientbound::BlockDestruction,
+        play::clientbound::BlockEntityData,
+        play::clientbound::BlockEvent,
         play::clientbound::BlockUpdate,
+        play::clientbound::BossEvent,
         play::clientbound::BundleDelimiter,
         play::clientbound::ChangeDifficulty,
         play::clientbound::ChunkBatchFinished,
         play::clientbound::ChunkBatchStart,
+        play::clientbound::ChunksBiomes,
         play::clientbound::ClearDialog,
         play::clientbound::ClearTitles,
         play::clientbound::CommandSuggestions,
@@ -181,8 +217,10 @@ by_id! {
         play::clientbound::ContainerSetSlot,
         play::clientbound::CookieRequest,
         play::clientbound::Cooldown,
+        play::clientbound::CustomChatCompletions,
         play::clientbound::CustomPayload,
         play::clientbound::CustomReportDetails,
+        play::clientbound::DamageEvent,
         play::clientbound::DebugBlockValue,
         play::clientbound::DebugChunkValue,
         play::clientbound::DebugEntityValue,
@@ -193,22 +231,33 @@ by_id! {
         play::clientbound::DisguisedChat,
         play::clientbound::EntityEvent,
         play::clientbound::EntityPositionSync,
+        play::clientbound::Explode,
         play::clientbound::ForgetLevelChunk,
         play::clientbound::GameEvent,
+        play::clientbound::GameRuleValues,
+        play::clientbound::GameTestHighlightPos,
         play::clientbound::HurtAnimation,
         play::clientbound::InitializeBorder,
         play::clientbound::KeepAlive,
         play::clientbound::LevelChunkWithLight,
         play::clientbound::LevelEvent,
+        play::clientbound::LevelParticles,
+        play::clientbound::LightUpdate,
         play::clientbound::Login,
         play::clientbound::LowDiskSpaceWarning,
+        play::clientbound::MapItemData,
+        play::clientbound::MerchantOffers,
         play::clientbound::MountScreenOpen,
+        play::clientbound::MoveEntityPos,
+        play::clientbound::MoveEntityPosRot,
         play::clientbound::MoveEntityRot,
         play::clientbound::MoveMinecartAlongTrack,
         play::clientbound::MoveVehicleBack,
         play::clientbound::OpenBook,
         play::clientbound::OpenScreen,
+        play::clientbound::OpenSignEditor,
         play::clientbound::Ping,
+        play::clientbound::PlaceGhostRecipe,
         play::clientbound::PlayerAbilities,
         play::clientbound::PlayerChat,
         play::clientbound::PlayerCombatEnd,
@@ -222,13 +271,19 @@ by_id! {
         play::clientbound::PongResponse,
         play::clientbound::PostEffects,
         play::clientbound::ProjectilePower,
+        play::clientbound::RecipeBookAdd,
+        play::clientbound::RecipeBookRemove,
+        play::clientbound::RecipeBookSettings,
         play::clientbound::RemoveEntities,
         play::clientbound::RemoveMobEffect,
         play::clientbound::ResetScore,
         play::clientbound::ResourcePackPop,
         play::clientbound::ResourcePackPush,
+        play::clientbound::Respawn,
         play::clientbound::RotateHead,
+        play::clientbound::SectionBlocksUpdate,
         play::clientbound::SelectAdvancementsTab,
+        play::clientbound::ServerData,
         play::clientbound::ServerLinks,
         play::clientbound::SetActionBarText,
         play::clientbound::SetBorderCenter,
@@ -256,28 +311,43 @@ by_id! {
         play::clientbound::SetScore,
         play::clientbound::SetSimulationDistance,
         play::clientbound::SetSubtitleText,
+        play::clientbound::SetTime,
         play::clientbound::SetTitleText,
         play::clientbound::SetTitlesAnimation,
         play::clientbound::ShowDialog,
         play::clientbound::Sound,
+        play::clientbound::SoundDirect,
         play::clientbound::SoundEntity,
         play::clientbound::StartConfiguration,
+        play::clientbound::StopSound,
         play::clientbound::StoreCookie,
         play::clientbound::SwingAnimation,
         play::clientbound::SystemChat,
         play::clientbound::TabList,
+        play::clientbound::TagQuery,
         play::clientbound::TakeItemEntity,
         play::clientbound::TeleportEntity,
+        play::clientbound::TestInstanceBlockStatus,
         play::clientbound::TickingState,
         play::clientbound::TickingStep,
         play::clientbound::Transfer,
         play::clientbound::UpdateAdvancements,
+        play::clientbound::UpdateAttributes,
         play::clientbound::UpdateMobEffect,
+        play::clientbound::UpdateRecipes,
         play::clientbound::UpdateTags,
+        play::clientbound::Waypoint,
     }
 }
+
+/// Packets that may lack a value form or keep fields as wire bytes, each with the reason; empty
+/// while every packet has one.
+#[cfg(test)]
+const WITHOUT_VALUE_FORM: &[(&str, &str)] = &[];
+
 #[cfg(test)]
 mod tests {
+    use super::WITHOUT_VALUE_FORM;
     use super::play::clientbound as cb;
     use crate::codec::Encode;
     use crate::item::{InstalledRegistries, ItemStack};
@@ -291,10 +361,9 @@ mod tests {
     fn round_trip<P: Packet>(packet: &P, check: impl Fn(&Compound)) {
         let body = crate::frame::encode_body(packet);
         let names = &InstalledRegistries;
-        let value = decode_body(State::Play, Direction::Clientbound, &body, names).expect("decode");
+        let value = decode_body(P::STATE, P::DIRECTION, &body, names).expect("decode");
         check(&value);
-        let again =
-            encode_body(State::Play, Direction::Clientbound, P::ID, &value, names).expect("encode");
+        let again = encode_body(P::STATE, P::DIRECTION, P::ID, &value, names).expect("encode");
         assert_eq!(again, body, "{}: {value:?}", P::NAME);
     }
 
@@ -396,6 +465,243 @@ mod tests {
         );
     }
 
+    /// The entry `i` of list `name` of `c` as a compound.
+    fn nth<'a>(c: &'a Compound, name: &str, i: usize) -> &'a Compound {
+        match c.get(name) {
+            Some(Tag::List(l)) => l.0.get(i).and_then(Tag::as_compound).expect("entry"),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    fn str_of<'a>(c: &'a Compound, name: &str) -> Option<&'a str> {
+        c.get(name).and_then(Tag::as_str)
+    }
+
+    /// Part of [`hand_written_forms_round_trip`]: chat and recipe types.
+    fn chat_and_recipe_forms(stone: u16) {
+        use crate::chat::{ChatTypeBound, FilterMask, MessageSignature, PackedSignature};
+        use crate::recipe_display::{ItemSet, RecipeDisplay, RecipeDisplayEntry, SlotDisplay};
+        use crate::types::BitSet;
+
+        let sig = MessageSignature(Box::new([7; 256]));
+        round_trip(
+            &cb::PlayerChat {
+                global_index: 1,
+                sender: Uuid(2),
+                index: 0,
+                signature: Some(sig.clone()),
+                content: "hi".into(),
+                timestamp: 5,
+                salt: 6,
+                last_seen: vec![PackedSignature::Id(3), PackedSignature::Full(sig)],
+                unsigned_content: None,
+                filter_mask: FilterMask::PartiallyFiltered(BitSet(vec![1])),
+                chat_type: ChatTypeBound {
+                    chat_type: 0,
+                    name: Component::text("n"),
+                    target_name: None,
+                },
+            },
+            |v| {
+                let mask = v
+                    .get("filter_mask")
+                    .and_then(Tag::as_compound)
+                    .expect("mask");
+                assert_eq!(str_of(mask, "type"), Some("partially_filtered"));
+            },
+        );
+        let item = SlotDisplay::ItemStack(ItemStack::new(stone, 1));
+        round_trip(
+            &cb::RecipeBookAdd {
+                entries: vec![(
+                    RecipeDisplayEntry {
+                        id: 1,
+                        display: RecipeDisplay::Shaped {
+                            width: 1,
+                            height: 1,
+                            ingredients: vec![SlotDisplay::Tag(ItemSet {
+                                tag: Some("minecraft:planks".into()),
+                                items: Box::default(),
+                            })],
+                            result: item,
+                            station: SlotDisplay::Item(stone),
+                        },
+                        group: Some(2),
+                        category: 0,
+                        requirements: Some(vec![ItemSet::direct(vec![stone])]),
+                    },
+                    3,
+                )],
+                replace: true,
+            },
+            |v| {
+                let entry = nth(v, "entries", 0);
+                assert_eq!(entry.get("highlight"), Some(&Tag::Byte(1)));
+                let display = entry.get("display").and_then(Tag::as_compound).expect("d");
+                let tag = nth(display, "ingredients", 0);
+                assert_eq!(str_of(tag, "tag"), Some("#minecraft:planks"));
+            },
+        );
+        round_trip(
+            &super::handshake::Intention {
+                protocol_version: 1,
+                host: "h".into(),
+                port: 25565,
+                intent: super::handshake::Intent::Login,
+            },
+            |v| assert_eq!(str_of(v, "intent"), Some("login")),
+        );
+    }
+
+    /// The forms of hand-written codecs and of nested types round-trip too.
+    #[test]
+    fn hand_written_forms_round_trip() {
+        use crate::commands::{CommandTree, Node, NodeKind, Parser, ParserProps, Suggestions};
+        use crate::packets::common::{RegistryTags, TagEntries};
+        use crate::types::{Identifier, VarIntList};
+        use soulshale_data::names;
+
+        let stone = soulshale_data::registry::ITEM.id("stone").expect("stone");
+        let node = |kind, children, redirect: Option<i32>| Node {
+            kind,
+            executable: redirect.is_some(),
+            restricted: false,
+            children,
+            redirect,
+        };
+        let argument = NodeKind::Argument {
+            name: "x".into(),
+            parser: Parser {
+                name: names::command_argument_type::FLOAT,
+                props: ParserProps::Float {
+                    min: Some(0.5),
+                    max: None,
+                },
+            },
+            suggestions: Some(Suggestions::Type(
+                names::command_suggestion_type::ASK_SERVER,
+            )),
+        };
+        round_trip(
+            &cb::Commands(CommandTree {
+                nodes: vec![
+                    node(NodeKind::Root, vec![1], None),
+                    node(NodeKind::Literal("tp".into()), vec![2], None),
+                    node(argument, vec![], Some(0)),
+                ],
+                root: 0,
+            }),
+            |v| {
+                let parser = nth(v, "nodes", 2).get("parser").and_then(Tag::as_compound);
+                assert_eq!(
+                    parser.and_then(|p| str_of(p, "type")),
+                    Some("minecraft:float")
+                );
+            },
+        );
+        round_trip(
+            &cb::BossEvent {
+                id: Uuid(1),
+                operation: cb::BossEventOperation::Add {
+                    name: Component::text("b"),
+                    progress: 0.5,
+                    color: cb::BossBarColor::Red,
+                    overlay: cb::BossBarOverlay::Notched10,
+                    flags: cb::BossBarFlags {
+                        darken_screen: true,
+                        play_music: false,
+                        create_fog: true,
+                    },
+                },
+            },
+            |v| {
+                let op = v.get("operation").and_then(Tag::as_compound).expect("op");
+                assert_eq!(str_of(op, "type"), Some("add"));
+                assert_eq!(str_of(op, "overlay"), Some("notched10"));
+            },
+        );
+        round_trip(
+            &cb::MoveEntityPos {
+                entity_id: 3,
+                delta: cb::VecDelta::Stepped(vec![(1, [1, -2, 3]), (2, [4, 5, 6])], true),
+                on_ground: true,
+            },
+            |v| {
+                let delta = v.get("delta").and_then(Tag::as_compound).expect("delta");
+                assert_eq!(nth(delta, "steps", 1).get("ticks"), Some(&Tag::Int(2)));
+            },
+        );
+        let state = soulshale_data::block::BlockId::by_name("stone")
+            .expect("block")
+            .default_state();
+        let section = ((-2_i64 & 0x3F_FFFF) << 42) | (3 << 20) | (4 & 0xF_FFFF);
+        round_trip(
+            &cb::SectionBlocksUpdate {
+                section,
+                changes: vec![(i64::from(state.0) << 12) | (1 << 8) | (2 << 4) | 3],
+            },
+            |v| {
+                assert_eq!(v.get("section"), Some(&Tag::IntArray(vec![-2, 4, 3])));
+                let change = nth(v, "changes", 0);
+                assert_eq!(change.get("pos"), Some(&Tag::IntArray(vec![1, 3, 2])));
+                assert_eq!(str_of(change, "state"), Some("minecraft:stone"));
+            },
+        );
+        let mut body = Vec::new();
+        for v in [5, 1, 0] {
+            crate::codec::write_varint(&mut body, v);
+        }
+        body.extend_from_slice(&20.0_f64.to_be_bytes());
+        crate::codec::write_varint(&mut body, 1);
+        Identifier::vanilla("test").encode(&mut body);
+        body.extend_from_slice(&1.5_f64.to_be_bytes());
+        crate::codec::write_varint(&mut body, 1);
+        round_trip(&cb::UpdateAttributes { body }, |v| {
+            let modifier = nth(nth(v, "attributes", 0), "modifiers", 0);
+            assert_eq!(str_of(modifier, "operation"), Some("add_multiplied_base"));
+        });
+        chat_and_recipe_forms(stone);
+        round_trip(
+            &super::play::serverbound::ContainerClick {
+                container_id: 1,
+                state_id: 2,
+                slot: 3,
+                button: 0,
+                input: super::play::serverbound::ContainerInput::QuickMove,
+                changed: vec![(5, super::play::serverbound::HashedStack { item: None })],
+                carried: super::play::serverbound::HashedStack {
+                    item: Some(super::play::serverbound::HashedItem {
+                        item: i32::from(stone),
+                        count: 2,
+                        added: vec![(1, 123)],
+                        removed: vec![2],
+                    }),
+                },
+            },
+            |v| assert_eq!(str_of(v, "input"), Some("quick_move")),
+        );
+        round_trip(
+            &super::configuration::clientbound::UpdateTags {
+                registries: vec![RegistryTags {
+                    registry: Identifier::vanilla("item"),
+                    tags: vec![TagEntries {
+                        name: Identifier::vanilla("planks"),
+                        entries: VarIntList(vec![i32::from(stone)]),
+                    }],
+                }],
+            },
+            |v| {
+                let tag = nth(nth(v, "registries", 0), "tags", 0);
+                assert_eq!(
+                    tag.get("entries"),
+                    Some(&Tag::List(soulshale_nbt::List(vec![Tag::String(
+                        "minecraft:stone".into()
+                    )])))
+                );
+            },
+        );
+    }
+
     #[test]
     fn entity_data_items_have_names() {
         let mut items = vec![0u8, 0, 0x40, 2, 6, 1];
@@ -423,6 +729,86 @@ mod tests {
                     .and_then(|c| c.get("value"));
                 assert_eq!(pose.and_then(Tag::as_str), Some("crouching"));
             },
+        );
+    }
+
+    /// Every packet of the protocol has a value form without wire byte fields, except those
+    /// listed with the reason they cannot have one.
+    #[test]
+    fn every_packet_has_a_value_form() {
+        use crate::ids;
+        let all = super::all();
+        let tables: [(State, Direction, &[&str]); 9] = [
+            (
+                State::Handshake,
+                Direction::Serverbound,
+                &ids::handshake::serverbound::NAMES,
+            ),
+            (
+                State::Status,
+                Direction::Serverbound,
+                &ids::status::serverbound::NAMES,
+            ),
+            (
+                State::Status,
+                Direction::Clientbound,
+                &ids::status::clientbound::NAMES,
+            ),
+            (
+                State::Login,
+                Direction::Serverbound,
+                &ids::login::serverbound::NAMES,
+            ),
+            (
+                State::Login,
+                Direction::Clientbound,
+                &ids::login::clientbound::NAMES,
+            ),
+            (
+                State::Configuration,
+                Direction::Serverbound,
+                &ids::configuration::serverbound::NAMES,
+            ),
+            (
+                State::Configuration,
+                Direction::Clientbound,
+                &ids::configuration::clientbound::NAMES,
+            ),
+            (
+                State::Play,
+                Direction::Serverbound,
+                &ids::play::serverbound::NAMES,
+            ),
+            (
+                State::Play,
+                Direction::Clientbound,
+                &ids::play::clientbound::NAMES,
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (state, dir, names) in tables {
+            for name in names {
+                let name = name.trim_start_matches("minecraft:");
+                let excused = WITHOUT_VALUE_FORM.iter().any(|(n, _)| *n == name);
+                match all
+                    .iter()
+                    .find(|(s, d, n, _)| *s == state && *d == dir && *n == name)
+                {
+                    None if !excused => {
+                        wrong.push(format!("{state:?} {dir:?} {name}: no value form"));
+                    }
+                    Some((.., wire)) if !wire.is_empty() && !excused => {
+                        wrong.push(format!("{state:?} {dir:?} {name}: wire fields {wire:?}"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} packets:\n{}",
+            wrong.len(),
+            wrong.join("\n")
         );
     }
 

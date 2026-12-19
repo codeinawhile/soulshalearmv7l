@@ -261,16 +261,29 @@ pub fn variant_of(tag: &Tag, variants: &[&str]) -> Option<usize> {
     }
 }
 
-/// Implements [`PacketValue`] for a struct by its named fields, as a compound.
+/// Implements [`PacketValue`] for a struct by its named fields, as a compound; `field = REG`
+/// writes a registry id field by entry name ([`RegistryField`]).
 #[macro_export]
 #[doc(hidden)]
 macro_rules! value_struct {
-    ($ty:ty { $($f:ident),* $(,)? }) => {
+    (@put $c:ident, $v:expr, $f:ident, $names:ident) => {
+        $crate::value::put(&mut $c, stringify!($f), &$v, $names)
+    };
+    (@put $c:ident, $v:expr, $f:ident, $names:ident, $reg:expr) => {
+        $crate::value::RegistryField::put_reg(&$v, &mut $c, stringify!($f), $reg, $names)
+    };
+    (@get $c:ident, $f:ident, $names:ident) => {
+        $crate::value::get($c, stringify!($f), concat!("missing field ", stringify!($f)), $names)?
+    };
+    (@get $c:ident, $f:ident, $names:ident, $reg:expr) => {
+        $crate::value::RegistryField::get_reg($c, stringify!($f), $reg, concat!("missing field ", stringify!($f)), $names)?
+    };
+    ($ty:ty { $($f:ident $(= $reg:expr)?),* $(,)? }) => {
         impl $crate::value::PacketValue for $ty {
             fn to_tag(&self, names: $crate::value::Names<'_>) -> $crate::value::Tag {
                 #[allow(unused_mut, reason = "a struct without fields writes none")]
                 let mut c = $crate::value::Compound::new();
-                $($crate::value::put(&mut c, stringify!($f), &self.$f, names);)*
+                $($crate::value_struct!(@put c, self.$f, $f, names $(, $reg)?);)*
                 $crate::value::Tag::Compound(c)
             }
 
@@ -278,7 +291,7 @@ macro_rules! value_struct {
             fn from_tag(tag: &$crate::value::Tag, names: $crate::value::Names<'_>) -> $crate::codec::Result<Self> {
                 let c = tag.as_compound().ok_or($crate::codec::Error::Invalid("expected a compound"))?;
                 Ok(Self {
-                    $($f: $crate::value::get(c, stringify!($f), concat!("missing field ", stringify!($f)), names)?,)*
+                    $($f: $crate::value_struct!(@get c, $f, names $(, $reg)?),)*
                 })
             }
         }
@@ -290,8 +303,8 @@ macro_rules! value_struct {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! value_packet {
-    ($ty:ty { $($f:ident),* $(,)? }) => {
-        $crate::value_struct!($ty { $($f),* });
+    ($ty:ty { $($f:ident $(= $reg:expr)?),* $(,)? }) => {
+        $crate::value_struct!($ty { $($f $(= $reg)?),* });
 
         impl $crate::value::PacketFields for $ty {
             fn to_value(&self, names: $crate::value::Names<'_>) -> $crate::value::Compound {
@@ -395,7 +408,22 @@ macro_rules! int_value {
     )*};
 }
 
-int_value!(u8 => Short(i16), i16 => Short(i16), u16 => Int(i32), u32 => Long(i64));
+int_value!(i16 => Short(i16), u16 => Int(i32), u32 => Long(i64));
+
+impl PacketValue for u8 {
+    fn to_tag(&self, _: Names<'_>) -> Tag {
+        Tag::Short(i16::from(*self))
+    }
+    fn from_tag(tag: &Tag, _: Names<'_>) -> Result<Self> {
+        u8::try_from(int(tag)?).map_err(|_| Error::Invalid("u8 out of range"))
+    }
+    fn list_to_tag(items: &[Self], _: Names<'_>) -> Tag {
+        bytes_tag(items)
+    }
+    fn list_from_tag(tag: &Tag, _: Names<'_>) -> Result<Vec<Self>> {
+        tag_bytes(tag)
+    }
+}
 
 impl PacketValue for i8 {
     fn to_tag(&self, _: Names<'_>) -> Tag {
@@ -811,23 +839,55 @@ impl PacketValue for ItemStack {
 
 /// The NBT form of a component patch, and the values without one as wire bytes.
 fn patch_to_nbt(patch: &ComponentPatch, names: Names<'_>) -> (Compound, Compound) {
-    let mut c = Compound::new();
-    let mut wire = Compound::new();
-    for (t, value) in &patch.added {
-        let Some(name) = crate::components_nbt::type_name(*t) else {
-            continue;
-        };
-        match crate::components_nbt::to_nbt(*t, value, names) {
-            Ok(tag) => c.insert(name, tag),
-            Err(_) => wire.insert(name, bytes_tag(value)),
-        }
-    }
+    let (mut c, wire) = components_to_nbt(patch.added.iter().map(|(t, v)| (*t, &**v)), names);
     for t in &patch.removed {
         if let Some(name) = crate::components_nbt::type_name(*t) {
             c.insert(format!("!{name}"), Compound::new());
         }
     }
     (c, wire)
+}
+
+/// Component values (type id, wire value) by type name: their NBT form, and the values without
+/// one as wire bytes.
+pub fn components_to_nbt<'a>(
+    values: impl Iterator<Item = (u16, &'a [u8])>,
+    names: Names<'_>,
+) -> (Compound, Compound) {
+    let mut c = Compound::new();
+    let mut wire = Compound::new();
+    for (t, value) in values {
+        let Some(name) = crate::components_nbt::type_name(t) else {
+            continue;
+        };
+        match crate::components_nbt::to_nbt(t, value, names) {
+            Ok(tag) => c.insert(name, tag),
+            Err(_) => wire.insert(name, bytes_tag(value)),
+        }
+    }
+    (c, wire)
+}
+
+/// Component values from their forms of [`components_to_nbt`], validated.
+pub fn components_from_nbt(
+    components: Option<&Compound>,
+    wire: Option<&Compound>,
+    names: Names<'_>,
+) -> Result<Vec<(u16, Box<[u8]>)>> {
+    let mut out = Vec::new();
+    for (name, value) in components.into_iter().flat_map(Compound::iter) {
+        let t = crate::components_nbt::type_by_name(name)
+            .ok_or(Error::Invalid("unknown component type"))?;
+        out.push((t, crate::components_nbt::from_nbt(t, value, names)?));
+    }
+    for (name, value) in wire.into_iter().flat_map(Compound::iter) {
+        let t = crate::components_nbt::type_by_name(name)
+            .ok_or(Error::Invalid("unknown component type"))?;
+        let bytes = tag_bytes(value)?;
+        crate::components::validate(t, &bytes, names)?;
+        out.push((t, bytes.into_boxed_slice()));
+    }
+    Ok(out)
 }
 
 // ---- registries and block states ------------------------------------------------------------
@@ -888,6 +948,118 @@ macro_rules! registry_id {
 
 registry_id!(i32, u16, u8);
 
+/// A registry id field, a list of them or an optional one, written by entry name.
+pub trait RegistryField: Sized {
+    /// Writes field `name` (nothing for an absent option).
+    fn put_reg(&self, c: &mut Compound, name: &str, registry: &str, names: Names<'_>);
+    /// Reads field `name`.
+    fn get_reg(
+        c: &Compound,
+        name: &str,
+        registry: &str,
+        missing: &'static str,
+        names: Names<'_>,
+    ) -> Result<Self>;
+}
+
+impl<T: RegistryId> RegistryField for T {
+    fn put_reg(&self, c: &mut Compound, name: &str, registry: &str, names: Names<'_>) {
+        put_registry(c, name, registry, *self, names);
+    }
+    fn get_reg(
+        c: &Compound,
+        name: &str,
+        registry: &str,
+        missing: &'static str,
+        names: Names<'_>,
+    ) -> Result<Self> {
+        get_registry(c, name, registry, missing, names)
+    }
+}
+
+impl<T: RegistryId> RegistryField for Option<T> {
+    fn put_reg(&self, c: &mut Compound, name: &str, registry: &str, names: Names<'_>) {
+        if let Some(v) = self {
+            put_registry(c, name, registry, *v, names);
+        }
+    }
+    fn get_reg(
+        c: &Compound,
+        name: &str,
+        registry: &str,
+        missing: &'static str,
+        names: Names<'_>,
+    ) -> Result<Self> {
+        if c.get(name).is_none() {
+            return Ok(None);
+        }
+        get_registry(c, name, registry, missing, names).map(Some)
+    }
+}
+
+impl<T: RegistryId> RegistryField for Vec<T> {
+    fn put_reg(&self, c: &mut Compound, name: &str, registry: &str, names: Names<'_>) {
+        let tags = self
+            .iter()
+            .map(|v| registry_tag(registry, v.to_i64(), names));
+        c.insert(name, Tag::List(List(tags.collect())));
+    }
+    fn get_reg(
+        c: &Compound,
+        name: &str,
+        registry: &str,
+        missing: &'static str,
+        names: Names<'_>,
+    ) -> Result<Self> {
+        let Some(Tag::List(list)) = c.get(name) else {
+            return Err(Error::Invalid(missing));
+        };
+        list.0
+            .iter()
+            .map(|t| T::from_i64(registry_id(registry, t, names)?))
+            .collect()
+    }
+}
+
+/// The variant names of a pseudo registry `enum:a,b,c` (an enum by its names in id order).
+fn enum_variants(registry: &str) -> Option<std::str::Split<'_, char>> {
+    registry.strip_prefix("enum:").map(|list| list.split(','))
+}
+
+/// The form of an id of `registry` (or of [`BLOCK_STATE`], or of an `enum:a,b,c` list).
+pub fn registry_tag(registry: &str, id: i64, names: Names<'_>) -> Tag {
+    if let Some(mut variants) = enum_variants(registry) {
+        let name = usize::try_from(id).ok().and_then(|i| variants.nth(i));
+        return name.map_or_else(
+            || i32::try_from(id).map_or(Tag::Long(id), Tag::Int),
+            |n| Tag::String(n.to_owned()),
+        );
+    }
+    if registry == BLOCK_STATE {
+        block_state_tag(id)
+    } else {
+        registry_to_tag(registry, id, names)
+    }
+}
+
+/// The id of `registry` (or of [`BLOCK_STATE`], or of an `enum:a,b,c` list) in `tag`.
+pub fn registry_id(registry: &str, tag: &Tag, names: Names<'_>) -> Result<i64> {
+    if let Some(mut variants) = enum_variants(registry) {
+        let Some(name) = tag.as_str() else {
+            return int(tag);
+        };
+        return variants
+            .position(|v| v == name)
+            .and_then(|i| i64::try_from(i).ok())
+            .ok_or(Error::Invalid("unknown variant name"));
+    }
+    if registry == BLOCK_STATE {
+        block_state_id(tag)
+    } else {
+        registry_from_tag(registry, tag, names)
+    }
+}
+
 /// Writes registry id field `name`.
 pub fn put_registry<T: RegistryId>(
     c: &mut Compound,
@@ -896,12 +1068,7 @@ pub fn put_registry<T: RegistryId>(
     v: T,
     names: Names<'_>,
 ) {
-    let tag = if registry == BLOCK_STATE {
-        block_state_tag(v.to_i64())
-    } else {
-        registry_to_tag(registry, v.to_i64(), names)
-    };
-    c.insert(name, tag);
+    c.insert(name, registry_tag(registry, v.to_i64(), names));
 }
 
 /// Reads registry id field `name`.
@@ -913,12 +1080,7 @@ pub fn get_registry<T: RegistryId>(
     names: Names<'_>,
 ) -> Result<T> {
     let tag = c.get(name).ok_or(Error::Invalid(missing))?;
-    let id = if registry == BLOCK_STATE {
-        block_state_id(tag)?
-    } else {
-        registry_from_tag(registry, tag, names)?
-    };
-    T::from_i64(id)
+    T::from_i64(registry_id(registry, tag, names)?)
 }
 
 /// The pseudo registry of block states in `#[field(registry = ..)]`.
@@ -975,6 +1137,24 @@ pub fn block_state_id(tag: &Tag) -> Result<i64> {
             .ok_or(Error::Invalid("unknown block state property"))?;
     }
     Ok(i64::from(state.0))
+}
+
+/// The value of a newtype packet: the compound of its one field `f0` itself.
+pub fn flatten_newtype(mut c: Compound) -> Compound {
+    match c.remove("f0") {
+        Some(Tag::Compound(inner)) => inner,
+        Some(other) => c.with("f0", other),
+        None => c,
+    }
+}
+
+/// The fields of a newtype packet from its value ([`flatten_newtype`]).
+pub fn wrap_newtype(c: &Compound) -> Cow<'_, Compound> {
+    if c.get("f0").is_some() {
+        Cow::Borrowed(c)
+    } else {
+        Cow::Owned(Compound::new().with("f0", Tag::Compound(c.clone())))
+    }
 }
 
 // ---- packets by id ----------------------------------------------------------------------------
