@@ -30,7 +30,31 @@ struct Limits {
     /// Chunk delivery of Soulshale's servers in [`CHUNK_SCENARIOS`]: per step metric (a path
     /// into the step, dots between the keys), how far it may rise beyond the band.
     chunk_slack: Vec<(String, f64)>,
+    /// Findings of single results that are known limits (`known_limit`): reported, not red.
+    known: Vec<KnownLimit>,
 }
+
+/// A known limit of one server in one scenario and hardware profile: its finding is printed as
+/// [`EXCEPTED`] with the reason instead of making the run red.
+struct KnownLimit {
+    scenario: String,
+    server: String,
+    profile: String,
+    finding: KnownFinding,
+    reason: String,
+}
+
+/// The one finding a [`KnownLimit`] excepts.
+#[derive(Clone, Copy, PartialEq)]
+enum KnownFinding {
+    /// The repeated runs spread more than `max_spread_percent`.
+    Spread,
+    /// The ramp failed at the same step as in the published run.
+    FailedAsPublished,
+}
+
+/// The prefix of an excepted finding: printed, but the run stays normal.
+const EXCEPTED: &str = "known limit, excepted: ";
 
 /// The scenarios whose steps the chunk delivery gate checks ([`chunk_steps`]).
 const CHUNK_SCENARIOS: [&str; 2] = ["flight", "paths"];
@@ -77,7 +101,54 @@ fn limits(root: &Path) -> Result<Limits> {
             .flatten()
             .filter_map(|(k, v)| Some((k.clone(), number(v)?)))
             .collect(),
+        known: known_limits(&table).map_err(|e| format!("{}: {e}", path.display()))?,
     })
+}
+
+/// The `known_limit` entries of the gate file; each names a scenario, a server, a hardware
+/// profile, the finding and a reason.
+fn known_limits(table: &toml::Table) -> Result<Vec<KnownLimit>> {
+    let Some(entries) = table.get("known_limit") else {
+        return Ok(Vec::new());
+    };
+    let entries = entries
+        .as_array()
+        .ok_or("`known_limit` must be an array of tables")?;
+    entries
+        .iter()
+        .map(|entry| {
+            let text = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(toml::Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("known_limit: `{key}` (a text) is missing"))
+            };
+            let scenario = text("scenario")?;
+            let server = text("server")?;
+            if !SCENARIOS
+                .iter()
+                .any(|s| s.name == scenario && s.servers.contains(&server.as_str()))
+            {
+                return Err(format!(
+                    "known_limit: no server `{server}` in scenario `{scenario}`"
+                ));
+            }
+            let finding = match text("finding")?.as_str() {
+                "spread" => KnownFinding::Spread,
+                "failed-as-published" => KnownFinding::FailedAsPublished,
+                other => return Err(format!("known_limit: unknown finding `{other}`")),
+            };
+            Ok(KnownLimit {
+                scenario,
+                server,
+                profile: text("profile")?,
+                finding,
+                reason: text("reason")?,
+            })
+        })
+        .collect()
 }
 
 impl Limits {
@@ -93,6 +164,26 @@ impl Limits {
             .get(scenario)
             .and_then(number)
             .unwrap_or(self.regression_percent)
+    }
+
+    /// The reason of the known limit that excepts `finding` of `server`'s result `r` in
+    /// `scenario`, if one does.
+    fn known(
+        &self,
+        scenario: &str,
+        server: &str,
+        r: &Value,
+        finding: KnownFinding,
+    ) -> Option<&str> {
+        self.known
+            .iter()
+            .find(|k| {
+                k.scenario == scenario
+                    && k.server == server
+                    && r["limits"]["profile"] == k.profile.as_str()
+                    && k.finding == finding
+            })
+            .map(|k| k.reason.as_str())
     }
 
     /// The regression limit of one metric of a scenario, when it has its own.
@@ -199,11 +290,17 @@ pub(super) fn gate(root: &Path, args: &[&str]) -> Result<()> {
         check_storm_history(&history_path, &mut history, &run)?;
     }
     regressions(&limits, &run, &history, only.as_deref(), &mut findings);
+    let (excepted, findings): (Vec<_>, Vec<_>) =
+        findings.into_iter().partition(|f| f.starts_with(EXCEPTED));
+    for e in &excepted {
+        println!("gate: {e}");
+    }
     if findings.is_empty() {
         println!(
-            "gate: normal (run {} against the published run {})",
+            "gate: normal (run {} against the published run {}, {} known limits excepted)",
             run["date"].as_str().unwrap_or("?"),
             baseline["date"].as_str().unwrap_or("?"),
+            excepted.len(),
         );
         return Ok(());
     }
@@ -336,6 +433,7 @@ fn result(
     let built_stop = built
         && reference
         && (stopped.is_some() || status == "error" && super::measure::stop_reason(note).is_some());
+    let known_stop = known_stop(limits, name, server, (r, old));
     match status {
         "ok" => {}
         "failed" if stopped.is_some() => {
@@ -347,6 +445,10 @@ fn result(
         // A capacity scenario's limit (`failed at N players`) or an unsupported command is
         // normal outside 1c1g when the published run had the same.
         "failed" | "unsupported" if !small && old_status == Some(status) => {}
+        "failed" if let Some((step, why)) = known_stop => findings.push(format!(
+            "{EXCEPTED}{at}: failed at {} players like the published run ({note}): {why}",
+            step["target"]
+        )),
         "error" => findings.push(format!("{at}: crashed or timed out ({note})")),
         _ => findings.push(format!(
             "{at}: {status} ({note}), the published run had {}",
@@ -364,14 +466,7 @@ fn result(
             r["load"]["host_load_per_cpu"], r["load"]["steal_percent"]
         ));
     }
-    if let Some(spread) = r["repeats"]["deviation_percent"].as_f64()
-        && spread > limits.max_spread_percent
-    {
-        findings.push(format!(
-            "{at}: repeated runs spread {spread} % (limit {} %)",
-            limits.max_spread_percent
-        ));
-    }
+    findings.extend(spread(limits, (name, server), r));
     let failed_bots = |r: &Value| -> u64 {
         r["steps"]
             .as_array()
@@ -384,7 +479,7 @@ fn result(
         chunk_steps(limits, &at, r, old, findings);
     }
     let mut measured = r["steps"].as_array().map_or(&[][..], Vec::as_slice);
-    if let Some(stopped) = stopped {
+    if let Some(stopped) = stopped.or(known_stop.map(|(step, _)| step)) {
         let at = measured
             .iter()
             .position(|s| s["target"] == stopped["target"] && s["movement"] == stopped["movement"]);
@@ -393,7 +488,7 @@ fn result(
     if small
         && let super::Kind::Players { steps, .. } | super::Kind::Weak { steps, .. } = &scenario.kind
         && (measured.len() > steps.len()
-            || (stopped.is_none() && measured.len() != steps.len())
+            || (stopped.is_none() && known_stop.is_none() && measured.len() != steps.len())
             || measured
                 .iter()
                 .zip(*steps)
@@ -469,6 +564,49 @@ fn result(
         }
         _ => {}
     }
+}
+
+/// Repeated runs that spread beyond `max_spread_percent`; excepted for a known limit (`spread`).
+fn spread(limits: &Limits, (name, server): (&str, &str), r: &Value) -> Option<String> {
+    let spread = r["repeats"]["deviation_percent"].as_f64()?;
+    if spread <= limits.max_spread_percent {
+        return None;
+    }
+    let finding = format!(
+        "{name}/{server}: repeated runs spread {spread} % (limit {} %)",
+        limits.max_spread_percent
+    );
+    Some(match limits.known(name, server, r, KnownFinding::Spread) {
+        Some(why) => format!("{EXCEPTED}{finding}: {why}"),
+        None => finding,
+    })
+}
+
+/// A failed ramp that is a known limit (`failed-as-published`): the step where the server stopped
+/// and the reason, when the published result stopped at the same step (players and movement).
+/// A ramp that fails earlier than the published one is no known limit.
+fn known_stop<'a>(
+    limits: &'a Limits,
+    name: &str,
+    server: &str,
+    (r, old): (&'a Value, &Value),
+) -> Option<(&'a Value, &'a str)> {
+    fn stop(r: &Value) -> Option<&Value> {
+        r["steps"]
+            .as_array()?
+            .iter()
+            .find(|s| s["server_stopped"] == true)
+    }
+    let (step, was) = (stop(r)?, stop(old)?);
+    if r["status"] != "failed"
+        || old["status"] != "failed"
+        || step["target"] != was["target"]
+        || step["movement"] != was["movement"]
+    {
+        return None;
+    }
+    let why = limits.known(name, server, r, KnownFinding::FailedAsPublished)?;
+    Some((step, why))
 }
 
 /// Chunk delivery of every step the published result measured too (same players and movement):
@@ -763,4 +901,74 @@ fn storm_needs_two_complete_waves_with_bot_headroom() {
     r["steps"][0] = wave(1000);
     r["steps"][1]["bots_cpu_percent"] = json!(199.88);
     assert!(super::headline(storm, &r).is_null());
+}
+
+#[test]
+fn known_limits_are_reported_but_only_their_own_finding_is_excepted() {
+    use serde_json::json;
+
+    let limits = limits(&crate::repo_root()).unwrap();
+    let findings = |name: &str, server: &str, r: &Value, old: &Value| {
+        let scenario = SCENARIOS.iter().find(|s| s.name == name).unwrap();
+        let mut findings = Vec::new();
+        result(
+            &limits,
+            scenario,
+            server,
+            (r, old),
+            (None, None),
+            &mut findings,
+        );
+        let (excepted, red): (Vec<_>, Vec<_>) =
+            findings.into_iter().partition(|f| f.starts_with(EXCEPTED));
+        (excepted.len(), red.len())
+    };
+    let small = json!({"profile": "1c1g"});
+    let spread = json!({"status": "ok", "limits": small, "headline": 8.52, "profile": "balanced",
+    "repeats": {"deviation_percent": 36.74}, "steps": [
+        {"target": 1, "players": 1, "movement": "straight:sprint"},
+        {"target": 1, "players": 1, "movement": "straight:10"}
+    ]});
+    assert_eq!(
+        findings("weak", "soulshale-paper", &spread, &spread),
+        (1, 0)
+    );
+    assert_eq!(findings("weak", "soulshale", &spread, &spread), (0, 1));
+    let mut other = spread.clone();
+    other["limits"]["profile"] = json!("4c8g");
+    assert_eq!(findings("weak", "soulshale-paper", &other, &other), (0, 1));
+    // The spread is excepted, a change beyond the band is not.
+    let mut moved = spread.clone();
+    moved["headline"] = json!(20.0);
+    assert_eq!(findings("weak", "soulshale-paper", &moved, &spread), (1, 1));
+
+    let step = |target: u64, stopped: bool| {
+        json!({"target": target, "players": if stopped { 0 } else { target }, "movement": "random",
+            "failed": 0, "server_stopped": stopped, "mspt": {"p95": if stopped { Value::Null } else { json!(10.0) }}})
+    };
+    let ramp = |stop_at: u64| {
+        let steps: Vec<Value> = [100, 500, 1000, 2000, 2500]
+            .into_iter()
+            .take_while(|&t| t <= stop_at)
+            .map(|t| step(t, t == stop_at))
+            .collect();
+        json!({"status": "failed", "limits": small, "headline": 100, "steps": steps,
+            "note": format!("failed at {stop_at} players")})
+    };
+    assert_eq!(
+        findings("dense", "soulshale", &ramp(2500), &ramp(2500)),
+        (1, 0)
+    );
+    assert_eq!(
+        findings("dense", "soulshale-paper", &ramp(2500), &ramp(2500)).0,
+        0
+    );
+    // Failing earlier than the published run, or slower before the stop, stays red.
+    assert_eq!(
+        findings("dense", "soulshale", &ramp(2000), &ramp(2500)).0,
+        0
+    );
+    let mut slower = ramp(2500);
+    slower["steps"][1]["mspt"]["p95"] = json!(20.0);
+    assert_eq!(findings("dense", "soulshale", &slower, &ramp(2500)), (1, 1));
 }
