@@ -57,8 +57,8 @@ fn a_kill_outside_the_tick_awards_the_killer_once_at_once() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A player killed by a player outside the tick: the victim's `ENTITY_KILLED_BY` and the
-/// killer's `PLAYER_KILLS` once inside the call, no `ENTITY_KILLED` of a player
+/// A player killed by a player outside the tick: the victim's `ENTITY_KILLED_BY`, its
+/// `deathCount` and the killer's `PLAYER_KILLS` and `playerKillCount` once inside the call, no `ENTITY_KILLED` of a player
 /// (`ServerPlayer.die` calls no `killedEntity`); the delivery and the next ticks add nothing.
 #[test]
 fn a_player_kill_outside_the_tick_awards_both_once_at_once() {
@@ -88,6 +88,13 @@ fn a_player_kill_outside_the_tick_awards_both_once_at_once() {
         (k.get(player_kills), k.get(killed), v.get(killed_by))
     };
     assert_eq!(stats(&mut server), (0, 0, 0));
+    server.run_console_command("scoreboard objectives add deaths deathCount");
+    server.run_console_command("scoreboard objectives add kills playerKillCount");
+    let scores = |server: &mut Server| {
+        let board = server.global.systems.game.scoreboard();
+        let score = |holder, objective| board.score(holder, objective).map(|s| s.value);
+        (score("Victim", "deaths"), score("Killer", "kills"))
+    };
     {
         let mut worlds = lent::LentWorlds::new(&mut server);
         worlds.lend();
@@ -115,10 +122,13 @@ fn a_player_kill_outside_the_tick_awards_both_once_at_once() {
         ));
     }
     assert_eq!(stats(&mut server), (1, 0, 1));
+    // `ServerPlayer.die` counts the death and the kill inside the call, once.
+    assert_eq!(scores(&mut server), (Some(1), Some(1)));
     for _ in 0..3 {
         server.step_once();
     }
     assert_eq!(stats(&mut server), (1, 0, 1));
+    assert_eq!(scores(&mut server), (Some(1), Some(1)));
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

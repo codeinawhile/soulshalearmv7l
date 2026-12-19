@@ -1,13 +1,14 @@
 //! `LivingEntity.die` and `ServerPlayer.die` with a player's kill credit: the killer's
 //! `awardKillScore` (kill counts, `MOB_KILLS` or `PLAYER_KILLS`, `PLAYER_KILLED_ENTITY`) and a
-//! mob's `killedEntity` (`ENTITY_KILLED`) run inside the death, as in Vanilla: the statistic
-//! events and the advancement events of the kill fire before the drops' spawn events.
+//! mob's `killedEntity` (`ENTITY_KILLED`) run inside the death, as in Vanilla: a mob's before
+//! the drops' spawn events, a player's after them, behind its death message and before its
+//! death count.
 
 use std::sync::Arc;
 
 use soulshale_game::hooks::StatEventsExt as _;
 use soulshale_game::level::Level;
-use soulshale_game::survival::Effect;
+use soulshale_game::survival::{Effect, Rule};
 use soulshale_world::entity::EntityId;
 
 use crate::global::Global;
@@ -15,10 +16,9 @@ use crate::global::Global;
 /// Awards the kills among `effects` at once, before their drops enter the world, in
 /// `LivingEntity.die`'s order. A mob's death leaves `effects`: the kill counts and `MOB_KILLS`,
 /// the statistic events, the killer's advancement triggers with their events and rewards,
-/// then `ENTITY_KILLED`. A player killed by a player of this world keeps its death message and
-/// death count for the delivery, which then runs without the killer: the victim's
-/// `ENTITY_KILLED_BY`, its `ENTITY_KILLED_PLAYER`, the killer's `PLAYER_KILLS` and
-/// `PLAYER_KILLED_ENTITY` come here. Each kill is awarded once.
+/// then `ENTITY_KILLED`. A player's death sends its death message to the others and, with
+/// `forgive_dead_players`, calms the neutral mobs (`tellNeutralMobsThatIDied`); the rest of it
+/// follows its drops ([`spawn_with_deaths`]). Each kill is awarded once.
 pub(super) fn award_now(
     level: &mut Level,
     global: &Global,
@@ -26,13 +26,13 @@ pub(super) fn award_now(
     dimension: &str,
     effects: &mut Vec<Effect>,
 ) {
+    let forgive = global.world.level.rules().bool(Rule::FORGIVE_DEAD_PLAYERS);
     let mut i = 0;
     while i < effects.len() {
         let Effect::Died {
             victim,
             removed_victim,
-            killer,
-            killer_kind,
+            message,
             ..
         } = &mut effects[i]
         else {
@@ -41,15 +41,100 @@ pub(super) fn award_now(
         };
         if removed_victim.is_none() && level.entities.player(*victim).is_some() {
             let victim = *victim;
-            if let Some(k) = killer.take().filter(|&k| k != victim) {
-                *killer_kind = None;
-                award_player_kill(level, global, frame, dimension, victim, k);
+            if let Some(message) = message.take() {
+                crate::scoreboard::death_message(
+                    &global.parts(),
+                    &|m| log::info!("System chat: {}", global.edge.english(m)),
+                    &level.entities,
+                    victim,
+                    &message,
+                );
+            }
+            if forgive {
+                soulshale_game::mob::tell_neutral_mobs_player_died(&mut level.entities, victim);
             }
             i += 1;
             continue;
         }
         let death = effects.remove(i);
         award_mob_kill(level, global, frame, dimension, death);
+    }
+}
+
+/// Whether `effect` is the death of a player of this world.
+fn player_death(level: &Level, effect: &Effect) -> bool {
+    matches!(effect, Effect::Died { victim, removed_victim: None, .. }
+        if level.entities.player(*victim).is_some())
+}
+
+/// `spawn` of the effects after [`award_now`], in parts: each player's death takes its place
+/// after its drops, as `ServerPlayer.die` counts the death (`DEATH_COUNT`), awards
+/// `ENTITY_KILLED_BY` and the killer's `awardKillScore` after `dropAllDeathLoot`. The deaths
+/// leave `effects`, so the delivery does not count them again.
+pub(super) fn spawn_with_deaths(
+    level: &mut Level,
+    global: &Global,
+    frame: &Arc<crate::frame::Frame>,
+    dimension: &str,
+    effects: &mut Vec<Effect>,
+    mut spawn: impl FnMut(&mut Level, &[Effect]),
+) {
+    let deaths: Vec<usize> = (0..effects.len())
+        .filter(|&i| player_death(level, &effects[i]))
+        .collect();
+    if deaths.is_empty() {
+        spawn(level, effects);
+        return;
+    }
+    let mut start = 0;
+    for &i in &deaths {
+        if start < i {
+            spawn(level, &effects[start..i]);
+        }
+        player_died(level, global, frame, dimension, &effects[i]);
+        start = i + 1;
+    }
+    if start < effects.len() {
+        spawn(level, &effects[start..]);
+    }
+    for &i in deaths.iter().rev() {
+        effects.remove(i);
+    }
+}
+
+/// [`spawn_with_deaths`] of a player's death: its death count, then the kill by a player of
+/// this world, or `ENTITY_KILLED_BY` of a killer in another world (which gets its part
+/// there).
+fn player_died(
+    level: &mut Level,
+    global: &Global,
+    frame: &Arc<crate::frame::Frame>,
+    dimension: &str,
+    death: &Effect,
+) {
+    let Effect::Died {
+        victim,
+        killer,
+        killer_kind,
+        ..
+    } = *death
+    else {
+        return;
+    };
+    let here = killer.filter(|&k| k != victim);
+    let elsewhere = if here.is_some() { None } else { killer_kind };
+    let none = crate::scoreboard::died(
+        &global.parts(),
+        &|m| log::info!("System chat: {}", global.edge.english(m)),
+        &mut level.entities,
+        victim,
+        None,
+        (None, elsewhere),
+        None,
+    );
+    debug_assert!(none.is_none(), "a death without its killer awards no kill");
+    if let Some(killer) = here {
+        award_player_kill(level, global, frame, dimension, victim, killer);
     }
 }
 
