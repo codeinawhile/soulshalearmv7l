@@ -20,7 +20,7 @@ pub(crate) struct Entry {
 fn bad() -> Error {
     Error::new(
         ErrorCode::InvalidArgument,
-        "the host sent plugin data that is no NBT compound",
+        "the host sent data that is no NBT compound",
     )
 }
 

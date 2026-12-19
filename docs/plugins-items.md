@@ -190,7 +190,7 @@ know, in one call. Since 1.21 each entry also says when the server last saw the 
 for an online one, else its last login the user cache keeps (a month), 0 when unknown.
 `find_known` finds one player by name the same way (Bukkit's `getOfflinePlayerIfCached`):
 online players first, then the user cache, operator, whitelist and ban lists, without a request
-to Mojang. The Rust SDK has both as `OfflinePlayer::known` and `OfflinePlayer::find`.
+to Mojang. The Rust SDK has both as `OfflinePlayer::all` and `OfflinePlayer::find`.
 
 ## Profiles and skins
 

@@ -46,6 +46,7 @@
 //! - **Boss bars and scoreboards**: [`bossbar`] and [`scoreboard`], global and per player.
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
+mod block_entity;
 pub mod bossbar;
 mod color;
 mod command;
@@ -53,6 +54,7 @@ mod container;
 mod ctx;
 mod data;
 mod data_holder;
+mod data_nbt;
 mod entity;
 mod entity_view;
 mod entry;
@@ -64,7 +66,6 @@ mod load;
 mod menu;
 mod metadata;
 pub mod nbt;
-mod nbt_entries;
 pub mod network;
 mod offline;
 mod owner_local;
@@ -82,6 +83,7 @@ mod value;
 pub mod view;
 mod world;
 
+pub use block_entity::{BannerPattern, ProfileProperty, SignSide, SkullProfile, SpawnerSettings};
 pub use color::Color;
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
 pub use container::Container;
@@ -110,7 +112,7 @@ pub use metadata::{BlockMeta, EntityMeta};
 pub use offline::{OfflinePlayer, PlayTimes};
 pub use owner_local::OwnerLocal;
 pub use player::{Player, PlayerMut};
-pub use props::{Action, PropValue};
+pub use props::{Action, BlockAction, PropValue};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;

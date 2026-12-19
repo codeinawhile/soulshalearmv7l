@@ -147,6 +147,61 @@ impl BlockState {
     pub fn kind(self) -> Result<Key> {
         raw::blocks::state_type(self.0).map(Key::from_raw)
     }
+
+    /// Its properties and their values (Bukkit's `BlockData`): `[("axis", "y")]`, in the
+    /// block's order.
+    pub fn properties(self) -> Result<Vec<(String, String)>> {
+        let text = self.text()?;
+        Ok(split_state(&text)
+            .1
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect())
+    }
+
+    /// The value of one property; none for a property the block does not have.
+    pub fn property(self, name: &str) -> Result<Option<String>> {
+        let text = self.text()?;
+        Ok(split_state(&text)
+            .1
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.to_owned()))
+    }
+
+    /// The same block with one property changed (`with_property("axis", "x")`);
+    /// [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for a property or
+    /// value the block does not have.
+    pub fn with_property(self, name: &str, value: &str) -> Result<BlockState> {
+        let text = self.text()?;
+        let (block, props) = split_state(&text);
+        let mut found = false;
+        let props: Vec<String> = props
+            .map(|(k, v)| {
+                if k == name {
+                    found = true;
+                    format!("{k}={value}")
+                } else {
+                    format!("{k}={v}")
+                }
+            })
+            .collect();
+        if !found {
+            return Err(crate::Error::new(
+                crate::ErrorCode::InvalidArgument,
+                format!("{block} has no property {name}"),
+            ));
+        }
+        BlockState::parse(&format!("{block}[{}]", props.join(",")))
+    }
+}
+
+/// The block and the properties of a state's text (`minecraft:oak_log[axis=y]`).
+fn split_state(text: &str) -> (&str, impl Iterator<Item = (&str, &str)>) {
+    let (block, props) = text.split_once('[').unwrap_or((text, ""));
+    let props = props
+        .trim_end_matches(']')
+        .split(',')
+        .filter_map(|p| p.split_once('='));
+    (block, props)
 }
 
 /// A world on the owner of the context.

@@ -38,6 +38,16 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
   plugin's. The world's and chunks' data is Paper's `BukkitValues` and `ChunkBukkitValues`,
   shared with every plugin; its lists and compounds are reached through
   `raw::worlds::plugin_data`.
+- `block_entity_at(pos)` also has typed views of the common block entities: `sign_side(front)`
+  and `set_sign_side` (lines as `Text`, colour, glow), `sign_waxed`, `contents` and
+  `set_contents` of containers (one half of a double chest), `spawner`/`set_spawner` and
+  `set_spawned_type` of monster spawners, `skull_profile`/`set_skull_profile` of player heads,
+  `banner_patterns`/`set_banner_patterns` and `custom_name`. Each property of
+  `abi::blocks::block_prop` is a method (`lid_open`, `set_furnace_cook_speed`, ...) and each
+  action of `abi::blocks::block_action` a `BlockAction` for `act`
+  (`act(&BlockAction::jukebox_start())`).
+- A `BlockState`'s properties: `properties()`, `property("axis")` and
+  `with_property("axis", "x")` for the same block with one value changed.
 - Since `soulshale.blocks` 1.10 `heights` reads one of Vanilla's four heightmaps
   (`heightmap::WORLD_SURFACE`, `OCEAN_FLOOR`, `MOTION_BLOCKING`, `MOTION_BLOCKING_NO_LEAVES`)
   of a loaded chunk in one call: 256 heights, the first Y above the highest matching block.

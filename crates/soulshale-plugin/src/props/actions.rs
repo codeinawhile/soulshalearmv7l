@@ -5,6 +5,7 @@
 use soulshale_abi::entities::entity_action;
 
 crate::props::action_constructors! {
+    impl Action;
     /// A creeper explodes at once as at the end of its fuse (`Creeper.explodeCreeper`).
     /// Writes true.
     creeper_explode = entity_action::CREEPER_EXPLODE;

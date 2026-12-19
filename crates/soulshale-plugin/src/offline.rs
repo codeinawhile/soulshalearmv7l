@@ -27,9 +27,16 @@ pub struct PlayTimes {
     pub last_seen: i64,
 }
 
-/// A player by UUID, online or offline, cheap to keep.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct OfflinePlayer(u128);
+/// A player the server has data of or knows by name, online or not (Bukkit's
+/// `OfflinePlayer`); cheap to keep.
+#[derive(Clone, Copy, Debug)]
+pub struct OfflinePlayer {
+    /// Its UUID.
+    pub uuid: Uuid,
+    /// When the server last saw it in milliseconds since the Unix epoch: now when it is
+    /// online, else its last login the user cache keeps; 0 when unknown.
+    pub last_seen: i64,
+}
 
 fn not_found_none<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
@@ -42,36 +49,44 @@ fn not_found_none<T>(result: Result<T>) -> Result<Option<T>> {
 impl OfflinePlayer {
     /// The player of a UUID (whether the server knows it or not).
     pub fn of(uuid: Uuid) -> OfflinePlayer {
-        OfflinePlayer(uuid.to_u128())
+        OfflinePlayer { uuid, last_seen: 0 }
+    }
+
+    fn known(k: &KnownPlayer) -> OfflinePlayer {
+        let covers = k.size as usize >= std::mem::offset_of!(KnownPlayer, last_seen) + 8;
+        OfflinePlayer {
+            uuid: k.player,
+            last_seen: if covers { k.last_seen } else { 0 },
+        }
+    }
+
+    /// The players of a `KnownPlayer` list with their names.
+    fn list(
+        call: impl FnOnce(&mut dyn FnMut(&KnownPlayer)) -> Result<()>,
+    ) -> Result<Vec<(OfflinePlayer, String)>> {
+        let mut players = Vec::new();
+        let names = raw::strings(|name| {
+            call(&mut |k| {
+                players.push(OfflinePlayer::known(k));
+                name(&k.name);
+            })
+        })?;
+        Ok(players.into_iter().zip(names).collect())
     }
 
     /// Every player with saved data in the default world, online ones included (Bukkit's
-    /// `getOfflinePlayers`), with the names the server knows.
-    pub fn known() -> Result<Vec<(OfflinePlayer, Option<String>)>> {
-        let mut out = Vec::new();
-        raw::players::known(&mut |k: &KnownPlayer| {
-            // SAFETY: the host's string is valid during the push.
-            let name = unsafe { crate::text::str(k.name) };
-            out.push((
-                OfflinePlayer::of(k.player),
-                (!name.is_empty()).then(|| name.to_owned()),
-            ));
-        })?;
-        Ok(out)
+    /// `getOfflinePlayers`), each with its name as the server knows it (empty when unknown).
+    pub fn all() -> Result<Vec<(OfflinePlayer, String)>> {
+        OfflinePlayer::list(|out| raw::players::known(out))
     }
 
-    /// The player of a name: the online one, else one the server knows by that name (user
-    /// cache, operators, whitelist and bans); `None` for a name it does not know (no request
-    /// to the services).
-    pub fn find(name: &str) -> Result<Option<OfflinePlayer>> {
-        if let Some(uuid) = not_found_none(raw::players::find(name))? {
-            return Ok(Some(OfflinePlayer::of(uuid)));
-        }
-        let mut found = None;
-        raw::players::find_known(name, &mut |k: &KnownPlayer| {
-            found.get_or_insert(OfflinePlayer::of(k.player));
-        })?;
-        Ok(found)
+    /// A player by name as the server knows it (online players, the user cache, operators,
+    /// whitelist and bans), with the name as it spells it; no request to the services.
+    pub fn find(name: &str) -> Result<(OfflinePlayer, String)> {
+        OfflinePlayer::list(|out| raw::players::find_known(name, out))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| crate::Error::new(ErrorCode::NotFound, "no player of that name"))
     }
 
     /// Its profile completed (`soulshale.players` `lookup_profile` by UUID): the session
@@ -79,8 +94,8 @@ impl OfflinePlayer {
     /// [`profile_flag::TEXTURES`](abi::players::profile_flag::TEXTURES) it carries the skin.
     /// Waits for Mojang's services: call it from a background task or an own thread, or pass
     /// [`profile_flag::CACHED`](abi::players::profile_flag::CACHED).
-    pub fn profile(self, flags: u32) -> Result<String> {
-        raw::players::lookup_profile("", self.uuid(), flags)
+    pub fn profile(&self, flags: u32) -> Result<String> {
+        raw::players::lookup_profile("", self.uuid, flags)
     }
 
     /// The profile of any name (`lookup_profile` by name), as [`OfflinePlayer::profile`]: in
@@ -89,38 +104,32 @@ impl OfflinePlayer {
         raw::players::lookup_profile(name, Uuid::from_u128(0), flags)
     }
 
-    /// Its UUID.
-    pub fn uuid(self) -> Uuid {
-        Uuid::from_u128(self.0)
-    }
-
     /// The online player, if it is online.
     pub fn online(self) -> Result<Option<Player>> {
-        let uuid = self.uuid();
         Ok(raw::values(raw::players::online)?
             .into_iter()
-            .any(|p| p.to_u128() == self.0)
-            .then(|| Player::new(uuid)))
+            .any(|p| p.to_u128() == self.uuid.to_u128())
+            .then(|| Player::new(self.uuid)))
     }
 
     /// Its name: the online player's, else the one the server's user cache, operator,
     /// whitelist or ban lists know; `None` when none does.
     pub fn name(self) -> Result<Option<String>> {
         if self.online()?.is_some()
-            && let Some(name) = not_found_none(raw::players::name(self.uuid()))?
+            && let Some(name) = not_found_none(raw::players::name(self.uuid))?
         {
             return Ok(Some(name));
         }
-        Ok(OfflinePlayer::known()?
+        Ok(OfflinePlayer::all()?
             .into_iter()
-            .find(|(p, _)| *p == self)
-            .and_then(|(_, n)| n))
+            .find(|(p, n)| p.uuid.to_u128() == self.uuid.to_u128() && !n.is_empty())
+            .map(|(_, n)| n))
     }
 
     /// When it played; `None` for a player that never played.
     pub fn play_times(self) -> Result<Option<PlayTimes>> {
         Ok(
-            not_found_none(raw::players::play_times(self.uuid()))?.map(|t| PlayTimes {
+            not_found_none(raw::players::play_times(self.uuid))?.map(|t| PlayTimes {
                 played_before: t.played_before != 0,
                 first_played: t.first_played,
                 last_played: t.last_played,
@@ -139,17 +148,17 @@ impl OfflinePlayer {
     /// compound, in this version's format; for an online player the last save. `None` for
     /// none.
     pub fn saved_data(self) -> Result<Option<Vec<u8>>> {
-        not_found_none(raw::players::saved_data(self.uuid()))
+        not_found_none(raw::players::saved_data(self.uuid))
     }
 
     /// Replaces the top-level keys of its saved data with those of `nbt` (uncompressed, a
     /// named root compound); `WrongPhase` while it is online or joining.
     pub fn save_data(self, nbt: &[u8]) -> Result<()> {
-        raw::players::save_data(self.uuid(), nbt)
+        raw::players::save_data(self.uuid, nbt)
     }
 
     fn on(self, list: u32) -> Result<bool> {
-        raw::server::access_get(list, self.uuid(), "")
+        raw::server::access_get(list, self.uuid, "")
     }
 
     fn set_on(self, list: u32, on: bool, reason: &str) -> Result<()> {
@@ -157,7 +166,7 @@ impl OfflinePlayer {
         let entry = AccessEntry {
             size: abi::size_of::<AccessEntry>(),
             list,
-            player: self.uuid(),
+            player: self.uuid,
             name: abi::Str::new(&name),
             reason: abi::Str::new(reason),
         };
@@ -201,20 +210,20 @@ impl OfflinePlayer {
 
     /// The operators.
     pub fn operators() -> Result<Vec<OfflinePlayer>> {
-        OfflinePlayer::list(access_list::OPERATOR)
+        OfflinePlayer::access_members(access_list::OPERATOR)
     }
 
     /// The players on the whitelist.
     pub fn whitelisted() -> Result<Vec<OfflinePlayer>> {
-        OfflinePlayer::list(access_list::WHITELIST)
+        OfflinePlayer::access_members(access_list::WHITELIST)
     }
 
     /// The banned players.
     pub fn banned() -> Result<Vec<OfflinePlayer>> {
-        OfflinePlayer::list(access_list::BAN)
+        OfflinePlayer::access_members(access_list::BAN)
     }
 
-    fn list(list: u32) -> Result<Vec<OfflinePlayer>> {
+    fn access_members(list: u32) -> Result<Vec<OfflinePlayer>> {
         Ok(raw::values(|out| raw::server::access_list(list, out))?
             .into_iter()
             .map(OfflinePlayer::of)
