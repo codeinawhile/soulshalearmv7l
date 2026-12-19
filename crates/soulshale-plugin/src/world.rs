@@ -10,6 +10,7 @@ use soulshale_abi::worlds::{
 use soulshale_abi::{self as abi, Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHandle};
 
 use crate::ctx::Ctx;
+use crate::data_holder::{BlockEntityMut, PluginData};
 use crate::error::Result;
 use crate::key::Key;
 use crate::props::Props;
@@ -278,6 +279,21 @@ impl<'c> WorldMut<'c> {
     /// Merges SNBT into a block entity's data.
     pub fn merge_block_entity(&self, pos: BlockPos, snbt: &str) -> Result<()> {
         raw::blocks::merge_entity_nbt(self.ctx, self.world, pos, snbt)
+    }
+
+    /// The block entity at a position, with its persistent data ([`crate::DataHolder`]).
+    pub fn block_entity_at(&self, pos: BlockPos) -> BlockEntityMut<'c> {
+        BlockEntityMut::new(self.ctx, self.world, pos)
+    }
+
+    /// The world's plugin data ([`crate::DataHolder`]; Paper's `World` container).
+    pub fn world_data(&self) -> PluginData<'c> {
+        PluginData::new(self.ctx, self.world, abi::worlds::data_scope::WORLD, 0, 0)
+    }
+
+    /// The plugin data of a loaded chunk ([`crate::DataHolder`]; Paper's `Chunk` container).
+    pub fn chunk_data(&self, x: i32, z: i32) -> PluginData<'c> {
+        PluginData::new(self.ctx, self.world, abi::worlds::data_scope::CHUNK, x, z)
     }
 
     /// The biome at a position.
