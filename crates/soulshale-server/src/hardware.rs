@@ -93,8 +93,9 @@ impl Hardware {
         if !hardware.plan.is_normal() && soulshale_platform::limits::limited_memory().is_some() {
             // Little memory in a cgroup that counts the program's pages: a fault in its code
             // reads a few pages instead of the device's read-ahead, so the code the server runs
-            // fits next to its own memory.
+            // fits next to its own memory, and the empty server keeps it.
             soulshale_platform::limits::small_program_reads();
+            budget.keep_program();
         }
         if !crate::embedded() {
             budget

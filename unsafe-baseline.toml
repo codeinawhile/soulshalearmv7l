@@ -9,9 +9,12 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-# 69: + the ten function pointer types of the standard contracts (`services`: placeholders,
+# 63: + the four function pointer types of slots 1.8's density functions (`Density*Fn`,
+# `GeneratorDensitiesFn`).
+# 64: + `GeneratorFeaturesFn` of slots 1.9's feature rules.
+# 74: + the ten function pointer types of the standard contracts (`services`: placeholders,
 # economy, groups, protection), C ABI callbacks the host calls.
-"crates/soulshale-abi" = 69
+"crates/soulshale-abi" = 74
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -40,19 +43,28 @@
 # 134: + the generator's optional biome lookup and population (`slots::Generator`): their
 # three C callbacks, the reads of the host's block entity records and the population sink.
 # 135: + the read of the generator id a world passes (`GenWorldView::generator_id`).
-# 168: + the standard contracts (`services`): the C callbacks of placeholder, economy, groups
+# 144: + density functions (`slots::density_function`, `Generator::densities`): their four C
+# callbacks, the reads of the host's grid and output array and the push to its sink.
+# 147: + feature rules (`Generator::feature_rules`): their C callback, the read of the host's
+# sink and the push to it.
+# 180: + the standard contracts (`services`): the C callbacks of placeholder, economy, groups
 # and protection providers and the groups listener, the reads of the host's arguments and
 # sinks in them, and the boxes they free when the host lets go.
-# 179: + the reads of the host's lent strings and lists in the boss bar, scoreboard, known
+# 191: + the reads of the host's lent strings and lists in the boss bar, scoreboard, known
 # player and data holder pushes, and the C callback of volatile event handlers.
-"crates/soulshale-plugin" = 179
+"crates/soulshale-plugin" = 191
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
 # (`player_data.rs`).
-# 172: + the calls into the providers and listeners of the standard contracts and the push
+# 166: + the calls into a plugin's density functions (create, sample, destroy), the call of a
+# generator's `densities` and the push of its records with the reads of their strings
+# (`density.rs`).
+# 171: + the call of a generator's `features` and the push of its feature rule records with
+# the reads of their strings (`generator.rs`).
+# 186: + the calls into the providers and listeners of the standard contracts and the push
 # of a provider's group names (`api/services.rs`).
-"crates/soulshale-plugin-host" = 172
+"crates/soulshale-plugin-host" = 186
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
