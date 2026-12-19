@@ -89,7 +89,7 @@ impl WorldPlayers {
             .as_ref()
             .map(|saved| load_post_effects(&saved.other))
             .unwrap_or_default();
-        let (stats, advancements, recipe_book) = load_progress(
+        let (stats, mut advancements, recipe_book) = load_progress(
             global,
             arrival.uuid,
             arrival.saved.as_ref(),
@@ -97,6 +97,11 @@ impl WorldPlayers {
             arrival.advancements.as_deref(),
             &name,
         );
+        advancements.done_gate = Some(crate::progress::done_gate(
+            Arc::downgrade(&frame.global),
+            name.clone(),
+            arrival.uuid,
+        ));
         self.store
             .joined(arrival.uuid, arrival.saved.as_ref(), &arrival.profile.name);
         global

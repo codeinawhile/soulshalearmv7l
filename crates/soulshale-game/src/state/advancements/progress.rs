@@ -13,6 +13,22 @@ pub struct GrantGate(pub Arc<GrantFn>);
 /// The function of a [`GrantGate`].
 pub type GrantFn = dyn Fn(&str, &str) -> bool + Send + Sync;
 
+/// Called when an award completes an advancement, right after its criterion (Paper's
+/// `PlayerAdvancementDoneEvent` inside `PlayerAdvancements.award`): returns the chat
+/// announcement as the plugins left it (`None`: none). The rewards follow with
+/// [`PlayerAdvancements::take_completed_announced`].
+#[derive(Clone)]
+pub struct DoneGate(pub Arc<DoneFn>);
+
+/// The function of a [`DoneGate`].
+pub type DoneFn = dyn Fn(&crate::state::advancements::Advancement) -> Option<soulshale_protocol::text::Component>
+    + Send
+    + Sync;
+
+/// An advancement completed since the last [`PlayerAdvancements::take_completed_announced`]:
+/// its index and, when a [`DoneGate`] ran at the completion, the announcement it decided.
+pub type Completed = (u32, Option<Option<soulshale_protocol::text::Component>>);
+
 /// The unfinished criteria (advancement, criterion) of one trigger type, sorted: a list shared
 /// with [`Advancements::fresh_listeners`] and the player's few differences to it, so an award
 /// does not copy thousands of criteria per player.
@@ -44,7 +60,7 @@ pub struct PlayerAdvancements {
     /// Events fired by the game since the last [`process`](Self::process).
     pub(crate) events: Vec<Event>,
     /// Advancements completed since the last [`take_completed`](Self::take_completed).
-    pub(crate) completed: Vec<u32>,
+    pub(crate) completed: Vec<Completed>,
     /// The inventory as the listener last saw it (`lastSlots` of its slots).
     pub(crate) seen_inventory: Vec<ItemStack>,
     /// Damage and deaths of the player whose triggers need the world's entities
@@ -55,4 +71,7 @@ pub struct PlayerAdvancements {
     pub explosion_cause: Option<crate::state::advancements::trigger::Snapshot>,
     /// The plugins' say on granted criteria; `None` grants them all.
     pub grant_gate: Option<GrantGate>,
+    /// The plugins' event of a completed advancement at the completion; `None`: it fires with
+    /// the rewards.
+    pub done_gate: Option<DoneGate>,
 }

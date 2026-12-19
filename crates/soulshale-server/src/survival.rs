@@ -884,6 +884,10 @@ impl WorldSurvival {
             }
         };
         if done.is_some() {
+            // The kills' rewards may draw from the level random.
+            world.restore_random(random);
+            kills::award_now(world, global, frame, dimension, &mut out);
+            random = world.lend_random();
             deliver_simple(
                 &world.seeds,
                 &out,

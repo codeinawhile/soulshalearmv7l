@@ -983,6 +983,41 @@ fn announcement(
     })
 }
 
+/// `PlayerAdvancements.award` of a completed advancement: the announcement, which Paper's
+/// `PlayerAdvancementDoneEvent` may change or drop.
+fn done_announcement(
+    global: &Global,
+    a: &soulshale_game::advancements::Advancement,
+    name: &str,
+    uuid: u128,
+) -> Option<Component> {
+    let message = announcement(global, a, name, uuid);
+    let json = message.as_ref().map(Component::to_json_string);
+    match global
+        .plugin
+        .plugins
+        .advancement_done(uuid, &a.id, json.as_deref().unwrap_or(""))
+    {
+        None => message,
+        Some(text) if crate::plugins::text_is_empty(&text) => None,
+        Some(text) => Some(crate::plugins::new_component(&text)),
+    }
+}
+
+/// Paper's `PlayerAdvancementDoneEvent` of the player `uuid` (`name`) right after the criterion
+/// that completes an advancement, as `PlayerAdvancements.award` fires it ([`grant_rewards`]
+/// gives the rewards and sends the announcement it decided).
+pub(crate) fn done_gate(
+    global: std::sync::Weak<Global>,
+    name: String,
+    uuid: u128,
+) -> soulshale_game::advancements::DoneGate {
+    soulshale_game::advancements::DoneGate(std::sync::Arc::new(move |a| {
+        let global = global.upgrade()?;
+        done_announcement(&global, a, &name, uuid)
+    }))
+}
+
 pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
     let Some(uuid) = env.level.entities.store.get(id).map(|e| e.uuid()) else {
         return;
@@ -990,27 +1025,15 @@ pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
     let Some(player) = env.level.entities.player_mut(id) else {
         return;
     };
-    let completed = player.advancements.take_completed();
+    let completed = player.advancements.take_completed_announced();
     let set = std::sync::Arc::clone(player.advancements.advancements());
     let name = player.profile.name.clone();
-    for index in completed {
+    for (index, announced) in completed {
         let Some(a) = set.get(index) else {
             continue;
         };
-        // `PlayerAdvancements.award`: the announcement, which Paper's
-        // `PlayerAdvancementDoneEvent` may change or drop.
-        let message = announcement(global, a, &name, uuid);
-        let json = message.as_ref().map(Component::to_json_string);
-        let message =
-            match global
-                .plugin
-                .plugins
-                .advancement_done(uuid, &a.id, json.as_deref().unwrap_or(""))
-            {
-                None => message,
-                Some(text) if crate::plugins::text_is_empty(&text) => None,
-                Some(text) => Some(crate::plugins::new_component(&text)),
-            };
+        // The announcement the completion decided ([`done_gate`]), else decided now.
+        let message = announced.unwrap_or_else(|| done_announcement(global, a, &name, uuid));
         let rewards = &a.rewards;
         crate::commands::add_experience(env.level, id, rewards.experience, false);
         give_loot(env, id, &rewards.loot);
@@ -1056,12 +1079,14 @@ pub(crate) fn reload_advancements(global: &Global, frame: &std::sync::Arc<crate:
                     // `currentExplosionCause` is the player's, not the progress's.
                     let cause = p.advancements.explosion_cause.take();
                     let gate = p.advancements.grant_gate.take();
+                    let done = p.advancements.done_gate.take();
                     p.advancements = soulshale_game::advancements::PlayerAdvancements::load(
                         std::sync::Arc::clone(&set),
                         Some(&saved),
                     );
                     p.advancements.explosion_cause = cause;
                     p.advancements.grant_gate = gate;
+                    p.advancements.done_gate = done;
                 }
             }
         });
