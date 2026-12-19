@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use soulshale_base::ChunkPos;
 use soulshale_config::JournalCut;
+use soulshale_nbt::snbt::to_sorted_string;
 use soulshale_nbt::{Budget, Compound, Tag};
 use soulshale_world::chunks::Visibility;
 
@@ -212,7 +213,8 @@ fn describe(chunk: ChunkPos, what: &str, now: &[String], written: &[String]) -> 
 }
 
 /// The item-relevant projection of stored records (network NBT), sorted: one line per item
-/// stack, UUID and kept key, with its path in the record.
+/// stack, UUID and kept key, with its path in the record. Values are written as SNBT with
+/// sorted compound keys, so the same data in another key order projects the same.
 pub(crate) fn project_records<'a>(records: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
     let mut out = Vec::new();
     for (i, data) in records.enumerate() {
@@ -222,7 +224,7 @@ pub(crate) fn project_records<'a>(records: impl Iterator<Item = &'a [u8]>) -> Ve
                 // Records in another order are the same records: the path starts at the
                 // record's UUID, not its index.
                 let root = match nbt.get("UUID") {
-                    Some(tag) => format!("{tag:?}"),
+                    Some(tag) => to_sorted_string(tag),
                     None => format!("#{i}"),
                 };
                 project(&nbt, &root, &mut out);
@@ -247,18 +249,36 @@ const KEPT_KEYS: &[&str] = &[
 
 fn project(nbt: &Compound, path: &str, out: &mut Vec<String>) {
     if let (Some(Tag::String(id)), Some(count)) = (nbt.get("id"), nbt.get("count")) {
-        out.push(format!(
-            "{path} item {id} {count:?} {:?}",
-            nbt.get("components")
-        ));
+        // A missing and an empty component patch are the same stack.
+        let components = match nbt.get("components") {
+            Some(tag) => to_sorted_string(tag),
+            None => "{}".to_owned(),
+        };
+        let count = count
+            .as_i64()
+            .map_or_else(|| to_sorted_string(count), |n| n.to_string());
+        out.push(format!("{path} item {id} {count} {components}"));
         return;
     }
     for (key, value) in nbt.iter() {
         if KEPT_KEYS.contains(&key) {
-            out.push(format!("{path}.{key} {value:?}"));
+            out.push(format!("{path}.{key} {}", kept_value(key, value)));
             continue;
         }
         project_tag(value, &format!("{path}.{key}"), out);
+    }
+}
+
+/// A kept value in a form free of order where the order means nothing: compound keys, and
+/// the scoreboard tags, which an entity keeps as a set.
+fn kept_value(key: &str, value: &Tag) -> String {
+    match value {
+        Tag::List(list) if key == "Tags" => {
+            let mut tags: Vec<String> = list.0.iter().map(to_sorted_string).collect();
+            tags.sort_unstable();
+            tags.join(",")
+        }
+        _ => to_sorted_string(value),
     }
 }
 
@@ -267,7 +287,16 @@ fn project_tag(tag: &Tag, path: &str, out: &mut Vec<String>) {
         Tag::Compound(c) => project(c, path, out),
         Tag::List(list) => {
             for (i, t) in list.0.iter().enumerate() {
-                project_tag(t, &format!("{path}[{i}]"), out);
+                // A slotted entry (`Items`, `Inventory`) is placed by its slot, not its index.
+                let slot = match t {
+                    Tag::Compound(c) => c.get("Slot").and_then(Tag::as_i64),
+                    _ => None,
+                };
+                let path = match slot {
+                    Some(slot) => format!("{path}[slot {slot}]"),
+                    None => format!("{path}[{i}]"),
+                };
+                project_tag(t, &path, out);
             }
         }
         _ => {}
