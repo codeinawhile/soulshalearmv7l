@@ -849,7 +849,10 @@ mod tests {
         struct Collect(std::sync::Arc<Mutex<Vec<String>>>);
         impl rustyline::ExternalPrinter for Collect {
             fn print(&mut self, msg: String) -> rustyline::Result<()> {
-                self.0.lock().unwrap_or_else(PoisonError::into_inner).push(msg);
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(msg);
                 Ok(())
             }
         }
@@ -876,7 +879,10 @@ mod tests {
         log("Unknown or incomplete command<--[HERE]");
         let _ = take_printer();
         let lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
-        let ours: Vec<_> = lines.iter().filter(|l| l.contains("every-line-test")).collect();
+        let ours: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("every-line-test"))
+            .collect();
         assert_eq!(ours.len(), 1001);
         assert!(ours[1000].ends_with("every-line-test Unknown or incomplete command<--[HERE]\n"));
     }
