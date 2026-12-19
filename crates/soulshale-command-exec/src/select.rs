@@ -551,7 +551,18 @@ fn filter_matches(
 ) -> bool {
     let systems = &ctx.global.systems;
     match filter {
-        Filter::Alive => target.entity.is_none_or(|id| is_alive(ctx.entities, id)),
+        Filter::Alive => match target.entity {
+            Some(id) => is_alive(ctx.entities, id),
+            // A player of another world as its world published it last.
+            None => {
+                !target.is_player()
+                    || ctx
+                        .entities
+                        .elsewhere
+                        .find(target.uuid)
+                        .is_none_or(|p| p.alive)
+            }
+        },
         Filter::Name { name, inverted } => (target.name == *name) != *inverted,
         Filter::GameMode { mode, inverted } => {
             target.is_player()
