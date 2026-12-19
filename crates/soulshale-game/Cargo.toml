@@ -36,6 +36,7 @@ soulshale-platform.workspace = true
 soulshale-macros.workspace = true
 
 [dev-dependencies]
+soulshale-datafix.workspace = true
 soulshale-gamedata = { workspace = true, features = ["test-support"] }
 zip.workspace = true
 
