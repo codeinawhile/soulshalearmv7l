@@ -238,7 +238,7 @@ pub(super) fn die(
     // `dropAllDeathLoot`: the loot table, then the experience.
     let mut drops = Vec::new();
     if !loot_baby && env.rules.bool(Rule::MOB_DROPS) {
-        drops = death_loot(level, ents, env, target, &source, killed_by_player);
+        drops = death_loot(level, ents, env, cx, target, &source, killed_by_player);
     }
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
@@ -438,6 +438,7 @@ fn death_loot(
     level: &Level,
     ents: &mut Entities,
     env: &mut Env<'_>,
+    cx: &mut MobContext,
     target: EntityId,
     source: &DamageSource,
     killed_by_player: bool,
@@ -456,10 +457,37 @@ fn death_loot(
         .filter(|m| m.kind.family() != super::super::Family::Decor)
         .map(|m| m.equipment.drop_chances)
         .map(|c| equipment_drop_chances(env.data, ents, env.types, source, c));
+    let pos = ents.store.get(target).map(|e| e.pos());
     if let Some(chances) = chances
         && let Some(m) = ents.mob_mut(target)
     {
-        super::super::equipment::death_drops(env.data, m, killed_by_player, &chances, &mut loot);
+        let mut emptied = Vec::new();
+        let before = loot.len();
+        super::super::equipment::death_drops(
+            env.data,
+            m,
+            killed_by_player,
+            &chances,
+            &mut loot,
+            &mut emptied,
+        );
+        // `setItemSlot(slot, EMPTY)` after each drop: `onEquipItem` posts the unequip game
+        // event, and a skeleton reassesses its weapon goal at once (no bow, no bow goal).
+        for (slot, old) in emptied.into_iter().zip(&loot[before..]) {
+            let empty = crate::item::ItemStack::EMPTY;
+            if let (Some(event), Some(pos)) =
+                (crate::equip::mob_on_equip(m, slot, old, &empty).event, pos)
+            {
+                cx.actions.push(super::super::WorldAction::Level(
+                    super::super::boss::warden::LevelAction::GameEvent {
+                        event,
+                        pos,
+                        context: crate::level::game_event::GameEventContext::of(Some(target)),
+                    },
+                ));
+            }
+        }
+        super::super::fam::undead::skeletons::reassess_due_now(m, env.difficulty);
         if let Some(block) =
             super::super::fam::classic::try_enderman_mut(m).and_then(|e| e.carried.take())
             && let Some(item) = soulshale_data::registry::ITEM.id(block.block().info().name)

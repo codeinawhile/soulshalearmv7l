@@ -75,7 +75,9 @@ pub(super) fn exhaustion_events(
     }
 }
 
-/// `updateSwimming`: sprinting under water swims.
+/// `Player.updateSwimming`: sprinting under water swims, never while flying. Starting needs
+/// the fluid at the feet block (`blockPosition`) to be water too: eyes in water above air (a
+/// source block on top of a falling column) do not start it.
 pub(super) fn update_swimming(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
@@ -83,13 +85,19 @@ pub(super) fn update_swimming(
 ) {
     let flags = entity.as_ref().flags();
     let fluids = player.survival.fluids;
-    let sprinting = flags.contains(EntityFlags::SPRINTING);
+    let sprinting =
+        flags.contains(EntityFlags::SPRINTING) && !flags.contains(EntityFlags::PASSENGER);
     let swimming = if flags.contains(EntityFlags::SWIMMING) {
         sprinting && fluids.in_water()
     } else {
-        sprinting && fluids.eye_in_water && fluids.in_water()
+        sprinting
+            && fluids.eye_in_water
+            && env
+                .blocks
+                .block_state(super::block_pos(entity.as_ref().pos()))
+                .is_some_and(|s| env.facts.is_water(s.fluid_state()))
     };
-    let swimming = swimming && player.game_mode != GameMode::Spectator;
+    let swimming = swimming && !player.survival.flying && player.game_mode != GameMode::Spectator;
     if swimming == flags.contains(EntityFlags::SWIMMING) {
         return;
     }

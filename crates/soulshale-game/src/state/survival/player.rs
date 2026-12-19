@@ -389,8 +389,9 @@ pub(crate) mod ahead {
         /// The collision of the server's step and its result: the motion after backing off from
         /// edges and the collided movement.
         pub(crate) step: Option<(StepKey, (Vec3, Vec3))>,
-        /// `noCollision` of the desired pose's box.
-        pub(crate) fits: Option<([u64; 6], bool)>,
+        /// `noCollision` of the desired pose's box, with whether powder snow collided (a fall
+        /// of more than 2.5).
+        pub(crate) fits: Option<([u64; 6], bool, bool)>,
         /// The walk's movements (kept for its capacity).
         pub(crate) way: Vec<crate::state::motion::Movement>,
     }

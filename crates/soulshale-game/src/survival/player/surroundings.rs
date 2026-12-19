@@ -286,10 +286,30 @@ fn step_on_floor(
     // `getOnPosLegacy()`.
     let on = super::travel::on_pos(env, player, pos, 0.2);
     let on_state = env.blocks.block_state(on);
+    let careful = flags.contains(EntityFlags::CROUCHING);
+    let on_block = on_state.map(soulshale_data::block::BlockState::block);
+    if on_block == Some(soulshale_data::block::ids::SLIME_BLOCK) {
+        // `SlimeBlock.stepOn`: the server-side motion (what the next server step and the
+        // pushes start from) slows down unless the player steps carefully.
+        let v = entity.as_ref().velocity();
+        if v.y.abs() < 0.1 && !careful {
+            let scale = 0.4 + v.y.abs() * 0.2;
+            entity.set_velocity(Vec3::new(v.x * scale, v.y, v.z * scale));
+        }
+    } else if on_block == Some(soulshale_data::block::ids::TURTLE_EGG) {
+        // `TurtleEggBlock.stepOn`: one step in 100 breaks an egg (spawn protection is not
+        // checked, as in its `fallOn`).
+        if !careful {
+            player.survival.world_actions.push(
+                crate::state::mob::world_action::WorldAction::TrampleTurtleEgg {
+                    pos: on,
+                    can_destroy: true,
+                    randomness: 100,
+                },
+            );
+        }
     // `MagmaBlock.stepOn`: careful (sneaking) players are safe.
-    if on_state.is_some_and(|s| env.facts.is_hot_floor(s))
-        && !flags.contains(EntityFlags::CROUCHING)
-    {
+    } else if on_state.is_some_and(|s| env.facts.is_hot_floor(s)) && !careful {
         let source = DamageSource::of(env.types.hot_floor);
         hurt(entity, player, env, source, 1.0);
     } else if on_state.is_some_and(|s| {

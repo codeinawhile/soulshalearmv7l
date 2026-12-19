@@ -194,7 +194,6 @@ pub(super) struct ClientMotion {
     pub(super) delta: Vec3,
     pub(super) velocity: Vec3,
     pub(super) gliding: bool,
-    climbing: bool,
     /// The horizontal speed before the glide's motion update (`travelFallFlying`'s
     /// `lastSpeed`).
     last_speed: f64,
@@ -230,7 +229,6 @@ pub(super) fn client_motion(
             velocity
         },
         gliding,
-        climbing,
         last_speed,
     }
 }
@@ -379,13 +377,15 @@ pub(super) fn travel_motion(
             _ => 1.0,
         };
         let friction = f64::from(block_friction * 0.91);
-        // `handleRelativeFrictionAndCalculateMovement`: against a wall on a climbable block the
-        // player climbs.
-        let fall = if motion.climbing && (vertical.x || vertical.z) {
-            0.2
-        } else {
-            fall
-        };
+        // `handleRelativeFrictionAndCalculateMovement`: against a wall the player climbs when
+        // the block the move took it into is climbable (`onClimbable` after `move`).
+        let climbs = (vertical.x || vertical.z)
+            && player.game_mode != GameMode::Spectator
+            && env
+                .blocks
+                .block_state(block_pos(pos + vertical.movement))
+                .is_some_and(|s| env.facts.is_climbable(s.block()));
+        let fall = if climbs { 0.2 } else { fall };
         let y = if let Some(a) = player
             .survival
             .effects
