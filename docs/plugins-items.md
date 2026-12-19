@@ -91,6 +91,13 @@ table rolls it first, a stack is cut to its maximum size), then one `setChanged`
 read the container again and the chunk saves it. `slots` gives new stack handles the plugin
 releases. During an event only the acting player's inventory and open menu can be written.
 
+Since 1.7 `holder_max_stack` and `set_holder_max_stack` read and set the most items of one slot
+of a chest, barrel, shulker box, dispenser or dropper (`BLOCK`, `BLOCK_ENTITY`; Bukkit's
+`Inventory.getMaxStackSize` and `setMaxStackSize`, 99 by default). It limits `setItem`, the
+slots of menus over the container and the comparator signal; hoppers still merge up to the
+item's own size, and lowering it shortens no stack. It lives in memory only and is gone when the
+block entity unloads. Other holders give `UNSUPPORTED`.
+
 `offers` and `set_offers` read and replace a merchant's trades as `MerchantOffer` records (price
 stacks, result, uses, demand, ...): a villager's or wandering trader's (`ENTITY`), or those of a
 player's open merchant menu (`MENU`, a plugin merchant to change them). Players trading with it

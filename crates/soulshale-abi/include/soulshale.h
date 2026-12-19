@@ -13416,7 +13416,7 @@ struct SoulItems {
 /* Tier: common. */
 #define SOUL_INVENTORIES_NAME "soulshale.inventories"
 #define SOUL_INVENTORIES_MAJOR 1
-#define SOUL_INVENTORIES_MINOR 6
+#define SOUL_INVENTORIES_MINOR 7
 struct SoulInventories {
     uint32_t size;
     uint16_t major;
@@ -13593,6 +13593,22 @@ struct SoulInventories {
      * them. At most 1024 offers.
      */
     SoulStatus (*set_offers)(SoulContext *ctx, const SoulHolder *holder, SoulItems_MerchantOffer offers);
+    /**
+     * Since 1.7. The most items of one slot of a container block (`BLOCK`,
+     * `BLOCK_ENTITY`; Vanilla's `Container.getMaxStackSize`, Bukkit's
+     * `Inventory.getMaxStackSize`): what a plugin set, else 99. A double chest reads its
+     * first half. `status::UNSUPPORTED` for other holders and for block entities
+     * without the setting (hoppers, furnaces, brewing stands, crafters, ...).
+     */
+    SoulStatus (*holder_max_stack)(SoulContext *ctx, const SoulHolder *holder, uint32_t *out);
+    /**
+     * Since 1.7. Sets it (Bukkit's `Inventory.setMaxStackSize`, any value): it limits
+     * `setItem`, the slots of menus over the container and the comparator signal, as
+     * Paper's; hoppers still merge up to the item's own size. Lowering it shortens no
+     * stack. Kept in memory only: it is gone when the block entity unloads. Both halves of
+     * a double chest. `status::UNSUPPORTED` as for `holder_max_stack`.
+     */
+    SoulStatus (*set_holder_max_stack)(SoulContext *ctx, const SoulHolder *holder, uint32_t max);
 };
 
 /**

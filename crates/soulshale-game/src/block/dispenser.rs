@@ -1083,11 +1083,17 @@ pub fn container_signal(
                     .iter()
                     .cloned(),
             );
-            return crate::slots::redstone_signal(&all, crate::state::menu::CONTAINER_MAX);
+            let max = super::ContainerRef::Double(a, b).max_stack_override(level);
+            return crate::slots::redstone_signal(
+                &all,
+                max.unwrap_or(crate::state::menu::CONTAINER_MAX),
+            );
         }
     }
+    // `getMaxStackSize`: what a plugin set (Paper's `maxStack`), else 99.
+    let max = super::ContainerRef::Block(pos).max_stack_override(level);
     super::container::items(level, pos).map_or(0, |items| {
-        crate::slots::redstone_signal(items, crate::state::menu::CONTAINER_MAX)
+        crate::slots::redstone_signal(items, max.unwrap_or(crate::state::menu::CONTAINER_MAX))
     })
 }
 
