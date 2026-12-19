@@ -394,6 +394,8 @@ pub fn do_tick_ai(
             }
             player.survival.server_step = step;
             player.survival.at_server_step = true;
+            // `Entity.move` replaces the client's `horizontalCollision` (`noPhysics`: none).
+            player.survival.horizontal_collision = (vertical.x || vertical.z) && !spectator;
             // Its way counts for the block effects of the tick like the moves of the packets
             // (a spectator's `noPhysics` move records none).
             if let Some(way) = vertical.way
