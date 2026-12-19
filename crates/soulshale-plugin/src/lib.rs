@@ -97,7 +97,7 @@ pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHan
 /// Vanilla's registry entry and tag names as typed constants (`keys::block::STONE`,
 /// `keys::tag::block::LOGS`), for [`Key::named`].
 pub use soulshale_keys as keys;
-pub use text::Text;
+pub use text::{ClickEvent, Component, Decoration, Head, HoverEvent, NbtSource, Text, TextColor};
 pub use value::Value;
 pub use view::{EquipmentSlot, FakeEntity, PlayerView, TabEntry};
 pub use world::{BlockState, ChunkCapture, World, WorldMut};
@@ -105,10 +105,10 @@ pub use world::{BlockState, ChunkCapture, World, WorldMut};
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
-        ArgType, BlockPos, Color, Command, ConcurrentPlugin, Ctx, Error, ItemMeta, ItemStack, Key,
-        Load, Location, Menu, Owner, PermissionDefault, Player, PlayerView, Plugin, Priority,
-        Result, Text, Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _, prop,
-        scheduler, text,
+        ArgType, BlockPos, Color, Command, Component, ConcurrentPlugin, Ctx, Error, ItemMeta,
+        ItemStack, Key, Load, Location, Menu, Owner, PermissionDefault, Player, PlayerView, Plugin,
+        Priority, Result, Text, Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _,
+        prop, scheduler, text,
     };
 }
 
