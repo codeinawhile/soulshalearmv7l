@@ -60,16 +60,33 @@ impl OfflinePlayer {
         Ok(out)
     }
 
-    /// The player of a name: the online one, else one the server knows by that name
-    /// (case-insensitive); `None` for a name it does not know (no profile lookup).
+    /// The player of a name: the online one, else one the server knows by that name (user
+    /// cache, operators, whitelist and bans); `None` for a name it does not know (no request
+    /// to the services).
     pub fn find(name: &str) -> Result<Option<OfflinePlayer>> {
         if let Some(uuid) = not_found_none(raw::players::find(name))? {
             return Ok(Some(OfflinePlayer::of(uuid)));
         }
-        Ok(OfflinePlayer::known()?
-            .into_iter()
-            .find(|(_, n)| n.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)))
-            .map(|(p, _)| p))
+        let mut found = None;
+        raw::players::find_known(name, &mut |k: &KnownPlayer| {
+            found.get_or_insert(OfflinePlayer::of(k.player));
+        })?;
+        Ok(found)
+    }
+
+    /// Its profile completed (`soulshale.players` `lookup_profile` by UUID): the session
+    /// server's JSON object `{"id", "name", "properties"}`. With
+    /// [`profile_flag::TEXTURES`](abi::players::profile_flag::TEXTURES) it carries the skin.
+    /// Waits for Mojang's services: call it from a background task or an own thread, or pass
+    /// [`profile_flag::CACHED`](abi::players::profile_flag::CACHED).
+    pub fn profile(self, flags: u32) -> Result<String> {
+        raw::players::lookup_profile("", self.uuid(), flags)
+    }
+
+    /// The profile of any name (`lookup_profile` by name), as [`OfflinePlayer::profile`]: in
+    /// online mode the account service resolves a name the server does not know.
+    pub fn lookup(name: &str, flags: u32) -> Result<String> {
+        raw::players::lookup_profile(name, Uuid::from_u128(0), flags)
     }
 
     /// Its UUID.

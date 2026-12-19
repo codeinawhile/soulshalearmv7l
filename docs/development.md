@@ -515,7 +515,7 @@ for plugin in trim voice tablist distant; do
 done
 ```
 
-The workflows build from `plugins.lock` and the server's Distant sources. Each repository
+The workflows build from `plugins.lock`. Each repository
 publishes the matching server tag, one package, signed checksums and build attestations.
 Wait for all four releases. If one fails, retry only the missing release for the same commit.
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded

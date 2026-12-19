@@ -13,9 +13,9 @@ when they join).
 
 1. Download `soulshale-<version>-mc<minecraft>-distant.soul` from the
    [plugin release](https://github.com/hthoene/soulshale-distant/releases) matching your server's
-   version (through Beta.34, use the [server release](https://github.com/hthoene/soulshale/releases)).
-   Put the package for all supported systems into the server's `plugins/`
-   folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
+   version (tag `v<version>+mc<minecraft>`; through Beta.34, use the
+   [server release](https://github.com/hthoene/soulshale/releases)). The package holds the plugin
+   for all supported systems; put it into the server's `plugins/` folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
    `soulshale-gnu` for them, which the release archive holds.
 2. Restart the server. Players with the mod see "Server has full DH support" in its debug
    screen once they joined.
@@ -24,17 +24,21 @@ Players need nothing beyond the mod's defaults: its LOD render distance (Distant
 settings, "LOD Render Distance Radius") is 256 chunks, as far as the plugin's default `radius`;
 the nearer of the two counts. Its distant generator must not be off (generator plan `DISABLED`).
 
-To build it yourself: `cargo build --release -p soulshale-distant`, then put
-`plugins/soulshale-distant/plugin.toml` and the library (`libsoulshale_distant.so`,
-`soulshale_distant.dll` or `libsoulshale_distant.dylib`) into `plugins/soulshale-distant/` of the
-server folder.
+To build it yourself, clone the [plugin repository](https://github.com/hthoene/soulshale-distant)
+and run `cargo build --locked --release` there. Its `rust-toolchain.toml` pins the toolchain and
+its `Cargo.toml` pins the plugin SDK `soulshale-plugin` to a commit of this repository; the
+release for a server version builds from the commit `plugins.lock` names. Put `plugin.toml` and
+the library from `target/release/` (`libsoulshale_distant.so`, `soulshale_distant.dll` or
+`libsoulshale_distant.dylib`) into `plugins/soulshale-distant/` of the server folder.
 
 ## What players get
 
 The mod asks for the terrain section by section (64 × 64 blocks, 4 × 4 chunks), nearest first.
 The plugin answers from the chunks the world has: a loaded chunk as it is now, any other as it is
 saved. For each column it sends the runs of equal blocks from the top down with their biome and
-the light above them; the mod builds the coarser views of farther land from these itself.
+the light above them, down to 16 blocks below the ground; the block there goes on to the bottom
+of the world (`underground` sends whole columns, caves included). The mod builds the coarser views
+of farther land from these itself.
 
 The plugin never changes a chunk. Land nobody has generated yet it generates when a player's mod
 asks for it (`generate`, on by default):
@@ -59,7 +63,10 @@ asks for it (`generate`, on by default):
   later session.
 - Changed terrain reaches players near it (`update-radius`) after the next push
   (`update-interval`): blocks players place or break at once, every other change (explosions,
-  pistons, growing plants, commands) once the world saved the chunk (autosave, `/save-all`).
+  pistons, growing plants, commands, newly generated chunks) once the world saved the chunk
+  (autosave, `/save-all`). Only the changed chunks are pushed, and only to players whose mod has
+  their section from this server (it asked for it, in this session or an earlier one); other
+  players' mods ask for the section when they need it, then with all of its chunks.
 - Terrain a player's mod keeps from earlier visits is sent again only when it changed since: the
   plugin remembers the changed sections of this server run, so after a restart each player gets
   the sections it looks at once more.
@@ -75,11 +82,12 @@ never for more.
 | Key | Default | What |
 |---|---|---|
 | `radius` | `256` | How far players get distant terrain, in chunks (16 to 4096). |
-| `requests-per-player` | `8` | Sections a player may have waiting at once (1 to 100). |
+| `requests-per-player` | `20` | Sections a player may have waiting at once (1 to 100). |
 | `bandwidth` | `500` | Kilobytes per second of distant terrain to each player; `0` = no limit. |
-| `threads` | `1` | Threads that build distant terrain (1 to 16). |
-| `queue` | `64` | Sections waiting to be built, over all players (16 to 4096); more are refused until there is room, and the mod asks again. |
-| `updates` | `true` | Push changed terrain to players near it. |
+| `threads` | `2` | Threads that build distant terrain (1 to 16). |
+| `queue` | `256` | Sections waiting to be built, over all players (16 to 4096); more are refused until there is room, and the mod asks again. |
+| `underground` | `false` | Send the terrain deep below the ground too (caves seen from far away); off, columns end 16 blocks below the ground. On, a section takes about three times the bytes. |
+| `updates` | `true` | Push changed terrain to players near it (only terrain their mod has from this server). |
 | `update-radius` | `128` | How far changed terrain is pushed, in chunks (16 to 4096). |
 | `update-interval` | `10` | Seconds between pushes of changed terrain (1 to 600). |
 | `sync` | `true` | The mod may ask whether terrain it keeps from earlier visits changed. |
@@ -99,11 +107,12 @@ section takes about 10 to 20 milliseconds of one core, so one thread serves abou
 per second. The waiting work is bounded by `queue`, each
 player's by `requests-per-player` and `bandwidth`; nothing is kept on disk.
 
-A section of generated land is about 100 KB on the wire (a Minecraft 26.4 world: every run of
-equal blocks and biomes down to the bottom of the world). At the default `bandwidth` a player
-gets about 4 sections per second, nearest first: the land within 1000 blocks arrives in about
-3 minutes, the whole default radius of 256 chunks (about 13,000 sections) in about 50 minutes.
-Raise `bandwidth` for players with fast connections.
+A section of generated land is about 15 to 35 KB on the wire (a Minecraft 26.4 world: every run
+of equal blocks and biomes down to 16 blocks below the ground; about 90 KB with `underground`).
+At the default `bandwidth` (the mod asks for 500 KB/s too) a player gets about 15 sections per
+second, nearest first: the land within 1000 blocks arrives in about a minute, the whole default
+radius of 256 chunks (about 13,000 sections) in about 15 minutes. Raise `bandwidth` (here and in
+the mod's settings) for players with fast connections.
 
 Generating land costs far more than sending it, which is why it has its own limits. The default
 of 32 chunks per second is about what one player flying with elytra makes the server generate,

@@ -87,18 +87,12 @@ pub(super) fn size(level: &Level, stacks: &Stacks, h: &Holder) -> Result<usize> 
     })
 }
 
-/// The slots `first..first + len` of a holder; [`Error::invalid`] beyond it.
-fn range(
-    level: &Level,
-    stacks: &Stacks,
-    h: &Holder,
-    first: u32,
-    len: usize,
-) -> Result<std::ops::Range<usize>> {
+/// The slots `first..first + len` of a holder with `size` slots; [`Error::invalid`] beyond it.
+fn range(size: usize, first: u32, len: usize) -> Result<std::ops::Range<usize>> {
     let first = first as usize;
     let end = first
         .checked_add(len)
-        .filter(|&end| end <= size(level, stacks, h).unwrap_or(0))
+        .filter(|&end| end <= size)
         .ok_or_else(|| Error::invalid("the slots go beyond the holder"))?;
     Ok(first..end)
 }
@@ -112,8 +106,7 @@ pub(super) fn read(
     count: usize,
 ) -> Result<Vec<ItemStack>> {
     // The holder's existence first: a missing one is `NOT_FOUND`, not a range error.
-    size(level, stacks, h)?;
-    let slots = range(level, stacks, h, first, count)?;
+    let slots = range(size(level, stacks, h)?, first, count)?;
     Ok(match h.kind {
         holder::ENTITY => match entity(level, h.entity)? {
             EntityHolder::Player(id) => slots
@@ -123,7 +116,12 @@ pub(super) fn read(
                 .map(|i| ContainerRef::Entity(id).get(level, i))
                 .collect(),
         },
-        holder::BLOCK | holder::BLOCK_ENTITY => {
+        // One block entity, its slots read at once.
+        holder::BLOCK_ENTITY => block_items(level, at(h))
+            .and_then(|items| items.get(slots))
+            .map(<[ItemStack]>::to_vec)
+            .ok_or_else(|| Error::not_found("no loaded container block there"))?,
+        holder::BLOCK => {
             let c = block(level, h)?;
             slots.map(|i| c.get(level, i)).collect()
         }
@@ -236,9 +234,11 @@ pub(super) fn write(
     first: u32,
     new: Vec<ItemStack>,
 ) -> Result<()> {
+    if matches!(h.kind, holder::BLOCK | holder::BLOCK_ENTITY) {
+        return write_block(w, h, first, new);
+    }
     let stacks = &w.1.plugin().item_stacks;
-    size(w.0.level(), stacks, h)?;
-    let slots = range(w.0.level(), stacks, h, first, new.len())?;
+    let slots = range(size(w.0.level(), stacks, h)?, first, new.len())?;
     if !slots.is_empty() && h.kind == holder::ENTITY {
         w.link_inventory();
     }
@@ -255,9 +255,6 @@ pub(super) fn write(
                 ContainerRef::Entity(id).set_slots(w.0.level_mut(), slots.start, new);
             }
         },
-        holder::BLOCK | holder::BLOCK_ENTITY => {
-            write_block(w, h, first, new)?;
-        }
         holder::CONTAINER => {
             let shared = stacks.containers.get(h.container)?;
             for (i, stack) in slots.zip(new) {
@@ -283,9 +280,8 @@ pub(super) fn write_block(
     new: Vec<ItemStack>,
 ) -> Result<()> {
     let level = w.level()?;
-    size(level, w.stacks(), h)?;
-    let slots = range(level, w.stacks(), h, first, new.len())?;
     let c = block(level, h)?;
+    let slots = range(c.size(level), first, new.len())?;
     if !slots.is_empty() {
         w.stacks().link_inventory(w.world_id());
     }

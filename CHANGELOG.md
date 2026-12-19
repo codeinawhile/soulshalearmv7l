@@ -57,6 +57,9 @@ version shows its section.
 - Plugins can make item displays glow when a mob takes damage in the same world.
   Clearing a plugin's glow setting no longer removes a potion's glow.
 - Plugins can spawn temporary projectiles that disappear when the world reloads.
+- Native plugins can read and write every packet as named values that stay the same across
+  Minecraft versions, and the Rust SDK builds the common packets (chat, titles, entity data,
+  equipment, spawns, teleports, block updates, container slots, player list, scores).
 - World editing plugins now load server biomes at startup and paste them at the selected
   height. Copying, cutting, pasting and undoing edits preserve chest contents.
   Cutting and pasting a selection now preserves armor stands and their equipment, even

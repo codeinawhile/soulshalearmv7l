@@ -10,7 +10,7 @@ use crate::ctx::Ctx;
 use crate::entity::EntityMut;
 use crate::error::{Error, ErrorCode, Result};
 use crate::item::ItemStack;
-use crate::nbt;
+use crate::nbt_entries;
 use crate::raw;
 
 /// A type persistent data stores: its [`abi::data_type`] and bytes (little-endian numbers,
@@ -286,13 +286,13 @@ impl<'c> PluginData<'c> {
         }
     }
 
-    fn entries(&self) -> Result<Vec<nbt::Entry>> {
+    fn entries(&self) -> Result<Vec<nbt_entries::Entry>> {
         let bytes = raw::worlds::plugin_data(self.ctx, self.world, self.scope, self.x, self.z)?;
-        nbt::read_compound(&bytes)
+        nbt_entries::read_compound(&bytes)
     }
 
-    fn store(&self, entries: &[nbt::Entry]) -> Result<()> {
-        let bytes = nbt::write_compound(entries)?;
+    fn store(&self, entries: &[nbt_entries::Entry]) -> Result<()> {
+        let bytes = nbt_entries::write_compound(entries)?;
         raw::worlds::set_plugin_data(self.ctx, self.world, self.scope, self.x, self.z, &bytes)
     }
 }
@@ -304,12 +304,14 @@ impl DataHolder for PluginData<'_> {
         let Some(e) = entries.iter().find(|e| e.name == key) else {
             return Ok(None);
         };
-        nbt::to_value(e.id, &e.payload).map(Some).ok_or_else(|| {
-            Error::new(
-                ErrorCode::Unsupported,
-                "a list or compound of world or chunk data: raw::worlds::plugin_data",
-            )
-        })
+        nbt_entries::to_value(e.id, &e.payload)
+            .map(Some)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Unsupported,
+                    "a list or compound of world or chunk data: raw::worlds::plugin_data",
+                )
+            })
     }
 
     fn set_data(&self, key: &str, kind: u32, bytes: &[u8]) -> Result<()> {
@@ -317,14 +319,14 @@ impl DataHolder for PluginData<'_> {
         if bytes.len() > abi::data_limits::MAX_VALUE as usize {
             return Err(Error::new(ErrorCode::Limit, "the value is too long"));
         }
-        let (id, payload) = nbt::from_value(kind, bytes)?;
+        let (id, payload) = nbt_entries::from_value(kind, bytes)?;
         let mut entries = self.entries()?;
         match entries.iter_mut().find(|e| e.name == key) {
             Some(e) => {
                 e.id = id;
                 e.payload = payload;
             }
-            None => entries.push(nbt::Entry {
+            None => entries.push(nbt_entries::Entry {
                 name: key,
                 id,
                 payload,

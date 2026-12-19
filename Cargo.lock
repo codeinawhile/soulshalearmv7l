@@ -1907,18 +1907,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "soulshale-distant"
-version = "0.1.0-beta.34"
-dependencies = [
- "microbench",
- "sha2",
- "soulshale-nbt",
- "soulshale-plugin",
- "soulshale-protocol",
- "zstd",
-]
-
-[[package]]
 name = "soulshale-embed"
 version = "0.1.0-beta.34"
 dependencies = [

@@ -81,8 +81,12 @@ through `Arc` and atomics.
   well.
 - Item stacks are `ItemStack` handles the server keeps for the plugin; dropping one releases it.
   SNBT is for import and export only ([Items](plugins-items.md)).
-- Text for players is `Text`: plain, a JSON text component, or markup (`text!("<gold>Hi {}",
-  name)`).
+- Text for players is `Text`: plain, a JSON text component, a `Component` built in code
+  (colour, decorations, `ClickEvent`, `HoverEvent`, insertion, font; translations, key bindings,
+  scores, selectors, NBT, sprites and heads), MiniMessage markup (`text!("<gold>Hi {}", name)`,
+  `Text::mini`) or legacy codes (`Text::legacy("&6Hi")`). Markup and legacy codes give the same
+  components as Paper's Adventure: gradients, rainbows and transitions colour each letter alike,
+  `<click>`, `<hover>`, `<lang>`, `<key>`, `<newline>` and the other standard tags included.
 
 ## Errors
 

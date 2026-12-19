@@ -54,14 +54,47 @@ On the owner of a player or entity (`ctx.player(uuid)`, `ctx.entity(uuid)`):
 ## Menus
 
 ```rust
-let menu = Menu::new("minecraft:generic_9x3", text!("<dark_green>Shop"))
+const BUTTONS: LockedSlots = LockedSlots::top(27);
+
+let menu = Menu::chest(3, text!("<dark_green>Shop"))
     .set(13, ItemStack::of("minecraft:diamond", 1)?);
 ctx.player(uuid).open(&menu)?;
+
+load.on::<event::InventoryClick>().handle(|_, ctx, e| {
+    if e.flags() & abi::events::menu_flag::PLUGIN != 0 && e.menu_type() == "minecraft:generic_9x3" {
+        BUTTONS.guard_click(e);
+        // e.slot() == 13: the button was clicked.
+    }
+    Ok(())
+})?;
 ```
 
-Clicks arrive as `event::InventoryClick` (cancel to keep the menu as it is), closing as
-`event::InventoryClose`. `menu_slot`, `set_menu_slot` and `close_menu` change an open menu.
-The example `shop-menu` shows a complete shop.
+Clicks arrive as `event::InventoryClick`, drags as `event::InventoryDrag` (cancel either to keep
+the menu as it is), closing as `event::InventoryClose`. `LockedSlots` names the slots no click
+may change and cancels every click or drag that would: one on a locked slot, a number key swap
+with a locked hotbar slot, a shift click towards locked slots and a double click collecting
+stacks. The example `shop-menu` shows a complete shop.
+
+`Menu::new(type, title)` opens any plugin menu type, `Menu::chest(rows, title)` a chest of 1 to 6
+rows, `Menu::over(type, title, &container)` a menu over a shared `Container`,
+`.bound_to(pos)` binds a workstation menu to its block, and `Menu::merchant(title)` with
+`.offer(Offer::new(price, result, max_uses))` opens a plugin's merchant.
+
+`ctx.player(uuid).menu()` is the player's open menu, whichever opened it: `slot`, `set_slot`,
+`contents`, `set_contents`, `cursor`, `set_cursor`, `set_title`, `data`, `set_data`,
+`broadcast_changes`, `close`, an anvil's `anvil_text`, `anvil` and `set_anvil`, a merchant's
+`merchant`, `offers` and `set_offers`, and the `recipe` of a crafting result.
+`merchant_offers` and `set_merchant_offers` read and replace a villager's trades.
+
+`Container::new(size)` is the SDK's handle to `create_container` below: `slot`, `set`, `clear`,
+`version`, `contents`, `set_contents` and `take_from` (moves items from an entity's slot into it in
+one step, so nothing is copied or lost); dropping it releases it.
+
+`MenuTarget` opens a live menu over a real holder (Bukkit's `openInventory` with a block's,
+another player's or a merchant's inventory, `soulshale.menu_targets`): `MenuTarget::block`,
+`double_chest`, `player`, `ender_chest`, `trader` or `station`, then `open(ctx, player, &title)`.
+It shows the holder's own slots and closes when the block entity is replaced; each target has
+its own session, so `close` never closes a menu opened later.
 
 Since `soulshale.inventories` 1.1:
 
@@ -153,7 +186,25 @@ In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packet
 
 Since `soulshale.players` 1.15, `known` lists every player with saved data in the default world
 (Bukkit's `getOfflinePlayers`) with the name the user cache, operator, whitelist or ban lists
-know, in one call.
+know, in one call. Since 1.21 each entry also says when the server last saw the player: now
+for an online one, else its last login the user cache keeps (a month), 0 when unknown.
+`find_known` finds one player by name the same way (Bukkit's `getOfflinePlayerIfCached`):
+online players first, then the user cache, operator, whitelist and ban lists, without a request
+to Mojang. The Rust SDK has both as `OfflinePlayer::known` and `OfflinePlayer::find`.
+
+## Profiles and skins
+
+Since `soulshale.players` 1.21, `lookup_profile` completes the profile of any player by name,
+UUID or both (Paper's `PlayerProfile.complete`) and answers it as the session server's JSON
+object `{"id", "name", "properties"}`, the format `set_profile` takes. Online players and the
+user cache answer first. In online mode the account service resolves an unknown name and the
+session server an unknown UUID and, with `profile_flag::TEXTURES`, the skin (`textures`). In
+offline mode a name gets its offline UUID and nothing is requested. The server caches the answers
+(six hours, ten minutes for unknown accounts) and rate-limits the requests of all plugins
+together (`LIMIT` when exceeded). A lookup waits for Mojang, so it is called from a background
+task or a plugin's own thread; elsewhere it fails with `WRONG_OWNER`, unless
+`profile_flag::CACHED` restricts it to what the server knows already. In the Rust SDK:
+`OfflinePlayer::lookup(name, flags)` and `OfflinePlayer::profile(flags)`.
 
 ## When players played
 
