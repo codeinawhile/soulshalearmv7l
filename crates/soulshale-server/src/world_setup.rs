@@ -466,6 +466,33 @@ pub(crate) type GeneratorsByDimension = Arc<
     std::sync::Mutex<soulshale_base::hash::FxHashMap<String, soulshale_game::level::Generation>>,
 >;
 
+impl BuiltInGenerators {
+    /// Refuses `changes` a generator of `kind` cannot make: density functions need the noise
+    /// generator, feature rules one with a features step (noise, or flat with data packs).
+    fn check_changes(
+        &self,
+        world: &WorldInfo,
+        kind: Option<&str>,
+        changes: &BuiltInChanges,
+    ) -> Result<(), String> {
+        use names::worldgen::chunk_generator::{FLAT, NOISE};
+        if !changes.densities.is_empty() && kind != Some(NOISE) {
+            return Err(format!(
+                "{}: only a noise generator can use plugin density functions",
+                world.dimension
+            ));
+        }
+        let places_features = kind == Some(NOISE) || (kind == Some(FLAT) && self.packs.is_some());
+        if !changes.features.is_empty() && !places_features {
+            return Err(format!(
+                "{}: only a noise or flat generator can use feature rules",
+                world.dimension
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ChunkGeneratorProvider for BuiltInGenerators {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
         self.create_with(world, &BuiltInChanges::default())
@@ -491,20 +518,7 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
         let kind = generator
             .and_then(|g| g.get("type"))
             .and_then(|t| t.as_str());
-        if !densities.is_empty() && kind != Some(names::worldgen::chunk_generator::NOISE) {
-            return Err(format!(
-                "{}: only a noise generator can use plugin density functions",
-                world.dimension
-            ));
-        }
-        let places_features = kind == Some(names::worldgen::chunk_generator::NOISE)
-            || (kind == Some(names::worldgen::chunk_generator::FLAT) && self.packs.is_some());
-        if !changes.features.is_empty() && !places_features {
-            return Err(format!(
-                "{}: only a noise or flat generator can use feature rules",
-                world.dimension
-            ));
-        }
+        self.check_changes(world, kind, changes)?;
         match kind {
             Some(names::worldgen::chunk_generator::FLAT) if self.packs.is_none() => {
                 return Ok(Arc::new(flat_generator(

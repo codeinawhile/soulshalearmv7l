@@ -561,11 +561,6 @@ impl TerrainGenerator {
         &self.features
     }
 
-    /// The parsed features, to apply a plugin's feature rules ([`FeatureSet::apply_rules`]).
-    pub fn features_mut(&mut self) -> &mut FeatureSet {
-        &mut self.features
-    }
-
     /// The parsed structures and structure sets.
     pub fn structures(&self) -> &StructureRegistry {
         &self.structures
