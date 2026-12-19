@@ -48,18 +48,21 @@ struct Accessor {
 }
 
 impl Accessor {
-    /// `ArgProvider.access`: a single entity, a loaded block position or a storage id.
+    /// `ArgProvider.access`: a single entity, a loaded block position or a storage id. Its
+    /// name for the messages is only made when `named` (a silent source gets none).
     fn of(
         args: &Args,
         name: &str,
         source: &CommandSource,
         env: &Env<'_>,
+        named: bool,
     ) -> Result<Self, CommandError> {
         if let Some(ArgValue::Coordinates(_)) = args.get(name) {
             execute::loaded_block_pos(args, name, source, env)?;
         }
         let target = data::target(args, name, source, env)?;
         let (kind, name) = match &target {
+            DataTarget::Entity { .. } if !named => ("entity", Vec::new()),
             DataTarget::Entity { id, world, .. } => {
                 let display = env
                     .level_ref(*world)
@@ -151,7 +154,7 @@ pub fn run_data(
     source: &CommandSource,
     env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
-    let accessor = Accessor::of(args, "target", source, env)?;
+    let accessor = Accessor::of(args, "target", source, env, !source.silent)?;
     match op {
         DataOp::Merge => {
             let nbt = args.compound("nbt").ok_or_else(|| missing("nbt"))?;
@@ -324,7 +327,7 @@ fn modify_source(
     env: &mut Env<'_>,
 ) -> Result<Vec<Tag>, CommandError> {
     let read_source = || -> Result<Vec<Tag>, CommandError> {
-        let accessor = Accessor::of(args, "source", source, env)?;
+        let accessor = Accessor::of(args, "source", source, env, false)?;
         match args.nbt_path("sourcePath") {
             Some(path) => data::read_path(&accessor.target, path, env),
             None => Ok(vec![Tag::Compound(accessor.read(env)?)]),

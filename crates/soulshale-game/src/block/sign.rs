@@ -174,11 +174,11 @@ pub fn resolve_lines(level: &mut Level, pos: BlockPos, sign: &mut Sign) {
         let text = sign.text_mut(front);
         let mut filtered = text.messages.clone();
         for (message, filtered) in text.messages.iter_mut().zip(filtered.iter_mut()) {
-            let plain = message.clone();
-            if let Some(r) = runner.resolve(level, &plain, at) {
+            let (plain, copy) = runner.resolve_twice(level, message, at);
+            if let Some(r) = plain {
                 *message = r;
             }
-            if let Some(r) = runner.resolve(level, &plain, at) {
+            if let Some(r) = copy {
                 *filtered = r;
             }
         }
