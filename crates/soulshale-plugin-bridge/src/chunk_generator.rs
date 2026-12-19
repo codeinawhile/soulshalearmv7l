@@ -26,7 +26,7 @@ use soulshale_chunk::slots::{
     ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, FeatureSteps, Neighbours, ProtoChunk,
     TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
 };
-use soulshale_chunk::{Biomes, PalettedContainer, Section};
+use soulshale_chunk::{Biomes, PalettedContainer, SectionBlocks};
 use soulshale_data::block::BlockState;
 use soulshale_nbt::{Compound, List, Tag};
 use soulshale_plugin_host::{
@@ -997,17 +997,17 @@ impl Area {
         ox: usize,
         oz: usize,
         s: usize,
-        section: &Section,
+        section: SectionBlocks<'_>,
         mut visit: impl FnMut(usize, [u32; 16]) -> bool,
     ) -> bool {
         let start = self.block_index(ox, oz, s, 0, 0, 0);
         let offset = |row: usize| start + ((row >> 4) * self.w + (row & 15)) * self.w;
-        if let Some(state) = section.blocks().single() {
+        if let Some(state) = section.single() {
             let row = [u32::from(state); 16];
             return (0..256).all(|i| visit(offset(i), row));
         }
         let mut states = [0; 4096];
-        section.blocks().copy_to(&mut states);
+        section.copy_to(&mut states);
         states
             .as_chunks::<16>()
             .0
@@ -1025,10 +1025,11 @@ impl Area {
         blocks: Option<&mut [u32]>,
         biomes: &mut [u32],
     ) {
-        let sections = &chunk.sections()[..chunk.sections().len().min(self.height / 16)];
+        // While the chunk is generated its blocks are dense: the sections hold only the biomes.
+        let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         if let Some(blocks) = blocks {
-            for (s, section) in sections.iter().enumerate() {
-                self.block_rows(ox, oz, s, section, |start, row| {
+            for s in 0..sections.len() {
+                self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
                     blocks[start..start + 16].copy_from_slice(&row);
                     true
                 });
@@ -1060,9 +1061,9 @@ impl Area {
         biomes: &[u32],
         biome_count: usize,
     ) -> bool {
-        let sections = &chunk.sections()[..chunk.sections().len().min(self.height / 16)];
+        let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         for (s, section) in sections.iter().enumerate() {
-            if !self.block_rows(ox, oz, s, section, |start, row| {
+            if !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
                 let new = &blocks[start..start + 16];
                 new == row
                     || new
@@ -1100,7 +1101,7 @@ impl Area {
         skip: Option<u32>,
         biome_count: usize,
     ) {
-        let count = chunk.sections().len().min(self.height / 16);
+        let count = chunk.section_count().min(self.height / 16);
         for s in 0..count {
             for y in 0..4 {
                 for z in 0..4 {
@@ -1112,8 +1113,8 @@ impl Area {
                         };
                         // A cell sets its 4³ blocks.
                         let (x, y, z) = ((x as u32) << 2, (y as u32) << 2, (z as u32) << 2);
-                        if chunk.sections()[s].biome(x, y, z) != id {
-                            let blocks = chunk.section_mut(s).biomes_mut();
+                        if chunk.biome_sections()[s].biome(x, y, z) != id {
+                            let blocks = chunk.biomes_mut(s);
                             for (dx, dy, dz) in (0..64u32).map(|j| (j & 3, j >> 4, (j >> 2) & 3)) {
                                 blocks.set_at(x | dx, y | dy, z | dz, id);
                             }
@@ -1182,26 +1183,41 @@ mod tests {
         };
         let air = ids::AIR.default_state().0;
         let chest = ids::CHEST.default_state().0;
-        let mut chunk = Chunk::new(-16, 32, 0, air);
-        chunk.set_block(15, 2, 7, chest);
-        let mut blocks = vec![u32::MAX; area.blocks_len()];
-        let mut biomes = vec![u32::MAX; area.biomes_len()];
-        area.read(&chunk, 2, 1, Some(&mut blocks), &mut biomes);
-        let at = (18 * 48 + 23) * 48 + 47;
-        assert_eq!(blocks[at], u32::from(chest));
-        assert_eq!(blocks[at + 1], u32::MAX);
-        assert_eq!(blocks[16 * 48 + 32], u32::from(air));
-        assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
-        blocks[at] = u32::MAX;
-        assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
-        blocks[at - 1] = u32::from(chest);
-        assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
-        area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
-        assert_eq!(chunk.block(15, 2, 7), Some(chest));
-        assert_eq!(chunk.block(14, 2, 7), Some(chest));
-        assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
-        biomes[4 * 12 + 8] = 1;
-        assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        let paletted = Chunk::new(-16, 32, 0, air);
+        // A chunk being generated keeps its blocks dense until it is full.
+        let dense = soulshale_chunk::DensePool::new(1)
+            .from_columns(&vec![air; 256 * 32], 32, |_| true)
+            .expect("dense blocks");
+        let dense = Chunk::from_dense(
+            -1,
+            paletted.biome_sections().to_vec(),
+            dense,
+            soulshale_chunk::ChunkLight::new(2),
+            Default::default(),
+        );
+        for mut chunk in [paletted, dense] {
+            chunk.set_block(15, 2, 7, chest);
+            let mut blocks = vec![u32::MAX; area.blocks_len()];
+            let mut biomes = vec![u32::MAX; area.biomes_len()];
+            area.read(&chunk, 2, 1, Some(&mut blocks), &mut biomes);
+            let at = (18 * 48 + 23) * 48 + 47;
+            assert_eq!(blocks[at], u32::from(chest));
+            assert_eq!(blocks[at + 1], u32::MAX);
+            assert_eq!(blocks[16 * 48 + 32], u32::from(air));
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            blocks[at] = u32::MAX;
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            blocks[at - 1] = u32::from(chest);
+            assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+            assert_eq!(chunk.block(15, 2, 7), Some(chest));
+            assert_eq!(chunk.block(14, 2, 7), Some(chest));
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            biomes[4 * 12 + 8] = 1;
+            assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        }
     }
 
     #[test]
