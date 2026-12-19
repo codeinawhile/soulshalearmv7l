@@ -83,15 +83,15 @@ impl<S: Copy> List<S> {
         drop(old);
     }
 
-    /// The enabled providers (of `name`, when given) in the order they answer.
+    /// The providers (of `name`, when given) in the order they answer. A provider registered in
+    /// `load` answers before its plugin's `enable`; a disabled plugin has none.
     pub(crate) fn ordered(&self, inner: &Inner, name: Option<&str>) -> Vec<Called<S>> {
         let list = self.0.read().unwrap_or_else(PoisonError::into_inner);
         list.iter()
             .filter(|p| name.is_none_or(|n| p.name == n))
             .filter_map(|p| {
-                let plugin = inner.plugin(p.plugin)?;
-                plugin.enabled.load(Ordering::Acquire).then(|| Called {
-                    plugin,
+                Some(Called {
+                    plugin: inner.plugin(p.plugin)?,
                     spec: p.spec.0,
                     user: Arc::clone(&p.user),
                 })
@@ -105,9 +105,8 @@ impl<S: Copy> List<S> {
         list.iter()
             .filter(|p| name.is_none_or(|n| p.name == n))
             .find_map(|p| {
-                let plugin = inner.plugin(p.plugin)?;
-                plugin.enabled.load(Ordering::Acquire).then(|| Called {
-                    plugin,
+                Some(Called {
+                    plugin: inner.plugin(p.plugin)?,
                     spec: p.spec.0,
                     user: Arc::clone(&p.user),
                 })

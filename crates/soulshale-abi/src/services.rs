@@ -2,7 +2,8 @@
 //! groups with their meta, and protection. A provider registers a record of functions with a
 //! [`service_priority`]; a consumer calls the host, which asks the provider of the highest
 //! priority (of equal priorities the later registration), as Bukkit's services manager orders
-//! them. A plugin's providers and listeners go away when it is disabled.
+//! them. A provider registered in `load` answers from then on, also before its plugin's
+//! `enable`; a plugin's providers and listeners go away when it is disabled.
 //!
 //! The contracts are passive: nothing runs until a consumer calls, and nothing holds a server
 //! awake. Providers answer from their own data: every provider function may be called from any

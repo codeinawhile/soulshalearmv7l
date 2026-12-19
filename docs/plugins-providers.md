@@ -83,8 +83,9 @@ statistics and advancements (UTF-8 JSON).
 placeholders, an economy, groups with their meta, and protection. The SDK's
 `soulshale_plugin::services` wraps them. Each provider registers with a `ServicePriority`
 (`Lowest` to `Highest`); a consumer asks the host, which asks the provider of the highest
-priority, of equal priorities the later registration (as Bukkit's services manager). A plugin's
-providers and listeners go away when it is disabled. The contracts are passive: nothing runs
+priority, of equal priorities the later registration (as Bukkit's services manager). A provider
+registered in `load` answers from then on, so plugins can use it in their `enable` whatever the
+order; a plugin's providers and listeners go away when it is disabled. The contracts are passive: nothing runs
 until a plugin asks, and they never keep a sleeping server awake.
 
 Providers answer from their own data, from any thread and several at once, and read no world:

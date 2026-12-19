@@ -418,9 +418,6 @@ impl ServicesHost for HostCall<'_> {
             })
             .collect();
         for (plugin, spec, user) in listeners {
-            if !plugin.enabled.load(std::sync::atomic::Ordering::Acquire) {
-                continue;
-            }
             plugin.call_provider(|| {
                 // SAFETY: the listener's function with its data; arguments valid for the call.
                 unsafe { (spec.changed)(user.ptr(), player_ptr(player), Str::new(group)) };
@@ -482,9 +479,6 @@ impl ServicesHost for HostCall<'_> {
             let Some(plugin) = self.inner.plugin(plugin) else {
                 continue;
             };
-            if !plugin.enabled.load(std::sync::atomic::Ordering::Acquire) {
-                continue;
-            }
             out(&ServiceProvider {
                 size: size_of::<ServiceProvider>(),
                 contract: which,
