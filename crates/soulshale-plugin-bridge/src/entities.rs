@@ -185,17 +185,22 @@ pub(super) fn tagged(p: u32, v: f64) -> Value {
     }
 }
 
-/// A tagged value as the number properties take.
+/// A tagged value as the number properties take, also Infinity or NaN.
 #[allow(
     clippy::cast_precision_loss,
     reason = "property values are far inside f64's exact integers"
 )]
-fn number(value: &Value) -> Result<f64> {
-    let v = match value.tag {
+fn any_number(value: &Value) -> Result<f64> {
+    Ok(match value.tag {
         value_tag::BOOL | value_tag::INT => value.i as f64,
         value_tag::FLOAT => value.f,
         _ => return Err(Error::invalid("a property takes a bool or a number")),
-    };
+    })
+}
+
+/// [`any_number`], finite.
+fn number(value: &Value) -> Result<f64> {
+    let v = any_number(value)?;
     if v.is_finite() {
         Ok(v)
     } else {
@@ -813,7 +818,12 @@ impl EntitiesWrite for PluginWorld<'_> {
         if let Some(r) = super::object_state_props::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
-        let v = number(value)?;
+        // Paper's setLastDamage keeps any value, Infinity and NaN included.
+        let v = if p == prop::LAST_DAMAGE {
+            any_number(value)?
+        } else {
+            number(value)?
+        };
         if player_prop(p) {
             player_props::player_set(self, entity.to_u128(), p, v)
         } else {
