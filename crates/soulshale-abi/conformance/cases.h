@@ -517,6 +517,9 @@ static void conf_fill_CommandSpec(ConfCall *c, SoulCommandSpec *r) {
     r->suggest = conf_cb_SuggestFn;
     r->user = conf_user(c);
     r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    { SoulStr *e8 = (SoulStr *)conf_alloc(c, 1 * sizeof *e8);
+    e8[0] = conf_str(c);
+    r->registries.ptr = e8; r->registries.len = conf_count(c, 1); }
 }
 static void conf_fill_ContextGoalSpec(ConfCall *c, SoulContextGoalSpec *r) {
     memset(r, 0, sizeof *r);
