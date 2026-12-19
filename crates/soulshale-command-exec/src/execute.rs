@@ -281,7 +281,7 @@ fn holder_names(
 }
 
 /// `ObjectiveArgument.getObjective`.
-fn objective(env: &Env<'_>, args: &Args, name: &str) -> Result<String, CommandError> {
+fn objective<'a>(env: &Env<'_>, args: &'a Args, name: &str) -> Result<&'a String, CommandError> {
     scores::objective(env, args, name)
 }
 
@@ -506,7 +506,7 @@ fn store_modifier(
     let kind = match target {
         StoreTarget::Score => StoreKind::Score {
             holders: holder_names(args, "targets", source, env)?,
-            objective: objective(env, args, "objective")?,
+            objective: objective(env, args, "objective")?.clone(),
         },
         StoreTarget::BossbarValue | StoreTarget::BossbarMax => {
             let id = args.identifier("id").ok_or_else(|| missing("id"))?;
@@ -1207,8 +1207,8 @@ pub(super) fn test(
             let target_objective = objective(env, args, "targetObjective")?;
             let other = scores::single_holder(args, "source", source, env)?;
             let source_objective = objective(env, args, "sourceObjective")?;
-            let a = board_check(&target, &target_objective);
-            let b = board_check(&other, &source_objective);
+            let a = board_check(&target, target_objective);
+            let b = board_check(&other, source_objective);
             i32::from(match (a, b) {
                 (Some(a), Some(b)) => match op {
                     CompareOp::Eq => a == b,
@@ -1229,7 +1229,7 @@ pub(super) fn test(
                 .systems
                 .game
                 .scoreboard()
-                .score(&target, &target_objective)
+                .score(&target, target_objective)
                 .map(|s| s.value);
             i32::from(value.is_some_and(|v| range.matches(v)))
         }

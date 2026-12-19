@@ -435,17 +435,7 @@ impl Engine {
                 line,
                 sources,
                 mods,
-            } => {
-                // Ordinary commands have no access to this queue. Their continuations
-                // would always run immediately, in source order, up to the quota.
-                for source in sources {
-                    self.cost();
-                    run_command(&line, &source, mods, env);
-                    if self.quota <= 0 {
-                        break;
-                    }
-                }
-            }
+            } => self.execute_all(&line, sources, mods, env),
             Action::Call {
                 function,
                 callback,
@@ -480,19 +470,32 @@ impl Engine {
                 mut index,
                 source,
             } => {
-                // A plain local line's Build and Execute have no intervening work.
-                // Keep both queue entries at the overflow boundary for the same limit.
+                // A local line without queue work of its own runs here: its Build and
+                // Execute entries would run next, with no other work in between, and the
+                // quota ends both the same way. Near the overflow limit the entries are queued.
                 while let Some(line) = function.lines.get(index) {
-                    if !line.parsed.stages.is_empty()
-                        || is_custom_command(line.parsed.command)
+                    if !runs_inline(line)
                         || !env.has(source.world)
-                        || self.queue.len() >= MAX_QUEUE
+                        || self.queue.len() >= MAX_QUEUE.saturating_sub(2)
                     {
                         break;
                     }
-                    self.cost();
-                    run_command(line, &source, Mods::default(), env);
-                    if self.quota <= 0 {
+                    if line.parsed.stages.is_empty() {
+                        self.cost();
+                        run_command(line, &source, Mods::default(), env);
+                    } else if let Some((sources, mods)) = self.contexts(
+                        line,
+                        0,
+                        &source,
+                        vec![source.clone()],
+                        Mods::default(),
+                        &frame,
+                        env,
+                    ) && self.quota > 0
+                    {
+                        self.execute_all(line, sources, mods, env);
+                    }
+                    if self.quota <= 0 || self.overflow {
                         return;
                     }
                     index = index.saturating_add(1);
@@ -566,18 +569,45 @@ impl Engine {
     fn build(&mut self, build: Build, frame: &Frame, env: &mut Env<'_>) {
         let Build {
             line,
-            mut stage,
+            stage,
             original,
             mut sources,
             later,
-            mut mods,
+            mods,
         } = build;
         if let Some(later) = later {
             sources = std::mem::take(&mut *later.lock().unwrap_or_else(PoisonError::into_inner));
         }
+        if let Some((sources, mods)) =
+            self.contexts(&line, stage, &original, sources, mods, frame, env)
+        {
+            self.queue(
+                frame,
+                Action::Execute {
+                    line,
+                    sources,
+                    mods,
+                },
+            );
+        }
+    }
+
+    /// The redirect modifiers of `BuildContexts.execute` from `stage` on: the sources the
+    /// command then runs for, unless the modifiers queued work of their own.
+    #[allow(clippy::too_many_arguments, reason = "the parts of a `Build`")]
+    fn contexts(
+        &mut self,
+        line: &Line,
+        mut stage: usize,
+        original: &CommandSource,
+        mut sources: Vec<CommandSource>,
+        mut mods: Mods,
+        frame: &Frame,
+        env: &mut Env<'_>,
+    ) -> Option<(Vec<CommandSource>, Mods)> {
         let parsed = &line.parsed;
         loop {
-            sources = forward_remote(sources, &line, stage, mods, env);
+            sources = forward_remote(sources, line, stage, mods, env);
             let Some(st) = parsed.stages.get(stage) else {
                 break;
             };
@@ -587,9 +617,16 @@ impl Engine {
             if let Some(modifier) = st.modifier {
                 if is_custom_modifier(modifier) {
                     self.custom_modifier(
-                        modifier, &line, stage, original, sources, mods, frame, env,
+                        modifier,
+                        line,
+                        stage,
+                        original.clone(),
+                        sources,
+                        mods,
+                        frame,
+                        env,
                     );
-                    return;
+                    return None;
                 }
                 self.cost();
                 // Tests only drop sources. Below the fork limit no prefix can
@@ -617,7 +654,7 @@ impl Engine {
                             if next.len().saturating_add(new.len()) >= self.fork_limit {
                                 let limit = i32::try_from(self.fork_limit).unwrap_or(i32::MAX);
                                 handle_error(
-                                    &original,
+                                    original,
                                     env,
                                     &CommandError::new(
                                         "command.forkLimit",
@@ -625,7 +662,7 @@ impl Engine {
                                     ),
                                     mods.forked,
                                 );
-                                return;
+                                return None;
                             }
                             if next.is_empty() {
                                 next = new;
@@ -636,7 +673,7 @@ impl Engine {
                         Err(e) => {
                             handle_error(source, env, &e, mods.forked);
                             if !mods.forked {
-                                return;
+                                return None;
                             }
                         }
                     }
@@ -649,14 +686,14 @@ impl Engine {
             if mods.is_return {
                 self.queue(frame, Action::Fallthrough);
             }
-            return;
+            return None;
         }
         let command = parsed.command;
         if is_custom_command(command) {
             for source in sources {
-                self.custom_command(command, &line, &source, mods, frame, env);
+                self.custom_command(command, line, &source, mods, frame, env);
             }
-            return;
+            return None;
         }
         if mods.is_return
             && let Some(first) = sources.first()
@@ -664,14 +701,26 @@ impl Engine {
             let returning = first.with_callback(Callback::chain(&first.callback, &frame.ret));
             sources = vec![returning];
         }
-        self.queue(
-            frame,
-            Action::Execute {
-                line,
-                sources,
-                mods,
-            },
-        );
+        Some((sources, mods))
+    }
+
+    /// `ExecuteCommand` for each source in order, up to the quota.
+    fn execute_all(
+        &mut self,
+        line: &Line,
+        sources: Vec<CommandSource>,
+        mods: Mods,
+        env: &mut Env<'_>,
+    ) {
+        // Ordinary commands have no access to this queue. Their continuations
+        // would always run immediately, in source order, up to the quota.
+        for source in sources {
+            self.cost();
+            run_command(line, &source, mods, env);
+            if self.quota <= 0 {
+                break;
+            }
+        }
     }
 
     /// `return run` and `execute if|unless function`.
@@ -1115,6 +1164,17 @@ fn forward_remote(
         });
     }
     local
+}
+
+/// Whether neither the command nor a modifier of the line works on the queue: then its Build
+/// only queues the Execute entry.
+fn runs_inline(line: &Line) -> bool {
+    !is_custom_command(line.parsed.command)
+        && line
+            .parsed
+            .stages
+            .iter()
+            .all(|st| st.modifier.is_none_or(|m| !is_custom_modifier(m)))
 }
 
 /// Commands that work on the queue themselves (`CustomCommandExecutor`).

@@ -492,7 +492,8 @@ pub enum ScoreEvent {
     ObjectiveChanged(Box<Objective>),
     /// `onObjectiveRemoved` (with its objective as it was).
     ObjectiveRemoved(Box<Objective>),
-    /// `onScoreChanged`, with the score as it was then (the packet carries that).
+    /// `onScoreChanged`, with the score as it was then (the packet carries that). Only for
+    /// objectives in a display slot: no client tracks the others.
     ScoreChanged {
         holder: String,
         objective: String,
@@ -681,7 +682,7 @@ impl Default for TeamTable {
 /// The scoreboard of the server.
 #[derive(Debug, Default)]
 pub struct Scoreboard {
-    objectives: BTreeMap<String, Objective>,
+    objectives: FxHashMap<String, Objective>,
     /// Objective names in creation order (`objectivesByName` iteration and the save order).
     objective_order: Vec<String>,
     /// The objective names as `objectivesByName` (a fastutil open hash map) orders them.
@@ -715,6 +716,12 @@ impl Scoreboard {
     }
 
     fn score_changed(&mut self, holder: &str, objective: &str) {
+        // Clients only see objectives in a display slot (`trackedObjectives` is a subset of
+        // them): a change of any other score sends nothing and needs no event.
+        if !self.display.iter().any(|d| d.as_deref() == Some(objective)) {
+            self.dirty = true;
+            return;
+        }
         if let Some(score) = self.score(holder, objective) {
             let score = Box::new(score.clone());
             self.changed(ScoreEvent::ScoreChanged {

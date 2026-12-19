@@ -66,16 +66,46 @@ pub fn java_hash_order<T>(items: Vec<T>, key: impl Fn(&T) -> &str) -> Vec<T> {
     keyed.into_iter().map(|(_, t)| t).collect()
 }
 
-/// `TeamArgument.getTeam`.
+/// `TeamArgument.getTeam` without the members (copying them costs a string per member).
 fn team_arg(env: &Env<'_>, args: &Args) -> Result<Team, CommandError> {
+    team_with(env, args, without_players)
+}
+
+/// `TeamArgument.getTeam` with the members.
+fn team_arg_members(env: &Env<'_>, args: &Args) -> Result<Team, CommandError> {
+    team_with(env, args, Team::clone)
+}
+
+fn team_with(
+    env: &Env<'_>,
+    args: &Args,
+    copy: impl FnOnce(&Team) -> Team,
+) -> Result<Team, CommandError> {
     let name = args.string("team").ok_or_else(|| missing("team"))?;
     env.global
         .systems
         .game
         .scoreboard()
         .team(name)
-        .cloned()
+        .map(copy)
         .ok_or_else(|| CommandError::new("team.notFound", vec![ErrArg::Str(name.clone())]))
+}
+
+/// A copy of the team with an empty member list.
+fn without_players(team: &Team) -> Team {
+    Team {
+        name: team.name.clone(),
+        display_name: team.display_name.clone(),
+        prefix: team.prefix.clone(),
+        suffix: team.suffix.clone(),
+        color: team.color,
+        allow_friendly_fire: team.allow_friendly_fire,
+        see_friendly_invisibles: team.see_friendly_invisibles,
+        nametag_visibility: team.nametag_visibility,
+        death_message_visibility: team.death_message_visibility,
+        collision_rule: team.collision_rule,
+        players: Vec::new(),
+    }
 }
 
 /// `ComponentArgument.getResolvedComponent`.
@@ -108,7 +138,7 @@ fn modify(env: &Env<'_>, name: &str, f: impl FnOnce(&mut Team)) -> Option<Team> 
     let team = {
         let mut board = env.global.systems.game.scoreboard();
         board.modify_team(name, f);
-        board.team(name).cloned()
+        board.team(name).map(without_players)
     };
     flush(env.global);
     team
@@ -145,7 +175,7 @@ pub fn run(
             Ok(n)
         }
         TeamOp::ListMembers => {
-            let team = team_arg(env, args)?;
+            let team = team_arg_members(env, args)?;
             let n = count(team.players.len());
             let message = if team.players.is_empty() {
                 t(
@@ -232,7 +262,7 @@ fn membership(
     let global = env.global;
     match op {
         TeamOp::Empty => {
-            let team = team_arg(env, args)?;
+            let team = team_arg_members(env, args)?;
             if team.players.is_empty() {
                 return Err(CommandError::new("commands.team.empty.unchanged", vec![]));
             }

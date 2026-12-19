@@ -192,31 +192,36 @@ pub fn single_holder(
 }
 
 /// `ObjectiveArgument.getObjective`.
-pub fn objective(env: &Env<'_>, args: &Args, name: &str) -> Result<String, CommandError> {
+pub fn objective<'a>(
+    env: &Env<'_>,
+    args: &'a Args,
+    name: &str,
+) -> Result<&'a String, CommandError> {
     let id = args.string(name).ok_or_else(|| missing(name))?;
     if env.global.systems.game.scoreboard().objective(id).is_none() {
-        return Err(CommandError::new(
-            "arguments.objective.notFound",
-            vec![ErrArg::Str(id.clone())],
-        ));
+        return Err(not_found(id));
     }
-    Ok(id.clone())
+    Ok(id)
+}
+
+fn not_found(id: &str) -> CommandError {
+    CommandError::new(
+        "arguments.objective.notFound",
+        vec![ErrArg::Str(id.to_owned())],
+    )
 }
 
 /// `ObjectiveArgument.getWritableObjective`.
-fn writable(env: &Env<'_>, args: &Args, name: &str) -> Result<String, CommandError> {
-    let id = objective(env, args, name)?;
-    let read_only = env
-        .global
-        .systems
-        .game
-        .scoreboard()
-        .objective(&id)
-        .is_some_and(|o| o.criteria.is_read_only());
+fn writable<'a>(env: &Env<'_>, args: &'a Args, name: &str) -> Result<&'a String, CommandError> {
+    let id = args.string(name).ok_or_else(|| missing(name))?;
+    let read_only = match env.global.systems.game.scoreboard().objective(id) {
+        Some(o) => o.criteria.is_read_only(),
+        None => return Err(not_found(id)),
+    };
     if read_only {
         return Err(CommandError::new(
             "arguments.objective.readonly",
-            vec![ErrArg::Str(id)],
+            vec![ErrArg::Str(id.clone())],
         ));
     }
     Ok(id)
@@ -436,9 +441,9 @@ fn remove_objective(
 ) -> Result<i32, CommandError> {
     let systems = &env.global.systems;
     let name = objective(env, args, "objective")?;
-    let formatted = formatted(env, &name);
+    let formatted = formatted(env, name);
     let mut board = systems.game.scoreboard();
-    board.remove_objective(&name);
+    board.remove_objective(name);
     let n = i32::try_from(board.objectives().count()).unwrap_or(i32::MAX);
     drop(board);
     source.send_success(
@@ -464,16 +469,16 @@ fn set_display_name(
     let changed = {
         let mut board = systems.game.scoreboard();
         let same = board
-            .objective(&name)
+            .objective(name)
             .is_some_and(|o| o.display_name == display);
-        !same && board.modify_objective(&name, |o| o.display_name = display)
+        !same && board.modify_objective(name, |o| o.display_name = display)
     };
     if changed {
         source.send_success(
             env.global,
             t(
                 "commands.scoreboard.objectives.modify.displayname",
-                vec![Arg::String(name.clone()), c(formatted(env, &name))],
+                vec![Arg::String(name.clone()), c(formatted(env, name))],
             ),
             true,
         );
@@ -499,16 +504,16 @@ fn set_render_type(
     let changed = {
         let mut board = systems.game.scoreboard();
         let same = board
-            .objective(&name)
+            .objective(name)
             .is_some_and(|o| o.render_type == render);
-        !same && board.modify_objective(&name, |o| o.render_type = render)
+        !same && board.modify_objective(name, |o| o.render_type = render)
     };
     if changed {
         source.send_success(
             env.global,
             t(
                 "commands.scoreboard.objectives.modify.rendertype",
-                vec![c(formatted(env, &name))],
+                vec![c(formatted(env, name))],
             ),
             true,
         );
@@ -528,9 +533,9 @@ fn set_display_auto_update(
     let changed = {
         let mut board = systems.game.scoreboard();
         let same = board
-            .objective(&name)
+            .objective(name)
             .is_some_and(|o| o.display_auto_update == value);
-        !same && board.modify_objective(&name, |o| o.display_auto_update = value)
+        !same && board.modify_objective(name, |o| o.display_auto_update = value)
     };
     if changed {
         let key = if value {
@@ -542,7 +547,7 @@ fn set_display_auto_update(
             env.global,
             t(
                 key,
-                vec![Arg::String(name.clone()), c(formatted(env, &name))],
+                vec![Arg::String(name.clone()), c(formatted(env, name))],
             ),
             true,
         );
@@ -564,13 +569,13 @@ fn set_objective_format(
     systems
         .game
         .scoreboard()
-        .modify_objective(&name, |o| o.number_format = format);
+        .modify_objective(name, |o| o.number_format = format);
     let key = if set {
         "commands.scoreboard.objectives.modify.objectiveFormat.set"
     } else {
         "commands.scoreboard.objectives.modify.objectiveFormat.clear"
     };
-    source.send_success(env.global, t(key, vec![Arg::String(name)]), true);
+    source.send_success(env.global, t(key, vec![Arg::String(name.clone())]), true);
     Ok(0)
 }
 
@@ -624,9 +629,9 @@ fn set_display_slot(
             vec![],
         ));
     }
-    board.set_display(slot_id, Some(&name));
+    board.set_display(slot_id, Some(name));
     let display = board
-        .objective(&name)
+        .objective(name)
         .map_or_else(Component::empty, |o| o.display_name.clone());
     drop(board);
     source.send_success(
@@ -730,7 +735,7 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     let value = systems
         .game
         .scoreboard()
-        .score(&holder, &name)
+        .score(&holder, name)
         .map(|s| s.value);
     if source.silent
         && let Some(value) = value
@@ -744,14 +749,17 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     let Some(value) = value else {
         return Err(CommandError::new(
             "commands.scoreboard.players.get.null",
-            vec![ErrArg::Str(name), ErrArg::Component(Box::new(display))],
+            vec![
+                ErrArg::Str(name.clone()),
+                ErrArg::Component(Box::new(display)),
+            ],
         ));
     };
     source.send_success(
         env.global,
         t(
             "commands.scoreboard.players.get.success",
-            vec![c(display), Arg::Int(value), c(formatted(env, &name))],
+            vec![c(display), Arg::Int(value), c(formatted(env, name))],
         ),
         false,
     );
@@ -771,11 +779,11 @@ fn set_add_remove_score(
     let name = writable(env, args, "objective")?;
     let amount = args.int("score").copied().unwrap_or(0);
     let mut tracker = Tracker::<&Holder>::default();
-    let displays = auto_displays(env, &name, &targets);
+    let displays = auto_displays(env, name, &targets);
     {
         let mut board = systems.game.scoreboard();
         for (i, holder) in targets.iter().enumerate() {
-            let before = board.score(&holder.name, &name).map_or(0, |s| s.value);
+            let before = board.score(&holder.name, name).map_or(0, |s| s.value);
             let value = match op {
                 S::Set => amount,
                 S::Add => before.wrapping_add(amount),
@@ -783,7 +791,7 @@ fn set_add_remove_score(
             };
             board.set_score(
                 &holder.name,
-                &name,
+                name,
                 value,
                 displays.get(i).and_then(Option::as_ref),
             );
@@ -793,7 +801,7 @@ fn set_add_remove_score(
     if source.silent {
         return Ok(tracker.total());
     }
-    let objective = formatted(env, &name);
+    let objective = formatted(env, name);
     if op == S::Set {
         tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
@@ -866,11 +874,11 @@ fn reset_score(
     {
         let mut board = systems.game.scoreboard();
         for holder in &targets {
-            board.reset_score(&holder.name, &name);
+            board.reset_score(&holder.name, name);
             tracker.track(holder, 1);
         }
     }
-    let objective = formatted(env, &name);
+    let objective = formatted(env, name);
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             "commands.scoreboard.players.reset.specific.single",
@@ -895,7 +903,7 @@ fn enable_trigger(
     let is_trigger = systems
         .game
         .scoreboard()
-        .objective(&name)
+        .objective(name)
         .is_some_and(|o| o.criteria == CriteriaKind::Trigger);
     if !is_trigger {
         return Err(CommandError::new(
@@ -907,14 +915,14 @@ fn enable_trigger(
     {
         let mut board = systems.game.scoreboard();
         for holder in &targets {
-            let locked = board.score(&holder.name, &name).is_none_or(|s| s.locked);
+            let locked = board.score(&holder.name, name).is_none_or(|s| s.locked);
             if locked {
-                board.set_locked(&holder.name, &name, false);
+                board.set_locked(&holder.name, name, false);
                 tracker.track(holder, 1);
             }
         }
     }
-    let objective = formatted(env, &name);
+    let objective = formatted(env, name);
     tracker.feedback(
         source,
         env,
@@ -957,11 +965,11 @@ fn set_score_display(
     {
         let mut board = systems.game.scoreboard();
         for holder in &targets {
-            board.set_score_display(&holder.name, &name, display.clone());
+            board.set_score_display(&holder.name, name, display.clone());
             tracker.track(holder, 1);
         }
     }
-    let objective = formatted(env, &name);
+    let objective = formatted(env, name);
     match display {
         None => tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
@@ -1002,11 +1010,11 @@ fn set_score_number_format(
     {
         let mut board = systems.game.scoreboard();
         for holder in &targets {
-            board.set_score_format(&holder.name, &name, format.clone());
+            board.set_score_format(&holder.name, name, format.clone());
             tracker.track(holder, 1);
         }
     }
-    let objective = formatted(env, &name);
+    let objective = formatted(env, name);
     let kind = if set { "set" } else { "clear" };
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
@@ -1035,42 +1043,42 @@ fn perform_operation(
     let sources = holders(args, "source", source, env, true)?;
     let source_objective = objective(env, args, "sourceObjective")?;
     let mut tracker = Tracker::<&Holder>::default();
-    let target_displays = auto_displays(env, &target_objective, &targets);
+    let target_displays = auto_displays(env, target_objective, &targets);
     let source_displays = if *operation == ScoreOperation::Swap {
-        auto_displays(env, &source_objective, &sources)
+        auto_displays(env, source_objective, &sources)
     } else {
         Vec::new()
     };
     {
         let mut board = systems.game.scoreboard();
         for (i, target) in targets.iter().enumerate() {
-            board.touch_score(&target.name, &target_objective);
+            board.touch_score(&target.name, target_objective);
             for (j, from) in sources.iter().enumerate() {
-                board.touch_score(&from.name, &source_objective);
+                board.touch_score(&from.name, source_objective);
                 let a = board
-                    .score(&target.name, &target_objective)
+                    .score(&target.name, target_objective)
                     .map_or(0, |s| s.value);
                 let b = board
-                    .score(&from.name, &source_objective)
+                    .score(&from.name, source_objective)
                     .map_or(0, |s| s.value);
                 let (new_a, new_b) = operate(*operation, a, b)?;
                 board.set_score(
                     &target.name,
-                    &target_objective,
+                    target_objective,
                     new_a,
                     target_displays.get(i).and_then(Option::as_ref),
                 );
                 if *operation == ScoreOperation::Swap {
                     board.set_score(
                         &from.name,
-                        &source_objective,
+                        source_objective,
                         new_b,
                         source_displays.get(j).and_then(Option::as_ref),
                     );
                 }
             }
             let value = board
-                .score(&target.name, &target_objective)
+                .score(&target.name, target_objective)
                 .map_or(0, |s| s.value);
             tracker.track(&target, value);
         }
@@ -1078,7 +1086,7 @@ fn perform_operation(
     if source.silent {
         return Ok(tracker.total());
     }
-    let objective = formatted(env, &target_objective);
+    let objective = formatted(env, target_objective);
     tracker.feedback(source, env, true, true, None, |one, n, total| match one {
         Some(h) => t(
             "commands.scoreboard.players.operation.success.single",
