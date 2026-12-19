@@ -3144,6 +3144,16 @@
       "field_type": "text"
     },
     {
+      "name": "Hunger: Invulnerable Heal Exhaustion",
+      "description": "Invulnerable players (creative mode) spend saturation and food when they heal naturally, like in Vanilla. Off, they heal without exhaustion like on Paper and Spigot, which add no exhaustion for invulnerable players (and fire no `EntityExhaustionEvent` for it). Players that can take damage always spend it. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: hunger.invulnerable-heal-exhaustion.",
+      "env_variable": "SOULSHALE_HUNGER__INVULNERABLE_HEAL_EXHAUSTION",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Portals: Proxy Command",
       "description": "A command of the `soulshale-proxy` in front of the server (`world`, `lobby`, `server <name>`; without the slash). Set, a player who goes through a nether portal, End portal or End gateway of this world does not travel: the proxy runs the command for the player as if they had typed it, when its `server-commands` allows it. Players are only sent again after they left the portal, like Vanilla's portal cooldown. Without such a proxy nothing happens. Empty: portals work like in Vanilla. Applies to every world. Empty: soulshale.toml decides, else the profile (balanced profile: ). soulshale.toml: portals.proxy-command.",
       "env_variable": "SOULSHALE_PORTALS__PROXY_COMMAND",

@@ -33,6 +33,9 @@ pub struct Env<'a> {
     pub min_y: i32,
     /// The world's void damage (Paper's settings).
     pub void_damage: crate::state::level::settings::VoidDamage,
+    /// Invulnerable players spend exhaustion when they heal naturally
+    /// (`LevelSettings::invulnerable_heal_exhaustion`).
+    pub invulnerable_heal_exhaustion: bool,
     /// `logicalHeight` of the world's dimension type.
     pub logical_height: i32,
     /// The world's dimension, e.g. `minecraft:overworld`.

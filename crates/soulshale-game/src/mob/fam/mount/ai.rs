@@ -866,6 +866,7 @@ mod tests {
                 raining_at: &raining,
                 border: None,
                 void_damage: crate::level::VoidDamage::default(),
+                invulnerable_heal_exhaustion: true,
                 display_name: &names,
                 entity_team: &|_| None,
                 enter_gateway: &mut |_| false,
