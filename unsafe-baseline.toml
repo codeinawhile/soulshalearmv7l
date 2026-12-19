@@ -14,7 +14,8 @@
 # 64: + `GeneratorFeaturesFn` of slots 1.9's feature rules.
 # 74: + the ten function pointer types of the standard contracts (`services`: placeholders,
 # economy, groups, protection), C ABI callbacks the host calls.
-"crates/soulshale-abi" = 74
+# 75: + `GeneratorFeatureFactorsFn` of slots 1.10's per-chunk feature factors.
+"crates/soulshale-abi" = 75
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -55,7 +56,9 @@
 # and protection providers and the groups listener, the reads of the host's arguments and
 # sinks in them, and the boxes they free when the host lets go.
 # 190: - `raw::slice`: lent lists are read through soulshale-abi's `Items::as_slice`.
-"crates/soulshale-plugin" = 190
+# 192: + per-chunk feature factors (`ChunkGenerator::feature_factors`): their C callback and the
+# write to the host's output array.
+"crates/soulshale-plugin" = 192
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
@@ -67,7 +70,8 @@
 # the reads of their strings (`generator.rs`).
 # 186: + the calls into the providers and listeners of the standard contracts and the push
 # of a provider's group names (`api/services.rs`).
-"crates/soulshale-plugin-host" = 186
+# 187: + the call of a generator's `feature_factors` (`generator.rs`).
+"crates/soulshale-plugin-host" = 187
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.

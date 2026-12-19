@@ -839,6 +839,8 @@ pub struct BuiltInChanges {
     pub densities: Vec<PluginDensity>,
     /// Rules for the placed features of the features step, in order.
     pub features: Vec<FeatureRule>,
+    /// The per-chunk factors of the feature rules that have one ([`FeatureRule::factor`]).
+    pub feature_factors: Option<Arc<dyn FeatureFactors>>,
 }
 
 impl BuiltInChanges {
@@ -857,6 +859,18 @@ pub struct FeatureRule {
     /// Placements compared to Vanilla: 0 none, 1 Vanilla's, 0.5 each with probability one
     /// half, 2.5 two runs and a third with probability one half.
     pub scale: f32,
+    /// The index of the per-chunk factor ([`FeatureFactors`]) the scale is multiplied by in
+    /// each decorated chunk; `None`: the scale holds everywhere.
+    pub factor: Option<u32>,
+}
+
+/// What computes the per-chunk factors of feature rules ([`BuiltInChanges::feature_factors`]),
+/// from many generator threads at once.
+pub trait FeatureFactors: Send + Sync + std::fmt::Debug {
+    /// Writes the factors for decorating the chunk `chunk` to `out` (one per index, prefilled
+    /// with 1). Each factor is a pure function of the chunk. When the plugin fails, `out` holds
+    /// anything and its world's generator fails ([`ChunkGenerator::failed`]).
+    fn factors(&self, chunk: ChunkPos, out: &mut [f32]);
 }
 
 /// A density function a plugin computes for a world's built-in generator in place of a named

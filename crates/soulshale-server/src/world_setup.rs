@@ -580,8 +580,7 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             let dense_chunks = self.dense_chunks;
             let cache_shift = self.worldgen_cache_shift;
             let java_math = self.java_math.clone();
-            let densities = densities.clone();
-            let feature_rules = changes.features.clone();
+            let changes = changes.clone();
             soulshale_worldgen::SharedTerrain::rebuildable(move || {
                 let started = soulshale_platform::time::now();
                 let spec = DimensionSpec {
@@ -603,7 +602,7 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
                     ),
                     None => NoiseGeneratorSettings::from_holder(&packs, &noise_settings).and_then(
                         |mut settings| {
-                            settings.replace_densities(&packs, &densities)?;
+                            settings.replace_densities(&packs, &changes.densities)?;
                             TerrainGenerator::with_settings(
                                 &packs,
                                 spec,
@@ -619,7 +618,7 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
                     started.elapsed()
                 );
                 if let Ok(t) = &mut terrain
-                    && let Err(e) = t.features_mut().apply_rules(&packs, &feature_rules)
+                    && let Err(e) = apply_feature_rules(t, &packs, &changes)
                 {
                     terrain = Err(e);
                 }
@@ -667,6 +666,18 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
 /// `FlatLevelSource` of `settings` (`FlatLevelGeneratorSettings`) without data packs: its layers
 /// from the bottom of the world up and its biome. Without settings, Vanilla's default layers.
 /// Lakes, features and structures need the data packs (the terrain generator's flat mode).
+/// Applies a plugin generator's feature rules and their per-chunk factors to `terrain`.
+fn apply_feature_rules(
+    terrain: &mut TerrainGenerator,
+    packs: &LoadedPacks,
+    changes: &BuiltInChanges,
+) -> Result<(), soulshale_worldgen::Error> {
+    let factors = changes.feature_factors.clone();
+    terrain
+        .features_mut()
+        .apply_rules(packs, &changes.features, factors)
+}
+
 fn flat_generator(world: &WorldInfo, settings: Option<&serde_json::Value>) -> FlatGenerator {
     let Some(settings) = settings else {
         return FlatGenerator::classic(world);

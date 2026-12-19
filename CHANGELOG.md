@@ -91,6 +91,8 @@ version shows its section.
   the plugin's terrain.
 - World generators can skip or scale single features of the server's own decoration, such as
   trees or ores, per world.
+- World generators can vary how often single features of the server's own decoration are
+  placed from region to region, for example ores richer in some landscapes than in others.
 
 ### Fixes
 

@@ -133,6 +133,17 @@ decl! {
             instance: *mut c_void,
             out: *const ListSink<GenFeatureRule>,
         ) -> Status;
+        /// Since 1.10. Writes the per-chunk factors of the feature rules of a generator instance
+        /// ([`GenFeatureRule::factor`]) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
+        /// (one per factor index, prefilled with 1). Each factor is a pure function of the
+        /// chunk. Called from many world generation threads at once; `out` is valid only during
+        /// the call.
+        pub type GeneratorFeatureFactorsFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            chunk_x: i32,
+            chunk_z: i32,
+            out: ItemsMut<f32>,
+        ) -> Status;
     }
     consts {
         /// When a chunk populator runs ([`PopulatorSpec::stage`]).
@@ -313,6 +324,9 @@ decl! {
             /// instance; null: Vanilla's features. Only for instances with built-in
             /// `DECORATIONS`.
             pub features: Option<GeneratorFeaturesFn>,
+            /// Since 1.10. The per-chunk factors of the feature rules that name one; null: they
+            /// are 1.
+            pub feature_factors: Option<GeneratorFeatureFactorsFn>,
         }
         /// Since 1.9. How often the built-in features step places the placed features a rule
         /// names. Rules apply in order: a later rule overrides an earlier one for the features
@@ -328,6 +342,10 @@ decl! {
             /// placements with probability one half, 2.5 runs the placement twice and a third
             /// time with probability one half.
             pub scale: f32,
+            /// Since 1.10. 0: the scale holds everywhere; `n`: in each decorated chunk the scale
+            /// is multiplied by the factor at index `n - 1` of the generator's `feature_factors`
+            /// (`n` at most 64). Records that end before this field have none.
+            pub factor: u32,
         }
         /// Since 1.8. A density function type `<plugin>:<name>`: a terrain or climate function
         /// the built-in generator samples like its own ([`GenDensity`]).
@@ -444,7 +462,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 9), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 10), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

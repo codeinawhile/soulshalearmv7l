@@ -100,6 +100,24 @@ slots::Generator::named("lands").feature_rules().register(|world| {
 // }
 ```
 
+A rule can also change from chunk to chunk, for regions richer in some features than others:
+`ChunkGenerator::regional_feature_rules` returns (feature, scale, factor) rules, applied after
+the others, whose scale is multiplied in each decorated chunk by the factor at that index (below
+64) that `ChunkGenerator::feature_factors` writes for the chunk. Factors must be a pure function
+of the chunk; the call comes once per decorated chunk from many threads at once, and an error
+stops the world's generation like a failed step (`soulshale.slots` 1.10).
+
+```rust
+// In Lands: richer in coal where the ground is low, poorer elsewhere.
+fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
+    vec![("minecraft:ore_coal_upper".into(), 1.0, 0)]
+}
+fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
+    out[0] = if self.lowland(chunk_x, chunk_z) { 2.0 } else { 0.5 };
+    Ok(())
+}
+```
+
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
 
