@@ -53,6 +53,7 @@ public final class ParityHooks {
   private static RandomSource stream;
   private static boolean seedLoads;
   private static Long next;
+  private static List<Entity> unseeded;
   private static final ThreadLocal<Long> LOAD_SEED = new ThreadLocal<>();
   private static boolean deferLoads;
   private static boolean pinLoads;
@@ -198,6 +199,7 @@ public final class ParityHooks {
     next = null;
     pinLoads = false;
     spawnSeeds.clear();
+    unseeded = null;
   }
 
   /**
@@ -207,6 +209,22 @@ public final class ParityHooks {
    */
   public static synchronized void seedLoads() {
     seedLoads = true;
+  }
+
+  /**
+   * From now on, collects the entities created with a unique seed (not loaded, no stream seed)
+   * for {@link #takeUnseeded}: what the setup of a snapshot's world spawns (Soulshale's {@code
+   * ParitySeeds::collect_unseeded}).
+   */
+  public static synchronized void collectUnseeded() {
+    unseeded = new ArrayList<>();
+  }
+
+  /** The entities collected since {@link #collectUnseeded}; the collection stops. */
+  public static synchronized List<Entity> takeUnseeded() {
+    List<Entity> taken = unseeded != null ? unseeded : List.of();
+    unseeded = null;
+    return taken;
   }
 
   /** The seed of the next entity created (a scenario entity). */
@@ -445,6 +463,8 @@ public final class ParityHooks {
       // draw (setSynchronizedRandomSeed). Soulshale derives it from the stream seed the same
       // way.
       e.setUUID(Mth.createInsecureUUID(RandomSource.create(seed ^ UUID_SALT)));
+    } else if (unseeded != null) {
+      unseeded.add(e);
     }
   }
 
