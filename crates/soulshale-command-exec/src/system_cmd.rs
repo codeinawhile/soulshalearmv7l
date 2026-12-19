@@ -154,7 +154,7 @@ fn random(
                     tr(
                         "commands.random.roll",
                         vec![
-                            Arg::from(source.display_name()),
+                            Arg::from(source.display_name(global)),
                             Arg::Int(value),
                             Arg::Int(min),
                             Arg::Int(max),

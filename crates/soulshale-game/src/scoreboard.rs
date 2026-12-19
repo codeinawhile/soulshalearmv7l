@@ -888,13 +888,24 @@ impl Scoreboard {
     }
 
     /// Creates the score if missing (unsynced like Vanilla's `getOrCreate`) and returns it.
+    #[allow(clippy::expect_used, reason = "inserted just above when missing")]
     fn score_entry(&mut self, holder: &str, objective: &str) -> (&mut Score, bool) {
         if !self.scores.contains_key(holder) {
             self.holder_order.insert(holder);
+            self.scores.insert(holder.to_owned(), BTreeMap::new());
         }
-        let scores = self.scores.entry(holder.to_owned()).or_default();
+        let scores = self
+            .scores
+            .get_mut(holder)
+            .expect("the holder's scores were inserted above");
         let new = !scores.contains_key(objective);
-        (scores.entry(objective.to_owned()).or_default(), new)
+        if new {
+            scores.insert(objective.to_owned(), Score::default());
+        }
+        let score = scores
+            .get_mut(objective)
+            .expect("the score was inserted above");
+        (score, new)
     }
 
     /// Ensures the score exists (`getOrCreatePlayerScore` without a change).

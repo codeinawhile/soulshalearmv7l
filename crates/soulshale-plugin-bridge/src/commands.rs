@@ -187,7 +187,7 @@ impl CommandsWrite for LevelView<'_> {
             world,
             pos,
             (yaw, pitch),
-            Some(target.source_entity(&parts)),
+            Some(target.source_entity()),
         );
         let command = line.trim();
         let command = command.strip_prefix('/').unwrap_or(command);

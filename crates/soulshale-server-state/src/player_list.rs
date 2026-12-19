@@ -448,6 +448,14 @@ impl PlayerList {
         self.lock().clone()
     }
 
+    /// A copy of the first entry whose name equals `name` ignoring ASCII case.
+    pub fn named(&self, name: &str) -> Option<PlayerEntry> {
+        self.lock()
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
     /// The tab list entries of all players, with current latencies.
     pub fn info_entries(&self) -> Vec<InfoEntry> {
         self.lock()

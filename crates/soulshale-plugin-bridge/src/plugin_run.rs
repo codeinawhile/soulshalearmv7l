@@ -120,7 +120,7 @@ fn source(
         Some((
             e.pos(),
             (e.rot().y_rot, e.rot().x_rot),
-            target.source_entity(&global.parts()),
+            target.source_entity(),
         ))
     };
     match sender {

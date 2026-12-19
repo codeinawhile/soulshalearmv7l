@@ -316,7 +316,7 @@ fn own_holder(source: &CommandSource) -> Result<Holder, CommandError> {
     } else {
         soulshale_protocol::types::Uuid(e.uuid).to_string()
     };
-    Ok(Holder::fixed(name, e.display.clone()))
+    Ok(Holder::of_source(name, std::sync::Arc::clone(e)))
 }
 
 /// A visibility or collision rule from its id.

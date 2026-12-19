@@ -47,7 +47,7 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
         let entity = run
             .entity
             .and_then(|id| select::local(&level.entities, self.world, id))
-            .map(|t| t.source_entity(&global));
+            .map(|t| t.source_entity());
         let successes = Arc::new(std::sync::atomic::AtomicI32::new(0));
         let source = CommandSource::new(
             Arc::clone(&frame),
@@ -160,8 +160,7 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
         };
         // `createCommandSourceStack().withPermission(GAMEMASTER).withSuppressedOutput()
         // .withEntity(entity).withLevel(level).withPosition(pos).withRotation(rot)`.
-        let entity =
-            select::local(&level.entities, self.world, entity).map(|t| t.source_entity(&global));
+        let entity = select::local(&level.entities, self.world, entity).map(|t| t.source_entity());
         let mut source = CommandSource::new(
             Arc::clone(&frame),
             SourceKind::Server,
