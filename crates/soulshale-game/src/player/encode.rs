@@ -548,12 +548,12 @@ pub fn all_entity_data(
 fn arrow_count(out: &mut Vec<u8>, stuck: crate::mob::projectile::StuckArrows, all: bool) {
     if all || stuck.count != 0 {
         item(out, 12, serializer::INT, |o| {
-            write_varint(o, i32::from(stuck.count));
+            write_varint(o, stuck.count);
         });
     }
     if all || stuck.stingers != 0 {
         item(out, 13, serializer::INT, |o| {
-            write_varint(o, i32::from(stuck.stingers));
+            write_varint(o, stuck.stingers);
         });
     }
 }

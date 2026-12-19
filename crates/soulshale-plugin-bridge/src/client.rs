@@ -151,9 +151,6 @@ fn set_objective(board: &mut Scoreboard, spec: &ObjectiveSpec) -> Result<()> {
         field_text(spec, spec.format_value)?,
     );
     let objective = name(objective)?;
-    if objective.contains(' ') {
-        return Err(Error::invalid("the objective's name has a space"));
-    }
     let render = match spec.render_type {
         render_type::INTEGER => RenderType::Integer,
         render_type::HEARTS => RenderType::Hearts,
@@ -219,9 +216,6 @@ fn set_team(board: &mut Scoreboard, spec: &TeamSpec) -> Result<()> {
         field_str(spec, spec.collision_rule)?,
     );
     let team = name(team)?;
-    if team.contains(' ') {
-        return Err(Error::invalid("the team's name has a space"));
-    }
     let mut changed = board.team(team).cloned().unwrap_or_else(|| Team::new(team));
     changed.display_name = if display.as_str().is_empty() {
         soulshale_protocol::text::Component::text(team)

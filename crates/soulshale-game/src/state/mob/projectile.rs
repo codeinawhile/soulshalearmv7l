@@ -60,10 +60,11 @@ pub struct ArrowData {
 /// `removeStingerTime`: the arrows and bee stingers stuck in a living entity's body.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StuckArrows {
-    pub count: u16,
+    /// Never negative (`setArrowCount` refuses it); Paper takes any count up to `i32::MAX`.
+    pub count: i32,
     /// At most `20 * 30` ticks.
     pub remove_time: i16,
-    pub stingers: u16,
+    pub stingers: i32,
     pub remove_stinger_time: i16,
 }
 
