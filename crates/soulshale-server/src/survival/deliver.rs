@@ -94,6 +94,7 @@ impl WorldSurvival {
             }
             !waits
         });
+        super::kills::award_now(world, global, frame, &self.dimension, &mut fresh);
         collect_game_events(&fresh, &mut self.game_events);
         let mut random = world.lend_random();
         let seeds = world.seeds.clone();
@@ -476,7 +477,7 @@ impl WorldSurvival {
                 } => {
                     out.flush(entities);
                     // Its world part ran when it settled ([`Self::settle`]).
-                    crate::scoreboard::died(
+                    let killed = crate::scoreboard::died(
                         &global.parts(),
                         &|m| log::info!("System chat: {}", global.edge.english(m)),
                         entities,
@@ -485,6 +486,9 @@ impl WorldSurvival {
                         (*killer, *killer_kind),
                         message.as_ref(),
                     );
+                    if let Some(killed) = killed {
+                        crate::scoreboard::award_killed(entities, killed);
+                    }
                 }
                 Effect::To { player, packet } => {
                     if entities.player(*player).is_none() {
@@ -620,7 +624,7 @@ pub(super) fn deliver_simple(
                 {
                     soulshale_game::mob::tell_neutral_mobs_player_died(entities, *victim);
                 }
-                crate::scoreboard::died(
+                let killed = crate::scoreboard::died(
                     &global.parts(),
                     &|m| log::info!("System chat: {}", global.edge.english(m)),
                     entities,
@@ -629,6 +633,9 @@ pub(super) fn deliver_simple(
                     (*killer, *killer_kind),
                     message.as_ref(),
                 );
+                if let Some(killed) = killed {
+                    crate::scoreboard::award_killed(entities, killed);
+                }
             }
             Effect::To { player, packet } => {
                 if let Some(p) = entities.player(*player) {

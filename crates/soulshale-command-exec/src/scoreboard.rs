@@ -437,8 +437,11 @@ fn custom_stat(name: &str) -> Option<soulshale_game::stats::Stat> {
 
 /// `LivingEntity.die` of a player or mob: the player's death message by the team's
 /// `deathMessageVisibility` and death count, and the kill credit's `awardKillScore`
-/// (`ServerPlayer.awardKillScore`: kill counts, kill statistics, `handleTeamKill`).
+/// (`ServerPlayer.awardKillScore`: kill counts, the kill statistic, `handleTeamKill`).
 /// `log_system` logs a system message like `MinecraftServer.sendSystemMessage`.
+/// Returns the killer's `ENTITY_KILLED` statistic of the victim's type, which Vanilla awards
+/// after `awardKillScore` (`Player.killedEntity`), for [`award_killed`].
+#[must_use = "the killer's ENTITY_KILLED statistic is awarded by the caller"]
 pub fn died(
     global: &Parts<'_>,
     log_system: &dyn Fn(&Component),
@@ -450,7 +453,7 @@ pub fn died(
         Option<soulshale_data::entity::EntityTypeId>,
     ),
     message: Option<&Component>,
-) {
+) -> Option<KilledStat> {
     let (name, uuid, victim_player, victim_kind) = if let Some((uuid, kind)) = removed_victim {
         (
             soulshale_protocol::types::Uuid(uuid).to_string(),
@@ -459,9 +462,7 @@ pub fn died(
             Some(kind),
         )
     } else {
-        let Some((name, uuid, player)) = holder_name(entities, victim) else {
-            return;
-        };
+        let (name, uuid, player) = holder_name(entities, victim)?;
         (
             name,
             uuid,
@@ -527,9 +528,6 @@ pub fn died(
             1,
         );
     }
-    let Some(killer) = killer else {
-        return;
-    };
     let victim = KillVictim {
         name: &name,
         uuid,
@@ -537,7 +535,19 @@ pub fn died(
         player: victim_player,
         team: team.as_ref(),
     };
-    award_kill(global, entities, killer, &victim);
+    award_kill(global, entities, killer?, &victim)
+}
+
+/// The `ENTITY_KILLED` statistic [`died`] leaves to its caller: the killing player and the
+/// statistic of the victim's type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KilledStat(pub EntityId, pub soulshale_game::stats::Stat);
+
+/// `Player.killedEntity`: the killer's `ENTITY_KILLED` statistic [`died`] returned.
+pub fn award_killed(entities: &mut Entities, KilledStat(killer, stat): KilledStat) {
+    if let Some(p) = entities.player_mut(killer) {
+        p.stats.award(stat, 1);
+    }
 }
 
 /// The victim of [`award_kill`]: its score holder name, UUID, type, whether it is a player and
@@ -571,15 +581,22 @@ pub fn award_remote_kill(
         player: victim_kind == soulshale_data::entity::ids::PLAYER,
         team: team.as_ref(),
     };
-    award_kill(global, entities, killer, &victim);
+    if let Some(killed) = award_kill(global, entities, killer, &victim) {
+        award_killed(entities, killed);
+    }
 }
 
-/// `awardKillScore` of `killer`: for a player its kill counts, kill statistics and
-/// `handleTeamKill` (others keep no score).
-fn award_kill(global: &Parts<'_>, entities: &mut Entities, killer: EntityId, victim: &KillVictim) {
+/// `awardKillScore` of `killer`: for a player its kill counts, `PLAYER_KILLS` or `MOB_KILLS`
+/// and `handleTeamKill` (others keep no score); returns its `ENTITY_KILLED` statistic.
+fn award_kill(
+    global: &Parts<'_>,
+    entities: &mut Entities,
+    killer: EntityId,
+    victim: &KillVictim,
+) -> Option<KilledStat> {
     let increment = |v: i32| v.wrapping_add(1);
     let Some((killer, killer_uuid, true)) = holder_name(entities, killer) else {
-        return;
+        return None;
     };
     let killer_id = entities.all_players().map(|(id, _)| id).find(|&id| {
         entities
@@ -588,12 +605,6 @@ fn award_kill(global: &Parts<'_>, entities: &mut Entities, killer: EntityId, vic
             .is_some_and(|e| e.uuid() == killer_uuid)
     });
     if let Some(p) = killer_id.and_then(|id| entities.player_mut(id)) {
-        if let Some(kind) = victim.kind {
-            p.stats.award(
-                soulshale_game::stats::Stat::of(soulshale_game::stats::StatType::Killed, kind.0),
-                1,
-            );
-        }
         let counter = if victim.player {
             "player_kills"
         } else {
@@ -629,6 +640,9 @@ fn award_kill(global: &Parts<'_>, entities: &mut Entities, killer: EntityId, vic
         let display = team_display_name(victim.team, victim.name, victim.uuid);
         board.for_criteria(&kind, victim.name, Some(&display), increment);
     }
+    let stat =
+        soulshale_game::stats::Stat::of(soulshale_game::stats::StatType::Killed, victim.kind?.0);
+    Some(KilledStat(killer_id?, stat))
 }
 
 /// `Scoreboard.entityRemoved` of the entities destroyed since the last call (not players,
