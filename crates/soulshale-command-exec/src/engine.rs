@@ -713,6 +713,17 @@ impl Engine {
                     stage = stage.saturating_add(1);
                     continue;
                 }
+                // One source with a prepared store: it is replaced in place (one new source,
+                // below any fork limit above one).
+                if self.fork_limit > 1
+                    && let Some(prepared) = line.prepared.as_deref()
+                    && let [only] = sources.as_mut_slice()
+                    && let Some(stored) = env.at(only.world, |env| prepared.store(stage, only, env))
+                {
+                    *only = stored;
+                    stage = stage.saturating_add(1);
+                    continue;
+                }
                 let mut next = Vec::new();
                 for source in &sources {
                     let modified = env.at(source.world, |env| {
