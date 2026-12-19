@@ -171,7 +171,7 @@ pub(super) fn block_of(v: &Value) -> Result<Option<BlockPos>> {
 }
 
 /// The mob flag of a property.
-fn mob_flag(p: u32) -> Option<Flag> {
+pub(super) fn mob_flag(p: u32) -> Option<Flag> {
     Some(match p {
         prop::JUMPING => Flag::Jumping,
         prop::AGGRESSIVE => Flag::Aggressive,
