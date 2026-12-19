@@ -74,6 +74,9 @@ version shows its section.
   populating chunks.
 - World generators written with the Rust plugin SDK can read the id a world passes to them
   (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
+- Native plugins can use all of Paper's command argument types, such as worlds, registry
+  entries, colours, ranges, item and block predicates, signed messages and player profiles.
+  A removed plugin command can be registered again with a new syntax.
 - Native plugins can choose who sees a chat message and render it differently for each
   player, while the message stays signed.
 

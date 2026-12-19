@@ -576,8 +576,8 @@ impl PlayerList {
             .iter()
             .filter(|p| p.world == world && Some(p.uuid) != except)
             .filter(|p| {
-                p.presence.latest().is_some_and(|l| {
-                    let (dx, dy, dz) = (l.pos.x - pos.x, l.pos.y - pos.y, l.pos.z - pos.z);
+                p.presence.latest_pos().is_some_and(|l| {
+                    let (dx, dy, dz) = (l.x - pos.x, l.y - pos.y, l.z - pos.z);
                     dx * dx + dy * dy + dz * dz < range2
                 })
             })
