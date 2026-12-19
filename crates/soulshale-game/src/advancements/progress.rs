@@ -49,11 +49,19 @@ pub enum Grant {
     Revoke,
 }
 
-pub use crate::state::advancements::progress::{GrantFn, GrantGate, PlayerAdvancements};
+pub use crate::state::advancements::progress::{
+    Completed, DoneFn, DoneGate, GrantFn, GrantGate, PlayerAdvancements,
+};
 
 impl std::fmt::Debug for GrantGate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("GrantGate")
+    }
+}
+
+impl std::fmt::Debug for DoneGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DoneGate")
     }
 }
 
@@ -92,6 +100,7 @@ impl PlayerAdvancements {
             combat: Vec::new(),
             explosion_cause: None,
             grant_gate: None,
+            done_gate: None,
         };
         if let Some(json) = json {
             me.apply_json(json);
@@ -270,7 +279,13 @@ impl PlayerAdvancements {
             self.unregister_listeners(index);
             self.changed.insert(index);
             if !was_done && self.is_done(index) {
-                self.completed.push(index);
+                // `award`: the advancement is done right after its criterion.
+                let announced = self
+                    .done_gate
+                    .as_ref()
+                    .zip(self.set.get(index))
+                    .map(|(gate, a)| (gate.0)(a));
+                self.completed.push((index, announced));
             }
         }
         if !was_done && self.is_done(index) {
@@ -331,6 +346,15 @@ impl PlayerAdvancements {
 
     /// The completed advancements whose rewards and announcements are due.
     pub fn take_completed(&mut self) -> Vec<u32> {
+        self.take_completed_announced()
+            .into_iter()
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// [`take_completed`](Self::take_completed) with the announcements the [`DoneGate`]
+    /// decided at the completions.
+    pub fn take_completed_announced(&mut self) -> Vec<Completed> {
         std::mem::take(&mut self.completed)
     }
 
@@ -783,6 +807,65 @@ mod tests {
                 .tab
                 .is_none()
         );
+    }
+
+    /// Paper's done event fires right after the criterion that completes an advancement
+    /// (`PlayerAdvancements.award`), once per completion; each completion is due for its
+    /// rewards once, with the announcement the event decided.
+    #[test]
+    fn done_follows_its_completing_criterion_once() {
+        let set = set();
+        let root = set.index("minecraft:root").unwrap();
+        let child = set.index("minecraft:child").unwrap();
+        let log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let mut p = PlayerAdvancements::load(Arc::clone(&set), None);
+        let grants = Arc::clone(&log);
+        p.grant_gate = Some(GrantGate(Arc::new(move |a: &str, c: &str| {
+            grants.lock().unwrap().push(format!("grant {a} {c}"));
+            true
+        })));
+        let dones = Arc::clone(&log);
+        p.done_gate = Some(DoneGate(Arc::new(move |a| {
+            dones.lock().unwrap().push(format!("done {}", a.id));
+            Some(soulshale_protocol::text::Component::text(a.id.clone()))
+        })));
+        assert!(p.award(root, 0));
+        assert!(!p.award(root, 0));
+        assert!(p.perform(Grant::Grant, child));
+        assert!(!p.perform(Grant::Grant, child));
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                "grant minecraft:root x",
+                "done minecraft:root",
+                "grant minecraft:child a",
+                "grant minecraft:child b",
+                "done minecraft:child",
+            ]
+        );
+        let due = p.take_completed_announced();
+        assert_eq!(
+            due,
+            [
+                (
+                    root,
+                    Some(Some(soulshale_protocol::text::Component::text(
+                        "minecraft:root"
+                    )))
+                ),
+                (
+                    child,
+                    Some(Some(soulshale_protocol::text::Component::text(
+                        "minecraft:child"
+                    )))
+                ),
+            ]
+        );
+        assert_eq!(p.take_completed_announced(), []);
+        // Without a gate the completion leaves the event to the rewards.
+        let mut q = PlayerAdvancements::load(set, None);
+        assert!(q.award(root, 0));
+        assert_eq!(q.take_completed_announced(), [(root, None)]);
     }
 
     /// Counts the `INVENTORY_SLOT_CHANGE` events plugins would see.
