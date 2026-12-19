@@ -149,7 +149,7 @@ impl World for LevelWorld<'_> {
             None,
             at,
             weather,
-            &(None, Some(condition.clone())),
+            (None, Some(condition)),
             &mut *self.random.borrow_mut(),
         )
         .unwrap_or(false)

@@ -2,6 +2,7 @@
 //! loaded and parsed once on start and `/reload`, macro lines parsed per argument set with a
 //! small cache, the `minecraft:tick` and `minecraft:load` tags run by the game loop.
 
+use soulshale_base::hash::FxHashMap;
 use soulshale_data::names;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -146,10 +147,7 @@ impl Function {
                                 ],
                             ))
                         })?;
-                    lines.push(Line {
-                        parsed: Arc::new(parsed),
-                        signed: None,
-                    });
+                    lines.push(Line::prepared(Arc::new(parsed)));
                 }
             }
         }
@@ -197,8 +195,8 @@ fn format_decimal(v: f64) -> String {
 /// The loaded functions and function tags.
 #[derive(Debug, Default)]
 pub struct FunctionLibrary {
-    functions: BTreeMap<String, Arc<Function>>,
-    tags: BTreeMap<String, Vec<Arc<Function>>>,
+    functions: FxHashMap<String, Arc<Function>>,
+    tags: FxHashMap<String, Vec<Arc<Function>>>,
 }
 
 impl FunctionLibrary {
@@ -212,15 +210,21 @@ impl FunctionLibrary {
         self.tags.get(id)
     }
 
-    /// Function names.
+    /// Function names, sorted.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.functions.keys().map(String::as_str)
+        sorted(self.functions.keys())
     }
 
-    /// Tag names.
+    /// Tag names, sorted.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
-        self.tags.keys().map(String::as_str)
+        sorted(self.tags.keys())
     }
+}
+
+fn sorted<'a>(names: impl Iterator<Item = &'a String>) -> impl Iterator<Item = &'a str> {
+    let mut names: Vec<&str> = names.map(String::as_str).collect();
+    names.sort_unstable();
+    names.into_iter()
 }
 
 /// The source functions are parsed with (`createCompilationContext`).
@@ -325,7 +329,10 @@ pub fn load(
     }
     let tags = load_tags(packs, &functions);
     log::info!("Loaded {} functions", functions.len());
-    FunctionLibrary { functions, tags }
+    FunctionLibrary {
+        functions: functions.into_iter().collect(),
+        tags: tags.into_iter().collect(),
+    }
 }
 
 /// `CommandFunction.fromLines`.
@@ -409,10 +416,7 @@ fn compile(
                             error_text(&e, &*source.frame)
                         )
                     })?;
-                let entry = Line {
-                    parsed: Arc::new(parsed),
-                    signed: None,
-                };
+                let entry = Line::prepared(Arc::new(parsed));
                 match &mut macro_entries {
                     Some(entries) => entries.push(MacroEntry::Plain(entry)),
                     None => plain.push(entry),

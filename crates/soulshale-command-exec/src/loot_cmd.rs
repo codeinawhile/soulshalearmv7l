@@ -243,10 +243,30 @@ pub fn test_predicate(
     this: Option<EntityId>,
     origin: Vec3,
     weather: (bool, bool),
-    predicate: &(Option<String>, Option<serde_json::Value>),
+    predicate: (Option<&str>, Option<&serde_json::Value>),
     rng: &mut dyn LootRandom,
 ) -> Result<bool, String> {
     let data = &*global.world.game();
+    let score = |id: EntityId, objective: &str| score_of(global, entities, id, objective);
+    let named_score = |holder: &str, objective: &str| named_score(global, holder, objective);
+    if predicate.1.is_none()
+        && predicate
+            .0
+            .is_some_and(|id| data.loot.reads_only_scores(id))
+    {
+        // Only scores: no entity facts and no level to build.
+        let ctx = LootContext {
+            origin: Some(origin),
+            this_entity: this,
+            weather: Some(weather),
+            score: Some(&score),
+            named_score: Some(&named_score),
+            ..LootContext::empty()
+        };
+        return data
+            .loot
+            .test_predicate(game_data, predicate.0, None, &ctx, rng);
+    }
     let no_level = |_: &str| 0;
     let entity = this
         .and_then(|id| soulshale_game::mob::attack_facts(game_data, entities, id))
@@ -263,8 +283,6 @@ pub fn test_predicate(
         });
     let item_in_tag = |item: u16, tag: &str| data.item_in_tag(item, tag);
     let holder_set = |registry: &str, entry: &str| data.holder_set(registry, entry);
-    let score = |id: EntityId, objective: &str| score_of(global, entities, id, objective);
-    let named_score = |holder: &str, objective: &str| named_score(global, holder, objective);
     let storage = |id: &str, path: &NbtPath| stored_number(global, id, path);
     // `LocationCheck`: the block at the origin moved by the offset, if loaded.
     let at = BlockPos::containing(origin.x, origin.y, origin.z);
@@ -295,21 +313,12 @@ pub fn test_predicate(
                 world: Some(world),
                 ..ctx
             };
-            data.loot.test_predicate(
-                game_data,
-                predicate.0.as_deref(),
-                predicate.1.as_ref(),
-                &ctx,
-                rng,
-            )
+            data.loot
+                .test_predicate(game_data, predicate.0, predicate.1, &ctx, rng)
         }),
-        None => data.loot.test_predicate(
-            game_data,
-            predicate.0.as_deref(),
-            predicate.1.as_ref(),
-            &ctx,
-            rng,
-        ),
+        None => data
+            .loot
+            .test_predicate(game_data, predicate.0, predicate.1, &ctx, rng),
     }
 }
 

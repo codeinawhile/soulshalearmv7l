@@ -31,6 +31,7 @@ pub mod nbt_ops;
 pub mod pack_cmd;
 pub mod particle;
 pub mod player_data;
+pub mod prepared;
 pub mod schedule;
 pub mod scores;
 pub mod select;
@@ -968,6 +969,7 @@ pub fn finish_player_command(
             let line = engine::Line {
                 parsed: Arc::new(parsed),
                 signed: Some(Arc::new(signed_arguments)),
+                prepared: None,
             };
             run_line(&mut env, line, source);
         }
@@ -1106,6 +1108,7 @@ pub fn run_command_on_level(
         engine::Line {
             parsed: Arc::new(parsed),
             signed: None,
+            prepared: None,
         },
         source,
     );
@@ -1288,6 +1291,7 @@ fn run_server_command_at(
             let line = engine::Line {
                 parsed: Arc::new(parsed),
                 signed: None,
+                prepared: None,
             };
             run_line(&mut env, line, source);
             drop(env);

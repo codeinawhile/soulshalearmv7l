@@ -5,13 +5,13 @@ use super::{
     FloatRange, IntProvider, IntRange, LootTables, LootTags, MAX_STATE_STRING, OVERFLOW, Parser,
     ScoreTarget, StoredNumber, Unary, ValueMatcher, property_key, property_values,
 };
+use soulshale_base::hash::FxHashMap;
 use soulshale_data::block::BlockState;
 use soulshale_data::item::ids as items;
 use soulshale_data::names;
 use soulshale_protocol::codec::{Reader, write_len, write_str};
 use soulshale_protocol::components::ids;
 use soulshale_protocol::item::ItemStack;
-use std::collections::HashMap;
 
 impl<'t> Eval<'t, '_> {
     /// `ContextIntProvider.getInt`: 0 on an arithmetic failure.
@@ -611,7 +611,7 @@ pub(super) fn set_additional_trade_cost(stack: &mut ItemStack, cost: i32) {
 
 /// A parser for loot parts outside loot tables: named predicates and item modifiers are not
 /// available.
-fn standalone_parser(names: &HashMap<String, u32>) -> Parser<'_> {
+fn standalone_parser(names: &FxHashMap<String, u32>) -> Parser<'_> {
     static NO_TAGS: std::sync::OnceLock<LootTags> = std::sync::OnceLock::new();
     Parser {
         predicates: names,
@@ -632,9 +632,9 @@ pub(super) fn names_parser(tables: Option<&LootTables>) -> Parser<'_> {
 }
 
 /// The empty name map of [`standalone_parser`].
-fn no_names() -> &'static HashMap<String, u32> {
-    static EMPTY: std::sync::OnceLock<HashMap<String, u32>> = std::sync::OnceLock::new();
-    EMPTY.get_or_init(HashMap::new)
+fn no_names() -> &'static FxHashMap<String, u32> {
+    static EMPTY: std::sync::OnceLock<FxHashMap<String, u32>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(Default::default)
 }
 
 /// Logs the unsupported parts a standalone parse met.

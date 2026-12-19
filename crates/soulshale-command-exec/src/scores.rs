@@ -148,7 +148,7 @@ pub fn holders<'a>(
 }
 
 /// A plain name: `#fake` stays a name, a UUID finds the entity, a name finds the online player.
-fn named(env: &Env<'_>, source: &CommandSource, text: &str) -> Option<select::Target> {
+pub(crate) fn named(env: &Env<'_>, source: &CommandSource, text: &str) -> Option<select::Target> {
     if text.starts_with('#') {
         return None;
     }
@@ -295,7 +295,7 @@ fn slot_name(slot: soulshale_command::DisplaySlot) -> String {
 }
 
 /// `Mth.floorDiv` and `Mth.positiveModulo` of `/=` and `%=`.
-fn operate(op: ScoreOperation, a: i32, b: i32) -> Result<(i32, i32), CommandError> {
+pub(crate) fn operate(op: ScoreOperation, a: i32, b: i32) -> Result<(i32, i32), CommandError> {
     let div0 = || CommandError::new("arguments.operation.div0", vec![]);
     Ok(match op {
         ScoreOperation::Assign => (b, b),

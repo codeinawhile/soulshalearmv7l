@@ -132,11 +132,42 @@ pub(crate) fn entity_display(
 /// The English name of a type without a custom name (`EntityType.getDescription`): the words
 /// of its path, capitalised.
 pub fn type_name(kind: EntityTypeId) -> String {
-    title_words(kind.name().rsplit(':').next().unwrap_or(""))
+    // Built once from the static registry: one per entity type.
+    static NAMES: std::sync::OnceLock<Box<[String]>> = std::sync::OnceLock::new();
+    let path = |name: &'static str| name.rsplit_once(':').map_or(name, |(_, path)| path);
+    NAMES
+        .get_or_init(|| {
+            soulshale_data::registry::ENTITY_TYPE
+                .entries
+                .iter()
+                .map(|name| title_words(path(name)))
+                .collect()
+        })
+        .get(usize::from(kind.0))
+        .cloned()
+        .unwrap_or_else(|| title_words(path(kind.name())))
+}
+
+/// The part after the last dot of a translation key.
+fn last_part(key: &str) -> &str {
+    key.rsplit_once('.').map_or(key, |(_, last)| last)
 }
 
 /// The words of a path (`oak_log`), capitalised (`Oak Log`).
 fn title_words(path: &str) -> String {
+    if path.is_ascii() {
+        let mut out = String::with_capacity(path.len());
+        let mut first = true;
+        for b in path.bytes() {
+            out.push(match b {
+                b'_' => ' ',
+                _ if first => char::from(b.to_ascii_uppercase()),
+                _ => char::from(b),
+            });
+            first = b == b'_';
+        }
+        return out;
+    }
     let mut out = String::with_capacity(path.len());
     let mut first = true;
     for c in path.chars() {
@@ -194,11 +225,8 @@ fn set_name(target: &mut Target, entities: &Entities, id: EntityId) {
     let item_key = entities
         .item(id)
         .map(|item| super::items::item_name_key(item.stack.item));
-    let name = match type_key.as_deref().and_then(|k| k.rsplit('.').next()) {
-        _ if item_key.is_some() => item_key
-            .as_deref()
-            .and_then(|k| k.rsplit('.').next())
-            .map_or(name, title_words),
+    let name = match type_key.as_deref().map(last_part) {
+        _ if item_key.is_some() => item_key.as_deref().map(last_part).map_or(name, title_words),
         Some("none") | None => name,
         Some(profession) => {
             let mut c = profession.chars();
@@ -584,7 +612,7 @@ fn filter_matches(
                 target.entity,
                 origin,
                 weather,
-                &(Some(id.clone()), None),
+                (Some(id), None),
                 &mut rng,
             )
             .unwrap_or(false);

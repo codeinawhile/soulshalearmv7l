@@ -210,6 +210,7 @@ fn run_as(
     let line = engine::Line {
         parsed: Arc::new(parsed),
         signed: None,
+        prepared: None,
     };
     engine.queue_command(line, source, Callback::Empty);
     engine.run(&mut env);

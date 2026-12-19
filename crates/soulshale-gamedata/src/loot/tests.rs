@@ -872,3 +872,54 @@ fn json_numbers_keep_long_precision() {
     assert_eq!(c.get("small"), Some(&soulshale_nbt::Tag::Byte(7)));
     assert!(stack.component(ids::REPAIR_COST).is_some());
 }
+
+#[test]
+fn predicates_that_read_only_scores() {
+    let parse = |t: &str| serde_json::from_str::<Value>(t).expect("json");
+    let named = |id: &str, json: &str| (id.to_owned(), Ok(parse(json)));
+    let tables = LootTables::from_files(
+        Vec::new(),
+        vec![
+            named(
+                "test:lowest",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f":
+                    {"max": {"type": "minecraft:score", "target": {"type": "minecraft:fixed",
+                    "name": "min"}, "score": "f"}}}}"#,
+            ),
+            named(
+                "test:both",
+                r#"{"type": "minecraft:all_of", "terms": ["test:lowest",
+                    {"type": "minecraft:inverted", "term": "test:lowest"}]}"#,
+            ),
+            named(
+                "test:chance",
+                r#"{"type": "minecraft:random_chance", "chance": 0.5}"#,
+            ),
+            named(
+                "test:mixed",
+                r#"{"type": "minecraft:any_of", "terms": ["test:lowest", "test:chance"]}"#,
+            ),
+            named(
+                "test:killer",
+                r#"{"type": "minecraft:entity_scores", "entity": "attacker", "scores": {"f": 1}}"#,
+            ),
+            named(
+                "test:place",
+                r#"{"type": "minecraft:entity_properties", "entity": "this",
+                    "predicate": {"distance": {"absolute": {"min": 1.4}}}}"#,
+            ),
+        ],
+        Vec::new(),
+    );
+    for (id, only) in [
+        ("test:lowest", true),
+        ("test:both", true),
+        ("test:chance", false),
+        ("test:mixed", false),
+        ("test:killer", false),
+        ("test:place", false),
+        ("test:unknown", false),
+    ] {
+        assert_eq!(tables.reads_only_scores(id), only, "{id}");
+    }
+}

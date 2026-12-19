@@ -61,6 +61,17 @@ pub struct Store {
     result: bool,
 }
 
+/// The callback of `execute store result|success score` for one holder by name.
+pub fn score_store(holder: &str, objective: &str, result: bool) -> Callback {
+    Callback::Store(Arc::new(Store {
+        kind: StoreKind::Score {
+            holders: vec![holder.to_owned()],
+            objective: objective.to_owned(),
+        },
+        result,
+    }))
+}
+
 /// `onResult` of a store callback.
 pub fn store(store: &Store, env: &mut Env<'_>, success: bool, result: i32) {
     let value = if store.result {
@@ -1245,22 +1256,20 @@ pub(super) fn test(
                 .and_then(|e| e.id);
             let level = &mut *env.level;
             let weather = (level.is_raining(), level.is_thundering());
-            let entities = std::mem::take(&mut level.entities);
             let mut random = level.lend_random();
             let result = super::loot_cmd::test_predicate(
                 level.game_data(),
-                &entities,
+                &level.entities,
                 Some(&*level),
                 env.global,
                 env.frame.loot(),
                 this,
                 source.pos,
                 weather,
-                &predicate,
+                (predicate.0.as_deref(), predicate.1.as_ref()),
                 &mut random,
             );
             level.restore_random(random);
-            level.entities = entities;
             i32::from(
                 result.map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?,
             )
