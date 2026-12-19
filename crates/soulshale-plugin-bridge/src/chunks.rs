@@ -61,7 +61,7 @@ fn structures(
 /// The sky and block light of a loaded chunk, section by section as `DataLayer`s.
 fn light(level: &soulshale_game::level::Level, x: i32, z: i32) -> Result<Vec<u8>> {
     let chunk = loaded_chunk(level, x, z)?;
-    let sections = chunk.chunk.sections().len();
+    let sections = chunk.chunk.section_count();
     let min_y = chunk.chunk.min_section().saturating_mul(16);
     let mut out = vec![0u8; sections * 2048 * 2];
     let (sky, block) = out.split_at_mut(sections * 2048);
