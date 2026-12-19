@@ -488,6 +488,35 @@ fn empty_section_hides_stored_cave_air_until_filled_again() {
     }
 }
 
+/// Block reads after a write go on with the sections the thread cached before it: they see the
+/// write also when a checkpoint shares the chunk (the write copies the section), and reads in
+/// the chunk beside it stay right.
+#[test]
+fn cached_reads_see_writes_into_a_shared_chunk() {
+    use soulshale_data::block::BlockId;
+
+    let (mut chunks, pool) = world();
+    let (pos, beside) = (BlockPos::new(15, 0, 0), BlockPos::new(16, 0, 0));
+    chunks.add_ticket(pos.chunk(), 31);
+    chunks.add_ticket(beside.chunk(), 31);
+    settle(&mut chunks, &pool, 0..=1, 0..=0);
+    let state = |name: &str| BlockId::by_name(name).unwrap().default_state().0;
+    let (stone, dirt) = (state("minecraft:stone"), state("minecraft:dirt"));
+    chunks.set_block(beside, dirt);
+    for new in [stone, dirt, stone] {
+        assert_eq!(chunks.block(beside), Some(dirt));
+        assert!(chunks.view().block(pos).is_some());
+        assert!(chunks.block(pos).is_some());
+        let shared = chunks.checkpoint(pos.chunk()).unwrap();
+        chunks.set_block(pos, new);
+        assert_eq!(chunks.block(pos), Some(new));
+        assert_eq!(chunks.view().block(pos), Some(new));
+        assert_eq!(chunks.block(beside), Some(dirt));
+        assert_eq!(chunks.view().block(beside), Some(dirt));
+        drop(shared);
+    }
+}
+
 /// A pregeneration's hold shortens the wait before unloading only while no player ticket is in
 /// the world, and never beyond the unload delay; without a hold the delay applies.
 #[test]
