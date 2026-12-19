@@ -248,6 +248,11 @@ impl<'c> EntityMut<'c> {
         raw::ai::remove_goal(self.ctx, self.uuid, goal)
     }
 
+    /// Its boss bar (a wither's, the ender dragon's of its fight).
+    pub fn boss_bar(&self) -> crate::bossbar::EntityBar<'c> {
+        crate::bossbar::EntityBar::new(self.ctx, self.uuid)
+    }
+
     /// Removes a mob's goals (`which` from [`abi::ai::goal_clear`]).
     pub fn clear_goals(&self, which: u32) -> Result<()> {
         raw::ai::clear_goals(self.ctx, self.uuid, which)

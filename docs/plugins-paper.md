@@ -29,8 +29,9 @@ of Paper's API:
 | `ChunkGenerator`, `BlockPopulator` | `slots::generator`, `slots::populator` |
 | `ItemStack`, `ItemMeta`, data components | `ItemStack` with components and persistent data |
 | `Inventory`, custom inventories | `slot`, `set_slot`, `give`, `Menu` |
-| `Scoreboard`, `BossBar` | `raw::scoreboard`, `raw::bossbars` |
-| `getNewScoreboard`, `Bukkit.createBossBar`, `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client` ([Client views](plugins-packets.md#client-views)) |
+| `Scoreboard` (main), `Objective`, `Team`, `KeyedBossBar` | `scoreboard::Objective`, `scoreboard::Team`, `bossbar::KeyedBossBar` |
+| `getNewScoreboard`, `Bukkit.createBossBar`, a boss's bar | `scoreboard::Board`, `bossbar::BossBar`, `ctx.entity(e).boss_bar()` |
+| `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client` ([Client views](plugins-packets.md#client-views)) |
 | `ServicesManager` | `provide_service`, `find_service` |
 | Vault `Economy`, `Chat`, `Permission` groups; PlaceholderAPI; WorldGuard queries | `services::Economy`, `services::Groups`, `services::resolve_placeholders`, `services::may` ([Standard contracts](plugins-providers.md#standard-contracts)) |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
