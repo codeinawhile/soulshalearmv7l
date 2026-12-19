@@ -81,7 +81,7 @@ pub use item::ItemStack;
 pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
 pub use owner_local::OwnerLocal;
-pub use player::{Menu, Player, PlayerMut};
+pub use player::{Menu, OfflinePlayer, Player, PlayerMut};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;
