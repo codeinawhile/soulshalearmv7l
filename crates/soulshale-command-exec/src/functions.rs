@@ -146,10 +146,7 @@ impl Function {
                                 ],
                             ))
                         })?;
-                    lines.push(Line {
-                        parsed: Arc::new(parsed),
-                        signed: None,
-                    });
+                    lines.push(Line::prepared(Arc::new(parsed)));
                 }
             }
         }
@@ -409,10 +406,7 @@ fn compile(
                             error_text(&e, &*source.frame)
                         )
                     })?;
-                let entry = Line {
-                    parsed: Arc::new(parsed),
-                    signed: None,
-                };
+                let entry = Line::prepared(Arc::new(parsed));
                 match &mut macro_entries {
                     Some(entries) => entries.push(MacroEntry::Plain(entry)),
                     None => plain.push(entry),

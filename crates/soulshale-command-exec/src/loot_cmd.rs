@@ -243,7 +243,7 @@ pub fn test_predicate(
     this: Option<EntityId>,
     origin: Vec3,
     weather: (bool, bool),
-    predicate: &(Option<String>, Option<serde_json::Value>),
+    predicate: (Option<&str>, Option<&serde_json::Value>),
     rng: &mut dyn LootRandom,
 ) -> Result<bool, String> {
     let data = &*global.world.game();
@@ -295,21 +295,12 @@ pub fn test_predicate(
                 world: Some(world),
                 ..ctx
             };
-            data.loot.test_predicate(
-                game_data,
-                predicate.0.as_deref(),
-                predicate.1.as_ref(),
-                &ctx,
-                rng,
-            )
+            data.loot
+                .test_predicate(game_data, predicate.0, predicate.1, &ctx, rng)
         }),
-        None => data.loot.test_predicate(
-            game_data,
-            predicate.0.as_deref(),
-            predicate.1.as_ref(),
-            &ctx,
-            rng,
-        ),
+        None => data
+            .loot
+            .test_predicate(game_data, predicate.0, predicate.1, &ctx, rng),
     }
 }
 

@@ -15,6 +15,7 @@ use soulshale_command::{Arg as ErrArg, Parsed};
 use soulshale_protocol::text::Component;
 
 use super::functions::Instantiated;
+use super::prepared::Prepared;
 use super::source::CommandSource;
 use super::{Env, SignedArguments, dispatch, execute, functions};
 
@@ -28,6 +29,20 @@ pub struct Line {
     pub parsed: Arc<Parsed<CommandId>>,
     /// Signed arguments of a player's command.
     pub signed: Option<Arc<SignedArguments>>,
+    /// The steps prepared on load ([`Line::prepared`]).
+    pub prepared: Option<Arc<Prepared>>,
+}
+
+impl Line {
+    /// A function line: with its prepared steps.
+    pub fn prepared(parsed: Arc<Parsed<CommandId>>) -> Line {
+        let prepared = Prepared::of(&parsed).map(Arc::new);
+        Line {
+            parsed,
+            signed: None,
+            prepared,
+        }
+    }
 }
 
 /// Where a result goes (`CommandResultCallback`).
@@ -658,7 +673,10 @@ impl Engine {
                             return false;
                         }
                         let tested = env.at(source.world, |env| {
-                            execute::test(condition, &st.args, source, env)
+                            line.prepared
+                                .as_deref()
+                                .and_then(|p| p.test(stage, source, env))
+                                .unwrap_or_else(|| execute::test(condition, &st.args, source, env))
                         });
                         match tested {
                             Ok(count) => (count > 0) != unless,
@@ -678,7 +696,14 @@ impl Engine {
                 let mut next = Vec::new();
                 for source in &sources {
                     let modified = env.at(source.world, |env| {
-                        execute::modify(modifier, &st.args, source, env)
+                        match line
+                            .prepared
+                            .as_deref()
+                            .and_then(|p| p.store(stage, source, env))
+                        {
+                            Some(stored) => Ok(vec![stored]),
+                            None => execute::modify(modifier, &st.args, source, env),
+                        }
                     });
                     match modified {
                         Ok(new) => {
@@ -1238,7 +1263,10 @@ fn run_command(line: &Line, source: &CommandSource, mods: Mods, env: &mut Env<'_
     let empty = SignedArguments::new();
     let signed = line.signed.as_deref().unwrap_or(&empty);
     let result = env.at(source.world, |env| {
-        let result = dispatch::execute(source, env, &line.parsed, signed);
+        let result = match line.prepared.as_deref().and_then(|p| p.run(source, env)) {
+            Some(result) => result,
+            None => dispatch::execute(source, env, &line.parsed, signed),
+        };
         // The scores of what the command destroyed go at once, like `onDestroyed`.
         crate::scoreboard::entities_destroyed(env.global, &mut env.level.entities);
         result

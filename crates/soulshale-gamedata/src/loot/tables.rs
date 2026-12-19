@@ -7,6 +7,7 @@ use super::{
 };
 use crate::registry_errors::ElementError;
 use serde_json::Value;
+use soulshale_base::hash::FxHashMap;
 use soulshale_data::block::{BLOCKS, BlockState};
 use soulshale_data::item::ITEMS;
 use soulshale_data::names;
@@ -694,7 +695,7 @@ impl LootTables {
         floats: &[(String, Result<Value, String>)],
         tags: LootTags,
     ) -> LootTables {
-        let index = |files: &[(String, Result<Value, String>)]| -> HashMap<String, u32> {
+        let index = |files: &[(String, Result<Value, String>)]| -> FxHashMap<String, u32> {
             files
                 .iter()
                 .enumerate()

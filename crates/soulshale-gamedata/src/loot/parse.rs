@@ -6,6 +6,7 @@ use super::{
     Table, TableRef, ValueMatcher, block_entity_parts, full_item_predicate, holder_entries,
 };
 use serde_json::{Map, Value};
+use soulshale_base::hash::FxHashMap;
 use soulshale_data::block::BlockId;
 use soulshale_data::item::ItemId;
 use soulshale_data::names;
@@ -206,10 +207,10 @@ fn state_value(v: &Value) -> Res<Box<str>> {
 }
 
 pub(super) struct Parser<'n> {
-    pub(super) predicates: &'n HashMap<String, u32>,
-    pub(super) modifiers: &'n HashMap<String, u32>,
-    pub(super) ints: &'n HashMap<String, u32>,
-    pub(super) floats: &'n HashMap<String, u32>,
+    pub(super) predicates: &'n FxHashMap<String, u32>,
+    pub(super) modifiers: &'n FxHashMap<String, u32>,
+    pub(super) ints: &'n FxHashMap<String, u32>,
+    pub(super) floats: &'n FxHashMap<String, u32>,
     /// The tags of predicates, item modifiers and loot tables.
     pub(super) tags: &'n LootTags,
     /// Unsupported features met since the last drain.

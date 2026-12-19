@@ -132,11 +132,33 @@ pub(crate) fn entity_display(
 /// The English name of a type without a custom name (`EntityType.getDescription`): the words
 /// of its path, capitalised.
 pub fn type_name(kind: EntityTypeId) -> String {
-    title_words(kind.name().rsplit(':').next().unwrap_or(""))
+    let name = kind.name();
+    title_words(name.rsplit_once(':').map_or(name, |(_, path)| path))
+}
+
+/// The part after the last dot of a translation key.
+fn last_part(key: &str) -> &str {
+    key.rsplit_once('.').map_or(key, |(_, last)| last)
 }
 
 /// The words of a path (`oak_log`), capitalised (`Oak Log`).
 fn title_words(path: &str) -> String {
+    if path.is_ascii() {
+        let mut first = true;
+        let out: Vec<u8> = path
+            .bytes()
+            .map(|b| {
+                let up = first;
+                first = b == b'_';
+                match b {
+                    b'_' => b' ',
+                    _ if up => b.to_ascii_uppercase(),
+                    _ => b,
+                }
+            })
+            .collect();
+        return String::from_utf8(out).unwrap_or_default();
+    }
     let mut out = String::with_capacity(path.len());
     let mut first = true;
     for c in path.chars() {
@@ -194,11 +216,8 @@ fn set_name(target: &mut Target, entities: &Entities, id: EntityId) {
     let item_key = entities
         .item(id)
         .map(|item| super::items::item_name_key(item.stack.item));
-    let name = match type_key.as_deref().and_then(|k| k.rsplit('.').next()) {
-        _ if item_key.is_some() => item_key
-            .as_deref()
-            .and_then(|k| k.rsplit('.').next())
-            .map_or(name, title_words),
+    let name = match type_key.as_deref().map(last_part) {
+        _ if item_key.is_some() => item_key.as_deref().map(last_part).map_or(name, title_words),
         Some("none") | None => name,
         Some(profession) => {
             let mut c = profession.chars();
@@ -584,7 +603,7 @@ fn filter_matches(
                 target.entity,
                 origin,
                 weather,
-                &(Some(id.clone()), None),
+                (Some(id), None),
                 &mut rng,
             )
             .unwrap_or(false);

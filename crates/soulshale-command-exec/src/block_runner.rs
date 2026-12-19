@@ -133,6 +133,7 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
                 engine::Line {
                     parsed: Arc::new(parsed),
                     signed: None,
+                    prepared: None,
                 },
                 source,
             ),

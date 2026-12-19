@@ -44,6 +44,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use soulshale_base::hash::FxHashMap;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -512,14 +513,14 @@ pub struct LootTables {
     /// Named item modifiers (`data/<ns>/item_modifier/`), referenced by index.
     modifiers: Vec<Func>,
     /// Predicate and item modifier indices by id.
-    predicate_ids: HashMap<String, u32>,
-    modifier_ids: HashMap<String, u32>,
+    predicate_ids: FxHashMap<String, u32>,
+    modifier_ids: FxHashMap<String, u32>,
     /// Named number providers (`data/<ns>/context_int_provider/`,
     /// `context_float_provider/`), referenced by index, and their indices by id.
     int_providers: Vec<IntProvider>,
     float_providers: Vec<FloatProvider>,
-    int_ids: HashMap<String, u32>,
-    float_ids: HashMap<String, u32>,
+    int_ids: FxHashMap<String, u32>,
+    float_ids: FxHashMap<String, u32>,
     /// The JSON of the named predicates (advancement predicates refer to them by id).
     predicate_json: HashMap<String, Value>,
     /// Files that failed to parse, with the reason.

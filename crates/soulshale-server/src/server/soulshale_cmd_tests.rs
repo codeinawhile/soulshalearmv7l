@@ -364,3 +364,142 @@ fn schedule_commands_change_the_file_and_answer() {
     drop(server);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Runs a line with a silent source like a function line, with or without its prepared steps:
+/// (successes, result sum).
+fn run_silent(world: &mut ServerWorld, global: &Global, line: &str, prepare: bool) -> (i32, i32) {
+    use soulshale_command_exec::WorldPorts;
+    use soulshale_command_exec::engine::{Accumulator, Callback, Line};
+    use soulshale_command_exec::prepared::Prepared;
+    use std::sync::atomic::AtomicI32;
+    let parts = global.parts();
+    let (level, frame) = WorldPorts::level_and_frame(world);
+    let source = soulshale_command_exec::functions::game_loop_sender(&parts, frame).unwrap();
+    let parsed = parts
+        .systems
+        .commands()
+        .parse_command(line, &source)
+        .unwrap();
+    let prepared = if prepare {
+        Some(Arc::new(
+            Prepared::of(&parsed).expect("the line is prepared"),
+        ))
+    } else {
+        None
+    };
+    let successes = Arc::new(AtomicI32::new(0));
+    let sum = Arc::new(Accumulator::default());
+    let callback = Callback::chain(
+        &Callback::Count(Arc::clone(&successes)),
+        &Callback::Accumulate(Arc::clone(&sum)),
+    );
+    let mut env = soulshale_command_exec::Env {
+        frame,
+        level,
+        global: &parts,
+        world: crate::world::WorldId(0),
+        others: Vec::new(),
+    };
+    let mut engine = soulshale_command_exec::functions::new_engine(&parts);
+    let line = Line {
+        parsed: Arc::new(parsed),
+        signed: None,
+        prepared,
+    };
+    engine.queue_command(line, source, callback);
+    engine.run(&mut env);
+    (successes.load(Ordering::Relaxed), sum.sum())
+}
+
+#[test]
+fn prepared_score_lines_run_like_the_interpreter() {
+    // Each line runs once through the general path on objectives `i…` and once through its
+    // prepared steps on objectives `p…`: same successes, results and scores afterwards. The
+    // lines cover the fallbacks too (missing and read-only objectives, auto display names,
+    // missing scores, division by zero, UUID names).
+    let (dir, mut server) = start("prepared", "profile = \"vanilla\"\n");
+    let global = Arc::clone(&server.global);
+    let world = match &mut server.worlds {
+        Worlds::Sequential(worlds) => worlds[0].as_mut().unwrap(),
+        Worlds::Parallel(_) => panic!("sequential worlds"),
+    };
+    let setup = [
+        "scoreboard objectives add {o} dummy",
+        "scoreboard objectives add {q} dummy",
+        "scoreboard objectives add {r} health",
+        "scoreboard objectives add {a} dummy",
+        "scoreboard objectives modify {a} displayautoupdate true",
+    ];
+    let lines = [
+        "scoreboard players set #a {o} 7",
+        "scoreboard players set $b.c {o} -3",
+        "scoreboard players add #a {o} 2147483647",
+        "scoreboard players remove $b.c {o} 5",
+        "scoreboard players add #new {q} 4",
+        "scoreboard players set #a {r} 1",
+        "scoreboard players set #a {a} 1",
+        "scoreboard players set #a {missing} 1",
+        "scoreboard players set 00000000-0000-0000-0000-000000000001 {o} 9",
+        "scoreboard players get #a {o}",
+        "scoreboard players get #none {o}",
+        "scoreboard players get #a {missing}",
+        "scoreboard players operation #x {q} = #a {o}",
+        "scoreboard players operation #x {q} += $b.c {o}",
+        "scoreboard players operation #x {q} -= #x {q}",
+        "scoreboard players operation #a {o} *= $b.c {o}",
+        "scoreboard players operation #a {o} /= $b.c {o}",
+        "scoreboard players operation #a {o} %= #a {o}",
+        "scoreboard players operation #a {o} /= #zero {q}",
+        "scoreboard players operation #a {o} %= #zero {q}",
+        "scoreboard players operation #y {o} < $b.c {o}",
+        "scoreboard players operation #y {o} > #fresh {q}",
+        "scoreboard players operation #a {r} = #a {o}",
+        "scoreboard players operation #a {a} = #a {o}",
+        "scoreboard players operation #a {o} = #a {missing}",
+        "execute if score #a {o} matches ..0 run scoreboard players add #hits {q} 1",
+        "execute unless score #a {o} matches 1.. run scoreboard players add #hits {q} 1",
+        "execute if score #none {o} matches ..0 run scoreboard players add #hits {q} 1",
+        "execute unless score #none {o} matches ..0 run scoreboard players add #hits {q} 1",
+        "execute if score #a {o} < $b.c {o} run scoreboard players add #hits {q} 1",
+        "execute if score #a {o} >= #a {o} run scoreboard players add #hits {q} 1",
+        "execute if score #a {o} = #none {o} run scoreboard players add #hits {q} 1",
+        "execute unless score #a {o} > #none {o} run scoreboard players add #hits {q} 1",
+        "execute if score #a {missing} matches 0 run scoreboard players add #hits {q} 1",
+        "execute store result score #s {q} run scoreboard players get #hits {q}",
+        "execute store success score $st {o} run scoreboard players get #none {o}",
+        "execute store result score #s {missing} run scoreboard players get #a {o}",
+        "execute store result score #s {a} store success score #t {q} run scoreboard players get #a {o}",
+        "execute if score #a {o} matches 0.. store result score #u {q} run scoreboard players add #u {q} 3",
+    ];
+    let mut results = [Vec::new(), Vec::new()];
+    for (k, prefix) in ["i", "p"].into_iter().enumerate() {
+        let fill = |line: &str| {
+            ["o", "q", "r", "a", "missing"]
+                .into_iter()
+                .fold(line.to_owned(), |l, o| {
+                    l.replace(&format!("{{{o}}}"), &format!("{prefix}{o}"))
+                })
+        };
+        for line in setup {
+            run_silent(world, &global, &fill(line), false);
+        }
+        for line in lines {
+            let outcome = run_silent(world, &global, &fill(line), k == 1);
+            results[k].push((line, outcome));
+        }
+    }
+    assert_eq!(results[0], results[1]);
+    let board = global.parts().systems.game.scoreboard();
+    let mut scores = [Vec::new(), Vec::new()];
+    for holder in board.holders() {
+        for (objective, score) in board.scores_of(holder).into_iter().flat_map(|s| s.iter()) {
+            let k = usize::from(objective.starts_with('p'));
+            scores[k].push((holder.to_owned(), objective[1..].to_owned(), score.value));
+        }
+    }
+    scores.iter_mut().for_each(|s| s.sort());
+    assert!(!scores[0].is_empty());
+    assert_eq!(scores[0], scores[1]);
+    drop(board);
+    let _ = fs::remove_dir_all(&dir);
+}
