@@ -261,7 +261,7 @@ fn begin_attack(
     network_id: i32,
 ) -> Option<EntityId> {
     let target = attack_target(level, ents, player, network_id)?;
-    if player_entity_event(env.hooks, ents, player, target, None) {
+    if player_entity_event(env.hooks, level, ents, player, target, None) {
         return None;
     }
     // The part the player hit takes the damage (`EnderDragon.hurt(part)`).
@@ -317,7 +317,14 @@ fn interact(
     let Some(target) = in_reach_bordered(level, ents, player, entity) else {
         return;
     };
-    if player_entity_event(env.hooks, ents, player, target, Some((hand, location))) {
+    if player_entity_event(
+        env.hooks,
+        level,
+        ents,
+        player,
+        target,
+        Some((hand, location)),
+    ) {
         return;
     }
     // `handleInteract`: the stack before the interaction for

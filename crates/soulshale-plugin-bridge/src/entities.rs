@@ -274,6 +274,9 @@ impl LevelView<'_> {
         if let Some(level) = self.peers.as_deref_mut() {
             return Ok(&mut *level.entities);
         }
+        if let Some(entities) = self.lent_entities.as_deref_mut() {
+            return Ok(entities);
+        }
         match &mut self.damage {
             Some(DamageWorld::Split(_, entities)) => Ok(entities),
             Some(DamageWorld::Level(level)) => Ok(&mut *level.entities),
@@ -778,6 +781,17 @@ fn effect_instance(effect: &EffectSpec) -> Result<soulshale_game::effect::Effect
         .map_err(err)
 }
 
+/// A plugin's velocity, at most [`MAX_VELOCITY`] per axis.
+fn checked_velocity(velocity: Vec3) -> Result<[f64; 3]> {
+    let v = vec3(velocity);
+    if v.iter().any(|c| !c.is_finite() || c.abs() > MAX_VELOCITY) {
+        return Err(Error::invalid(
+            "a velocity is above 10 blocks per tick per axis",
+        ));
+    }
+    Ok(v)
+}
+
 impl EntitiesWrite for PluginWorld<'_> {
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
         let pos = vec3(to.pos);
@@ -794,12 +808,7 @@ impl EntitiesWrite for PluginWorld<'_> {
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
-        let v = vec3(velocity);
-        if v.iter().any(|c| !c.is_finite() || c.abs() > MAX_VELOCITY) {
-            return Err(Error::invalid(
-                "a velocity is above 10 blocks per tick per axis",
-            ));
-        }
+        let v = checked_velocity(velocity)?;
         entity_ops::set_velocity(self, entity.to_u128(), v).map_err(err)
     }
 
@@ -1059,10 +1068,15 @@ fn modifier_change(
 impl EntitiesWrite for LevelView<'_> {
     fn remove(&mut self, entity: Uuid) -> Result<()> {
         let entities = self
-            .death_entities
+            .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
         entity_ops::remove_entity(entities, entity.to_u128()).map_err(err)
+    }
+
+    fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
+        let v = checked_velocity(velocity)?;
+        entity_ops::set_entity_velocity(self.event_entities()?, entity.to_u128(), v).map_err(err)
     }
 
     fn set_attribute_base(&mut self, entity: Uuid, attribute: Key, base: f64) -> Result<()> {
