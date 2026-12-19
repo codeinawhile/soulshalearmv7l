@@ -99,8 +99,8 @@ pub use world::{BlockState, ChunkCapture, World, WorldMut};
 pub mod prelude {
     pub use crate::{
         ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, Error, ItemStack, Key, Load, Location,
-        Menu, OfflinePlayer, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text,
-        Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _, prop, scheduler, text,
+        Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
+        World, WorldHandle, event, event::Event as _, prop, scheduler, text,
     };
 }
 
