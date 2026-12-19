@@ -200,8 +200,7 @@ fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
 fn set_stuck(ents: &mut Entities, id: EntityId, p: u32, v: &Value) -> Result<()> {
     let value = whole(v)?;
     let count = || {
-        i32::try_from(value)
-            .ok()
+        Some(value)
             .filter(|c| *c >= 0)
             .ok_or(status::INVALID_ARGUMENT)
     };
