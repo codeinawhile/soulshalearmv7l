@@ -98,6 +98,11 @@ slots of menus over the container and the comparator signal; hoppers still merge
 item's own size, and lowering it shortens no stack. It lives in memory only and is gone when the
 block entity unloads. Other holders give `UNSUPPORTED`.
 
+Since 1.8 `slot_contents` and `set_slot_contents` read and write the same slots as `slots` and
+`set_slots` with one `SlotContent` record per slot: a stack without component changes is its
+item's protocol id and count alone, so it costs no handle, no text and no release; any other
+stack comes and goes as a handle.
+
 `offers` and `set_offers` read and replace a merchant's trades as `MerchantOffer` records (price
 stacks, result, uses, demand, ...): a villager's or wandering trader's (`ENTITY`), or those of a
 player's open merchant menu (`MENU`, a plugin merchant to change them). Players trading with it
