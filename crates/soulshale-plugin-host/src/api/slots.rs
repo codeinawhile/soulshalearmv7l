@@ -286,8 +286,13 @@ impl SlotsHost for HostCall<'_> {
             } else {
                 None
             },
-            spawn: if size >= size_of::<GeneratorSpec>() {
+            spawn: if size >= std::mem::offset_of!(GeneratorSpec, feature_factors) {
                 spec.spawn
+            } else {
+                None
+            },
+            feature_factors: if size >= size_of::<GeneratorSpec>() {
+                spec.feature_factors
             } else {
                 None
             },

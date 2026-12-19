@@ -116,6 +116,14 @@ static void conf_cb_GeneratorDestroyFn(void *instance) {
     (void)instance;
     conf_callback(NULL, "GeneratorDestroyFn");
 }
+static SoulStatus conf_cb_GeneratorFeatureFactorsFn(void *instance, int32_t chunk_x, int32_t chunk_z, SoulItemsMut_f32 out) {
+    (void)instance;
+    (void)chunk_x;
+    (void)chunk_z;
+    (void)out;
+    conf_callback(NULL, "GeneratorFeatureFactorsFn");
+    return SOUL_STATUS_OK;
+}
 static SoulStatus conf_cb_GeneratorFeaturesFn(void *instance, const SoulListSink_GenFeatureRule *out) {
     (void)instance;
     (void)out;
@@ -781,6 +789,7 @@ static void conf_fill_GeneratorSpec(ConfCall *c, SoulGeneratorSpec *r) {
     r->densities = conf_cb_GeneratorDensitiesFn;
     r->features = conf_cb_GeneratorFeaturesFn;
     r->spawn = conf_cb_GeneratorSpawnFn;
+    r->feature_factors = conf_cb_GeneratorFeatureFactorsFn;
 }
 static void conf_fill_GoalSpec(ConfCall *c, SoulGoalSpec *r) {
     memset(r, 0, sizeof *r);

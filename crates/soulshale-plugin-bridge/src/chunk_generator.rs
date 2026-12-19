@@ -24,8 +24,8 @@ use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
 use soulshale_chunk::slots::{
     BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
-    FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk, TerrainStep,
-    TerrainSteps, WorldInfo,
+    FeatureFactors, FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk,
+    TerrainStep, TerrainSteps, WorldInfo,
 };
 use soulshale_chunk::{Biomes, PalettedContainer, SectionBlocks};
 use soulshale_data::block::BlockState;
@@ -231,14 +231,33 @@ impl PluginGenerator {
                 .inner
                 .feature_rules()?
                 .into_iter()
-                .map(|(feature, scale)| {
-                    log::info!("{}: features {feature} placed {scale}×", world.dimension);
-                    FeatureRule { feature, scale }
+                .map(|(feature, scale, factor)| {
+                    match factor {
+                        Some(i) => log::info!(
+                            "{}: features {feature} placed {scale}× per-chunk factor {i}",
+                            world.dimension
+                        ),
+                        None => {
+                            log::info!("{}: features {feature} placed {scale}×", world.dimension);
+                        }
+                    }
+                    FeatureRule {
+                        feature,
+                        scale,
+                        factor,
+                    }
                 })
                 .collect();
+            let feature_factors = (generator.inner.has_feature_factors()
+                && features.iter().any(|rule| rule.factor.is_some()))
+            .then(|| {
+                Arc::new(FeatureFactorsFromPlugin(Arc::clone(&generator.inner)))
+                    as Arc<dyn FeatureFactors>
+            });
             let changes = BuiltInChanges {
                 densities,
                 features,
+                feature_factors,
             };
             generator.built_in = Some(built_in.create_with(world, &changes)?);
         }
@@ -922,6 +941,17 @@ impl DensitySource for DensityFromPlugin {
             // the rest of the step well-defined until then.
             out.fill(self.0.bounds().0);
         }
+    }
+}
+
+/// The per-chunk factors of a plugin generator's feature rules.
+#[derive(Debug)]
+struct FeatureFactorsFromPlugin(Arc<GeneratorInstance>);
+
+impl FeatureFactors for FeatureFactorsFromPlugin {
+    fn factors(&self, chunk: ChunkPos, out: &mut [f32]) {
+        // A failed generator drops its step: the factors left in `out` are never used.
+        let _ = self.0.feature_factors(chunk.x, chunk.z, out);
     }
 }
 

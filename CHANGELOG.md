@@ -97,6 +97,8 @@ version shows its section.
   player, while the message stays signed.
 - Native plugins can run their own code when a player clicks a text, limited by uses, time
   and player.
+- World generators can vary how often single features of the server's own decoration are
+  placed from region to region, for example ores richer in some landscapes than in others.
 
 ### Fixes
 

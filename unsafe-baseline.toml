@@ -17,7 +17,8 @@
 # 77: + the click callback (`players` 1.22), the chat renderer callback and its setter
 # (`events` 1.36).
 # 78: + the function pointer type of slots 1.10's generator spawn origin (`GeneratorSpawnFn`).
-"crates/soulshale-abi" = 78
+# 79: + `GeneratorFeatureFactorsFn` of slots 1.11's per-chunk feature factors.
+"crates/soulshale-abi" = 79
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -62,7 +63,9 @@
 # renderer's trampoline, the read of its request and the call of the host's setter and text out.
 # 198: + the generator's spawn origin (`Generator::spawn`): its C callback and the write of
 # the host's position.
-"crates/soulshale-plugin" = 198
+# 200: + per-chunk feature factors (`ChunkGenerator::feature_factors`): their C callback and the
+# write to the host's output array.
+"crates/soulshale-plugin" = 200
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
@@ -77,7 +80,8 @@
 # 191: + the chat renderer slot, the handler's context it reads and the renderer call; the
 # click callback call.
 # 192: + the call of a generator's spawn origin (`GeneratorInstance::spawn`).
-"crates/soulshale-plugin-host" = 192
+# 193: + the call of a generator's `feature_factors` (`generator.rs`).
+"crates/soulshale-plugin-host" = 193
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
