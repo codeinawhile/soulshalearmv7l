@@ -493,15 +493,16 @@ fn scan_box(
     // epsilon before the next shape.
     let len = |lo: i32, hi: i32| usize::try_from(hi - lo + 1).unwrap_or(0);
     let (ny, nz) = (len(read_min.y, read_max.y), len(read_min.z, read_max.z));
-    let offset = |lo: i32, v: i32| usize::try_from(v - lo).unwrap_or(0);
-    for z in read_min.z..=read_max.z {
-        for y in read_min.y..=read_max.y {
+    // Index `(x * nz + z) * ny + y`: a row of X steps by `nz * ny`.
+    let stride_x = nz * ny;
+    for (zi, z) in (read_min.z..=read_max.z).enumerate() {
+        for (yi, y) in (read_min.y..=read_max.y).enumerate() {
+            let mut at = zi * ny + yi;
             for x in read_min.x..=read_max.x {
-                let at = (offset(read_min.x, x) * nz + offset(read_min.z, z)) * ny
-                    + offset(read_min.y, y);
                 let Some(&state) = states.get(at) else {
                     return;
                 };
+                at += stride_x;
                 let edges = i32::from(x == min_x || x == max_x)
                     + i32::from(y == min_y || y == max_y)
                     + i32::from(z == min_z || z == max_z);
