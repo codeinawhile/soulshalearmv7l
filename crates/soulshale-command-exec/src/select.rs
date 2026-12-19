@@ -132,8 +132,20 @@ pub(crate) fn entity_display(
 /// The English name of a type without a custom name (`EntityType.getDescription`): the words
 /// of its path, capitalised.
 pub fn type_name(kind: EntityTypeId) -> String {
-    let name = kind.name();
-    title_words(name.rsplit_once(':').map_or(name, |(_, path)| path))
+    // Built once from the static registry: one per entity type.
+    static NAMES: std::sync::OnceLock<Box<[String]>> = std::sync::OnceLock::new();
+    let path = |name: &'static str| name.rsplit_once(':').map_or(name, |(_, path)| path);
+    NAMES
+        .get_or_init(|| {
+            soulshale_data::registry::ENTITY_TYPE
+                .entries
+                .iter()
+                .map(|name| title_words(path(name)))
+                .collect()
+        })
+        .get(usize::from(kind.0))
+        .cloned()
+        .unwrap_or_else(|| title_words(path(kind.name())))
 }
 
 /// The part after the last dot of a translation key.

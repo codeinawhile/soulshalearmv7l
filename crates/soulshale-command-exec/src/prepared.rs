@@ -131,14 +131,15 @@ impl Prepared {
                 if o.criteria.is_read_only() || o.display_auto_update {
                     return None;
                 }
-                let before = board.score(holder, objective).map_or(0, |s| s.value);
-                let value = match op {
-                    ScoreboardOp::Set => *amount,
-                    ScoreboardOp::Add => before.wrapping_add(*amount),
-                    _ => before.wrapping_sub(*amount),
-                };
-                board.set_score(holder, objective, value, None);
-                Some(Ok(value))
+                Some(Ok(board.change_score(
+                    holder,
+                    objective,
+                    |before| match op {
+                        ScoreboardOp::Set => *amount,
+                        ScoreboardOp::Add => before.wrapping_add(*amount),
+                        _ => before.wrapping_sub(*amount),
+                    },
+                )))
             }
             ScoreCommand::Operation {
                 target,
@@ -155,12 +156,11 @@ impl Prepared {
                     return None;
                 }
                 board.objective(source_objective)?;
-                let a = board.touch_value(target, target_objective).unwrap_or(0);
-                let b = board.touch_value(from, source_objective).unwrap_or(0);
-                Some(crate::scores::operate(*op, a, b).map(|(a, _)| {
-                    board.set_score(target, target_objective, a, None);
-                    a
-                }))
+                Some(board.operate(
+                    (target, target_objective),
+                    (from, source_objective),
+                    |a, b| crate::scores::operate(*op, a, b).map(|(a, _)| a),
+                ))
             }
             ScoreCommand::Get { holder, objective } => {
                 plain(holder, source, env)?;

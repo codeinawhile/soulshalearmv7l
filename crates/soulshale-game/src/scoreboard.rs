@@ -945,6 +945,44 @@ impl Scoreboard {
         true
     }
 
+    /// [`Scoreboard::score`] then [`Scoreboard::set_score`] without a display name, in one
+    /// lookup: `f` gets the value (0 when missing) and gives the new one. The objective must
+    /// exist.
+    pub fn change_score(
+        &mut self,
+        holder: &str,
+        objective: &str,
+        f: impl FnOnce(i32) -> i32,
+    ) -> i32 {
+        let (score, new) = self.score_entry(holder, objective);
+        let value = f(score.value);
+        if new || score.value != value {
+            score.value = value;
+            self.score_changed(holder, objective);
+        }
+        value
+    }
+
+    /// [`Scoreboard::touch_value`] of the target and the source, then
+    /// [`Scoreboard::set_score`] of the target without a display name to what `f` gives for
+    /// both values. Both objectives must exist.
+    pub fn operate<E>(
+        &mut self,
+        (target, target_objective): (&str, &str),
+        (source, source_objective): (&str, &str),
+        f: impl FnOnce(i32, i32) -> Result<i32, E>,
+    ) -> Result<i32, E> {
+        let a = self.score_entry(target, target_objective).0.value;
+        let b = self.score_entry(source, source_objective).0.value;
+        let value = f(a, b)?;
+        let (score, _) = self.score_entry(target, target_objective);
+        if score.value != value {
+            score.value = value;
+            self.score_changed(target, target_objective);
+        }
+        Ok(value)
+    }
+
     /// Creates the score if missing (unsynced like Vanilla's `getOrCreate`) and returns it.
     #[allow(clippy::expect_used, reason = "inserted just above when missing")]
     fn score_entry(&mut self, holder: &str, objective: &str) -> (&mut Score, bool) {
