@@ -188,17 +188,13 @@ fn arrange_apart<T>(items: &mut [T], pos: impl Fn(&T) -> ChunkPos) -> Vec<usize>
 }
 
 /// `items` cut into consecutive runs of the lengths `sizes` (shorter where `items` ends).
-fn runs_mut<'a, T>(items: &'a mut [T], sizes: &[usize]) -> Vec<&'a mut [T]> {
-    let mut rest = items;
-    sizes
-        .iter()
-        .map(|&size| {
-            let len = size.min(rest.len());
-            let (run, tail) = std::mem::take(&mut rest).split_at_mut(len);
-            rest = tail;
-            run
-        })
-        .collect()
+fn runs_mut<'a, T>(mut items: &'a mut [T], sizes: &[usize]) -> Vec<&'a mut [T]> {
+    let mut run = |size: usize| {
+        items
+            .split_off_mut(..size.min(items.len()))
+            .unwrap_or_default()
+    };
+    sizes.iter().map(|&size| run(size)).collect()
 }
 
 /// The built-in parts of the features step for the built-in steps `built_in`, `None` without
