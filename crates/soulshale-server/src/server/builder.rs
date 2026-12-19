@@ -1384,6 +1384,7 @@ impl Server {
             sender,
             receiver: parts.receiver,
             global_queue: VecDeque::new(),
+            console_lines: VecDeque::new(),
             remote_menus: Vec::new(),
             tick_count: 0,
             next_tick: 0,
