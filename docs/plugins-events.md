@@ -72,6 +72,15 @@ load.on::<event::PlayerChat>().handle(|_, ctx, e| {
 })?;
 ```
 
+## Click callbacks
+
+`soulshale_plugin::click_callback(uses, ttl_seconds, player, f)` (players 1.21, Paper's
+`ClickEvent.callback`) returns the id of a custom click action; a text whose click event is
+`{"action":"custom","id":<id>}` runs `f` when a player clicks it, on the player's owner. It
+runs at most `uses` times (0: any number), ends after `ttl_seconds` (0: never) and, with a
+`player`, only for that player. Ids cannot be guessed; such clicks fire no
+`event::PlayerCustomClick`.
+
 ## Plugin events
 
 Plugins define their own events by name and fire them with data of their own format:

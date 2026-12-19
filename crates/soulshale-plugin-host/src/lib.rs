@@ -20,6 +20,7 @@
 
 pub mod api;
 mod children;
+mod click;
 mod commands;
 mod console;
 mod context;
@@ -57,6 +58,7 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use soulshale_abi::{self as abi, Status, status};
 
+pub use click::CLICK_CALLBACK_PREFIX;
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
 pub use events::{
     ChatLine, ChatRenderer, EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText,
@@ -561,6 +563,8 @@ pub(crate) struct Inner {
     pub(crate) events: events::Events,
     pub(crate) packets: packets::Packets,
     pub(crate) commands: commands::Commands,
+    /// Click callbacks in texts.
+    pub(crate) clicks: click::ClickCallbacks,
     pub(crate) permission: CheckedRwLock<Option<PermissionProvider>>,
     /// Registered permission nodes with their [`abi::commands::permission_default`].
     pub(crate) permission_defaults: CheckedRwLock<HashMap<String, u32>>,
@@ -724,6 +728,7 @@ impl PluginHost {
             events: events::Events::default(),
             packets,
             commands: commands::Commands::default(),
+            clicks: click::ClickCallbacks::default(),
             permission: CheckedRwLock::new("host.permission", None),
             permission_defaults: CheckedRwLock::new("host.permission_defaults", HashMap::new()),
             grants: permissions::Grants::default(),
@@ -1455,6 +1460,7 @@ impl Inner {
         self.packets.remove(local, None);
         self.packets.remove_transactions(local, None);
         self.tasks.drop_plugin(self, local);
+        self.clicks.drop_plugin(local);
         self.services
             .write()
             .unwrap_or_else(PoisonError::into_inner)

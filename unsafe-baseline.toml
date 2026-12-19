@@ -9,8 +9,9 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-# 61: + the chat renderer callback and its setter (`events` 1.36).
-"crates/soulshale-abi" = 61
+# 60: + the click callback (`players` 1.21).
+# 62: + the chat renderer callback and its setter (`events` 1.36).
+"crates/soulshale-abi" = 62
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -39,12 +40,17 @@
 # 134: + the generator's optional biome lookup and population (`slots::Generator`): their
 # three C callbacks, the reads of the host's block entity records and the population sink.
 # 135: + the read of the generator id a world passes (`GenWorldView::generator_id`).
-"crates/soulshale-plugin" = 135
+# 137: + the click callback's trampoline and the read of its box and payload.
+# 141: + the chat renderer: its trampoline, the read of its request and the call of the
+# host's setter and text out record.
+"crates/soulshale-plugin" = 141
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
 # (`player_data.rs`).
-"crates/soulshale-plugin-host" = 157
+# 162: + the chat renderer slot, the handler's context it reads and the renderer call; the
+# click callback call.
+"crates/soulshale-plugin-host" = 162
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
