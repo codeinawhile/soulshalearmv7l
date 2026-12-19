@@ -69,6 +69,9 @@ version shows its section.
   their updated spawn points after a restart.
 - Chunks kept loaded by plugins now have their entities and block entities ready when the
   world opens. Invalid terrain generators are reported before the world opens.
+- World generators written with the Rust plugin SDK can have villages, monuments and other
+  structures follow their own biomes, and can add entities and block entities while
+  populating chunks.
 
 ### Fixes
 
