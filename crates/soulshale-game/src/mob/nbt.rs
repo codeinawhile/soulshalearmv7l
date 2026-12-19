@@ -829,7 +829,7 @@ pub fn save_boat(
     let mut out = Compound::new();
     save_entity(core, &mut out);
     out.insert("fall_distance", b.fall_distance);
-    out.insert("Fire", 0_i16);
+    out.insert("Fire", b.fire_ticks.clamp(-32768, 32767) as i16);
     out.insert("Air", 300_i16);
     if let Some(name) = b.custom_name.as_deref()
         && let Some(tag) = component_tag(name)
@@ -871,6 +871,7 @@ pub fn load_boat(
     let e = load_entity(tag)?;
     let mut b = crate::state::vehicle::BoatData::new(kind, seed);
     b.custom_name = tag.get("CustomName").and_then(tag_component);
+    b.fire_ticks = int(tag, "Fire").unwrap_or(0);
     b.pending_leash = leash_ref(tag);
     if kind.chest {
         *b.loot_table = load_chest_vehicle(tag, &mut b.items);
@@ -881,6 +882,7 @@ pub fn load_boat(
 /// `Entity.load` on a boat (`/data`, `entity_data`): its name and chest contents from `tag`.
 pub fn apply_boat(b: &mut crate::state::vehicle::BoatData, tag: &Compound) {
     b.custom_name = tag.get("CustomName").and_then(tag_component);
+    b.fire_ticks = int(tag, "Fire").unwrap_or(0);
     if b.kind.chest {
         b.items
             .iter_mut()
@@ -925,7 +927,7 @@ pub fn save_minecart(core: &EntityRef<'_>, m: &crate::state::minecart::MinecartD
     let mut out = Compound::new();
     save_entity(core, &mut out);
     out.insert("fall_distance", m.fall_distance);
-    out.insert("Fire", 0_i16);
+    out.insert("Fire", m.fire_ticks.clamp(-32768, 32767) as i16);
     out.insert("Air", 300_i16);
     if let Some(name) = m.custom_name.as_deref()
         && let Some(tag) = component_tag(name)
@@ -1006,6 +1008,7 @@ pub fn apply_minecart(m: &mut crate::state::minecart::MinecartData, tag: &Compou
     let kind = m.kind;
     m.custom_name = tag.get("CustomName").and_then(tag_component);
     m.fall_distance = double(tag, "fall_distance").unwrap_or(0.0);
+    m.fire_ticks = int(tag, "Fire").unwrap_or(0);
     if let Some(state) = tag
         .get("DisplayState")
         .and_then(crate::level::block_entity::read_state_codec)

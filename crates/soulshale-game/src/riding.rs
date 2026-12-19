@@ -863,6 +863,8 @@ pub enum Walk {
     Tick { id: EntityId, passenger: bool },
     /// `stopRiding` of this entity, then go on.
     StopRiding(EntityId),
+    /// A player with the sneak key down gets off (`Player.rideTick`'s `wantsToStopRiding`).
+    SneakOff(EntityId),
     /// The unit of the last root (it and its passengers) is through.
     UnitEnd,
 }
@@ -986,7 +988,7 @@ impl TickWalk {
                             .is_some_and(|e| e.flags().contains(EntityFlags::CROUCHING))
                     {
                         self.stack.push(Step::Passengers(id));
-                        return Some(Walk::StopRiding(id));
+                        return Some(Walk::SneakOff(id));
                     }
                     let before = ents.store.get(id).map_or(Vec3::ZERO, |e| e.pos());
                     // `Entity.rideTick`: no motion of its own before the tick, for every

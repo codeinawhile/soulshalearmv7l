@@ -223,6 +223,7 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
         (p::TICKS_LIVED, None) => entities
             .primed_tnt(id)
             .map(|t| f64::from(t.tick_count))
+            .or_else(|| object_field(entities, id, prop))
             .ok_or(status::INVALID_ARGUMENT),
         (_, None) => object_base(w, entities, id, prop),
         _ => Err(status::INVALID_ARGUMENT),
@@ -232,6 +233,9 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
 /// The `Entity` fields every other entity (items, vehicles, projectiles ...) has, as its
 /// saved data shows them (`Entity.saveWithoutId`: the values the server keeps for it).
 fn object_base(w: &impl ReadWorld, entities: &Entities, id: EntityId, prop: u32) -> Result<f64> {
+    if let Some(value) = object_field(entities, id, prop) {
+        return Ok(value);
+    }
     let key = match prop {
         p::FIRE_TICKS => "Fire",
         p::FREEZE_TICKS => "TicksFrozen",
@@ -247,6 +251,75 @@ fn object_base(w: &impl ReadWorld, entities: &Entities, id: EntityId, prop: u32)
         .get(key)
         .and_then(soulshale_nbt::Tag::as_f64)
         .unwrap_or(0.0))
+}
+
+/// The fire, fall and age of an item, minecart or boat as the server keeps them.
+fn object_field(entities: &Entities, id: EntityId, prop: u32) -> Option<f64> {
+    let (fire, fall, ticks) = if let Some(i) = entities.item(id) {
+        (i.fire_ticks, i.fall_distance, f64::from(i.tick_count))
+    } else if let Some(m) = entities.minecart(id) {
+        (m.fire_ticks, m.fall_distance, f64::from(m.tick_count))
+    } else {
+        let b = entities.boat(id)?;
+        (b.fire_ticks, b.fall_distance, f64::from(b.tick_count))
+    };
+    match prop {
+        p::FIRE_TICKS => Some(f64::from(fire)),
+        p::FALL_DISTANCE => Some(fall),
+        p::TICKS_LIVED => Some(ticks),
+        _ => None,
+    }
+}
+
+/// `setFireTicks`, `setFallDistance`, `setTicksLived` and `setInvulnerable` of an item,
+/// minecart or boat (`None`: not one of them, or another field).
+fn set_object(entities: &mut Entities, id: EntityId, prop: u32, value: f64) -> Option<Result<()>> {
+    if !matches!(
+        prop,
+        p::FIRE_TICKS | p::FALL_DISTANCE | p::TICKS_LIVED | p::INVULNERABLE
+    ) || (entities.item(id).is_none()
+        && entities.minecart(id).is_none()
+        && entities.boat(id).is_none())
+    {
+        return None;
+    }
+    Some(set_object_field(entities, id, prop, value))
+}
+
+fn set_object_field(entities: &mut Entities, id: EntityId, prop: u32, value: f64) -> Result<()> {
+    if prop == p::INVULNERABLE {
+        // `Entity.setInvulnerable`: the `Invulnerable` tag their hurt checks read.
+        let on = whole(value, 0..=1)? == 1;
+        let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
+        e.set_flags(EntityFlags::INVULNERABLE, on);
+        return Ok(());
+    }
+    let fire = whole(value, i32::MIN..=i32::MAX);
+    let ticks = whole(value, 0..=i32::MAX);
+    if prop == p::FALL_DISTANCE && value < 0.0 {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    if let Some(i) = entities.item_mut(id) {
+        match prop {
+            p::FIRE_TICKS => i.fire_ticks = fire?,
+            p::FALL_DISTANCE => i.fall_distance = value,
+            _ => i.tick_count = ticks?.unsigned_abs(),
+        }
+    } else if let Some(m) = entities.minecart_mut(id) {
+        match prop {
+            p::FIRE_TICKS => m.fire_ticks = fire?,
+            p::FALL_DISTANCE => m.fall_distance = value,
+            _ => m.tick_count = ticks?,
+        }
+    } else {
+        let b = entities.boat_mut(id).ok_or(status::NOT_FOUND)?;
+        match prop {
+            p::FIRE_TICKS => b.fire_ticks = fire?,
+            p::FALL_DISTANCE => b.fall_distance = value,
+            _ => b.tick_count = ticks?,
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn set_glowing(entities: &mut Entities, id: EntityId, on: bool) -> Result<()> {
@@ -339,6 +412,10 @@ fn items_and_vehicles_answer_their_entity_fields() {
             2,
             "{id:\"minecraft:minecart\",Pos:[0.5d,-59.0d,2.5d],CustomNameVisible:1b,fall_distance:2.5d}",
         ),
+        (
+            3,
+            "{id:\"minecraft:oak_boat\",Pos:[0.5d,-59.0d,4.5d],Fire:7s}",
+        ),
     ] {
         let tag = crate::entities::parse_snbt(snbt)
             .expect("entity")
@@ -357,6 +434,55 @@ fn items_and_vehicles_answer_their_entity_fields() {
     assert_eq!(read(2, p::FIRE_TICKS), Ok(0.0));
     assert_eq!(read(2, p::INVULNERABLE), Ok(0.0));
     assert_eq!(read(2, p::HEALTH), Err(status::INVALID_ARGUMENT));
+    assert_eq!(read(3, p::FIRE_TICKS), Ok(7.0));
+    // Plugins set the fields every entity has; a minecart keeps any fire count.
+    for uuid in 1..=3 {
+        let id = level.entities.store.by_uuid(uuid).expect("spawned");
+        for (prop, value) in [
+            (p::FIRE_TICKS, f64::from(i32::MIN)),
+            (p::FALL_DISTANCE, 4.0),
+            (p::TICKS_LIVED, 30.0),
+            (p::INVULNERABLE, 1.0),
+        ] {
+            assert_eq!(
+                set_object(&mut level.entities, id, prop, value),
+                Some(Ok(()))
+            );
+            let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+            assert_eq!(entity_get(&view, uuid, prop), Ok(value), "{uuid} {prop}");
+        }
+        assert_eq!(
+            set_object(&mut level.entities, id, p::FALL_DISTANCE, -1.0),
+            Some(Err(status::INVALID_ARGUMENT))
+        );
+        assert_eq!(set_object(&mut level.entities, id, p::SILENT, 1.0), None);
+    }
+    let cart = level.entities.store.by_uuid(2).expect("spawned");
+    assert_eq!(
+        set_object(&mut level.entities, cart, p::FIRE_TICKS, 1000.0),
+        Some(Ok(()))
+    );
+    let saved = level.save_entity(cart).expect("saved");
+    assert_eq!(saved.get("Fire").and_then(Tag::as_f64), Some(1000.0));
+    // `setItemStack(null)`: the item entity stays, empty, until its next tick.
+    let item = level.entities.store.by_uuid(1).expect("spawned");
+    let empty = crate::entities::parse_snbt("{Item:{}}").expect("nbt");
+    assert!(crate::entity_ops::empties_item(
+        &mut level.entities,
+        item,
+        &empty
+    ));
+    assert!(
+        level
+            .entities
+            .item(item)
+            .is_some_and(|i| i.stack.is_empty())
+    );
+    assert!(!crate::entity_ops::empties_item(
+        &mut level.entities,
+        cart,
+        &empty
+    ));
 }
 
 #[test]
@@ -465,6 +591,9 @@ pub(super) fn entity_set(
             key,
             on,
         );
+    }
+    if let Some(r) = set_object(w.0.entities_mut(), id, prop, value) {
+        return r;
     }
     let is_player = w.0.entities().player(id).is_some();
     let is_mob = w.0.entities().mob(id).is_some();

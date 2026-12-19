@@ -867,6 +867,7 @@ pub fn apply_simulation_rules(
     settings.hopper_sleep = rules.hoppers.sleep;
     settings.report_partial_pickups = rules.items.report_partial_pickups;
     settings.invulnerable_heal_exhaustion = rules.hunger.invulnerable_heal_exhaustion;
+    settings.dismount_releases_sneak = rules.movement.dismount_releases_sneak;
     settings.xp_merge_radius = rules.items.xp_merge_radius;
     settings.dragon_arena_in_background = rules.chunks.dragon_arena_in_background;
     settings.structure_searches = crate::server::structure_searches(rules);

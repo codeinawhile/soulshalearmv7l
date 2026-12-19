@@ -44,6 +44,9 @@ pub struct MinecartData {
     pub in_lava: bool,
     pub fluid_tracked: bool,
     pub fall_distance: f64,
+    /// `remainingFireTicks`: lava and fire set it, water and rain clear it; a minecart never
+    /// ticks it down (`AbstractMinecart.tick` skips `Entity.baseTick`).
+    pub fire_ticks: i32,
     pub(crate) stuck: Vec3,
     /// Custom name, encoded like the `custom_name` component.
     pub custom_name: Option<Box<[u8]>>,

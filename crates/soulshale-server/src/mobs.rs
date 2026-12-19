@@ -795,6 +795,29 @@ impl WorldMobs {
                     &mut ents,
                     id,
                 ),
+                Walk::SneakOff(id) => {
+                    stop_riding_in_walk(
+                        level,
+                        run.survival,
+                        global,
+                        dimension,
+                        &rules,
+                        &hooks,
+                        &mut ents,
+                        id,
+                    );
+                    // Paper's `setShiftKeyDown(false)`: the player stands until the client
+                    // presses the key again.
+                    if level.settings.dismount_releases_sneak
+                        && let Some(mut e) = ents.store.get_mut(id)
+                        && e.as_ref()
+                            .flags()
+                            .contains(soulshale_world::entity::EntityFlags::CROUCHING)
+                    {
+                        e.set_flags(soulshale_world::entity::EntityFlags::CROUCHING, false);
+                        e.mark_data_dirty();
+                    }
+                }
                 // The unit's drops enter the world before the next unit ticks.
                 Walk::UnitEnd => {
                     if run.survival.unsettled(level) {
