@@ -287,7 +287,7 @@ fn step_on_floor(
     let on = super::travel::on_pos(env, player, pos, 0.2);
     let on_state = env.blocks.block_state(on);
     let careful = flags.contains(EntityFlags::CROUCHING);
-    let on_block = on_state.map(|s| s.block());
+    let on_block = on_state.map(soulshale_data::block::BlockState::block);
     if on_block == Some(soulshale_data::block::ids::SLIME_BLOCK) {
         // `SlimeBlock.stepOn`: the server-side motion (what the next server step and the
         // pushes start from) slows down unless the player steps carefully.

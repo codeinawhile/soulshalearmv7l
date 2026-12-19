@@ -238,25 +238,7 @@ pub(super) fn die(
     // `dropAllDeathLoot`: the loot table, then the experience.
     let mut drops = Vec::new();
     if !loot_baby && env.rules.bool(Rule::MOB_DROPS) {
-        let mut unequipped = Vec::new();
-        drops = death_loot(
-            level,
-            ents,
-            env,
-            target,
-            &source,
-            killed_by_player,
-            &mut unequipped,
-        );
-        for event in unequipped {
-            cx.actions.push(super::super::WorldAction::Level(
-                super::super::boss::warden::LevelAction::GameEvent {
-                    event,
-                    pos,
-                    context: crate::level::game_event::GameEventContext::of(Some(target)),
-                },
-            ));
-        }
+        drops = death_loot(level, ents, env, cx, target, &source, killed_by_player);
     }
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
@@ -456,10 +438,10 @@ fn death_loot(
     level: &Level,
     ents: &mut Entities,
     env: &mut Env<'_>,
+    cx: &mut MobContext,
     target: EntityId,
     source: &DamageSource,
     killed_by_player: bool,
-    unequipped: &mut Vec<u16>,
 ) -> Vec<crate::item::ItemStack> {
     let mut loot = table_loot(level, ents, env, target, source)
         .or_else(|| {
@@ -475,6 +457,7 @@ fn death_loot(
         .filter(|m| m.kind.family() != super::super::Family::Decor)
         .map(|m| m.equipment.drop_chances)
         .map(|c| equipment_drop_chances(env.data, ents, env.types, source, c));
+    let pos = ents.store.get(target).map(|e| e.pos());
     if let Some(chances) = chances
         && let Some(m) = ents.mob_mut(target)
     {
@@ -492,8 +475,16 @@ fn death_loot(
         // event, and a skeleton reassesses its weapon goal at once (no bow, no bow goal).
         for (slot, old) in emptied.into_iter().zip(&loot[before..]) {
             let empty = crate::item::ItemStack::EMPTY;
-            if let Some(event) = crate::equip::mob_on_equip(m, slot, old, &empty).event {
-                unequipped.push(event);
+            if let (Some(event), Some(pos)) =
+                (crate::equip::mob_on_equip(m, slot, old, &empty).event, pos)
+            {
+                cx.actions.push(super::super::WorldAction::Level(
+                    super::super::boss::warden::LevelAction::GameEvent {
+                        event,
+                        pos,
+                        context: crate::level::game_event::GameEventContext::of(Some(target)),
+                    },
+                ));
             }
         }
         super::super::fam::undead::skeletons::reassess_due_now(m, env.difficulty);
