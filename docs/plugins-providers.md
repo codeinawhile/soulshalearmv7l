@@ -20,6 +20,13 @@ slots::generator("flat", false, |_world| {
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
 
+Blocks a generator writes are stored as they are. Water or lava it places next to air would
+stay still, and fences, walls or vines would keep the shape they were written with, so
+`GenChunkView::mark_post_processing(&positions)` marks them, as Vanilla's generation does: when
+the chunk becomes full, a marked fluid flows and a marked block takes its shape from its
+neighbours. It accepts absolute positions in the view's area, in its terrain steps and in
+population, not in the biome step (`soulshale.slots` 1.7).
+
 ## Permission provider
 
 `slots::permission_provider(|player, node| Permission::Allow)` answers every permission check

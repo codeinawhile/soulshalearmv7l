@@ -104,6 +104,14 @@ impl GenChunkView<'_> {
         16 * (2 * self.raw.radius as usize + 1)
     }
 
+    /// Marks blocks for post-processing when their chunk becomes full, as Vanilla's
+    /// generation marks fluids and connecting blocks: a marked water or lava source flows, a
+    /// marked fence, wall or vine takes its shape from its neighbours. `positions` are absolute;
+    /// those outside the area and marks of a failed call are dropped. Not in the biome step.
+    pub fn mark_post_processing(&self, positions: &[abi::BlockPos]) -> Result<()> {
+        raw::slots::mark_post_processing(self.raw, positions)
+    }
+
     /// Sets a block (coordinates relative to the area's lowest corner, `y` absolute).
     pub fn set(&mut self, x: usize, y: i32, z: usize, state: u32) {
         let w = self.width();

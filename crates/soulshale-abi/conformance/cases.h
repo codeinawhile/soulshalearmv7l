@@ -263,6 +263,7 @@ static void conf_fill_EquipmentItem(ConfCall *c, SoulEquipmentItem *r);
 static void conf_fill_ExplosionSpec(ConfCall *c, SoulExplosionSpec *r);
 static void conf_fill_FakeEntitySpec(ConfCall *c, SoulFakeEntitySpec *r);
 static void conf_fill_FeatureSpec(ConfCall *c, SoulFeatureSpec *r);
+static void conf_fill_GenChunk(ConfCall *c, SoulGenChunk *r);
 static void conf_fill_GeneratorSpec(ConfCall *c, SoulGeneratorSpec *r);
 static void conf_fill_GoalSpec(ConfCall *c, SoulGoalSpec *r);
 static void conf_fill_HangReport(ConfCall *c, SoulHangReport *r);
@@ -592,6 +593,19 @@ static void conf_fill_FeatureSpec(ConfCall *c, SoulFeatureSpec *r) {
     r->origin = conf_pos(c);
     r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
     r->seed = (int64_t)conf_int(c, sizeof(int64_t));
+}
+static void conf_fill_GenChunk(ConfCall *c, SoulGenChunk *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->x = (int32_t)conf_int(c, sizeof(int32_t));
+    r->z = (int32_t)conf_int(c, sizeof(int32_t));
+    r->radius = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->min_y = (int32_t)conf_int(c, sizeof(int32_t));
+    r->height = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    { uint32_t *e6 = (uint32_t *)conf_alloc(c, 4 * sizeof *e6);
+    r->blocks.ptr = e6; r->blocks.len = conf_count(c, 4); }
+    { uint32_t *e8 = (uint32_t *)conf_alloc(c, 4 * sizeof *e8);
+    r->biomes.ptr = e8; r->biomes.len = conf_count(c, 4); }
 }
 static void conf_fill_GeneratorSpec(ConfCall *c, SoulGeneratorSpec *r) {
     memset(r, 0, sizeof *r);
@@ -6022,6 +6036,19 @@ static SoulStatus conf_call_Slots_permissions_with_location(ConfCall *c, const v
     return conf_done(c, t->permissions_with_location(c->plugin, a1, a2));
 }
 
+static SoulStatus conf_call_Slots_mark_post_processing(ConfCall *c, const void *table) {
+    const SoulSlots *t = (const SoulSlots *)table;
+    const SoulGenChunk *a1;
+    { SoulGenChunk *p1 = (SoulGenChunk *)conf_alloc(c, sizeof *p1);
+    conf_fill_GenChunk(c, &(*p1));
+    a1 = p1; }
+    SoulItems_BlockPos a2;
+    { SoulBlockPos *e5 = (SoulBlockPos *)conf_alloc(c, 1 * sizeof *e5);
+    e5[0] = conf_pos(c);
+    a2.ptr = e5; a2.len = conf_count(c, 1); }
+    return conf_done(c, t->mark_post_processing(c->plugin, a1, a2));
+}
+
 static SoulStatus conf_call_Hosting_set_hosted(ConfCall *c, const void *table) {
     const SoulHosting *t = (const SoulHosting *)table;
     SoulItems_HostedPlugin a1;
@@ -7056,7 +7083,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.trim", SOUL_TRIM_MAJOR, SOUL_TRIM_MINOR, sizeof(SoulTrim), CONF_TIER_EXTENSION},
 };
 
-#define CONF_FUNCTIONS 562
+#define CONF_FUNCTIONS 563
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -7529,6 +7556,7 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {21, "permissions", offsetof(SoulSlots, permissions), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_permissions},
     {21, "player_data", offsetof(SoulSlots, player_data), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_player_data},
     {21, "permissions_with_location", offsetof(SoulSlots, permissions_with_location), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_permissions_with_location},
+    {21, "mark_post_processing", offsetof(SoulSlots, mark_post_processing), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_mark_post_processing},
     {22, "set_hosted", offsetof(SoulHosting, set_hosted), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Hosting_set_hosted},
     {22, "vanilla_server_jar", offsetof(SoulHosting, vanilla_server_jar), CONF_TIER_EXTENSION, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Hosting_vanilla_server_jar},
     {22, "reserve_entity_ids", offsetof(SoulHosting, reserve_entity_ids), CONF_TIER_EXTENSION, CONF_OWNER_GLOBAL, 0, conf_call_Hosting_reserve_entity_ids},

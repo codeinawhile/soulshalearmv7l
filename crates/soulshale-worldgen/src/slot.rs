@@ -460,6 +460,15 @@ fn take(chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         proto.set_sections(sections);
         proto.set_dense(dense);
         proto.set_noise_biome_sections(noise_biomes(chunk));
+        // `put` left the chunk's marks equal to the state's; a plugin generator's parts
+        // appended theirs since.
+        for pos in chunk
+            .post_processing
+            .iter()
+            .skip(proto.post_processing().len())
+        {
+            proto.mark_post_processing(pos.x, pos.y, pos.z);
+        }
         proto
     } else {
         debug_assert!(dense.is_none(), "dense chunk without generation state");
@@ -1011,6 +1020,10 @@ impl TerrainChunk for HookChunk<'_> {
             );
             *slot = u32::from(self.0.noise_biome(qx0 + x, qmin + y, qz0 + z));
         }
+    }
+
+    fn mark_post_processing(&mut self, pos: BlockPos) {
+        self.0.mark_post_processing(pos.x, pos.y, pos.z);
     }
 }
 

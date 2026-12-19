@@ -309,7 +309,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 6), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 7), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];
@@ -324,6 +324,16 @@ interface! {
         fn player_data(plugin: PluginId, spec: In<PlayerDataSpec>) [host];
         /// Since 1.6. Registers a location-aware provider in the same slot as `permissions`.
         fn permissions_with_location(plugin: PluginId, provider: PermissionWithLocationFn, user: Ptr) [host];
+        /// Since 1.7. Marks blocks of a generator call's record for post-processing when their
+        /// chunk becomes full, as Vanilla's generation marks fluids and connecting blocks
+        /// (`ProtoChunk.markPosForPostProcessing`): a marked fluid schedules its tick (a water
+        /// source next to air flows), another marked block takes its shape from its neighbours
+        /// (fences, walls, vines). `chunk` is a record of the `run_step` or `populate` call that
+        /// runs on the calling thread (not in the biome step); `positions` are absolute, those
+        /// outside the record's area (its chunks and height) are ignored. Marks of a failed
+        /// call are dropped. [`status::WRONG_PHASE`] outside such a call,
+        /// [`status::INVALID_ARGUMENT`] for a record of another call.
+        fn mark_post_processing(plugin: PluginId, chunk: In<GenChunk>, positions: Items<BlockPos>) [host];
     }
 }
 
