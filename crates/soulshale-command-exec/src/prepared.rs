@@ -17,6 +17,8 @@ use soulshale_command::game_values::{GameValue, ScoreHolderArg, ScoreOperation};
 use soulshale_command::parse::{Args, Parsed};
 use soulshale_command::selector::EntitySelector;
 
+use soulshale_game::scoreboard::{Hint, Objective, Score, Scoreboard};
+
 use crate::Env;
 use crate::engine::Callback;
 use crate::source::CommandSource;
@@ -40,7 +42,7 @@ enum StageStep {
     /// made here once.
     Store {
         holder: Holder,
-        objective: Box<str>,
+        objective: ObjectiveName,
         result: bool,
         callback: Option<Callback>,
     },
@@ -55,6 +57,41 @@ enum Holder {
     Name(Box<str>),
     /// `@s` without options: the entity the source runs as.
     This,
+}
+
+/// An objective name with [`Hint`]s of where the scoreboard has the objective and the score
+/// of the holder it goes with.
+#[derive(Debug)]
+struct ObjectiveName {
+    name: Box<str>,
+    at: Hint,
+    score: Hint,
+}
+
+impl ObjectiveName {
+    fn new(name: &str) -> ObjectiveName {
+        ObjectiveName {
+            name: name.into(),
+            at: Hint::default(),
+            score: Hint::default(),
+        }
+    }
+
+    /// The objective (`getObjective`).
+    fn of<'b>(&self, board: &'b Scoreboard) -> Option<&'b Objective> {
+        board.objective_hinted(&self.name, &self.at)
+    }
+
+    /// The holder's score in it, if any.
+    fn score_of<'b>(&self, board: &'b Scoreboard, holder: &str) -> Option<&'b Score> {
+        board.score_hinted(holder, &self.name, &self.score)
+    }
+
+    /// The (holder, objective, hint) of [`Scoreboard::change_score`] and
+    /// [`Scoreboard::operate`].
+    fn with<'b>(&'b self, holder: &'b str) -> (&'b str, &'b str, &'b Hint) {
+        (holder, &self.name, &self.score)
+    }
 }
 
 /// The `getScoreboardName` of a [`Holder`] for one run.
@@ -80,25 +117,28 @@ enum ScoreCommand {
     Change {
         op: ScoreboardOp,
         holder: Holder,
-        objective: Box<str>,
+        objective: ObjectiveName,
         amount: i32,
     },
     /// `scoreboard players operation <name> <objective> <op> <name> <objective>` (not `><`).
     Operation {
         target: Holder,
-        target_objective: Box<str>,
+        target_objective: ObjectiveName,
         op: ScoreOperation,
         source: Holder,
-        source_objective: Box<str>,
+        source_objective: ObjectiveName,
     },
     /// `scoreboard players get <name> <objective>`.
-    Get { holder: Holder, objective: Box<str> },
+    Get {
+        holder: Holder,
+        objective: ObjectiveName,
+    },
 }
 
 #[derive(Debug)]
 struct ScoreTest {
     holder: Holder,
-    objective: Box<str>,
+    objective: ObjectiveName,
     check: Check,
 }
 
@@ -108,7 +148,7 @@ enum Check {
     Compare {
         op: CompareOp,
         holder: Holder,
-        objective: Box<str>,
+        objective: ObjectiveName,
     },
 }
 
@@ -137,7 +177,7 @@ impl Prepared {
                     };
                     Some(StageStep::Store {
                         holder,
-                        objective: objective.as_str().into(),
+                        objective: ObjectiveName::new(objective),
                         result,
                         callback,
                     })
@@ -170,13 +210,12 @@ impl Prepared {
             } => {
                 let holder = resolve(holder, source, env)?;
                 let mut board = env.global.systems.game.scoreboard();
-                let o = board.objective(objective)?;
+                let o = objective.of(&board)?;
                 if o.criteria.is_read_only() || o.display_auto_update {
                     return None;
                 }
                 Some(Ok(board.change_score(
-                    &holder,
-                    objective,
+                    objective.with(&holder),
                     |before| match op {
                         ScoreboardOp::Set => *amount,
                         ScoreboardOp::Add => before.wrapping_add(*amount),
@@ -194,22 +233,22 @@ impl Prepared {
                 let target = resolve(target, source, env)?;
                 let from = resolve(from, source, env)?;
                 let mut board = env.global.systems.game.scoreboard();
-                let o = board.objective(target_objective)?;
+                let o = target_objective.of(&board)?;
                 if o.criteria.is_read_only() || o.display_auto_update {
                     return None;
                 }
-                board.objective(source_objective)?;
+                source_objective.of(&board)?;
                 Some(board.operate(
-                    (&target, target_objective),
-                    (&from, source_objective),
+                    target_objective.with(&target),
+                    source_objective.with(&from),
                     |a, b| crate::scores::operate(*op, a, b).map(|(a, _)| a),
                 ))
             }
             ScoreCommand::Get { holder, objective } => {
                 let holder = resolve(holder, source, env)?;
                 let board = env.global.systems.game.scoreboard();
-                board.objective(objective)?;
-                board.score(&holder, objective).map(|s| Ok(s.value))
+                objective.of(&board)?;
+                objective.score_of(&board, &holder).map(|s| Ok(s.value))
             }
         }
     }
@@ -231,14 +270,14 @@ impl Prepared {
             Check::Matches(_) => None,
         };
         let board = env.global.systems.game.scoreboard();
-        board.objective(&test.objective)?;
-        let value = board.score(&this, &test.objective).map(|s| s.value);
+        test.objective.of(&board)?;
+        let value = test.objective.score_of(&board, &this).map(|s| s.value);
         let passes = match &test.check {
             Check::Matches(range) => value.is_some_and(|v| range.matches(v)),
             Check::Compare { op, objective, .. } => {
-                board.objective(objective)?;
+                objective.of(&board)?;
                 let other = other
-                    .and_then(|h| board.score(&h, objective))
+                    .and_then(|h| objective.score_of(&board, &h))
                     .map(|s| s.value);
                 match (value, other) {
                     (Some(a), Some(b)) => match op {
@@ -276,10 +315,10 @@ impl Prepared {
             _ => return None,
         };
         let name = resolve(holder, source, env)?;
-        env.global.systems.game.scoreboard().objective(objective)?;
+        objective.of(&env.global.systems.game.scoreboard())?;
         let callback = match callback {
             Some(c) => c.clone(),
-            None => crate::execute::score_store(&name, objective, *result),
+            None => crate::execute::score_store(&name, &objective.name, *result),
         };
         Some(source.with_callback(Callback::chain(&source.callback, &callback)))
     }
@@ -340,8 +379,8 @@ fn plain_this(s: &EntitySelector) -> bool {
         && s.uuid.is_none()
 }
 
-fn boxed(args: &Args, arg: &str) -> Option<Box<str>> {
-    args.string(arg).map(|s| s.as_str().into())
+fn objective(args: &Args, arg: &str) -> Option<ObjectiveName> {
+    args.string(arg).map(|s| ObjectiveName::new(s))
 }
 
 fn command(command: CommandId, args: &Args) -> Option<ScoreCommand> {
@@ -353,7 +392,7 @@ fn command(command: CommandId, args: &Args) -> Option<ScoreCommand> {
             Some(ScoreCommand::Change {
                 op,
                 holder: name(args, "targets")?,
-                objective: boxed(args, "objective")?,
+                objective: objective(args, "objective")?,
                 amount: *args.int("score")?,
             })
         }
@@ -366,15 +405,15 @@ fn command(command: CommandId, args: &Args) -> Option<ScoreCommand> {
             }
             Some(ScoreCommand::Operation {
                 target: name(args, "targets")?,
-                target_objective: boxed(args, "targetObjective")?,
+                target_objective: objective(args, "targetObjective")?,
                 op: *op,
                 source: name(args, "source")?,
-                source_objective: boxed(args, "sourceObjective")?,
+                source_objective: objective(args, "sourceObjective")?,
             })
         }
         ScoreboardOp::Get => Some(ScoreCommand::Get {
             holder: name(args, "target")?,
-            objective: boxed(args, "objective")?,
+            objective: objective(args, "objective")?,
         }),
         _ => None,
     }
@@ -386,13 +425,13 @@ fn test(condition: ExecuteCondition, args: &Args) -> Option<ScoreTest> {
         ExecuteCondition::Score(op) => Check::Compare {
             op,
             holder: name(args, "source")?,
-            objective: boxed(args, "sourceObjective")?,
+            objective: objective(args, "sourceObjective")?,
         },
         _ => return None,
     };
     Some(ScoreTest {
         holder: name(args, "target")?,
-        objective: boxed(args, "targetObjective")?,
+        objective: objective(args, "targetObjective")?,
         check,
     })
 }

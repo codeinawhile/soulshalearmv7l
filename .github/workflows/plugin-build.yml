@@ -64,7 +64,7 @@ jobs:
       - id: meta
         run: scripts/release/meta.sh | tee -a "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: inputs.publish && steps.source.outputs.plugins != 'distant'
+        if: inputs.publish
         with:
           path: plugin-repo
           fetch-depth: 0
@@ -78,12 +78,10 @@ jobs:
           # Only a new server version can acquire plugin releases.
           tags=$(git ls-remote https://github.com/hthoene/soulshale.git "refs/tags/$TAG")
           [[ -z "$tags" ]]
-          if [[ "$PLUGIN" != distant ]]; then
-            target=$(jq -er --arg name "$PLUGIN" '.[$name].rev' plugins.lock)
-            [[ "$target" =~ ^[0-9a-f]{40}$ ]]
-            # The plugin tag points at main, with the same code as the server pin.
-            git -C plugin-repo diff --exit-code "$target" "$GITHUB_SHA" -- . ':!README.md' ':!.github/workflows'
-          fi
+          target=$(jq -er --arg name "$PLUGIN" '.[$name].rev' plugins.lock)
+          [[ "$target" =~ ^[0-9a-f]{40}$ ]]
+          # The plugin tag points at main, with the same code as the server pin.
+          git -C plugin-repo diff --exit-code "$target" "$GITHUB_SHA" -- . ':!README.md' ':!.github/workflows'
 
   build:
     needs: sources

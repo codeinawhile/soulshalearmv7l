@@ -1051,8 +1051,15 @@ impl Level {
                 }
             }
         }
-        self.block_entities.touched.remove(&chunk);
-        self.block_entities.mark_written(chunk);
+        // The load may change what a full write would write (legacy fields the upgrade
+        // keeps, items a loot table replaces, data of another block): the stored list counts
+        // as written only once a record round or a cut wrote it.
+        if stored.is_empty() {
+            self.block_entities.touched.remove(&chunk);
+            self.block_entities.mark_written(chunk);
+        } else {
+            self.block_entities.touch(chunk);
+        }
     }
 
     /// Writes the live block entities of a chunk into its stored list: live ones replace

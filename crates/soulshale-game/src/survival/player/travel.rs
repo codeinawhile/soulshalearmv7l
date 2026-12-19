@@ -101,30 +101,36 @@ fn travel_fall_flying(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: 
     let m = Game::fall_flying_movement(last, rot.x_rot, rot.y_rot, gravity);
     entity.set_velocity(m);
     simulate_move(entity, player, env, m);
-    if player.survival.horizontal_collision {
-        let now = entity.as_ref().velocity();
-        let new_speed = (now.x * now.x + now.z * now.z).sqrt();
-        if let Some(damage) = Game::fly_into_wall_damage(last_speed, new_speed) {
-            let sound = if damage > 4.0 {
-                names::sound_event::ENTITY_PLAYER_BIG_FALL
-            } else {
-                names::sound_event::ENTITY_PLAYER_SMALL_FALL
-            };
-            let seed = crate::output::sound_seed(env.seeds);
-            crate::output::play_sound(
-                env.out,
-                None,
-                entity.as_ref().pos(),
-                sound,
-                SoundSource::Players,
-                1.0,
-                1.0,
-                seed,
-            );
-            let source = DamageSource::of(env.types.named(names::damage_type::FLY_INTO_WALL));
-            hurt(entity, player, env, source, damage);
-        }
+    fall_flying_collisions(entity, player, env, last_speed);
+}
+
+/// `handleFallFlyingCollisions` after the glide's move: losing horizontal speed against a wall
+/// (`horizontalCollision`) hurts by [`Game::fly_into_wall_damage`] with a fall sound.
+pub(super) fn fall_flying_collisions(
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
+    env: &mut Env<'_>,
+    last_speed: f64,
+) {
+    if !player.survival.horizontal_collision {
+        return;
     }
+    let now = entity.as_ref().velocity();
+    let new_speed = (now.x * now.x + now.z * now.z).sqrt();
+    let Some(damage) = Game::fly_into_wall_damage(last_speed, new_speed) else {
+        return;
+    };
+    // `getFallDamageSound((int) damage)`.
+    let sound = if damage as i32 > 4 {
+        names::sound_event::ENTITY_PLAYER_BIG_FALL
+    } else {
+        names::sound_event::ENTITY_PLAYER_SMALL_FALL
+    };
+    // `Player.playSound`: everyone near but the player hears it.
+    let (id, pos) = (entity.as_ref().id(), entity.as_ref().pos());
+    super::player_sound(env, id, pos, sound);
+    let source = DamageSource::of(env.types.named(names::damage_type::FLY_INTO_WALL));
+    hurt(entity, player, env, source, damage);
 }
 
 /// The `minecraft:gravity` attribute of players.

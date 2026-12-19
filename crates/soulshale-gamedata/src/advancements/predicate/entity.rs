@@ -479,6 +479,19 @@ impl EntityPredicate {
         })))
     }
 
+    /// The UUID of a predicate that is only `nbt` of `{UUID: [I; a, b, c, d]}`: it matches
+    /// exactly the entity with this UUID, as an entity's saved data always holds its UUID as
+    /// such an array (`NbtUtils.compareNbt` compares int arrays by equality).
+    pub fn nbt_uuid_only(&self) -> Option<u128> {
+        let [EntityPart::Nbt(soulshale_nbt::Tag::Compound(c))] = self.0.as_slice() else {
+            return None;
+        };
+        if c.len() != 1 {
+            return None;
+        }
+        c.get("UUID")?.as_uuid()
+    }
+
     /// Whether matching reads the entity's saved data (`nbt`, its components or component
     /// predicates), also of a vehicle, passenger, target or struck entity: views made
     /// without it ([`EntityView::nbt`] and the component values unset) match the same.

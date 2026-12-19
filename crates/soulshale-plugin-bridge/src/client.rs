@@ -1171,6 +1171,23 @@ impl ClientGlobal for Services {
             .send(&CustomChatCompletions { action, entries });
         Ok(())
     }
+
+    fn entity_view(
+        &self,
+        caller: &Caller<'_>,
+        viewer: AbiUuid,
+        entity: i32,
+        nbt: &[u8],
+    ) -> Result<()> {
+        let global = self.live()?;
+        crate::client_views::entity_views::set(
+            &*global,
+            caller.id(),
+            viewer.to_u128(),
+            entity,
+            &compound(nbt)?,
+        )
+    }
 }
 
 #[cfg(test)]

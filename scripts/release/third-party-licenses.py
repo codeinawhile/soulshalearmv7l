@@ -59,7 +59,7 @@ BINARIES = {
     "soulshale-trim": (None, [], "trim plugin"),
     "soulshale-voice": (None, [], "voice chat plugin"),
     "soulshale-tablist": (None, [], "tab-list numbers plugin"),
-    "soulshale-distant": ("plugins/soulshale-distant/Cargo.toml", [], "distant terrain plugin"),
+    "soulshale-distant": (None, [], "distant terrain plugin"),
 }
 
 

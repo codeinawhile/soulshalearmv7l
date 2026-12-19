@@ -26,6 +26,7 @@ mod context;
 mod density;
 pub use context::{PlayerWorlds, with_player_worlds};
 pub mod crash;
+mod entity_views;
 mod entry;
 mod events;
 mod generator;
@@ -60,6 +61,7 @@ use soulshale_abi::{self as abi, Status, status};
 
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
 pub use density::PluginDensity;
+pub use entity_views::EntityView;
 pub use events::{
     EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts,
     PlayerDeath, TextDecision,
