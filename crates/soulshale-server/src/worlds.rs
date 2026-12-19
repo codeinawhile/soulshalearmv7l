@@ -317,6 +317,21 @@ pub(crate) struct WorldFactory {
 
 impl WorldFactory {
     /// Builds the world `id` of `(dimension, dimension type)` stored at `place`.
+    /// The mob state of a new world; chunk generation spawns follow its generator's random.
+    fn world_mobs(
+        &self,
+        place: &WorldPlace<'_>,
+        dimension: &str,
+        rules: &WorldRules,
+    ) -> crate::mobs::WorldMobs {
+        let world_gen = place.world_gen;
+        let legacy_random = world_gen.legacy_random_source_of(self.packs.as_deref(), dimension);
+        let table = self.spawn_table.clone();
+        let mut mobs = crate::mobs::WorldMobs::new(table, (place.seed, legacy_random), rules);
+        mobs.plugin.bonus_chest = world_gen.bonus_chest;
+        mobs
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "shared state and frame are separate parameters"
@@ -449,8 +464,7 @@ impl WorldFactory {
                 soulshale_game::level::STRUCTURE_REFS_SAVED_DATA
             ),
         }
-        let mut mobs = crate::mobs::WorldMobs::new(self.spawn_table.clone(), seed, &rules);
-        mobs.plugin.bonus_chest = place.world_gen.bonus_chest;
+        let mobs = self.world_mobs(place, dimension, &rules);
         let mut world = ServerWorld::new(
             id,
             dimension.to_owned(),
