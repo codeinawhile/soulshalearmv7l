@@ -1,8 +1,8 @@
 //! Distant terrain for players with the Distant Horizons client mod: its clients ask for the
 //! terrain far beyond the view distance, section by section (4×4 chunks), and this plugin
-//! answers from the chunks the world has, loaded or saved. It never loads, generates or
-//! changes a chunk: sections nobody generated stay empty, and nothing it does changes what a
-//! session replay compares.
+//! answers from the chunks the world has, loaded or saved. The chunks a requested section
+//! misses it has the world generate (`generate`), as players' chunks are, after them and
+//! within its limits; it never changes a chunk.
 //!
 //! Work happens on the plugin's own threads ([`service`]), bounded per player and in total;
 //! players without the mod cost nothing.
@@ -19,7 +19,7 @@ use std::time::Duration;
 use soulshale_plugin::prelude::*;
 use soulshale_plugin::{Concurrent, ConcurrentPlugin, Config};
 
-use crate::service::{Service, Settings};
+use crate::service::{Generation, Service, Settings};
 use crate::wire::{CHANNEL, SessionConfig, plan};
 
 /// An integer setting within its bounds; the default (with a warning) otherwise.
@@ -63,6 +63,11 @@ fn read_settings(config: Config) -> Settings {
         queue: count("queue", 16..=4096, 64),
         update_interval: Duration::from_secs(u64::from(seconds.unsigned_abs())),
         debug: config.bool_or("debug", false),
+        generation: config.bool_or("generate", true).then(|| Generation {
+            rate: int(config, "generate-chunks-per-second", 1..=1000, 32).unsigned_abs(),
+            per_player: count("generate-sections-per-player", 1..=100, 4),
+            queue: count("generate-sections", 1..=1024, 16),
+        }),
     }
 }
 

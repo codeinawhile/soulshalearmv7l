@@ -51,6 +51,11 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
 `set_force_loaded`. Whole chunk sections are read and written in bulk with
 `raw::chunks::read` and `write`, on the owner or queued from the plugin's own threads.
 
+`World::request_chunk(x, z, generate, f)` loads a chunk without waiting, from any thread: the
+world's parallel chunk pipeline loads it (with `generate` also generates and later saves one that
+never was, as Vanilla does) after the chunks its players need, and `f` runs once on the chunk's
+owner while the chunk is held loaded (`chunk_state` tells whether it could be loaded).
+
 ### Reading chunks on other threads
 
 Work that reads many chunks (rendering, indexing, exports) belongs on the plugin's own threads,

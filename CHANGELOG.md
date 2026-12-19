@@ -72,6 +72,12 @@ version shows its section.
 - World generators written with the Rust plugin SDK can have villages, monuments and other
   structures follow their own biomes, and can add entities and block entities while
   populating chunks.
+- The distant terrain plugin now generates far-away terrain nobody has explored yet when a
+  player's Distant Horizons mod asks for it, in the background after the chunks players need
+  and within configurable limits (`generate`, 32 chunks per second by default). The world's
+  files grow with the generated land; `generate = false` keeps the previous behaviour.
+- Rust plugins can request chunks without waiting, optionally generating them
+  (`World::request_chunk`).
 - World generators written with the Rust plugin SDK can read the id a world passes to them
   (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
 - Native plugins can use all of Paper's command argument types, such as worlds, registry

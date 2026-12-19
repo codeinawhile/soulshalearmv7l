@@ -22,5 +22,16 @@ update-interval = 10
 sync = true
 # Such questions a player may have waiting at once (1 to 100).
 sync-requests-per-player = 4
+# Generate the chunks a requested section misses, in the background after the chunks players
+# need; they are saved like any other, so the world's files grow.
+generate = true
+# Chunks generated for distant terrain per second, over all players (1 to 1000). 32 is about
+# what one player flying with elytra makes the server generate.
+generate-chunks-per-second = 32
+# Sections (16 chunks) a player may have waiting for generation at once (1 to 100); more are
+# refused until there is room (the client asks again).
+generate-sections-per-player = 4
+# Sections waiting for generation, over all players (1 to 1024).
+generate-sections = 16
 # Log every message to and from the clients' mod, to find out why a client gets no terrain.
 debug = false
