@@ -33,6 +33,8 @@ Examples, each about one topic, are in [`examples/`](../examples): `hello` (the 
 plugin), `commands`, `protect`, `shop-menu`, `world-edit`, `npc`, `generator`, `packets`,
 `anticheat`, `service` and `c-plugin`.
 
+To share a plugin, see [Publishing your plugin](#publishing-your-plugin).
+
 ## A first plugin
 
 `Cargo.toml`:
@@ -137,6 +139,28 @@ is enabled at its first start and can be turned off with `/datapack disable "plu
   skipped, the server keeps running, and `/plugins` shows it red with the reason on hover.
 - **Pinning:** `plugins.pins = "id=sha256,..."` refuses libraries with another hash.
 - Plugins are trusted code with the server's rights; install only plugins you trust.
+
+## Publishing your plugin
+
+The plugin directory at [soulshale.org/plugins](https://soulshale.org/plugins) lists native and
+WebAssembly (WASM) plugins for Soulshale. To get a plugin listed:
+
+1. Put it in its own **public** GitHub repository (one plugin per repository).
+2. Add the topic **`soulshale-plugin`** to the repository (the gear next to "About" on the
+   repository page).
+3. Give the repository a short description of what the plugin does. It is shown in the directory.
+
+Nothing else is needed: there is no form and no account to create. The directory finds the
+repository by its topic, a moderator reviews it and assigns a category, and it appears in the
+directory. This takes up to 48 hours. If it is not listed after 48 hours, ask on
+[Discord](https://discord.gg/yb9GuaCCjr).
+
+- A repository is not found while it is private or lacks the topic.
+- Moderators approve the listing, not the code: they do not review or test the plugin itself.
+  Plugins available only as Paper or Spigot jars are not listed.
+- Renaming the repository or changing its description sends the listing back to review until a
+  moderator approves it again. Removing the topic, making the repository private or deleting it
+  removes the listing.
 
 ## Paper and Spigot plugins
 
