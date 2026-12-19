@@ -592,6 +592,7 @@ public final class ScenarioRecorder {
           // even when a previous scenario ran in this JVM.
           ScenarioEntities.continueIds(0);
           ParityHooks.seedLoads();
+          ParityHooks.collectUnseeded();
         }
         // `setChunkForced` loads the chunk at once (`getChunk`), which already promotes chunks
         // and asks for their entities: those loads and the chunks' start of ticking wait for the
@@ -657,6 +658,20 @@ public final class ScenarioRecorder {
           }
           views.add(w);
         }
+      }
+      // What the setup of a snapshot's world with its entities dropped (leaf litter that cannot
+      // stay in a chunk the snapshot lacks): unique entity seeds and a level random the scenario
+      // has not seeded yet, so motion and position cannot match Soulshale's, which discards
+      // them too.
+      boolean dropped = false;
+      for (Entity e : ParityHooks.takeUnseeded()) {
+        if (e instanceof net.minecraft.world.entity.item.ItemEntity && !e.isRemoved()) {
+          e.discard();
+          dropped = true;
+        }
+      }
+      if (dropped) {
+        server.drainEveryTask();
       }
       // Discard warm-up time before the scenario starts.
       server.getWorldData().overworldData().setGameTime(gameTime);

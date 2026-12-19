@@ -41,6 +41,9 @@ pub struct ParitySeeds {
     entity_random: Option<LegacyRandom>,
     /// The seeds of the next player spawn searches' randoms, in order (then the shuffle seed).
     spawn: std::collections::VecDeque<i64>,
+    /// The UUIDs of new entities without a parity seed, while collected
+    /// ([`ParitySeeds::collect_unseeded`]).
+    unseeded: Option<Vec<u128>>,
 }
 
 impl ParitySeeds {
@@ -72,6 +75,17 @@ impl ParitySeeds {
     /// Reseeds the random of [`Seeds::with_entity_random`].
     pub fn seed_entity_random(&mut self, seed: i64) {
         self.entity_random = Some(LegacyRandom::new(seed));
+    }
+
+    /// From now on the UUIDs of new entities that take a unique seed (no stream seed, not
+    /// loaded from storage) are collected for [`Self::take_unseeded`].
+    pub fn collect_unseeded(&mut self) {
+        self.unseeded = Some(Vec::new());
+    }
+
+    /// The UUIDs collected since [`Self::collect_unseeded`]; the collection stops.
+    pub fn take_unseeded(&mut self) -> Vec<u128> {
+        self.unseeded.take().unwrap_or_default()
     }
 }
 
@@ -217,7 +231,12 @@ impl Seeds {
         }
         let most = self.unique().cast_unsigned() & !0xF000 | 0x4000;
         let least = self.unique().cast_unsigned() & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000;
-        (u128::from(most) << 64) | u128::from(least)
+        let uuid = (u128::from(most) << 64) | u128::from(least);
+        self.with_parity(|p| {
+            p.unseeded.as_mut()?.push(uuid);
+            Some(())
+        });
+        uuid
     }
 
     /// The seed of a sound (`Level.soundSeedGenerator`, a random of its own that Vanilla
@@ -332,6 +351,20 @@ mod tests {
         let mut expected = LegacyRandom::new(5);
         let _cloud = expected.next_long();
         assert_eq!(seeds.entity_seed(), expected.next_long());
+    }
+
+    /// Only entities without a stream seed are collected, and only until they are taken.
+    #[test]
+    fn collects_only_unseeded_uuids() {
+        let seeds = Seeds::default();
+        seeds.parity_mut().collect_unseeded();
+        let (unique, ..) = new_item_entity(&seeds);
+        seeds.parity_mut().set_entity_stream(Some(5));
+        let _streamed = new_item_entity(&seeds);
+        assert_eq!(seeds.parity_mut().take_unseeded(), vec![unique]);
+        seeds.parity_mut().set_entity_stream(None);
+        let _later = new_item_entity(&seeds);
+        assert_eq!(seeds.parity_mut().take_unseeded(), Vec::<u128>::new());
     }
 
     /// Levels sharing the parity streams draw from one stream in creation order.

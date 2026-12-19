@@ -36,6 +36,7 @@ use crate::scenario::{EntitySpec, OVERWORLD, WorldSpec};
 use crate::trace::{EntityObs, TickObs};
 use crate::world::{Execution, ScenarioWorld, SectionRead};
 
+mod drops;
 mod folder;
 mod stores;
 #[cfg(test)]
@@ -214,7 +215,7 @@ impl ServerWorld {
             .vanilla_pack(soulshale_server::VanillaPack::Download)
             .network(false)
             .harness()
-            .parity_seeds(parity_seeds(&spec.spawn_seeds));
+            .parity_seeds(drops::collecting(spec, parity_seeds(&spec.spawn_seeds)));
         builder
             .scheduler(scheduler)
             .and_then(|b| b.chunk_storage(Box::new(MemoryStores::of(spec))))
@@ -395,6 +396,7 @@ impl ServerWorld {
             level.tick_entity_manager();
         }
         let worlds: Vec<WorldId> = self.server.global().world.dimensions.worlds().collect();
+        drops::discard(&mut self.server, &worlds);
         let highest = worlds
             .iter()
             .filter_map(|&id| {
