@@ -91,6 +91,8 @@ version shows its section.
 
 ### Server settings and connections
 
+- New servers show "A Minecraft Server" as their default message of the day, like Vanilla.
+  An existing `server.properties` keeps its value.
 - `performance.region-threading` is now called `performance.parallel-chunk-ticks`.
 - The `performance` profile keeps Vanilla's simulation distance, spawn rates and caps, hopper
   checks, villager AI, redstone wire timing and item handling, so mob farms and item streams

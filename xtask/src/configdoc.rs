@@ -49,7 +49,7 @@ pub fn render() -> String {
          Soulshale reads two files from the server directory, both created with every key on \
          the first start:\n\n\
          - [`server.properties`](#serverproperties): Vanilla's keys with Vanilla's meaning and \
-         defaults, except `motd` (`A Soulshale Server`). Unknown keys are kept.\n\
+         defaults. Unknown keys are kept.\n\
          - [`soulshale.toml`](#soulshaletoml): everything Soulshale-specific: the `profile` and \
          the rules below. Every rule is written commented out with its documentation; \
          uncomment a key to override the profile. Started in the folder of a Paper, Spigot or \
