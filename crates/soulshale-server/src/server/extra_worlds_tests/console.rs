@@ -60,7 +60,9 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
             if event.kind == kind_of(action::PLAYER_VELOCITY)
                 && event.flags >> 24 == action::PLAYER_VELOCITY
             {
-                let time = world.level.map_or(-1, soulshale_game::level::Level::game_time);
+                let time = world
+                    .level
+                    .map_or(-1, soulshale_game::level::Level::game_time);
                 self.0.lock().unwrap().1.push(time);
             }
         }
@@ -76,7 +78,10 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
             _: Option<u128>,
             _: Option<u128>,
         ) -> Option<f32> {
-            let time = world.read().level.map_or(-1, soulshale_game::level::Level::game_time);
+            let time = world
+                .read()
+                .level
+                .map_or(-1, soulshale_game::level::Level::game_time);
             self.0.lock().unwrap().0.push(time);
             Some(amount)
         }
