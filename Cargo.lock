@@ -1820,7 +1820,6 @@ dependencies = [
 name = "soulshale-command-exec"
 version = "0.1.0-beta.34"
 dependencies = [
- "jiff",
  "log",
  "serde_json",
  "soulshale-abi",
@@ -2140,6 +2139,7 @@ name = "soulshale-platform"
 version = "0.1.0-beta.34"
 dependencies = [
  "getrandom 0.4.3",
+ "jiff",
  "libc",
  "libloading",
  "log",
