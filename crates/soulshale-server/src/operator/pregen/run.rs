@@ -347,6 +347,37 @@ impl Run {
         released
     }
 
+    /// Gives up the chunks with a ticket that cannot become full: they or a chunk they need
+    /// were refused on load (an unreadable or inconsistent record, logged with the chunk). They
+    /// are left as they are on disk and count as done, so the run goes on instead of waiting
+    /// for them forever.
+    fn give_up_refused(&mut self, world: &mut ServerWorld) {
+        let refused: Vec<ChunkPos> = self
+            .admitted
+            .keys()
+            .copied()
+            .filter(|&pos| !world.chunks().is_full(pos) && world.chunks().blocked_by_refusal(pos))
+            .collect();
+        let Some(&first) = refused.first() else {
+            return;
+        };
+        for &pos in &refused {
+            if let Some((_, ticket)) = self.admitted.remove(&pos) {
+                world.chunks_mut().remove_ticket(ticket);
+            }
+        }
+        let count = refused.len() as u64;
+        self.job.done.fetch_add(count, Ordering::Relaxed);
+        self.job.failed.fetch_add(count, Ordering::Relaxed);
+        log::warn!(
+            "Pregeneration of {}: {count} chunks (first {}, {}) skipped, they or a chunk they \
+             need could not be loaded (see the error above); they stay as they are",
+            self.job.dimension,
+            first.x,
+            first.z
+        );
+    }
+
     /// Every chunk of the order before this position is done.
     fn resume_at(&self) -> u64 {
         let admitted = self.admitted.values().map(|&(i, _)| i);
@@ -431,6 +462,7 @@ pub(crate) fn collect(world: &mut ServerWorld) {
         .filter(|&pos| world.chunks().is_full(pos))
         .collect();
     run.release(world, &full);
+    run.give_up_refused(world);
     end_or_keep(world, run, &job);
 }
 

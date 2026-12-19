@@ -615,3 +615,117 @@ fn nearer_tasks_decorate_first() {
     assert!(at(5, -4) < at(5, -5), "{order:?}");
     assert!(at(-5, 4) < at(-5, 5), "{order:?}");
 }
+
+/// A pool that runs its jobs by priority (lowest first, like the server's) and lets the test
+/// hold back those at or above a priority.
+#[derive(Default)]
+struct Ranked(Mutex<Vec<(u32, Job)>>);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+impl Executor for Ranked {
+    fn spawn(&self, priority: u32, job: Box<dyn FnOnce() + Send>) {
+        self.0.lock().unwrap().push((priority, job));
+    }
+}
+
+impl Ranked {
+    /// Runs the queued jobs below `limit`, most urgent first.
+    fn run_below(&self, limit: u32) {
+        loop {
+            let job = {
+                let mut queue = self.0.lock().unwrap();
+                let next = (0..queue.len())
+                    .filter(|&i| queue[i].0 < limit)
+                    .min_by_key(|&i| queue[i].0);
+                next.map(|i| queue.remove(i).1)
+            };
+            let Some(job) = job else {
+                return;
+            };
+            job();
+        }
+    }
+}
+
+/// A save round's snapshot of a new chunk (its blocks) waits behind the urgent unload
+/// snapshot that writes only its entities (a pregeneration without players). Until the
+/// round's job submitted the blocks, the store holds entities without terrain: a load must
+/// still take the chunk from the save pipeline, else it is refused as torn and the
+/// pregeneration waits for it forever (#1763).
+#[test]
+fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
+    soulshale_chunk::facts::install_vanilla(&[], &[], 1);
+    let info = WorldInfo {
+        dimension: "minecraft:overworld".to_owned(),
+        dir: std::env::temp_dir(),
+        min_y: 0,
+        height: 16,
+        seed: 0,
+        has_sky_light: true,
+        biomes: Arc::from(["minecraft:plains".to_owned()]),
+        default_biome: 0,
+        air: 0,
+    };
+    let pool = Arc::new(Ranked::default());
+    let slots = ChunkSlots {
+        store: Arc::new(soulshale_chunk::slots::MemoryStore::default()),
+        codec: Arc::new(NullCodec),
+        generator: Arc::new(Blank(info.clone())),
+        light: Arc::new(NoLight),
+        executor: pool.clone(),
+    };
+    let settings = ChunkSettings {
+        view_distance: 6,
+        simulation_distance: 6,
+        max_jobs: 4,
+        ..ChunkSettings::default()
+    };
+    let mut chunks = Chunks::new(info, settings, slots);
+    let pos = ChunkPos::new(0, 0);
+    let ticket = chunks.add_ticket(pos, super::FULL_LEVEL);
+    for _ in 0..20_000 {
+        pool.run_below(u32::MAX);
+        chunks.tick();
+        if chunks.is_loaded_full(pos) && pool.0.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    assert!(chunks.is_loaded_full(pos));
+    // The round captures the new chunk's blocks; its encode job waits in the pool.
+    chunks.save_all(false);
+    chunks.autosave_step(std::time::Duration::from_secs(1));
+    assert!(!pool.0.lock().unwrap().is_empty(), "the round's encode job");
+    // Then its entities change, and it unloads during a pregeneration: that snapshot (only
+    // entities) is encoded first.
+    chunks.set_stored_entities(pos, vec![Arc::from(&[1_u8][..])]);
+    chunks.set_pregen_hold(Some(0));
+    chunks.remove_ticket(ticket);
+    for _ in 0..20 {
+        pool.run_below(1);
+        chunks.tick();
+    }
+    assert!(!chunks.is_loaded_full(pos), "unloaded");
+    assert!(
+        !pool.0.lock().unwrap().is_empty(),
+        "the round's job still waits"
+    );
+    // Loaded again before the round's job ran (it has the lowest priority, every other job
+    // runs): the newest snapshot, not torn records.
+    let round = super::job_priority(
+        super::MAX_LEVEL + 1 + super::NOT_URGENT,
+        super::MAX_LEVEL + 1,
+        0,
+    );
+    let ticket = chunks.add_ticket(pos, super::FULL_LEVEL);
+    for _ in 0..20 {
+        pool.run_below(round);
+        chunks.tick();
+        if chunks.is_loaded_full(pos) {
+            break;
+        }
+    }
+    assert!(!chunks.blocked_by_refusal(pos), "refused as torn");
+    assert!(chunks.is_loaded_full(pos), "loaded from the save pipeline");
+    chunks.remove_ticket(ticket);
+}

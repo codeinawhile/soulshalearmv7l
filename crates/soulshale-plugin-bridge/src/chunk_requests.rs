@@ -304,12 +304,21 @@ impl ChunkRequests {
 
     /// Runs after the world's chunk runtime ticked: the requested chunks that became full are
     /// finished. Their tickets stay until [`ChunkRequests::release`], so the plugins find them
-    /// loaded when they are told.
+    /// loaded when they are told. A chunk that cannot become full (it or a chunk it needs was
+    /// refused on load) is finished without the chunk, like a record that cannot be read.
     pub fn collect(&mut self, chunks: &Chunks) {
         let mut i = 0;
         while let Some(&pos) = self.admitted.get(i) {
             if chunks.is_full(pos) {
                 // Takes it out of `admitted`: the next one moved to `i`.
+                self.finish(pos);
+            } else if chunks.blocked_by_refusal(pos) {
+                log::warn!(
+                    "A plugin's chunk request of {}, {} ends without the chunk: it or a chunk it \
+                     needs could not be loaded",
+                    pos.x,
+                    pos.z
+                );
                 self.finish(pos);
             } else {
                 i += 1;

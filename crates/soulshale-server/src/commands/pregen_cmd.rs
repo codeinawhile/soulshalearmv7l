@@ -124,12 +124,14 @@ fn status_lines(job: &pregen::Job) -> [Component; 3] {
     let line = style::hover(
         line,
         Component::text(format!(
-            "{} of radius {} chunks around chunk {} {}\n{} chunks existed already",
+            "{} of radius {} chunks around chunk {} {}\n{} chunks existed already\n{} chunks \
+             could not be loaded",
             job.area.shape.name(),
             job.area.radius,
             job.area.center.0,
             job.area.center.1,
             style::number(job.skipped.load(Ordering::Relaxed)),
+            style::number(job.failed.load(Ordering::Relaxed)),
         )),
     );
     let mut details = format!("   {:.1} chunks/s", job.rate());
