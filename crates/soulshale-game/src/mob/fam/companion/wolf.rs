@@ -361,6 +361,10 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
     let d = before + change;
     let broke = change != 0 && crate::durability::apply(&mut armor, d);
     m.equipment.set(EquipmentSlot::Body, armor);
+    if change != 0 {
+        // `detectEquipmentUpdates`: the damaged (or broken) armour for the trackers.
+        h.ents.equipment_updates.push(h.target);
+    }
     // `Crackiness.WOLF_ARMOR`: low under 0.95, medium under 0.69, high under 0.32 of the
     // durability left.
     let crack = |d: i32| {

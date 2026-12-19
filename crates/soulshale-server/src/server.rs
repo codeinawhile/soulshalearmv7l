@@ -173,7 +173,7 @@ impl ServerHandle {
         let _ = self.sender.send(ServerMsg::Stop);
     }
 
-    /// Queues a console command for the next global pre-phase.
+    /// Queues a console command for the next global post-phase (after the worlds ticked).
     pub fn console(&self, line: String) {
         let _ = self.sender.send(ServerMsg::Console(line));
     }
@@ -224,8 +224,10 @@ pub struct Server {
     routes: Routes,
     sender: Sender<ServerMsg>,
     receiver: Receiver<ServerMsg>,
-    /// Console commands and global tasks waiting for the next global pre-phase.
+    /// Global tasks and console commands that came in, for the next global phase.
     global_queue: VecDeque<ServerMsg>,
+    /// Console commands the pre-phase took, for the start of the post-phase.
+    console_lines: VecDeque<String>,
     remote_menus: Vec<lent::RemoteMenu>,
     menu_clicks: Receiver<(u32, u128)>,
     tick_count: u64,
@@ -657,7 +659,8 @@ impl Server {
             .spawn_background(MEMORY_RELEASE_PRIORITY, move || budget.release_memory());
     }
 
-    /// G1: console commands and global tasks, with `&mut` to everything (no world is ticking).
+    /// G1: global tasks, with `&mut` to everything (no world is ticking). Console commands
+    /// wait for G2 ([`Self::run_console_lines`]).
     fn global_pre_phase(&mut self) {
         // Plugin tasks between ticks that found no wait (an overloaded server) run first.
         self.run_plugin_tasks_between_ticks();
@@ -666,7 +669,7 @@ impl Server {
         }
         while let Some(msg) = self.global_queue.pop_front() {
             match msg {
-                ServerMsg::Console(line) => self.run_console_command(&line),
+                ServerMsg::Console(line) => self.console_lines.push_back(line),
                 ServerMsg::Global(task) => task(self),
                 other => self.dispatch(other),
             }
@@ -1030,8 +1033,9 @@ impl Server {
         }
     }
 
-    /// G2: player list and autosave.
+    /// G2: console commands, player list and autosave.
     fn global_post_phase(&mut self) {
+        self.run_console_lines();
         let online = self.global.roster.players.count();
         self.tick_updates();
         crate::client_views::tick(&*self.frame);

@@ -95,6 +95,26 @@ impl Level {
         {
             return;
         }
+        self.queue_and_run(new);
+    }
+
+    /// [`Level::add_and_run`] of `Update::Shape { direction, pos, neighbour_pos, .. }` without
+    /// building the update when its idle step ([`Level::run_idle_steps`]) is all it does;
+    /// whether it was (`false`: the caller adds the update with [`Level::queue_and_run`]).
+    #[inline]
+    pub(super) fn shape_idle(
+        &mut self,
+        direction: Direction,
+        pos: BlockPos,
+        neighbour_pos: BlockPos,
+    ) -> bool {
+        self.updater.count == 0
+            && self.updater.max_chained != 0
+            && self.idle_shape_step(direction, pos, neighbour_pos)
+    }
+
+    /// The rest of [`Level::add_and_run`] once no idle step ran `new` to its end.
+    pub(super) fn queue_and_run(&mut self, new: Update) {
         let updater = &mut self.updater;
         let running = updater.count > 0;
         let too_many = updater.max_chained >= 0 && updater.count >= updater.max_chained;
@@ -128,16 +148,7 @@ impl Level {
                 pos,
                 neighbour_pos,
                 ..
-            } => {
-                let state = match self.known_face(*neighbour_pos, direction.opposite(), *pos) {
-                    Some(state) => state,
-                    None => self.block_loading(*pos),
-                };
-                let done = is_plain(state);
-                #[cfg(test)]
-                count_steps(u64::from(done));
-                done
-            }
+            } => self.idle_shape_step(*direction, *pos, *neighbour_pos),
             // Wire's own updates go through its neighbour mask (`next_live_step`); with a
             // physics listener the step fires the event.
             Update::Multi {
@@ -176,6 +187,25 @@ impl Level {
             }
             _ => false,
         }
+    }
+
+    /// The idle step of a shape update of the block at `pos` (its neighbour at `neighbour_pos`
+    /// towards `direction` changed): its block read; whether that was all of it.
+    #[inline]
+    fn idle_shape_step(
+        &mut self,
+        direction: Direction,
+        pos: BlockPos,
+        neighbour_pos: BlockPos,
+    ) -> bool {
+        let state = match self.known_face(neighbour_pos, direction.opposite(), pos) {
+            Some(state) => state,
+            None => self.block_loading(pos),
+        };
+        let done = is_plain(state);
+        #[cfg(test)]
+        count_steps(u64::from(done));
+        done
     }
 
     /// The block beside `center` towards `direction` if a pure read gives it

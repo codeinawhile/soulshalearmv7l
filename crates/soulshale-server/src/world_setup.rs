@@ -13,7 +13,9 @@ use soulshale_data::names;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use soulshale_chunk::slots::{ChunkGenerator, ChunkGeneratorProvider, FlatGenerator, WorldInfo};
+use soulshale_chunk::slots::{
+    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, FlatGenerator, WorldInfo,
+};
 use soulshale_datapack::LoadedPacks;
 use soulshale_worldgen::settings::NoiseGeneratorSettings;
 use soulshale_worldgen::{DimensionSpec, TerrainGenerator, VanillaChunkGenerator};
@@ -464,8 +466,47 @@ pub(crate) type GeneratorsByDimension = Arc<
     std::sync::Mutex<soulshale_base::hash::FxHashMap<String, soulshale_game::level::Generation>>,
 >;
 
+impl BuiltInGenerators {
+    /// Refuses `changes` a generator of `kind` cannot make: density functions need the noise
+    /// generator, feature rules one with a features step (noise, or flat with data packs).
+    fn check_changes(
+        &self,
+        world: &WorldInfo,
+        kind: Option<&str>,
+        changes: &BuiltInChanges,
+    ) -> Result<(), String> {
+        use names::worldgen::chunk_generator::{FLAT, NOISE};
+        if !changes.densities.is_empty() && kind != Some(NOISE) {
+            return Err(format!(
+                "{}: only a noise generator can use plugin density functions",
+                world.dimension
+            ));
+        }
+        let places_features = kind == Some(NOISE) || (kind == Some(FLAT) && self.packs.is_some());
+        if !changes.features.is_empty() && !places_features {
+            return Err(format!(
+                "{}: only a noise or flat generator can use feature rules",
+                world.dimension
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ChunkGeneratorProvider for BuiltInGenerators {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
+        self.create_with(world, &BuiltInChanges::default())
+    }
+
+    /// The noise generator samples a plugin's density functions instead of the named density
+    /// functions they replace; other generators take none. The noise and flat generators
+    /// place features by the plugin's feature rules.
+    fn create_with(
+        &self,
+        world: &WorldInfo,
+        changes: &BuiltInChanges,
+    ) -> Result<Arc<dyn ChunkGenerator>, String> {
+        let densities = &changes.densities;
         let extra = self
             .extra
             .lock()
@@ -477,6 +518,7 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
         let kind = generator
             .and_then(|g| g.get("type"))
             .and_then(|t| t.as_str());
+        self.check_changes(world, kind, changes)?;
         match kind {
             Some(names::worldgen::chunk_generator::FLAT) if self.packs.is_none() => {
                 return Ok(Arc::new(flat_generator(
@@ -538,6 +580,8 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             let dense_chunks = self.dense_chunks;
             let cache_shift = self.worldgen_cache_shift;
             let java_math = self.java_math.clone();
+            let densities = densities.clone();
+            let feature_rules = changes.features.clone();
             soulshale_worldgen::SharedTerrain::rebuildable(move || {
                 let started = soulshale_platform::time::now();
                 let spec = DimensionSpec {
@@ -558,7 +602,8 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
                         Arc::clone(&templates),
                     ),
                     None => NoiseGeneratorSettings::from_holder(&packs, &noise_settings).and_then(
-                        |settings| {
+                        |mut settings| {
+                            settings.replace_densities(&packs, &densities)?;
                             TerrainGenerator::with_settings(
                                 &packs,
                                 spec,
@@ -573,6 +618,11 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
                     "{dimension}: terrain generator built in {:.0?}",
                     started.elapsed()
                 );
+                if let Ok(t) = &mut terrain
+                    && let Err(e) = t.features_mut().apply_rules(&packs, &feature_rules)
+                {
+                    terrain = Err(e);
+                }
                 if let Ok(terrain) = &mut terrain {
                     terrain.limit_dense_chunks(dense_chunks);
                     terrain.shrink_caches(cache_shift);
@@ -593,7 +643,10 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             min_y,
             height,
         );
-        terrain.persist_memo(world.dir.join("data").join("soulshale-memo.bin"), key);
+        // A plugin's density functions have no key: what they shape is searched anew.
+        if densities.is_empty() {
+            terrain.persist_memo(world.dir.join("data").join("soulshale-memo.bin"), key);
+        }
         let generator = VanillaChunkGenerator::new(terrain, world.clone())
             .with_structures(world_gen.generate_structures);
         self.created

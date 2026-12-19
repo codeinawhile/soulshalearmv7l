@@ -4,8 +4,9 @@
 use std::ffi::c_void;
 
 use soulshale_abi::slots::{
-    GenBlockEntity, GenChunk, GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec,
-    PlayerDataWorld, PopulatorSpec, generator_flag, player_record,
+    DensityFunctionSpec, DensityInstance, GenBlockEntity, GenChunk, GenDensity, GenFeatureRule,
+    GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec, PlayerDataWorld, PopulatorSpec,
+    density_axis, generator_flag, player_record,
 };
 use soulshale_abi::{self as abi, BlockPos, Status, Uuid, status};
 
@@ -244,6 +245,24 @@ pub trait ChunkGenerator: Send + Sync + 'static {
         let _ = population;
         self.step(abi::slots::gen_step::POPULATE, chunks)
     }
+    /// The named density functions of the built-in generator that density function types
+    /// ([`density_function`]) replace in its built-in parts, as (target, type) pairs: the
+    /// target a noise router field (`final_density`, `depth`, ...) or a
+    /// `worldgen/density_function` key (`minecraft:overworld/offset`), the type
+    /// `<plugin>:<name>`. Asked once after [`Self::steps`]; needs [`Generator::densities`] and
+    /// built-in parts.
+    fn densities(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// How often the built-in features step places placed features compared to Vanilla, as
+    /// (feature, scale) rules in order, a later rule overriding an earlier one: the feature a
+    /// `worldgen/placed_feature` key (`minecraft:ore_diamond`) or `#` and a tag of them, the
+    /// scale 0 (skip) to 64 (1 keeps Vanilla's, 0.5 places each with probability one half). An
+    /// unknown key or tag or another scale stops the world from starting. Asked once after
+    /// [`Self::steps`]; needs [`Generator::feature_rules`] and built-in `DECORATIONS`.
+    fn feature_rules(&self) -> Vec<(String, f32)> {
+        Vec::new()
+    }
 }
 
 type Create = dyn Fn(&GenWorldView<'_>) -> Result<Box<dyn ChunkGenerator>> + Send + Sync;
@@ -291,6 +310,8 @@ pub struct Generator<'a> {
     biomes: bool,
     population: bool,
     existing: bool,
+    densities: bool,
+    feature_rules: bool,
 }
 
 impl<'a> Generator<'a> {
@@ -302,6 +323,8 @@ impl<'a> Generator<'a> {
             biomes: false,
             population: false,
             existing: false,
+            densities: false,
+            feature_rules: false,
         }
     }
 
@@ -337,6 +360,18 @@ impl<'a> Generator<'a> {
         self.population()
     }
 
+    /// The built-in parts sample the density functions [`ChunkGenerator::densities`] names.
+    pub fn densities(mut self) -> Self {
+        self.densities = true;
+        self
+    }
+
+    /// The built-in features step places features by [`ChunkGenerator::feature_rules`].
+    pub fn feature_rules(mut self) -> Self {
+        self.feature_rules = true;
+        self
+    }
+
     /// Registers it (`load` only); `create` makes one instance per world.
     pub fn register(
         self,
@@ -368,6 +403,12 @@ impl<'a> Generator<'a> {
             populate_with_data: self
                 .existing
                 .then_some(populate_with_data as abi::slots::GeneratorPopulateDataFn),
+            densities: self
+                .densities
+                .then_some(densities as abi::slots::GeneratorDensitiesFn),
+            features: self
+                .feature_rules
+                .then_some(feature_rules as abi::slots::GeneratorFeaturesFn),
         }
     }
 }
@@ -468,6 +509,52 @@ unsafe extern "C" fn biomes(
     })
 }
 
+unsafe extern "C" fn densities(
+    instance: *mut c_void,
+    out: *const abi::ListSink<GenDensity>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the sink is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_ref()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        for (target, function) in i.generator.densities() {
+            let record = GenDensity {
+                size: abi::size_of::<GenDensity>(),
+                target: abi::Str::new(&target),
+                function: abi::Str::new(&function),
+            };
+            // SAFETY: the host's sink is valid for the call and copies the record.
+            unsafe { (out.push)(out.state, &raw const record) };
+        }
+        status::OK
+    })
+}
+
+unsafe extern "C" fn feature_rules(
+    instance: *mut c_void,
+    out: *const abi::ListSink<GenFeatureRule>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the sink is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_ref()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        for (feature, scale) in i.generator.feature_rules() {
+            let record = GenFeatureRule {
+                size: abi::size_of::<GenFeatureRule>(),
+                feature: abi::Str::new(&feature),
+                scale,
+            };
+            // SAFETY: the host's sink is valid for the call and copies the record.
+            unsafe { (out.push)(out.state, &raw const record) };
+        }
+        status::OK
+    })
+}
+
 unsafe extern "C" fn populate(
     instance: *mut c_void,
     chunks: abi::Items<GenChunk>,
@@ -517,6 +604,208 @@ impl Instance {
         };
         self.generator.populate(chunks, &mut population)
     }
+}
+
+/// The points a density function is sampled at: `count` points per axis (X, Y, Z) from the
+/// block `min` in steps of `step` blocks. Values are in the order Y fastest, then X, then Z
+/// ([`Self::index`], [`Self::positions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DensityGrid {
+    /// The first point.
+    pub min: [i32; 3],
+    /// Blocks between points per axis (positive).
+    pub step: [i32; 3],
+    /// Points per axis (positive).
+    pub count: [u32; 3],
+}
+
+impl DensityGrid {
+    /// The number of points.
+    pub fn len(&self) -> usize {
+        self.count.iter().map(|&c| c as usize).product()
+    }
+
+    /// Whether it has no points.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The index of point (`x`, `y`, `z`) (counted from the first) in the values.
+    pub fn index(&self, x: u32, y: u32, z: u32) -> usize {
+        let [cx, cy, _] = self.count.map(|c| c as usize);
+        (z as usize * cx + x as usize) * cy + y as usize
+    }
+
+    /// The block positions of the points, in the order of the values.
+    pub fn positions(&self) -> impl Iterator<Item = BlockPos> + use<> {
+        let grid = *self;
+        let [cx, cy, cz] = grid.count;
+        (0..cz).flat_map(move |z| {
+            (0..cx).flat_map(move |x| {
+                (0..cy).map(move |y| BlockPos {
+                    x: grid.coordinate(0, x),
+                    y: grid.coordinate(1, y),
+                    z: grid.coordinate(2, z),
+                })
+            })
+        })
+    }
+
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "the host's grids lie inside the world, whose coordinates fit an i32"
+    )]
+    fn coordinate(&self, axis: usize, i: u32) -> i32 {
+        self.min[axis].wrapping_add(self.step[axis].wrapping_mul(i as i32))
+    }
+}
+
+/// The instance of a density function type for one world ([`density_function`]).
+pub trait DensityFunction: Send + Sync + 'static {
+    /// Writes its values at the points of `grid` to `out` (`grid.len()` entries, in the grid's
+    /// order). Each value must be a pure function of the position and lie within the bounds
+    /// of its [`Density`]. Called from many world generation threads at once; an error stops
+    /// the world's generation.
+    fn sample(&self, grid: &DensityGrid, out: &mut [f32]) -> Result<()>;
+}
+
+/// A density function instance with what the built-in generator needs to know of it.
+pub struct Density {
+    /// Computes the values.
+    pub function: Box<dyn DensityFunction>,
+    /// The least value it can have (finite).
+    pub min: f32,
+    /// The greatest value it can have (finite). The built-in generator skips sampling where
+    /// the bounds show a result cannot change: tight bounds make generation faster.
+    pub max: f32,
+    /// The axes its value depends on ([`density_axis`] bits): along the others it is sampled
+    /// once per column or plane.
+    pub axes: u32,
+}
+
+impl std::fmt::Debug for Density {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Density")
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("axes", &self.axes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Density {
+    /// `function` with values in [`min`, `max`] that depend on every axis.
+    pub fn new(function: impl DensityFunction, min: f32, max: f32) -> Self {
+        Density {
+            function: Box::new(function),
+            min,
+            max,
+            axes: density_axis::X | density_axis::Y | density_axis::Z,
+        }
+    }
+
+    /// Its value does not depend on Y (a height or a climate value): sampled once per column.
+    #[must_use]
+    pub fn columns(mut self) -> Self {
+        self.axes &= !density_axis::Y;
+        self
+    }
+}
+
+type CreateDensity = dyn Fn(&GenWorldView<'_>) -> Result<Density> + Send + Sync;
+
+/// Registers the density function type `<plugin>:<name>` (`load` only; `name` lowercase
+/// letters, digits, `_`, `-`, `.`, `/`), which generators name in
+/// [`ChunkGenerator::densities`]. `create` makes one instance per world that uses it.
+pub fn density_function(
+    name: &str,
+    create: impl Fn(&GenWorldView<'_>) -> Result<Density> + Send + Sync + 'static,
+) -> Result<()> {
+    unsafe extern "C" fn create_density(
+        user: *mut c_void,
+        world: *const GenWorld,
+        out: *mut DensityInstance,
+    ) -> Status {
+        guard(|| {
+            // SAFETY: `user` is the factory; the records are valid for the call.
+            let (f, world, out) = unsafe {
+                (
+                    &*user.cast::<Box<CreateDensity>>(),
+                    world.as_ref(),
+                    out.as_mut(),
+                )
+            };
+            let (Some(world), Some(out)) = (world, out) else {
+                return status::INVALID_ARGUMENT;
+            };
+            match f(&GenWorldView { raw: world }) {
+                Ok(density) => {
+                    out.min = density.min;
+                    out.max = density.max;
+                    out.axes = density.axes;
+                    out.instance = Box::into_raw(Box::new(density.function)).cast();
+                    status::OK
+                }
+                Err(e) => {
+                    raw::log(
+                        abi::log_level::ERROR,
+                        &format!("creating a density function failed: {e}"),
+                    );
+                    e.status()
+                }
+            }
+        })
+    }
+    unsafe extern "C" fn destroy_density(instance: *mut c_void) {
+        if !instance.is_null() {
+            // SAFETY: `instance` is a boxed function made by `create_density`.
+            drop(unsafe { Box::from_raw(instance.cast::<Box<dyn DensityFunction>>()) });
+        }
+    }
+    unsafe extern "C" fn sample_density(
+        instance: *mut c_void,
+        grid: *const abi::slots::DensityGrid,
+        out: abi::ItemsMut<f32>,
+    ) -> Status {
+        guard(|| {
+            // SAFETY: `instance` is a boxed function; the grid and the array are valid for the
+            // call.
+            let (f, grid, out) = unsafe {
+                (
+                    &*instance.cast::<Box<dyn DensityFunction>>(),
+                    grid.as_ref(),
+                    out.as_mut_slice(),
+                )
+            };
+            let Some(grid) =
+                grid.filter(|g| g.size as usize >= size_of::<abi::slots::DensityGrid>())
+            else {
+                return status::INVALID_ARGUMENT;
+            };
+            let grid = DensityGrid {
+                min: [grid.min_x, grid.min_y, grid.min_z],
+                step: [grid.step_x, grid.step_y, grid.step_z],
+                count: [grid.count_x, grid.count_y, grid.count_z],
+            };
+            if grid.len() != out.len() {
+                return status::INVALID_ARGUMENT;
+            }
+            match f.sample(&grid, out) {
+                Ok(()) => status::OK,
+                Err(e) => e.status(),
+            }
+        })
+    }
+    let user: *mut Box<CreateDensity> = Box::into_raw(Box::new(Box::new(create)));
+    let spec = DensityFunctionSpec {
+        size: soulshale_abi::size_of::<DensityFunctionSpec>(),
+        name: abi::Str::new(name),
+        user: user.cast(),
+        create: create_density,
+        destroy: destroy_density,
+        sample: sample_density,
+    };
+    raw::slots::density_function(&spec)
 }
 
 type Populate = dyn Fn(&GenWorldView<'_>, &mut [GenChunkView<'_>]) -> Result<()> + Send + Sync;

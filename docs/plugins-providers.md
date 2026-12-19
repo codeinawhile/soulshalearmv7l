@@ -44,6 +44,62 @@ slots::Generator::named("lands").biomes_at().population().register(|world| {
 A record the server cannot place (outside the call's areas, a block entity on the wrong block)
 stops the world's generation.
 
+### Density functions
+
+A generator that keeps the server's terrain steps can still shape the terrain and the climate:
+`slots::density_function(name, create)` registers the density function type
+`<plugin>:<name>`, and a generator registered with `.densities()` names in
+`ChunkGenerator::densities` which density functions of the world's noise settings its types
+replace, as (target, type) pairs. A target is a noise router field (`final_density`, `depth`,
+`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`) or a
+`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`), which is then replaced
+wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
+caves, aquifers, ore veins, surface rules, carvers, structure heights and their terrain
+adaptation, `/locate` and the spawn search.
+
+`create` makes one `DensityFunction` per world, with the least and greatest value it can have
+(`Density::new(f, min, max)`; the server skips sampling where these bounds show the result
+cannot change, so values outside them generate wrong terrain) and, with `.columns()`, that it
+does not depend on Y. `sample(grid, out)` gets regular grids of block positions (the corners of
+the interpolation cells, one point per column for column functions; single points where the
+server looks values up one by one) and writes one value per point, Y fastest, then X, then Z.
+It runs on many threads at once, must give the same value for the same position every time,
+and an error stops the world's generation.
+
+```rust
+slots::density_function("height", |world| {
+    Ok(Density::new(Height::new(world.seed()), -1.0, 1.0).columns())
+})?;
+slots::Generator::named("lands").densities().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+// In Lands: fn densities(&self) -> Vec<(String, String)> {
+//     vec![("minecraft:overworld/continents".into(), "lands:height".into())]
+// }
+```
+
+### Feature rules
+
+A generator that keeps the server's features step can change how often it places single
+placed features: registered with `.feature_rules()`, it returns from
+`ChunkGenerator::feature_rules` (feature, scale) rules for its world. The feature is a
+`worldgen/placed_feature` key as the biomes list it (`minecraft:ore_diamond`,
+`minecraft:trees_plains`) or `#` and a tag of them; the scale is 0 (skipped) to 64: 1 keeps
+Vanilla's placements, 0.5 places each with probability one half, 2.5 runs the placement twice
+and a third time at half the positions. A later rule overrides an earlier one, so a tag can be
+scaled and single features of it set apart. Every other feature keeps its Vanilla random, and an
+unknown key or tag or a scale out of range stops the world from starting (`soulshale.slots`
+1.9).
+
+```rust
+slots::Generator::named("lands").feature_rules().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+// In Lands: fn feature_rules(&self) -> Vec<(String, f32)> {
+//     vec![("minecraft:ore_diamond".into(), 0.5), ("minecraft:trees_plains".into(), 0.0)]
+// }
+```
+
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
 

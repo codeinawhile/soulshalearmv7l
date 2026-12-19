@@ -24,6 +24,7 @@ mod click;
 mod commands;
 mod console;
 mod context;
+mod density;
 pub use context::{PlayerWorlds, with_player_worlds};
 pub mod crash;
 mod entry;
@@ -60,6 +61,7 @@ use soulshale_abi::{self as abi, Status, status};
 
 pub use click::CLICK_CALLBACK_PREFIX;
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
+pub use density::PluginDensity;
 pub use events::{
     ChatLine, ChatRenderer, EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText,
     PingStatus, PlaceFacts, PlayerDeath, TextDecision,
@@ -586,6 +588,8 @@ pub(crate) struct Inner {
     /// Named generators (`register_generator`): name, plugin, provider.
     pub(crate) named_generators:
         CheckedMutex<Vec<(String, u32, Shared<abi::slots::GeneratorSpec>)>>,
+    /// Density function types (`density_function`): `<plugin>:<name>`, plugin, spec.
+    pub(crate) density_functions: CheckedMutex<Vec<density::DensityType>>,
     /// Generators that failed while their worlds are loaded (#714).
     pub(crate) generator_failures: CheckedMutex<Vec<generator::GeneratorFailure>>,
     /// Chunk populators in registration order.
@@ -740,6 +744,7 @@ impl PluginHost {
             channels: CheckedRwLock::new("host.channels", Vec::new()),
             generator: CheckedMutex::new("host.generator", None),
             named_generators: CheckedMutex::new("host.named_generators", Vec::new()),
+            density_functions: CheckedMutex::new("host.density_functions", Vec::new()),
             generator_failures: CheckedMutex::new("host.generator_failures", Vec::new()),
             populators: CheckedMutex::new("host.populators", Vec::new()),
             player_data: CheckedMutex::new("host.player_data", None),

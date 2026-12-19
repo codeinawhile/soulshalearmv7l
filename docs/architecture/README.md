@@ -220,7 +220,7 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    (`server/idle.rs`: it stops, the process becomes a small listener, a login starts it again)
    unless a loaded plugin does not declare `sleep-safe` in its `plugin.toml` or one holds it
    awake for running work (`lifecycle.keep_awake`, read through the plugin host).
-2. **Global pre-phase** (server thread, `&mut Server`): console commands, global tasks.
+2. **Global pre-phase** (server thread, `&mut Server`): global tasks.
 3. **Joint input, then plugin tasks** (`Server::input_and_plugin_tasks`): the joint input
    phase when the tick has one (below), then the plugins' global tasks, always at this place,
    before the clocks: as Paper's scheduler runs after the packets that came between ticks and
@@ -250,8 +250,10 @@ One server tick (`Server::tick_game` in `soulshale-server/src/server.rs`):
    listeners exist and, for chat, commands and plugin messages, a request is waiting
    (`ServerWorld::decide_shared_input`); otherwise the worlds handle their input in their own
    tick and fire these events with their own world only.
-6. **Global post-phase**: player list and server list data, autosave countdown, backups,
-   scheduled operator tasks.
+6. **Global post-phase**: console commands first (Vanilla's `handleConsoleInputs` after the
+   levels ticked: a command's effects show from the next tick on), then player list and server
+   list data, autosave countdown, backups, scheduled operator tasks. RCON and the control socket
+   run as global tasks in step 2, as Vanilla runs them as server tasks between the ticks.
 
 One world tick (`ServerWorld::tick`, the phases in `soulshale-server/src/world/tick_phases.rs`),
 on the world's owner thread:

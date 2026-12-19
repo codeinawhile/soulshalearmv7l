@@ -370,7 +370,6 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
         m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
         sound(t, names::sound_event::ENTITY_SULFUR_CUBE_ABSORB, 1.0, 1.0);
         equipment::take(t, id, 1);
-        equipment::broadcast(t);
         break;
     }
     t.cx.ids = found;
@@ -447,7 +446,9 @@ fn apply_archetypes(
 
 /// `LivingEntity.detectEquipmentUpdates` → `SulfurCube.collectEquipmentChanges` (before
 /// `aiStep`): a newly swallowed block removes all goals and stops it, an emptied body
-/// registers them again; the archetypes of the new block replace those of the old.
+/// registers them again; the archetypes of the new block replace those of the old, and the
+/// players tracking the cube get its equipment (`handleEquipmentChanges`), whichever path
+/// changed the block (player, dispenser, pickup, shears, plugin).
 pub fn detect_equipment(t: &mut Tick<'_, '_>) {
     let level_data = t.level.game_data();
     if t.mob_ref().kind != Kind::SulfurCube {
@@ -467,4 +468,5 @@ pub fn detect_equipment(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     apply_archetypes(level_data, m, &current);
     cs_mut(m).last_body = current;
+    equipment::broadcast(t);
 }

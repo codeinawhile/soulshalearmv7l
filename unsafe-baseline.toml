@@ -9,9 +9,12 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-# 60: + the click callback (`players` 1.22).
-# 62: + the chat renderer callback and its setter (`events` 1.36).
-"crates/soulshale-abi" = 62
+# 63: + the four function pointer types of slots 1.8's density functions (`Density*Fn`,
+# `GeneratorDensitiesFn`).
+# 64: + `GeneratorFeaturesFn` of slots 1.9's feature rules.
+# 67: + the click callback (`players` 1.22), the chat renderer callback and its setter
+# (`events` 1.36).
+"crates/soulshale-abi" = 67
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -40,17 +43,25 @@
 # 134: + the generator's optional biome lookup and population (`slots::Generator`): their
 # three C callbacks, the reads of the host's block entity records and the population sink.
 # 135: + the read of the generator id a world passes (`GenWorldView::generator_id`).
-# 137: + the click callback's trampoline and the read of its box and payload.
-# 141: + the chat renderer: its trampoline, the read of its request and the call of the
-# host's setter and text out record.
-"crates/soulshale-plugin" = 141
+# 144: + density functions (`slots::density_function`, `Generator::densities`): their four C
+# callbacks, the reads of the host's grid and output array and the push to its sink.
+# 147: + feature rules (`Generator::feature_rules`): their C callback, the read of the host's
+# sink and the push to it.
+# 153: + the click callback's trampoline and the read of its box and payload; the chat
+# renderer's trampoline, the read of its request and the call of the host's setter and text out.
+"crates/soulshale-plugin" = 153
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
 # (`player_data.rs`).
-# 162: + the chat renderer slot, the handler's context it reads and the renderer call; the
+# 166: + the calls into a plugin's density functions (create, sample, destroy), the call of a
+# generator's `densities` and the push of its records with the reads of their strings
+# (`density.rs`).
+# 171: + the call of a generator's `features` and the push of its feature rule records with
+# the reads of their strings (`generator.rs`).
+# 176: + the chat renderer slot, the handler's context it reads and the renderer call; the
 # click callback call.
-"crates/soulshale-plugin-host" = 162
+"crates/soulshale-plugin-host" = 176
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.

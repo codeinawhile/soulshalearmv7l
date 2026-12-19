@@ -261,6 +261,7 @@ const subscribe_flag::IGNORE_CANCELLED: u32 = 1
 const subscribe_flag::NESTED: u32 = 2
 const subscribe_flag::CONCURRENT: u32 = 4
 const subscribe_flag::BATCH: u32 = 8
+const subscribe_flag::BATCH_ONCE: u32 = 16
 const item_frame_action::PLACE: u32 = 0
 const item_frame_action::REMOVE: u32 = 1
 const item_frame_action::ROTATE: u32 = 2

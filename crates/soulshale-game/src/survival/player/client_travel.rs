@@ -30,8 +30,8 @@ pub(super) struct VerticalCollision {
     /// The move had a vertical part (`movedVertically`): only then does it set `onGround`.
     pub(super) moved: bool,
     /// `xCollision` and `zCollision`: the move hit a block on that axis.
-    x: bool,
-    z: bool,
+    pub(super) x: bool,
+    pub(super) z: bool,
     /// The vertical part of the collided movement.
     dy: f64,
     /// The collided movement (`setPos` adds it unless it is tiny): the bounce looks at the
@@ -195,6 +195,9 @@ pub(super) struct ClientMotion {
     pub(super) velocity: Vec3,
     pub(super) gliding: bool,
     climbing: bool,
+    /// The horizontal speed before the glide's motion update (`travelFallFlying`'s
+    /// `lastSpeed`).
+    last_speed: f64,
 }
 
 /// `travelFallFlying` updates the motion before `Entity.move`, so a landing stops the
@@ -208,6 +211,7 @@ pub(super) fn client_motion(
 ) -> ClientMotion {
     let flags = entity.flags();
     let fluids = player.survival.fluids;
+    let last_speed = (velocity.x * velocity.x + velocity.z * velocity.z).sqrt();
     let gliding = flags.contains(EntityFlags::FALL_FLYING)
         && !player.survival.flying
         && !climbing
@@ -227,6 +231,7 @@ pub(super) fn client_motion(
         },
         gliding,
         climbing,
+        last_speed,
     }
 }
 
@@ -340,6 +345,9 @@ pub(super) fn travel_motion(
     }
     step_emission(entity, player, env, vertical, Vec3::new(v.x, fall, v.z));
     if motion.gliding {
+        // The glide keeps the motion the collisions left, then hurts against a wall.
+        entity.set_velocity(Vec3::new(v.x, fall, v.z));
+        super::travel::fall_flying_collisions(entity, player, env, motion.last_speed);
         return;
     }
     let m = if fluids.in_water() {
