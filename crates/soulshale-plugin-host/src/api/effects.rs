@@ -583,7 +583,7 @@ mod tests {
         }
     }
 
-    /// Every host function the distant terrain plugin (`plugins/soulshale-distant`) calls with
+    /// Every host function the distant terrain plugin (`soulshale-distant`) calls with
     /// `generate = false`, by table. It reads chunks through captures and only sends plugin
     /// messages, so servers that record their sessions for replays can run it so: none may
     /// count as an intervention; its event handlers change no record. With `generate` it also

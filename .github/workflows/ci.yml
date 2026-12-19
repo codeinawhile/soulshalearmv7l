@@ -709,9 +709,8 @@ jobs:
               if [ "$DEV_BINARIES" = true ]; then
                 nice -n 19 cargo build --locked --profile release-fast -p soulshale-proxy
                 nice -n 19 cargo build --locked --profile release-fast \
-                  -p soulshale-example-hello -p soulshale-example-packets \
-                  -p soulshale-distant
-                for name in tablist voice; do
+                  -p soulshale-example-hello -p soulshale-example-packets
+                for name in tablist voice distant; do
                   src=$(python3 scripts/plugin-source.py "$name")
                   nice -n 19 cargo build --locked --profile release-fast --manifest-path "$src/Cargo.toml"
                 done

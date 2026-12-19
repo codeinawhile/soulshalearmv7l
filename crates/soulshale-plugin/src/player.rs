@@ -341,6 +341,11 @@ impl<'c> PlayerMut<'c> {
     pub fn close_menu(&self) -> Result<()> {
         raw::inventories::close_menu(self.ctx, self.uuid)
     }
+
+    /// Its open menu: cursor, title, data slots, anvil and merchant.
+    pub fn menu(&self) -> crate::menu::OpenMenu<'c> {
+        crate::menu::OpenMenu::new(self.ctx, self.uuid)
+    }
 }
 
 /// A player the server has data of or knows by name, online or not (Bukkit's
@@ -405,55 +410,5 @@ impl OfflinePlayer {
     /// online mode the account service resolves a name the server does not know.
     pub fn lookup(name: &str, flags: u32) -> Result<String> {
         raw::players::lookup_profile(name, Uuid::from_u128(0), flags)
-    }
-}
-
-/// A menu: a container type, a title and its stacks. Clicks arrive as
-/// [`InventoryClick`](crate::event::InventoryClick) events.
-#[derive(Debug)]
-pub struct Menu {
-    kind: String,
-    title: Text,
-    items: Vec<(u32, ItemStack)>,
-}
-
-impl Menu {
-    /// A menu of a type (`minecraft:generic_9x3`) with a title.
-    pub fn new(menu_type: &str, title: Text) -> Menu {
-        Menu {
-            kind: menu_type.to_owned(),
-            title,
-            items: Vec::new(),
-        }
-    }
-
-    /// Puts a stack into a slot.
-    #[must_use]
-    pub fn set(mut self, slot: u32, stack: ItemStack) -> Menu {
-        self.items.retain(|(s, _)| *s != slot);
-        self.items.push((slot, stack));
-        self
-    }
-
-    fn open(&self, ctx: &Ctx<'_>, player: Uuid) -> Result<u32> {
-        let items: Vec<abi::inventories::SlotItem> = self
-            .items
-            .iter()
-            .map(|(slot, stack)| abi::inventories::SlotItem {
-                slot: *slot,
-                stack: stack.handle(),
-            })
-            .collect();
-        let spec = abi::inventories::MenuSpec {
-            size: soulshale_abi::size_of::<abi::inventories::MenuSpec>(),
-            menu_type: abi::Str::new(&self.kind),
-            title: self.title.raw(),
-            items: abi::Items::new(&items),
-            container: 0,
-            bound: 0,
-            block: abi::BlockPos { x: 0, y: 0, z: 0 },
-            offers: abi::Str::EMPTY,
-        };
-        raw::inventories::open_menu(ctx, player, &spec)
     }
 }
