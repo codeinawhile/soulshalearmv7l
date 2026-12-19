@@ -585,6 +585,16 @@ impl PlayerList {
             .collect()
     }
 
+    /// The connections of the players `hits` (sorted) that are in `world`, in the order of
+    /// [`PlayerList::near`]: for callers that found them in range themselves.
+    pub fn sinks_of(&self, world: WorldId, hits: &[u128]) -> Vec<Arc<dyn PacketSink>> {
+        self.lock()
+            .iter()
+            .filter(|p| p.world == world && hits.binary_search(&p.uuid.0).is_ok())
+            .map(|p| Arc::clone(&p.sink))
+            .collect()
+    }
+
     fn receivers(&self, except: Option<Uuid>) -> Vec<Receiver> {
         self.lock()
             .iter()

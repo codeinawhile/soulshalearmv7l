@@ -178,6 +178,13 @@ pub fn publish(entities: &crate::state::Entities, world: u16, tick: u64) {
     }
 }
 
+/// The players of a world and where their feet are, as [`publish`] publishes them.
+pub fn positions(entities: &crate::state::Entities) -> impl Iterator<Item = (u128, Vec3)> + '_ {
+    entities
+        .all_players()
+        .filter_map(|(id, _)| entities.store.get(id).map(|e| (e.uuid(), e.pos())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

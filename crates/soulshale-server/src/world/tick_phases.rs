@@ -505,6 +505,11 @@ impl ServerWorld {
         );
         // Where the players are, for the projectiles of the other worlds' next tick.
         soulshale_game::presence::publish(&self.level.entities, self.id.0, ctx.tick);
+        let dimensions = &ctx.global.world.dimensions;
+        if dimensions.players_wanted(self.id) {
+            let players = soulshale_game::presence::positions(&self.level.entities).collect();
+            dimensions.publish_players(self.id, players);
+        }
         self.mobs.tick_player_items(
             &mut self.level,
             &mut self.survival,
