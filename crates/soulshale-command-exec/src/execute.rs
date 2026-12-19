@@ -276,7 +276,7 @@ fn holder_names(
 ) -> Result<Vec<String>, CommandError> {
     Ok(scores::holders(args, name, source, env, true)?
         .into_iter()
-        .map(|h| h.name)
+        .map(|h| h.name.into_owned())
         .collect())
 }
 
@@ -1284,7 +1284,7 @@ pub(super) fn test(
         ExecuteCondition::Data(_) => {
             let target = data::target(args, "source", source, env)?;
             let path = args.nbt_path("path").ok_or_else(|| missing("path"))?;
-            count(data::read_path(&target, path, env).map_or(0, |found| found.len()))
+            count(data::count_path(&target, path, env).unwrap_or(0))
         }
         // `countItems`: the count of the matching stacks.
         ExecuteCondition::Items(kind) => {

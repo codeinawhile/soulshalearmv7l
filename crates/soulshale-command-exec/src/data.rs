@@ -158,6 +158,41 @@ pub fn read_path(
     }
 }
 
+/// The number of tags `path` selects in the data of `target` ([`read_path`] without copying
+/// what a command storage holds).
+pub fn count_path(
+    target: &DataTarget,
+    path: &NbtPath,
+    env: &Env<'_>,
+) -> Result<usize, CommandError> {
+    if let DataTarget::Storage(id) = target {
+        let storage = env.global.systems.game.storage();
+        let empty = Compound::new();
+        return nbt_ops::count_in(path, storage.get(id).unwrap_or(&empty));
+    }
+    read_path(target, path, env).map(|found| found.len())
+}
+
+/// [`read_path`] of one tag: `f` reads it (a command storage's in place, with the storage
+/// locked: `f` must not use it); `None` when `path` selects several.
+pub fn with_single_path<R>(
+    target: &DataTarget,
+    path: &NbtPath,
+    env: &Env<'_>,
+    f: impl FnOnce(&Tag) -> R,
+) -> Result<Option<R>, CommandError> {
+    if let DataTarget::Storage(id) = target {
+        let storage = env.global.systems.game.storage();
+        let empty = Compound::new();
+        return nbt_ops::with_single_in(path, storage.get(id).unwrap_or(&empty), f);
+    }
+    let found = read_path(target, path, env)?;
+    Ok(match found.as_slice() {
+        [only] => Some(f(only)),
+        _ => None,
+    })
+}
+
 /// [`read`] for a change: a command storage's data is taken out (put it back with [`write`]),
 /// the others are copied. A storage never holds a `-0.0` (every value is turned positive on
 /// its way in), so it is taken as it is.

@@ -183,34 +183,31 @@ pub fn run_data(
                 }
                 return Ok(1);
             };
-            let mut found = data::read_path(&accessor.target, path, env)?;
-            if found.len() != 1 {
-                return Err(error("commands.data.get.multiple", vec![]));
-            }
-            let tag = found
-                .pop()
-                .ok_or_else(|| error("commands.data.get.multiple", vec![]))?;
-            if let Some(scale) = args.double("scale") {
-                let Some(value) = number(&tag) else {
-                    return Err(data::not_numeric(path));
-                };
-                let result = floor_int(value * scale);
-                if !source.silent {
-                    source.send_success(env.global, accessor.got(path, *scale, result), false);
+            // The tag is read in place; the message is built while it is at hand.
+            let scale = args.double("scale").copied();
+            let silent = source.silent;
+            let (result, message) = data::with_single_path(&accessor.target, path, env, |tag| {
+                if let Some(scale) = scale {
+                    let Some(value) = number(tag) else {
+                        return Err(data::not_numeric(path));
+                    };
+                    let result = floor_int(value * scale);
+                    return Ok((result, (!silent).then(|| accessor.got(path, scale, result))));
                 }
-                return Ok(result);
-            }
-            let result = match &tag {
-                Tag::Compound(c) => len_int(c.len()),
-                Tag::String(s) => len_int(s.encode_utf16().count()),
-                Tag::List(l) => len_int(l.0.len()),
-                Tag::ByteArray(a) => len_int(a.len()),
-                Tag::IntArray(a) => len_int(a.len()),
-                Tag::LongArray(a) => len_int(a.len()),
-                other => floor_int(number(other).unwrap_or(0.0)),
-            };
-            if !source.silent {
-                source.send_success(env.global, accessor.query(&tag), false);
+                let result = match tag {
+                    Tag::Compound(c) => len_int(c.len()),
+                    Tag::String(s) => len_int(s.encode_utf16().count()),
+                    Tag::List(l) => len_int(l.0.len()),
+                    Tag::ByteArray(a) => len_int(a.len()),
+                    Tag::IntArray(a) => len_int(a.len()),
+                    Tag::LongArray(a) => len_int(a.len()),
+                    other => floor_int(number(other).unwrap_or(0.0)),
+                };
+                Ok((result, (!silent).then(|| accessor.query(tag))))
+            })?
+            .ok_or_else(|| error("commands.data.get.multiple", vec![]))??;
+            if let Some(message) = message {
+                source.send_success(env.global, message, false);
             }
             Ok(result)
         }

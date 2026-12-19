@@ -922,6 +922,16 @@ impl Scoreboard {
         }
     }
 
+    /// `getOrCreatePlayerScore(holder, objective).get()`: [`Scoreboard::touch_score`] that
+    /// returns the value; `None` when the objective is unknown.
+    pub fn touch_value(&mut self, holder: &str, objective: &str) -> Option<i32> {
+        if self.objectives.contains_key(objective) {
+            Some(self.score_entry(holder, objective).0.value)
+        } else {
+            None
+        }
+    }
+
     /// Sets or clears the lock of a score (`lock`/`unlock`), creating it.
     pub fn set_locked(&mut self, holder: &str, objective: &str, locked: bool) {
         if !self.objectives.contains_key(objective) {
