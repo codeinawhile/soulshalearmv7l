@@ -604,16 +604,16 @@ fn filter_matches(
             // of this selection, so its bounds are evaluated once.
             let key = std::ptr::from_ref(filter) as usize;
             let mut checks = ctx.checks.borrow_mut();
-            let at = match checks.iter().position(|(k, _)| *k == key) {
-                Some(at) => at,
-                None => {
+            let at = checks
+                .iter()
+                .position(|(k, _)| *k == key)
+                .unwrap_or_else(|| {
                     checks.push((
                         key,
                         super::loot_cmd::score_checks(game_data, ctx.global, id),
                     ));
                     checks.len().saturating_sub(1)
-                }
-            };
+                });
             if let Some((_, Some(c))) = checks.get(at) {
                 return super::loot_cmd::test_score_checks(
                     c,

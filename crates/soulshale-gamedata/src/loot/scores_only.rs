@@ -10,7 +10,10 @@ use super::{
 /// `this` and no random ([`LootTables::score_checks`]): the bounds as they are now, so testing
 /// many entities against it reads only their own scores.
 #[derive(Debug)]
-pub struct ScoreChecks(Box<[(Box<str>, Option<i32>, Option<i32>)]>);
+pub struct ScoreChecks(Box<[ScoreCheck]>);
+
+/// One objective of [`ScoreChecks`] with its evaluated bounds (`min`, `max`).
+type ScoreCheck = (Box<str>, Option<i32>, Option<i32>);
 
 impl ScoreChecks {
     /// `entity_scores`: each objective in order has a score of `this` (`score`) within its
