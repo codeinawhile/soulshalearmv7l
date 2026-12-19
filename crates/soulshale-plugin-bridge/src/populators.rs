@@ -9,7 +9,7 @@ use std::sync::Arc;
 use soulshale_abi::slots::gen_stage;
 use soulshale_base::ChunkPos;
 use soulshale_chunk::slots::{
-    ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, Neighbours, PluginDensity, ProtoChunk,
+    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, Neighbours, ProtoChunk,
     WorldInfo,
 };
 use soulshale_data::block::BlockState;
@@ -40,16 +40,16 @@ struct PopulatingProvider {
 
 impl ChunkGeneratorProvider for PopulatingProvider {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
-        self.create_with_densities(world, &[])
+        self.create_with(world, &BuiltInChanges::default())
     }
 
-    fn create_with_densities(
+    fn create_with(
         &self,
         world: &WorldInfo,
-        densities: &[PluginDensity],
+        changes: &BuiltInChanges,
     ) -> Result<Arc<dyn ChunkGenerator>, String> {
         Ok(Arc::new(Populating {
-            inner: self.inner.create_with_densities(world, densities)?,
+            inner: self.inner.create_with(world, changes)?,
             populators: Arc::clone(&self.populators),
             world: world.clone(),
         }))

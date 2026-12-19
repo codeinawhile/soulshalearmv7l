@@ -1,4 +1,4 @@
-abi 1.8
+abi 1.9
 type GeneratorCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,instance:*mut*mutc_void,)->Status
 type GeneratorDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type GeneratorStepsFn = unsafeextern"C"fn(instance:*mutc_void,out:*mutGenStepMask)->Status
@@ -18,6 +18,7 @@ type DensityCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,ou
 type DensityDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type DensitySampleFn = unsafeextern"C"fn(instance:*mutc_void,grid:*constDensityGrid,out:ItemsMut<f32>,)->Status
 type GeneratorDensitiesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenDensity>)->Status
+type GeneratorFeaturesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenFeatureRule>,)->Status
 const gen_stage::AFTER_SURFACE: u32 = 1
 const gen_stage::AFTER_FEATURES: u32 = 2
 const gen_step::NOISE: u32 = 1
@@ -65,7 +66,7 @@ struct GenBlockEntity size=56 align=8
   pos: BlockPos @8
   kind: Str @24
   nbt: Bytes @40
-struct GeneratorSpec size=104 align=8
+struct GeneratorSpec size=112 align=8
   size: u32 @0
   name: Str @8
   flags: u32 @24
@@ -78,6 +79,11 @@ struct GeneratorSpec size=104 align=8
   populate: Option<GeneratorPopulateFn> @80
   populate_with_data: Option<GeneratorPopulateDataFn> @88
   densities: Option<GeneratorDensitiesFn> @96
+  features: Option<GeneratorFeaturesFn> @104
+struct GenFeatureRule size=32 align=8
+  size: u32 @0
+  feature: Str @8
+  scale: f32 @24
 struct DensityFunctionSpec size=56 align=8
   size: u32 @0
   name: Str @8

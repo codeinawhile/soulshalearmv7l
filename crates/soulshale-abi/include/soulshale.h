@@ -325,6 +325,7 @@ typedef struct SoulGenStepMask SoulGenStepMask;
 typedef struct SoulGenChunk SoulGenChunk;
 typedef struct SoulGenBlockEntity SoulGenBlockEntity;
 typedef struct SoulGeneratorSpec SoulGeneratorSpec;
+typedef struct SoulGenFeatureRule SoulGenFeatureRule;
 typedef struct SoulDensityFunctionSpec SoulDensityFunctionSpec;
 typedef struct SoulDensityInstance SoulDensityInstance;
 typedef struct SoulDensityGrid SoulDensityGrid;
@@ -602,6 +603,9 @@ typedef struct SoulListSink_GameInfo { uint32_t size; void *state; void (*push)(
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_GenDensity { uint32_t size; void *state; void (*push)(void *state, const SoulGenDensity *item); } SoulListSink_GenDensity;
+
+/** Receives a list one element after another. */
+typedef struct SoulListSink_GenFeatureRule { uint32_t size; void *state; void (*push)(void *state, const SoulGenFeatureRule *item); } SoulListSink_GenFeatureRule;
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_GoalInfo { uint32_t size; void *state; void (*push)(void *state, const SoulGoalInfo *item); } SoulListSink_GoalInfo;
@@ -929,6 +933,13 @@ typedef SoulStatus (*SoulDensitySampleFn)(void *instance, const SoulDensityGrid 
  * during the push), asked once after `steps`.
  */
 typedef SoulStatus (*SoulGeneratorDensitiesFn)(void *instance, const SoulListSink_GenDensity *out);
+
+/**
+ * Since 1.9. Pushes the rules the built-in features step of a generator instance
+ * applies to placed features (each `GenFeatureRule` is copied during the push), asked
+ * once after `steps`.
+ */
+typedef SoulStatus (*SoulGeneratorFeaturesFn)(void *instance, const SoulListSink_GenFeatureRule *out);
 
 /**
  * Since 1.2. Writes a plugin's report about a hang into `sink` (see
@@ -10200,6 +10211,36 @@ struct SoulGeneratorSpec {
      * parts.
      */
     SoulGeneratorDensitiesFn densities;
+    /**
+     * Since 1.9. Rules for the placed features of the built-in features step of an
+     * instance; null: Vanilla's features. Only for instances with built-in
+     * `DECORATIONS`.
+     */
+    SoulGeneratorFeaturesFn features;
+};
+
+/**
+ * Since 1.9. How often the built-in features step places the placed features a rule
+ * names. Rules apply in order: a later rule overrides an earlier one for the features
+ * both name.
+ */
+struct SoulGenFeatureRule {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * A `worldgen/placed_feature` key (`minecraft:ore_diamond`) or a tag of them
+     * (`#minecraft:...`), as the biomes list them for their decoration steps.
+     */
+    SoulStr feature;
+    /**
+     * How often each placement happens compared to Vanilla (finite, at least 0): 0 skips
+     * the features, 1 keeps Vanilla's placements, 0.5 places each of Vanilla's
+     * placements with probability one half, 2.5 runs the placement twice and a third
+     * time with probability one half.
+     */
+    float scale;
 };
 
 /**
@@ -14171,7 +14212,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 8
+#define SOUL_SLOTS_MINOR 9
 struct SoulSlots {
     uint32_t size;
     uint16_t major;
