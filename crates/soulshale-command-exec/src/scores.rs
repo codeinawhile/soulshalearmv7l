@@ -83,14 +83,8 @@ impl<'a> Holder<'a> {
 
 /// The `getDisplayName` of each holder when `objective` updates the shown names
 /// (`displayAutoUpdate`), else none: made before the scoreboard is locked.
-fn auto_displays(env: &Env<'_>, objective: &str, holders: &[Holder<'_>]) -> Vec<Option<Component>> {
-    let auto = env
-        .global
-        .systems
-        .game
-        .scoreboard()
-        .objective(objective)
-        .is_some_and(|o| o.display_auto_update);
+/// `auto`: the objective's `displayAutoUpdate`.
+fn auto_displays(env: &Env<'_>, auto: bool, holders: &[Holder<'_>]) -> Vec<Option<Component>> {
     if !auto {
         return Vec::new();
     }
@@ -219,11 +213,15 @@ fn not_found(id: &str) -> CommandError {
     )
 }
 
-/// `ObjectiveArgument.getWritableObjective`.
-fn writable<'a>(env: &Env<'_>, args: &'a Args, name: &str) -> Result<&'a String, CommandError> {
+/// `ObjectiveArgument.getWritableObjective`, with the objective's `displayAutoUpdate`.
+fn writable<'a>(
+    env: &Env<'_>,
+    args: &'a Args,
+    name: &str,
+) -> Result<(&'a String, bool), CommandError> {
     let id = args.string(name).ok_or_else(|| missing(name))?;
-    let read_only = match env.global.systems.game.scoreboard().objective(id) {
-        Some(o) => o.criteria.is_read_only(),
+    let (read_only, auto) = match env.global.systems.game.scoreboard().objective(id) {
+        Some(o) => (o.criteria.is_read_only(), o.display_auto_update),
         None => return Err(not_found(id)),
     };
     if read_only {
@@ -232,7 +230,7 @@ fn writable<'a>(env: &Env<'_>, args: &'a Args, name: &str) -> Result<&'a String,
             vec![ErrArg::Str(id.clone())],
         ));
     }
-    Ok(id)
+    Ok((id, auto))
 }
 
 fn t(key: &str, args: Vec<Arg>) -> Component {
@@ -698,7 +696,7 @@ fn list_tracked_player_scores(
     let entries: Vec<(Component, i32)> = board
         .scores_of(&holder.name)
         .into_iter()
-        .flatten()
+        .flat_map(soulshale_game::scoreboard::HolderScores::iter)
         .filter_map(|(o, s)| Some((board.objective(o)?.formatted_display_name(), s.value)))
         .collect();
     drop(board);
@@ -784,10 +782,10 @@ fn set_add_remove_score(
     use ScoreboardOp as S;
     let systems = &env.global.systems;
     let targets = holders(args, "targets", source, env, true)?;
-    let name = writable(env, args, "objective")?;
+    let (name, auto) = writable(env, args, "objective")?;
     let amount = args.int("score").copied().unwrap_or(0);
     let mut tracker = Tracker::<&Holder>::default();
-    let displays = auto_displays(env, name, &targets);
+    let displays = auto_displays(env, auto, &targets);
     {
         let mut board = systems.game.scoreboard();
         for (i, holder) in targets.iter().enumerate() {
@@ -1044,16 +1042,23 @@ fn perform_operation(
 ) -> Result<i32, CommandError> {
     let systems = &env.global.systems;
     let targets = holders(args, "targets", source, env, true)?;
-    let target_objective = writable(env, args, "targetObjective")?;
+    let (target_objective, target_auto) = writable(env, args, "targetObjective")?;
     let Some(GameValue::Operation(operation)) = args.game("operation") else {
         return Err(missing("operation"));
     };
     let sources = holders(args, "source", source, env, true)?;
     let source_objective = objective(env, args, "sourceObjective")?;
     let mut tracker = Tracker::<&Holder>::default();
-    let target_displays = auto_displays(env, target_objective, &targets);
+    let target_displays = auto_displays(env, target_auto, &targets);
     let source_displays = if *operation == ScoreOperation::Swap {
-        auto_displays(env, source_objective, &sources)
+        let auto = env
+            .global
+            .systems
+            .game
+            .scoreboard()
+            .objective(source_objective)
+            .is_some_and(|o| o.display_auto_update);
+        auto_displays(env, auto, &sources)
     } else {
         Vec::new()
     };

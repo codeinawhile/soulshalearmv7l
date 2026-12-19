@@ -92,6 +92,10 @@ pub struct Uuid(pub u128);
 impl Uuid {
     /// Parses the hyphenated or the plain 32-digit hex form (the session server uses the latter).
     pub fn parse(s: &str) -> Option<Self> {
+        // 32 digits besides the hyphens.
+        if s.len() < 32 {
+            return None;
+        }
         let mut hex = [0u8; 32];
         let mut len = 0usize;
         for b in s.bytes().filter(|b| *b != b'-') {
@@ -130,24 +134,13 @@ impl Uuid {
 impl Uuid {
     /// The text form (`8-4-4-4-12` lowercase hex digits) without an allocation.
     pub fn text(self) -> UuidText {
-        let hex = |d: u8| {
-            if d < 10 {
-                b'0'.wrapping_add(d)
-            } else {
-                b'W'.wrapping_add(d)
-            }
-        };
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        // Where the two digits of each byte go (`8-4-4-4-12`).
+        const AT: [usize; 16] = [0, 2, 4, 6, 9, 11, 14, 16, 19, 21, 24, 26, 28, 30, 32, 34];
         let mut out = [b'-'; 36];
-        let mut digits = self
-            .0
-            .to_be_bytes()
-            .into_iter()
-            .flat_map(|b| [hex(b >> 4), hex(b & 0xf)]);
-        for (i, slot) in out.iter_mut().enumerate() {
-            if !matches!(i, 8 | 13 | 18 | 23)
-                && let Some(d) = digits.next()
-            {
-                *slot = d;
+        for (b, at) in self.0.to_be_bytes().into_iter().zip(AT) {
+            if let Some(pair) = out.get_mut(at..at + 2) {
+                pair.copy_from_slice(&[HEX[usize::from(b >> 4)], HEX[usize::from(b & 0xf)]]);
             }
         }
         UuidText(out)

@@ -479,6 +479,20 @@ impl EntityPredicate {
         })))
     }
 
+    /// Whether matching reads the entity's saved data (`nbt`, its components or component
+    /// predicates), also of a vehicle, passenger, target or struck entity: views made
+    /// without it ([`EntityView::nbt`] and the component values unset) match the same.
+    pub fn reads_saved_data(&self) -> bool {
+        self.0.iter().any(|part| match part {
+            EntityPart::Nbt(_) | EntityPart::Components(_) | EntityPart::Predicates(_) => true,
+            EntityPart::Vehicle(p) | EntityPart::Passenger(p) | EntityPart::TargetedEntity(p) => {
+                p.reads_saved_data()
+            }
+            EntityPart::Lightning(_, p) => p.as_ref().is_some_and(|p| p.reads_saved_data()),
+            _ => false,
+        })
+    }
+
     /// `matches(entity, level, position)`; `origin` is the position of the context.
     pub fn matches(
         &self,
@@ -556,11 +570,11 @@ impl EntityPredicate {
             EntityPart::Predicates(predicates) => {
                 predicates.iter().all(|p| p.matches_entity(e, world))
             }
-            EntityPart::Nbt(expected) => e.nbt.as_ref().is_some_and(|n| {
-                soulshale_item::item_nbt::compare_nbt(
-                    expected,
-                    &soulshale_nbt::Tag::Compound((**n).clone()),
-                )
+            EntityPart::Nbt(expected) => e.nbt.as_ref().is_some_and(|n| match expected {
+                soulshale_nbt::Tag::Compound(expected) => {
+                    soulshale_item::item_nbt::compare_compounds(expected, n)
+                }
+                _ => false,
             }),
             EntityPart::Tags([any, all, none]) => {
                 let has = |t: &String| e.tags.contains(t);

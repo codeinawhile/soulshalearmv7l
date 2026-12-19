@@ -158,6 +158,21 @@ pub fn read_path(
     }
 }
 
+/// [`read`] for `f` only: a command storage's data is read in place, with the storage
+/// locked (`f` must not use it).
+pub fn with_compound<R>(
+    target: &DataTarget,
+    env: &Env<'_>,
+    f: impl FnOnce(&Compound) -> R,
+) -> Result<R, CommandError> {
+    if let DataTarget::Storage(id) = target {
+        let storage = env.global.systems.game.storage();
+        let empty = Compound::new();
+        return Ok(f(storage.get(id).unwrap_or(&empty)));
+    }
+    read(target, env).map(|c| f(&c))
+}
+
 /// The number of tags `path` selects in the data of `target` ([`read_path`] without copying
 /// what a command storage holds).
 pub fn count_path(
