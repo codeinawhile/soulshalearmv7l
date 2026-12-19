@@ -108,6 +108,9 @@ see the new offers at once.
 Since `soulshale.players` 1.4 a plugin can show a single player something else than the world
 holds, as Paper's `Player.send…Change` methods do. Nothing of it changes the world: the next
 real change, or the chunk sent again, shows the world's state again.
+In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packets.md#client-views)):
+`block`/`blocks`, `sign` (`view::Sign`), `equipment` (`view::Equipment`), and
+`Player::set_list_name`/`set_list_order`.
 
 - `send_block_changes` shows other block states (up to 4096 per call, grouped per section);
   `send_sign` shows a sign's text, front and back, colour and glow, also on a sign that only
