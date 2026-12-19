@@ -51,12 +51,11 @@
 # 159: + the reads of the host's lists and strings in boss bar and scoreboard records
 # (`raw::slice` and its five uses, two names, one string copy) and the self-clearing
 # metadata's C event callback with its two reads.
-# 180: + the standard contracts (`services`): the C callbacks of placeholder, economy, groups
+# 192: + the standard contracts (`services`): the C callbacks of placeholder, economy, groups
 # and protection providers and the groups listener, the reads of the host's arguments and
 # sinks in them, and the boxes they free when the host lets go.
-# 191: + the reads of the host's lent strings and lists in the boss bar, scoreboard, known
-# player and data holder pushes, and the C callback of volatile event handlers.
-"crates/soulshale-plugin" = 196
+# 190: - `raw::slice`: lent lists are read through soulshale-abi's `Items::as_slice`.
+"crates/soulshale-plugin" = 190
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
