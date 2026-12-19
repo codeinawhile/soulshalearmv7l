@@ -568,6 +568,7 @@ impl GameWorld {
                     }
                 }
                 survival::server_step_solids(ents, id, &mut solids);
+                survival::note_vehicle_movement(ents, id);
                 let result = {
                     let Some((mut entity, data)) = ents.player_entity_mut(id) else {
                         continue;

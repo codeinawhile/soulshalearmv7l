@@ -2,7 +2,7 @@
 //! the climbable limits, the collision move and the motion it leaves; the position stays the
 //! client's.
 
-use crate::actions::{ElytraActions, Game, MobActions, MobLiving};
+use crate::actions::{ElytraActions, Game, MobActions, MobLiving, SpearActions};
 use soulshale_data::names;
 
 use soulshale_base::{Aabb, BlockPos, Vec3};
@@ -84,6 +84,16 @@ pub(super) fn handle_on_climbable(
     }
     entity.set_velocity(Vec3::new(x.clamp(-max, max), y, z.clamp(-max, max)));
     true
+}
+
+/// `ServerPlayer.getKnownMovement` of the player `id` riding a vehicle (the vehicle's known
+/// movement unless the player steers it, e.g. a minecart a mob pushes), noted before its
+/// `aiStep` reads it.
+pub fn note_vehicle_movement(ents: &mut crate::state::Entities, id: EntityId) {
+    let known = ents.vehicle_of(id).map(|_| Game::known_movement(ents, id));
+    if let Some(p) = ents.player_mut(id) {
+        p.connection.movement.vehicle_movement = known;
+    }
 }
 
 /// The boxes of the entities (boats, shulkers, happy ghasts) the server's own move of the

@@ -170,7 +170,9 @@ impl Level {
                 nbt.insert("UUID", Tag::uuid(crate::seeds::new_uuid(&self.seeds)));
             }
             if loaded {
-                self.load_entity(nbt);
+                let mut created = Vec::new();
+                let _ = self.load_with_passengers(nbt, &mut created, false, false);
+                self.discard_duplicate_uuids(&created);
                 continue;
             }
             let mut out = Vec::new();
@@ -200,7 +202,10 @@ impl Level {
                 continue;
             };
             let mut loaded = Vec::new();
-            if self.load_with_passengers(nbt, &mut loaded, true).is_none() {
+            if self
+                .load_with_passengers(nbt, &mut loaded, true, false)
+                .is_none()
+            {
                 // A kind the game does not model, the vehicle's or a passenger's: the whole
                 // stack stays parked.
                 self.discard_loaded(&loaded);
@@ -253,7 +258,9 @@ impl Level {
     /// (a modelled kind, passengers of kinds that are not modelled left out); whether it loaded.
     pub fn load_entity(&mut self, nbt: Compound) -> bool {
         let mut loaded = Vec::new();
-        let ok = self.load_with_passengers(nbt, &mut loaded, false).is_some();
+        let ok = self
+            .load_with_passengers(nbt, &mut loaded, false, true)
+            .is_some();
         self.discard_duplicate_uuids(&loaded);
         ok
     }
@@ -365,7 +372,9 @@ impl Level {
     /// (`crate::hooks::codes::spawn_reason`); the ones a plugin cancels are not added.
     pub fn load_new_entity(&mut self, nbt: Compound, reason: u32) -> bool {
         let mut loaded = Vec::new();
-        let ok = self.load_with_passengers(nbt, &mut loaded, false).is_some();
+        let ok = self
+            .load_with_passengers(nbt, &mut loaded, false, true)
+            .is_some();
         if self
             .entities
             .hooks_for(crate::hooks::EventKind::EntitySpawn)
@@ -489,7 +498,9 @@ impl Level {
     /// its `Passengers`, each riding it. The created entities are added to `loaded`; `None` if the
     /// entity's kind is not modelled, or with `strict` a passenger's (the caller discards what
     /// was created). Without `strict` such passengers are left out, as Vanilla drops entities
-    /// it cannot load.
+    /// it cannot load. Without `fresh` the data comes from storage (`EntitySpawnReason.LOAD`):
+    /// its entities take their seeds from their UUIDs and the game time and draw none from the
+    /// entity seed stream; with it, a new entity's constructor draws one where none was taken.
     #[allow(
         clippy::option_option,
         reason = "None: absent; Some(None): present but empty, like Vanilla's optional of an optional"
@@ -499,6 +510,7 @@ impl Level {
         mut nbt: Compound,
         loaded: &mut Vec<EntityId>,
         strict: bool,
+        fresh: bool,
     ) -> Option<Option<EntityId>> {
         let passengers = match nbt.remove("Passengers") {
             Some(Tag::List(list)) => list.0,
@@ -508,6 +520,8 @@ impl Level {
         let seed = next.unwrap_or_else(|| {
             nbt.get_uuid("UUID").map_or(0, |uuid| uuid as i64) ^ self.game_time()
         });
+        // A stored entity's random starts from `seed`, never from a new stream seed.
+        let next = next.or((!fresh).then_some(seed));
         let network_ids = Arc::clone(self.network_ids_arc());
         let data = self.game_data_arc().cloned();
         let mut raw = None;
@@ -532,7 +546,7 @@ impl Level {
             let Tag::Compound(c) = tag else {
                 continue;
             };
-            let passenger = match self.load_with_passengers(c, loaded, strict) {
+            let passenger = match self.load_with_passengers(c, loaded, strict, fresh) {
                 Some(passenger) => passenger,
                 None if strict => return None,
                 None => None,
@@ -676,7 +690,7 @@ impl Level {
         };
         let attach = data.get_uuid("Attach");
         let mut loaded = Vec::new();
-        let result = self.load_with_passengers(entity.clone(), &mut loaded, false);
+        let result = self.load_with_passengers(entity.clone(), &mut loaded, false, false);
         // `addWithUUID`: a vehicle that is in the world already is not added again.
         self.discard_duplicate_uuids(&loaded);
         let target = match result {
@@ -1208,7 +1222,7 @@ fn create_entity_in(
         new.rot = rot;
         return Some(Some(ents.spawn_special(new, data)));
     }
-    if let Some((kind, base, decor, flags)) = Game::decoration_load(seeds, &nbt) {
+    if let Some((kind, base, decor, flags)) = Game::decoration_load(seeds, &nbt, next) {
         let id = Game::decoration_spawn(
             game_data,
             ents,
@@ -1291,8 +1305,10 @@ fn create_entity_in(
     }
     let base = Base::load(&nbt);
     let network_id = network_ids.next();
+    // The constructor's seed: the one taken already or the stored entity's, else a new one.
+    let mut own = next;
     let uuid = base.uuid.unwrap_or_else(|| {
-        crate::seeds::new_entity_seed(seeds);
+        own = Some(own.unwrap_or_else(|| crate::seeds::new_entity_seed(seeds)));
         crate::seeds::new_uuid(seeds)
     });
     let mut new = NewEntity::new(kind, network_id, uuid, base.pos);
@@ -1336,7 +1352,7 @@ fn create_entity_in(
             state,
             true,
             BlockPos::containing(base.pos.x, base.pos.y, base.pos.z),
-            crate::seeds::new_entity_seed(seeds),
+            own.unwrap_or_else(|| crate::seeds::new_entity_seed(seeds)),
         );
         crate::block::falling::load_data(game_data, &mut data, &nbt);
         ents.spawn_falling_block(new, data)

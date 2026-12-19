@@ -411,8 +411,10 @@ pub fn push_entities_up_from(level: &mut Level, gap: Aabb) {
             }
             continue;
         }
+        // `Entity.teleportTo` → `snapTo`: the old position moves along.
         let p = e.as_ref().pos();
         e.set_pos(soulshale_base::Vec3::new(p.x, p.y + 1.0 + offset, p.z));
+        e.set_old_pos();
     }
 }
 

@@ -575,6 +575,7 @@ impl Server {
         let profiling = self.global.diagnostics.stats.profiler.is_active();
         self.heartbeat.phase(ServerPhase::Commands);
         self.global_pre_phase();
+        let outboxes = self.input_and_plugin_tasks(true);
         if self.plugin_reload.is_some() {
             return self.leave_held_tick(started);
         }
@@ -587,7 +588,7 @@ impl Server {
         self.accept_joins();
         let before_worlds = profiling.then(|| clock.now());
         self.heartbeat.phase(ServerPhase::Worlds);
-        self.tick_worlds();
+        self.tick_worlds(outboxes);
         self.global
             .diagnostics
             .session
@@ -670,15 +671,46 @@ impl Server {
                 other => self.dispatch(other),
             }
         }
+        lent::LentWorlds::new(self).menu_clicks();
+    }
+
+    /// After G1, at the same place in every tick whether or not it has the joint input phase:
+    /// that phase when the tick has it (`input`: not in held ticks), then the plugins' global
+    /// tasks, before the clocks advance. As Paper's scheduler runs after the packets that came
+    /// between ticks and before `tickChildren` advances the time, a task a packet's handler
+    /// scheduled for the next tick runs in this one and sees the time the packet saw. A plugin
+    /// reload G1 started skips the input (no player acts while the plugins are off) but still
+    /// runs the tasks before the tick is held, as held ticks run them. Returns the cross-world
+    /// work the input queued, for the world phase.
+    fn input_and_plugin_tasks(&mut self, input: bool) -> Vec<Vec<(WorldId, WorldTask)>> {
         let global = Arc::clone(&self.global);
         let tick = self.tick_count;
+        let mut outboxes = self.new_outboxes();
+        let joint = if input && self.plugin_reload.is_none() {
+            crate::world::decide_shared_input(&global)
+        } else {
+            crate::world::clear_shared_input(&global);
+            false
+        };
         {
             let mut worlds = lent::LentWorlds::new(self);
-            worlds.menu_clicks();
+            if joint {
+                worlds.input(&mut outboxes);
+            }
             global.plugin.plugins.run_global_tasks(tick, &mut worlds);
         }
         crate::plugins::permission_grants::expire(&*self.frame, tick);
         self.plugin_reload_tick();
+        outboxes
+    }
+
+    /// One empty outbox of cross-world work per world slot.
+    fn new_outboxes(&self) -> Vec<Vec<(WorldId, WorldTask)>> {
+        let slots = match &self.worlds {
+            Worlds::Sequential(worlds) => worlds.len(),
+            Worlds::Parallel(threads) => threads.len(),
+        };
+        std::iter::repeat_with(Vec::new).take(slots).collect()
     }
 
     /// Commands plugins registered after the start (Bukkit plugins in `onEnable`), collected
@@ -922,20 +954,17 @@ impl Server {
         );
     }
 
-    /// The world phase and the cross-world hand-offs of G2, applied in world order.
-    fn tick_worlds(&mut self) {
+    /// The world phase and the cross-world hand-offs of G2, applied in world order. `outboxes`:
+    /// what the joint input phase queued ([`Server::input_and_plugin_tasks`]).
+    fn tick_worlds(&mut self, mut outboxes: Vec<Vec<(WorldId, WorldTask)>>) {
         let tick = self.tick_count;
         let packet_time = self.global.world.level.game_time();
         let runs_normally = self.global.ticking.tick_rate().runs_normally();
         let deadline = self.next_tick;
-        let slots = match &self.worlds {
-            Worlds::Sequential(worlds) => worlds.len(),
-            Worlds::Parallel(threads) => threads.len(),
-        };
-        let mut outboxes: Vec<Vec<(WorldId, WorldTask)>> =
-            std::iter::repeat_with(Vec::new).take(slots).collect();
-        if crate::world::decide_shared_input(&self.global) {
-            lent::LentWorlds::new(self).input(&mut outboxes);
+        // Worlds the plugins' tasks opened since get their slots.
+        let slots = self.new_outboxes().len();
+        if outboxes.len() < slots {
+            outboxes.resize_with(slots, Vec::new);
         }
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {

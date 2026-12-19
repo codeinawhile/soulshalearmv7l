@@ -329,7 +329,10 @@ fn interact(
         .store
         .get(target)
         .is_some_and(|e| e.kind() == ids::LEASH_KNOT);
-    let r = if spectator && (knot || ents.decor(target).is_some()) {
+    // `Player.interactOn`: a held item on cooldown (a thrown ender pearl's) does nothing.
+    let cooling =
+        !spectator && player::is_on_cooldown(ents, player, &mob::held(ents, player, hand));
+    let r = if cooling || spectator && (knot || ents.decor(target).is_some()) {
         mob::Interaction::Pass
     } else if knot {
         mob::knot_interact(ents, env, &mut cx.discarded, player, target, hand, sneaking)
