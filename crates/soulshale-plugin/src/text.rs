@@ -94,7 +94,7 @@ impl Text {
 
 type ClickFn = Box<dyn Fn(&crate::Ctx<'_>, abi::Uuid, &str) -> crate::Result<()> + Send + Sync>;
 
-/// Registers a click callback (Paper's `ClickEvent.callback`, needs players 1.21) and returns
+/// Registers a click callback (Paper's `ClickEvent.callback`, needs players 1.22) and returns
 /// the id of its custom click action: a text whose click event is
 /// `{"action":"custom","id":<the id>}` runs `f` with the player and the click's payload (SNBT,
 /// empty without one) on the player's owner, with a read-only view of its world. It runs at

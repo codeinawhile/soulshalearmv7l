@@ -10,6 +10,16 @@ use soulshale_nbt::{Budget, Compound, Tag};
 
 /// The name of every air block (`air`, `cave_air`, `void_air`).
 pub const AIR: &str = "AIR";
+/// The blocks that are no ground for [`Names::is_above_ground`].
+const ABOVE_GROUND: [&str; 7] = [
+    AIR,
+    "minecraft:water",
+    "minecraft:bubble_column",
+    "minecraft:kelp",
+    "minecraft:kelp_plant",
+    "minecraft:seagrass",
+    "minecraft:tall_seagrass",
+];
 /// The biome of sections without biomes.
 const DEFAULT_BIOME: &str = "minecraft:plains";
 /// Blocks per section side.
@@ -28,6 +38,8 @@ pub struct Names {
     list: Vec<String>,
     /// Per id: whether it is an air block.
     air: Vec<bool>,
+    /// Per id: whether the ground is looked for below it (air, water and what grows in it).
+    above_ground: Vec<bool>,
 }
 
 impl Names {
@@ -40,6 +52,8 @@ impl Names {
         self.ids.insert(name.to_owned(), id);
         self.list.push(name.to_owned());
         self.air.push(name == AIR);
+        let block = name.split_once("_STATE_").map_or(name, |(block, _)| block);
+        self.above_ground.push(ABOVE_GROUND.contains(&block));
         id
     }
 
@@ -48,6 +62,14 @@ impl Names {
         self.list
             .get(usize::try_from(id).unwrap_or(usize::MAX))
             .map_or(AIR, String::as_str)
+    }
+
+    /// Whether an id is no ground: air, water, a bubble column, kelp or seagrass.
+    pub fn is_above_ground(&self, id: u32) -> bool {
+        self.above_ground
+            .get(usize::try_from(id).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or(true)
     }
 
     /// Whether an id is an air block.

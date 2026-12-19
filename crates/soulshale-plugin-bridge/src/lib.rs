@@ -96,6 +96,7 @@ mod players;
 pub mod plugin_run;
 mod populators;
 mod prepared;
+mod profiles;
 mod projectile_acts;
 mod raids;
 mod recipes;
@@ -320,6 +321,8 @@ pub struct Services {
     batches: chunk_batch::Queues,
     /// The item stacks plugins hold ([`PluginParts::item_stacks`]).
     stacks: Arc<Stacks>,
+    /// Cached, rate-limited profile lookups (`lookup_profile`).
+    profiles: soulshale_net::profiles::ProfileLookup,
 }
 
 impl Services {
@@ -354,6 +357,7 @@ impl Services {
             level_name: config.properties.level_name.clone(),
             player_store: player_store.clone(),
             batches: chunk_batch::Queues::default(),
+            profiles: soulshale_net::profiles::ProfileLookup::default(),
             stacks: Arc::clone(&frame.plugin().item_stacks),
         }
     }

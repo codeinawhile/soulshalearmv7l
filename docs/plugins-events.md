@@ -74,7 +74,7 @@ load.on::<event::PlayerChat>().handle(|_, ctx, e| {
 
 ## Click callbacks
 
-`soulshale_plugin::click_callback(uses, ttl_seconds, player, f)` (players 1.21, Paper's
+`soulshale_plugin::click_callback(uses, ttl_seconds, player, f)` (players 1.22, Paper's
 `ClickEvent.callback`) returns the id of a custom click action; a text whose click event is
 `{"action":"custom","id":<id>}` runs `f` when a player clicks it, on the player's owner. It
 runs at most `uses` times (0: any number), ends after `ttl_seconds` (0: never) and, with a

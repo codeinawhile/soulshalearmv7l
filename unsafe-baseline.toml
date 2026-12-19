@@ -9,7 +9,7 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-# 60: + the click callback (`players` 1.21).
+# 60: + the click callback (`players` 1.22).
 # 62: + the chat renderer callback and its setter (`events` 1.36).
 "crates/soulshale-abi" = 62
 "crates/soulshale-base" = 17

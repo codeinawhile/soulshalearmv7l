@@ -9,7 +9,7 @@ use super::prelude::*;
 
 decl! {
     types {
-        /// Since 1.21. Runs when a player clicks a text with the action of a click callback
+        /// Since 1.22. Runs when a player clicks a text with the action of a click callback
         /// ([`Players::click_callback`]); `payload` is the click's payload as SNBT, empty
         /// without one.
         pub type ClickCallbackFn = unsafe extern "C" fn(
@@ -151,6 +151,17 @@ decl! {
             BODY = 6,
             /// `saddle`.
             SADDLE = 7,
+        }
+        /// Since 1.21. Bits of the `flags` of [`Players::lookup_profile`].
+        pub mod profile_flag: u32 {
+            /// Also the profile's properties with the skin (`textures`): in online mode
+            /// fetched from the session server when the server has none of the player
+            /// (Paper's `complete(true)`).
+            TEXTURES = 1,
+            /// Only what the server knows already (online players, its user cache and its
+            /// cache of earlier lookups), never a request to the services (Paper's
+            /// `completeFromCache`); allowed on every thread.
+            CACHED = 2,
         }
     }
     structs {
@@ -368,7 +379,7 @@ decl! {
             /// Bits of [`position_flag`].
             pub flags: u32,
         }
-        /// Since 1.21. A click callback ([`Players::click_callback`]).
+        /// Since 1.22. A click callback ([`Players::click_callback`]).
         pub struct ClickCallbackSpec {
             /// Size of this record in bytes.
             pub size: u32,
@@ -395,6 +406,11 @@ decl! {
             /// Its name as the server's user cache, operator, whitelist or ban lists know it;
             /// empty when none does.
             pub name: Str,
+            /// Since 1.21. When the server last saw it, in milliseconds since the Unix epoch:
+            /// now for an online player, else its last login as the user cache keeps it (for a
+            /// month, Vanilla's `expiresOn`); 0 when unknown. `play_times` reads the exact
+            /// times from its saved data. Present when `size` covers it.
+            pub last_seen: i64,
         }
     }
 }
@@ -403,7 +419,7 @@ output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "soulshale.players" (1, 21), export soulshale_players {
+    pub interface Players = "soulshale.players" (1, 22), export soulshale_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -620,7 +636,28 @@ interface! {
         /// Since 1.20. The online player's current item use hand (one of `hand`, -1 if
         /// idle). Available in packet callbacks without borrowing the player's world.
         fn item_use_hand(plugin: PluginId, player: Uuid) -> i32 [global];
-        /// Since 1.21. Registers a click callback (Paper's `ClickEvent.callback`) and writes
+        /// Since 1.21. A player by name as the server knows it, without a request to the
+        /// services (Bukkit's `getOfflinePlayerIfCached`): an online player first, else the
+        /// user cache, operator, whitelist and ban lists (an exact spelling wins); one element,
+        /// also for a player without saved data. [`status::NOT_FOUND`] when none knows it.
+        fn find_known(plugin: PluginId, name: Str) -> Each<KnownPlayer> [global];
+        /// Since 1.21. Completes a profile by name, UUID or both (an empty name or the zero
+        /// UUID for none; Paper's `PlayerProfile.complete`): online players and the user cache
+        /// first; in online mode the account service resolves an unknown name and the session
+        /// server an unknown UUID and, with [`profile_flag::TEXTURES`], the skin. Found names
+        /// enter the user cache. In offline mode a name gets its offline UUID and nothing is
+        /// requested. Answers are cached (six hours, ten minutes for unknown accounts) and
+        /// requests rate-limited for the whole server. The profile is the session server's
+        /// JSON object: `{"id", "name", "properties"}` with the hyphenated UUID and
+        /// `properties` as `profile_properties` gives them, the format `set_profile` takes.
+        /// Waits for the services: call it from a background task or the plugin's own threads;
+        /// [`status::WRONG_OWNER`] from another callback unless [`profile_flag::CACHED`].
+        /// [`status::NOT_FOUND`] for an unknown account (or, cached only, one the server does
+        /// not know), [`status::LIMIT`] when rate-limited, [`status::ERROR`] when the services
+        /// do not answer, [`status::INVALID_ARGUMENT`] without name and UUID, for an invalid
+        /// player name or unknown flags.
+        fn lookup_profile(plugin: PluginId, name: Str, id: Uuid, flags: u32) -> Str [global];
+        /// Since 1.22. Registers a click callback (Paper's `ClickEvent.callback`) and writes
         /// its id: a text whose click event is `{"action":"custom","id":"soulshale:callback/<id>"}`
         /// (the id in decimal) runs `run` when a player clicks it, on the player's owner with a
         /// read-only view of its world, like a `PLAYER_CUSTOM_CLICK` handler; such clicks fire

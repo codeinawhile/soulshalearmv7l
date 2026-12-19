@@ -8,4 +8,4 @@ threading = "concurrent"
 # Nothing to do while nobody is online: the server may sleep with it (performance.sleep).
 sleep-safe = true
 uses = ["network"]
-description = "Far-away terrain for players with the Distant Horizons mod (3.4), from the chunks the world has."
+description = "Far-away terrain for players with the Distant Horizons mod (3.4), generating the missing chunks in the background."
