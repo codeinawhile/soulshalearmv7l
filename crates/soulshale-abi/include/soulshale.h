@@ -325,6 +325,10 @@ typedef struct SoulGenStepMask SoulGenStepMask;
 typedef struct SoulGenChunk SoulGenChunk;
 typedef struct SoulGenBlockEntity SoulGenBlockEntity;
 typedef struct SoulGeneratorSpec SoulGeneratorSpec;
+typedef struct SoulDensityFunctionSpec SoulDensityFunctionSpec;
+typedef struct SoulDensityInstance SoulDensityInstance;
+typedef struct SoulDensityGrid SoulDensityGrid;
+typedef struct SoulGenDensity SoulGenDensity;
 typedef struct SoulPopulatorSpec SoulPopulatorSpec;
 typedef struct SoulPlayerDataWorld SoulPlayerDataWorld;
 typedef struct SoulPlayerDataSpec SoulPlayerDataSpec;
@@ -540,6 +544,9 @@ typedef struct SoulItemsMut_SlotContent { SoulSlotContent *ptr; size_t len; } So
 typedef struct SoulItemsMut_Value { SoulValue *ptr; size_t len; } SoulItemsMut_Value;
 
 /** A caller-owned array the callee fills. */
+typedef struct SoulItemsMut_f32 { float *ptr; size_t len; } SoulItemsMut_f32;
+
+/** A caller-owned array the callee fills. */
 typedef struct SoulItemsMut_f64 { double *ptr; size_t len; } SoulItemsMut_f64;
 
 /** A caller-owned array the callee fills. */
@@ -592,6 +599,9 @@ typedef struct SoulListSink_FeatureBlock { uint32_t size; void *state; void (*pu
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_GameInfo { uint32_t size; void *state; void (*push)(void *state, const SoulGameInfo *item); } SoulListSink_GameInfo;
+
+/** Receives a list one element after another. */
+typedef struct SoulListSink_GenDensity { uint32_t size; void *state; void (*push)(void *state, const SoulGenDensity *item); } SoulListSink_GenDensity;
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_GoalInfo { uint32_t size; void *state; void (*push)(void *state, const SoulGoalInfo *item); } SoulListSink_GoalInfo;
@@ -892,6 +902,33 @@ typedef SoulStatus (*SoulPlayerDataKnownFn)(void *user, const SoulListSink_Uuid 
  * answers until then (also after the plugin's `disable`, which comes first).
  */
 typedef void (*SoulPlayerDataCloseFn)(void *user);
+
+/**
+ * Since 1.8. Creates the instance of a density function type for one world and writes
+ * it with its bounds to `out` (`size` set by the host). The world record is valid only
+ * during the call.
+ */
+typedef SoulStatus (*SoulDensityCreateFn)(void *user, const SoulGenWorld *world, SoulDensityInstance *out);
+
+/**
+ * Since 1.8. Destroys a density function instance.
+ */
+typedef void (*SoulDensityDestroyFn)(void *instance);
+
+/**
+ * Since 1.8. Writes the values of a density function instance at the points of `grid`
+ * to `out` (one per point, in the grid's order). Each value is a pure function of the
+ * position: the same point gives the same value in every call. Called from many world
+ * generation threads at once; the grid and `out` are valid only during the call.
+ */
+typedef SoulStatus (*SoulDensitySampleFn)(void *instance, const SoulDensityGrid *grid, SoulItemsMut_f32 out);
+
+/**
+ * Since 1.8. Pushes the named density functions of the built-in generator that plugin
+ * density functions replace for a generator instance (each `GenDensity` is copied
+ * during the push), asked once after `steps`.
+ */
+typedef SoulStatus (*SoulGeneratorDensitiesFn)(void *instance, const SoulListSink_GenDensity *out);
 
 /**
  * Since 1.2. Writes a plugin's report about a hang into `sink` (see
@@ -10164,6 +10201,143 @@ struct SoulGeneratorSpec {
      * Since 1.5. Takes precedence over `populate` when present.
      */
     SoulGeneratorPopulateDataFn populate_with_data;
+    /**
+     * Since 1.8. The named density functions plugin density functions replace in the
+     * built-in parts of an instance; null: none. Only for instances with built-in
+     * parts.
+     */
+    SoulGeneratorDensitiesFn densities;
+};
+
+/**
+ * Since 1.8. A density function type `<plugin>:<name>`: a terrain or climate function
+ * the built-in generator samples like its own (`GenDensity`).
+ */
+struct SoulDensityFunctionSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Its name in the plugin's namespace (lowercase letters, digits, `_`, `-`, `.`,
+     * `/`).
+     */
+    SoulStr name;
+    /**
+     * Passed to `create`; never freed.
+     */
+    void *user;
+    /**
+     * Creates the instance of a world.
+     */
+    SoulDensityCreateFn create;
+    /**
+     * Destroys an instance.
+     */
+    SoulDensityDestroyFn destroy;
+    /**
+     * Samples an instance on a grid of points.
+     */
+    SoulDensitySampleFn sample;
+};
+
+/**
+ * Since 1.8. The instance of a density function type for one world.
+ */
+struct SoulDensityInstance {
+    /**
+     * Size of this record in bytes (set by the host).
+     */
+    uint32_t size;
+    /**
+     * Passed to `sample` and `destroy`.
+     */
+    void *instance;
+    /**
+     * The least value it can have (finite).
+     */
+    float min;
+    /**
+     * The greatest value it can have (finite, at least `min`). The built-in generator
+     * skips sampling where the bounds show a result cannot change, so values outside
+     * them generate wrong terrain.
+     */
+    float max;
+    /**
+     * The axes its value depends on (`density_axis` bits): along the others it is
+     * sampled once per column or plane.
+     */
+    uint32_t axes;
+};
+
+/**
+ * Since 1.8. A regular grid of block positions: `count_x × count_y × count_z` points from
+ * (`min_x`, `min_y`, `min_z`) in steps of `step_x`, `step_y`, `step_z` blocks. Values are
+ * in the order Y fastest, then X, then Z: index `(z * count_x + x) * count_y + y`.
+ */
+struct SoulDensityGrid {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * X of the first point.
+     */
+    int32_t min_x;
+    /**
+     * Y of the first point.
+     */
+    int32_t min_y;
+    /**
+     * Z of the first point.
+     */
+    int32_t min_z;
+    /**
+     * Blocks between points along X (positive).
+     */
+    int32_t step_x;
+    /**
+     * Blocks between points along Y (positive).
+     */
+    int32_t step_y;
+    /**
+     * Blocks between points along Z (positive).
+     */
+    int32_t step_z;
+    /**
+     * Points along X (at least 1).
+     */
+    uint32_t count_x;
+    /**
+     * Points along Y (at least 1).
+     */
+    uint32_t count_y;
+    /**
+     * Points along Z (at least 1).
+     */
+    uint32_t count_z;
+};
+
+/**
+ * Since 1.8. A named density function of the built-in generator and the plugin density
+ * function that replaces it.
+ */
+struct SoulGenDensity {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * What it replaces: a field of the noise router (`final_density`, `depth`,
+     * `continents`, ...) or a `worldgen/density_function` entry the noise settings use
+     * (`minecraft:overworld/offset`), wherever it is used.
+     */
+    SoulStr target;
+    /**
+     * The density function type (`<plugin>:<name>`, registered with
+     * `density_function`).
+     */
+    SoulStr function;
 };
 
 /**
@@ -14048,7 +14222,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 7
+#define SOUL_SLOTS_MINOR 8
 struct SoulSlots {
     uint32_t size;
     uint16_t major;
@@ -14089,6 +14263,12 @@ struct SoulSlots {
      * `status::INVALID_ARGUMENT` for a record of another call.
      */
     SoulStatus (*mark_post_processing)(SoulPluginId plugin, const SoulGenChunk *chunk, SoulItems_BlockPos positions);
+    /**
+     * Since 1.8. Registers the density function type `<plugin>:<name>` (`load` only), which
+     * generators use instead of named density functions of the built-in generator
+     * (`GeneratorSpec::densities`); `status::ERROR` when the name is taken.
+     */
+    SoulStatus (*density_function)(SoulPluginId plugin, const SoulDensityFunctionSpec *spec);
 };
 
 /**
@@ -16772,6 +16952,14 @@ struct SoulTrim {
  */
 #define SOUL_GENERATOR_FLAG_REPLACE 1u
 #define SOUL_GENERATOR_FLAG_BLOCK_ENTITIES 2u
+
+/**
+ * Since 1.8. The axes a density function's value depends on
+ * (`DensityInstance::axes`).
+ */
+#define SOUL_DENSITY_AXIS_X 1u
+#define SOUL_DENSITY_AXIS_Y 2u
+#define SOUL_DENSITY_AXIS_Z 4u
 
 /**
  * Limits of hosting.

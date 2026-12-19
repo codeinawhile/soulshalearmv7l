@@ -23,8 +23,8 @@ use soulshale_abi::{self as abi, ItemsMut};
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
 use soulshale_chunk::slots::{
-    ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, FeatureSteps, Neighbours, ProtoChunk,
-    TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
+    ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource, FeatureSteps, Neighbours,
+    PluginDensity, ProtoChunk, TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
 };
 use soulshale_chunk::{Biomes, PalettedContainer, Section};
 use soulshale_data::block::BlockState;
@@ -99,7 +99,7 @@ pub fn create_named(
         ));
     };
     log::info!("Plugin {} generates {}", named.plugin(), world.dimension);
-    PluginGenerator::create(instance, world, built_in)
+    PluginGenerator::create(instance, world, &generator_world(world, name, id), built_in)
 }
 
 impl ChunkGeneratorProvider for PluginGeneratorProvider {
@@ -117,7 +117,12 @@ impl ChunkGeneratorProvider for PluginGeneratorProvider {
             self.generator.plugin(),
             world.dimension
         );
-        PluginGenerator::create(instance, world, &*self.fallback)
+        PluginGenerator::create(
+            instance,
+            world,
+            &generator_world(world, "", ""),
+            &*self.fallback,
+        )
     }
 }
 
@@ -163,7 +168,7 @@ fn feature_steps(built_in: u32) -> Option<FeatureSteps> {
 
 /// The generator of one world, created by a plugin.
 struct PluginGenerator {
-    inner: GeneratorInstance,
+    inner: Arc<GeneratorInstance>,
     world: WorldInfo,
     /// The world's built-in generator, for the built-in parts.
     built_in: Option<Arc<dyn ChunkGenerator>>,
@@ -180,14 +185,15 @@ impl std::fmt::Debug for PluginGenerator {
 
 impl PluginGenerator {
     /// The adapter of a created instance; creates the world's built-in generator when the
-    /// instance has built-in parts.
+    /// instance has built-in parts, with the plugin's density functions.
     fn create(
         inner: GeneratorInstance,
         world: &WorldInfo,
+        generator_world: &GeneratorWorld<'_>,
         built_in: &dyn ChunkGeneratorProvider,
     ) -> Result<Arc<dyn ChunkGenerator>, String> {
         let mut generator = PluginGenerator {
-            inner,
+            inner: Arc::new(inner),
             world: world.clone(),
             built_in: None,
         };
@@ -198,7 +204,29 @@ impl PluginGenerator {
                 generator.inner.plugin(),
                 world.dimension,
             );
-            generator.built_in = Some(built_in.create(world)?);
+            let densities: Vec<PluginDensity> = generator
+                .inner
+                .densities(generator_world)?
+                .into_iter()
+                .map(|density| {
+                    log::info!(
+                        "{}: plugin density function {} replaces {}",
+                        world.dimension,
+                        density.function(),
+                        density.target()
+                    );
+                    let (min, max) = density.bounds();
+                    PluginDensity {
+                        target: density.target().to_owned(),
+                        function: density.function().to_owned(),
+                        min,
+                        max,
+                        axes: u8::try_from(density.axes()).unwrap_or(0b111),
+                        source: Arc::new(DensityFromPlugin(density)),
+                    }
+                })
+                .collect();
+            generator.built_in = Some(built_in.create_with_densities(world, &densities)?);
         }
         let generator = Arc::new(generator);
         generator.share_biomes();
@@ -846,6 +874,33 @@ impl soulshale_chunk::slots::CustomBiomes for PluginBiomes {
         match self.0.upgrade() {
             Some(generator) => generator.cell_biomes(quarts, out),
             None => out.fill(0),
+        }
+    }
+}
+
+/// A plugin density function as the built-in generator samples it.
+#[derive(Debug)]
+struct DensityFromPlugin(soulshale_plugin_host::PluginDensity);
+
+impl DensitySource for DensityFromPlugin {
+    fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]) {
+        let count = count.map(|c| u32::try_from(c).unwrap_or(0));
+        let grid = abi::slots::DensityGrid {
+            size: abi::size_of::<abi::slots::DensityGrid>(),
+            min_x: min[0],
+            min_y: min[1],
+            min_z: min[2],
+            step_x: step[0],
+            step_y: step[1],
+            step_z: step[2],
+            count_x: count[0],
+            count_y: count[1],
+            count_z: count[2],
+        };
+        if !self.0.sample(&grid, out) {
+            // The generator failed and its step is dropped: values within the bounds keep
+            // the rest of the step well-defined until then.
+            out.fill(self.0.bounds().0);
         }
     }
 }

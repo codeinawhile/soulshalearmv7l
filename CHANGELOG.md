@@ -86,6 +86,9 @@ version shows its section.
 - Native plugins can use all of Paper's command argument types, such as worlds, registry
   entries, colours, ranges, item and block predicates, signed messages and player profiles.
   A removed plugin command can be registered again with a new syntax.
+- World generators can shape the server's own terrain and climate with density functions
+  computed by the plugin, so caves, aquifers, ore veins, surface rules and structures follow
+  the plugin's terrain.
 
 ### Fixes
 
