@@ -7,6 +7,7 @@ use soulshale_abi::{self as abi, Location, Uuid, Vec3};
 
 use crate::ctx::Ctx;
 use crate::entity::EntityMut;
+use crate::entity_view::EntityView;
 use crate::error::Result;
 use crate::item::ItemStack;
 use crate::props::Props;
@@ -213,6 +214,13 @@ impl Player {
     /// Sends it a packet body (id as `VarInt`, then the fields).
     pub fn send_packet(&self, body: &[u8]) -> Result<()> {
         raw::network::send(self.0, body, 0)
+    }
+
+    /// Shows it the real entity with network id `entity` ([`crate::prop::NETWORK_ID`]) as
+    /// `view` says; [`EntityView::default`] shows it as it is again. A new view of this plugin
+    /// replaces its old one.
+    pub fn entity_view(&self, entity: i32, view: &EntityView) -> Result<()> {
+        raw::client::entity_view(self.0, entity, &view.nbt()?)
     }
 }
 

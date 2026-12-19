@@ -152,6 +152,7 @@ const GAME_LAYERS: &[(&str, &[&str])] = &[
             "effect",
             "elytra",
             "enchant",
+            "entity_view",
             "experience_orb",
             "firework",
             "fishing",

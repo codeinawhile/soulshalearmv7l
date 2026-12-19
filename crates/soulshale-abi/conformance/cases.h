@@ -7025,6 +7025,17 @@ static SoulStatus conf_call_Client_request_cookie(ConfCall *c, const void *table
     return conf_done(c, t->request_cookie(c->plugin, a1, a2));
 }
 
+static SoulStatus conf_call_Client_entity_view(ConfCall *c, const void *table) {
+    const SoulClient *t = (const SoulClient *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    int32_t a2;
+    a2 = (int32_t)conf_int(c, sizeof(int32_t));
+    SoulBytes a3;
+    a3 = conf_bytes(c);
+    return conf_done(c, t->entity_view(c->plugin, a1, a2, a3));
+}
+
 static SoulStatus conf_call_Structures_load(ConfCall *c, const void *table) {
     const SoulStructures *t = (const SoulStructures *)table;
     SoulBytes a1;
@@ -7582,7 +7593,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 592
+#define CONF_FUNCTIONS 593
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8127,6 +8138,7 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {28, "server_links", offsetof(SoulClient, server_links), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_Client_server_links},
     {28, "chat_completions", offsetof(SoulClient, chat_completions), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_Client_chat_completions},
     {28, "request_cookie", offsetof(SoulClient, request_cookie), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Client_request_cookie},
+    {28, "entity_view", offsetof(SoulClient, entity_view), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_Client_entity_view},
     {29, "load", offsetof(SoulStructures, load), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_Structures_load},
     {29, "save", offsetof(SoulStructures, save), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_BYTES_OUT, conf_call_Structures_save},
     {29, "find", offsetof(SoulStructures, find), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Structures_find},
