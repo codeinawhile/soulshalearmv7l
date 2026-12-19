@@ -184,6 +184,19 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
     Scenario {
+        name: "cramming",
+        title: "Entity cramming: 1 000 pigs in a 1 × 2 pit",
+        what: "1 000 pigs summoned into a closed 1 × 2 stone pit three blocks high, the \
+               max_entity_cramming game rule 0 so none die (every pig pushes and is pushed by \
+               all the others in its box each tick, collisions, tracking for one player).",
+        servers: WORLD_SERVERS,
+        headline: ("mean MSPT", "ms", Better::Lower),
+        kind: Kind::Built {
+            setup: cramming,
+            cycle: None,
+        },
+    },
+    Scenario {
         name: "villagers",
         title: "Village: 400 villagers with beds and job sites",
         what: "400 villagers on a walled 96 × 96 platform, each with a bed and a job site \

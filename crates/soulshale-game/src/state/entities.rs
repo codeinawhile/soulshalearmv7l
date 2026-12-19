@@ -230,10 +230,21 @@ pub fn is_position_entity_ticking(
     store: &EntityStore,
     pos: Vec3,
 ) -> bool {
-    let (x, z) = (
+    is_chunk_entity_ticking(
+        chunks,
+        store,
         soulshale_base::math::floor(pos.x) >> 4,
         soulshale_base::math::floor(pos.z) >> 4,
-    );
+    )
+}
+
+/// [`is_position_entity_ticking`] for the chunk `x`, `z`.
+pub fn is_chunk_entity_ticking(
+    chunks: &soulshale_world::chunks::Chunks,
+    store: &EntityStore,
+    x: i32,
+    z: i32,
+) -> bool {
     store.is_chunk_ticking(x, z)
         && chunks.in_entity_ticking_range(soulshale_base::ChunkPos::new(x, z))
 }
