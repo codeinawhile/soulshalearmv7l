@@ -519,15 +519,17 @@ impl Engine {
                     if line.parsed.stages.is_empty() && !is_custom_command(line.parsed.command) {
                         self.cost();
                         run_command(line, &source, Mods::default(), env);
-                    } else if let Some((sources, mods)) = self.contexts(
-                        line,
-                        0,
-                        &source,
-                        vec![CommandSource::clone(&source)],
-                        Mods::default(),
-                        &frame,
-                        env,
-                    ) && self.quota > 0
+                    } else if !self.tests_inline(line, &source, &frame, env)
+                        && let Some((sources, mods)) = self.contexts(
+                            line,
+                            0,
+                            &source,
+                            vec![CommandSource::clone(&source)],
+                            Mods::default(),
+                            &frame,
+                            env,
+                        )
+                        && self.quota > 0
                     {
                         self.execute_all(line, sources, mods, env);
                     }
@@ -776,6 +778,69 @@ impl Engine {
             sources = vec![returning];
         }
         Some((sources, mods))
+    }
+
+    /// A line whose modifiers are all `execute if|unless` tests, for the one source of a
+    /// function: [`Engine::contexts`] then [`Engine::execute_all`] (or the function call)
+    /// without a source list. A dropped source still costs the remaining tests, as it does
+    /// there. `false`: not such a line, nothing done.
+    fn tests_inline(
+        &mut self,
+        line: &Line,
+        source: &CommandSource,
+        frame: &Frame,
+        env: &mut Env<'_>,
+    ) -> bool {
+        let parsed = &line.parsed;
+        if self.fork_limit <= 1
+            || !parsed.stages.iter().all(|st| {
+                st.modifier
+                    .is_none_or(|m| matches!(m, CommandId::Execute(ExecuteOp::Test { .. })))
+            })
+        {
+            return false;
+        }
+        let mut mods = Mods::default();
+        let mut kept = true;
+        for (stage, st) in parsed.stages.iter().enumerate() {
+            if st.forks {
+                mods.forked = true;
+            }
+            let Some(CommandId::Execute(ExecuteOp::Test { condition, unless })) = st.modifier
+            else {
+                continue;
+            };
+            self.cost();
+            if !kept {
+                continue;
+            }
+            let tested = env.at(source.world, |env| {
+                line.prepared
+                    .as_deref()
+                    .and_then(|p| p.test(stage, source, env))
+                    .unwrap_or_else(|| execute::test(condition, &st.args, source, env))
+            });
+            match tested {
+                Ok(count) => kept = (count > 0) != unless,
+                Err(e) => {
+                    handle_error(source, env, &e, mods.forked);
+                    if !mods.forked {
+                        return true;
+                    }
+                    kept = false;
+                }
+            }
+        }
+        if !kept {
+            return true;
+        }
+        if is_custom_command(parsed.command) {
+            self.custom_command(parsed.command, line, source, mods, frame, env);
+        } else if self.quota > 0 {
+            self.cost();
+            run_command(line, source, mods, env);
+        }
+        true
     }
 
     /// `ExecuteCommand` for each source in order, up to the quota.

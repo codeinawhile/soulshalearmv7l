@@ -62,21 +62,23 @@ impl<'a> Holder<'a> {
     }
 
     /// `getFeedbackDisplayName`, as it is now.
-    pub fn display(&self, global: &crate::Parts<'_>) -> Component {
+    pub fn display(&self, env: &Env<'_>) -> Component {
         let hover = || HoverEvent::ShowText(Component::text(&*self.name));
         match &self.shown {
             Shown::Name => Component::text(&*self.name),
-            Shown::Entity(t) => t.display(global).hover(hover()),
-            Shown::Source(e) => e.display(global).hover(hover()),
+            Shown::Entity(t) => select::with_names(t, env)
+                .display(env.global)
+                .hover(hover()),
+            Shown::Source(e) => e.display(env.global).hover(hover()),
         }
     }
 
     /// `getDisplayName`: what a `displayAutoUpdate` objective shows (none for a plain name).
-    pub fn score_display(&self, global: &crate::Parts<'_>) -> Option<Component> {
+    pub fn score_display(&self, env: &Env<'_>) -> Option<Component> {
         match &self.shown {
             Shown::Name => None,
-            Shown::Entity(t) => Some(t.display(global)),
-            Shown::Source(e) => Some(e.display(global)),
+            Shown::Entity(t) => Some(select::with_names(t, env).display(env.global)),
+            Shown::Source(e) => Some(e.display(env.global)),
         }
     }
 }
@@ -88,10 +90,7 @@ fn auto_displays(env: &Env<'_>, auto: bool, holders: &[Holder<'_>]) -> Vec<Optio
     if !auto {
         return Vec::new();
     }
-    holders
-        .iter()
-        .map(|h| h.score_display(env.global))
-        .collect()
+    holders.iter().map(|h| h.score_display(env)).collect()
 }
 
 fn missing(name: &str) -> CommandError {
@@ -113,7 +112,8 @@ pub fn holders<'a>(
         return Err(missing(name));
     };
     let found = match arg {
-        ScoreHolderArg::Selector(selector) => select::optional(env, source, selector)?
+        // Names are made when a holder is shown ([`Holder::display`]).
+        ScoreHolderArg::Selector(selector) => select::optional_unnamed(env, source, selector)?
             .into_iter()
             .map(Holder::of)
             .collect(),
@@ -706,7 +706,7 @@ fn list_tracked_player_scores(
             env.global,
             t(
                 "commands.scoreboard.players.list.entity.empty",
-                vec![c(holder.display(env.global))],
+                vec![c(holder.display(env))],
             ),
             false,
         );
@@ -715,7 +715,7 @@ fn list_tracked_player_scores(
             env.global,
             t(
                 "commands.scoreboard.players.list.entity.success",
-                vec![c(holder.display(env.global)), Arg::Int(n)],
+                vec![c(holder.display(env)), Arg::Int(n)],
             ),
             false,
         );
@@ -748,10 +748,7 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     {
         return Ok(value);
     }
-    let display = target.map_or_else(
-        || Component::text(&*holder),
-        |t| Holder::of(t).display(env.global),
-    );
+    let display = target.map_or_else(|| Component::text(&*holder), |t| Holder::of(t).display(env));
     let Some(value) = value else {
         return Err(CommandError::new(
             "commands.scoreboard.players.get.null",
@@ -812,7 +809,7 @@ fn set_add_remove_score(
         tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.set.success.single",
-                vec![c(objective), c(h.display(env.global)), Arg::Int(amount)],
+                vec![c(objective), c(h.display(env)), Arg::Int(amount)],
             ),
             None => t(
                 "commands.scoreboard.players.set.success.multiple",
@@ -827,7 +824,7 @@ fn set_add_remove_score(
                 vec![
                     Arg::Int(amount),
                     c(objective),
-                    c(h.display(env.global)),
+                    c(h.display(env)),
                     Arg::Int(total),
                 ],
             ),
@@ -858,7 +855,7 @@ fn reset_scores(
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             "commands.scoreboard.players.reset.all.single",
-            vec![c(h.display(env.global))],
+            vec![c(h.display(env))],
         ),
         None => t(
             "commands.scoreboard.players.reset.all.multiple",
@@ -888,7 +885,7 @@ fn reset_score(
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             "commands.scoreboard.players.reset.specific.single",
-            vec![c(objective), c(h.display(env.global))],
+            vec![c(objective), c(h.display(env))],
         ),
         None => t(
             "commands.scoreboard.players.reset.specific.multiple",
@@ -941,7 +938,7 @@ fn enable_trigger(
         |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.enable.success.single",
-                vec![c(objective), c(h.display(env.global))],
+                vec![c(objective), c(h.display(env))],
             ),
             None => t(
                 "commands.scoreboard.players.enable.success.multiple",
@@ -980,7 +977,7 @@ fn set_score_display(
         None => tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.display.name.clear.success.single",
-                vec![c(h.display(env.global)), c(objective)],
+                vec![c(h.display(env)), c(objective)],
             ),
             None => t(
                 "commands.scoreboard.players.display.name.clear.success.multiple",
@@ -990,7 +987,7 @@ fn set_score_display(
         Some(d) => tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.display.name.set.success.single",
-                vec![c(d), c(h.display(env.global)), c(objective)],
+                vec![c(d), c(h.display(env)), c(objective)],
             ),
             None => t(
                 "commands.scoreboard.players.display.name.set.success.multiple",
@@ -1025,7 +1022,7 @@ fn set_score_number_format(
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             &format!("commands.scoreboard.players.display.numberFormat.{kind}.success.single"),
-            vec![c(h.display(env.global)), c(objective)],
+            vec![c(h.display(env)), c(objective)],
         ),
         None => t(
             &format!("commands.scoreboard.players.display.numberFormat.{kind}.success.multiple"),
@@ -1110,7 +1107,7 @@ fn perform_operation(
     tracker.feedback(source, env, true, true, None, |one, n, total| match one {
         Some(h) => t(
             "commands.scoreboard.players.operation.success.single",
-            vec![c(objective), c(h.display(env.global)), Arg::Int(total)],
+            vec![c(objective), c(h.display(env)), Arg::Int(total)],
         ),
         None => t(
             "commands.scoreboard.players.operation.success.multiple",

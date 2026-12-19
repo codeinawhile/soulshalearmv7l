@@ -161,6 +161,21 @@ Bedrock frontend maps the same calls to its own protocol.
 | The player's own display | `show_health`, `show_experience`, `camera`, `clear_title`, `show_screen`, `look_at`, `show_op_level` | one-shot |
 | Maps, cookies, links, completions | `map_update`, `store_cookie`, `request_cookie` (answer: `event::CookieResponse`), `server_links`, `chat_completions` | one-shot |
 
+The typed view is `PlayerView` (one player: `PlayerView::of(uuid)` or `player.view()`,
+several: `PlayerView::for_all(&uuids)`): fake blocks and signs, block entity data, block damage,
+level events, equipment per viewer, animations (`hurt`), shown effects, health and experience,
+camera, `look_at`, a border of their own (`view::Border`), hiding and showing entities, and tab
+list entries (`TabEntry`, with `skin`, `display_name`, `order`, `latency`, `game_mode`). A view
+of nobody sends nothing; `TabEntry::show_everyone` shows an entry to every player. A
+`FakeEntity` is removed when it is dropped:
+
+```rust
+let npc = FakeEntity::builder(Key::of("minecraft:text_display")?, at).nbt(&nbt).spawn()?;
+npc.show(&player.view())?;
+player.view().block(pos, BlockState::parse("minecraft:gold_block")?)?;
+player.view().border(Some(&view::Border::new(0.0, 0.0, 64.0).resize_to(16.0, 200)))?;
+```
+
 Handles (bars, boards, fake entities, tab entries) belong to the plugin that made them: another
 plugin's handle is `NOT_FOUND`, and the host takes them from every viewer when the plugin releases
 them or is disabled. A fake entity's network id comes from the server's counter, so it never

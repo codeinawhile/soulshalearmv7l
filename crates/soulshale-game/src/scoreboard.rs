@@ -708,21 +708,15 @@ impl HolderScores {
         Some(self.0.remove(i).1)
     }
 
-    /// The score in an objective, made when missing, and whether it is new.
-    #[allow(
-        clippy::expect_used,
-        reason = "the index was found or inserted just above"
-    )]
-    fn entry(&mut self, objective: &str) -> (&mut Score, bool) {
-        let (i, new) = match self.find(objective) {
+    /// Where the score in an objective is, made when missing, and whether it is new.
+    fn slot(&mut self, objective: &str) -> (usize, bool) {
+        match self.find(objective) {
             Ok(i) => (i, false),
             Err(i) => {
                 self.0.insert(i, (objective.to_owned(), Score::default()));
                 (i, true)
             }
-        };
-        let (_, score) = self.0.get_mut(i).expect("the index is in range");
-        (score, new)
+        }
     }
 }
 
@@ -972,10 +966,16 @@ impl Scoreboard {
         (source, source_objective): (&str, &str),
         f: impl FnOnce(i32, i32) -> Result<i32, E>,
     ) -> Result<i32, E> {
-        let a = self.score_entry(target, target_objective).0.value;
-        let b = self.score_entry(source, source_objective).0.value;
+        let (mut at, _) = self.score_slot(target, target_objective);
+        let a = self.score_at(at).value;
+        let (from, new) = self.score_slot(source, source_objective);
+        let b = self.score_at(from).value;
+        if new && from.0 == at.0 {
+            // The new score moved the target's within the same holder.
+            at = self.score_slot(target, target_objective).0;
+        }
         let value = f(a, b)?;
-        let (score, _) = self.score_entry(target, target_objective);
+        let score = self.score_at(at);
         if score.value != value {
             score.value = value;
             self.score_changed(target, target_objective);
@@ -984,8 +984,28 @@ impl Scoreboard {
     }
 
     /// Creates the score if missing (unsynced like Vanilla's `getOrCreate`) and returns it.
-    #[allow(clippy::expect_used, reason = "inserted just above when missing")]
     fn score_entry(&mut self, holder: &str, objective: &str) -> (&mut Score, bool) {
+        let (at, new) = self.score_slot(holder, objective);
+        (self.score_at(at), new)
+    }
+
+    /// The score at a place of [`Scoreboard::score_slot`].
+    #[allow(
+        clippy::expect_used,
+        reason = "places come from score_slot just before"
+    )]
+    fn score_at(&mut self, (i, j): (usize, usize)) -> &mut Score {
+        self.holder_scores
+            .get_mut(i)
+            .and_then(|(_, scores)| scores.0.get_mut(j))
+            .map(|(_, score)| score)
+            .expect("the place of a score")
+    }
+
+    /// Where a score is (holder, objective position), created if missing (unsynced like
+    /// Vanilla's `getOrCreate`), and whether it is new.
+    #[allow(clippy::expect_used, reason = "inserted just above when missing")]
+    fn score_slot(&mut self, holder: &str, objective: &str) -> ((usize, usize), bool) {
         let i = if let Some(&i) = self.holder_index.get(holder) {
             i
         } else {
@@ -1000,7 +1020,8 @@ impl Scoreboard {
             .holder_scores
             .get_mut(i)
             .expect("the holder's scores are at its index");
-        scores.entry(objective)
+        let (j, new) = scores.slot(objective);
+        ((i, j), new)
     }
 
     /// A holder's scores.

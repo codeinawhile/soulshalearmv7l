@@ -124,9 +124,11 @@ pub fn source_names(ents: &Entities, env: &Env<'_>, source: &DamageSource) -> So
     let remote_life = remote.map_or(0, |r| r.life);
     let responsible = name(source.responsible_player).map(|a| a.name);
     SourceNames {
-        responsible: responsible.or_else(|| remote_name.as_ref().map(|a| a.name.clone())),
-        cause: name(source.cause).or(remote_name),
-        direct: name(source.direct).map(|a| a.name),
+        responsible: responsible
+            .or_else(|| remote_name.as_ref().map(|a| a.name.clone()))
+            .map(Box::new),
+        cause: name(source.cause).or(remote_name).map(Box::new),
+        direct: name(source.direct).map(|a| Box::new(a.name)),
         cause_id: network_id(source.cause),
         direct_id: network_id(source.direct),
         cause_uuid: uuid(source.cause).or(remote.map(|r| r.uuid)),
