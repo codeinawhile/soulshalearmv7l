@@ -61,6 +61,7 @@ use soulshale_abi::{self as abi, Status, status};
 
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
 pub use density::PluginDensity;
+pub use entity_views::EntityView;
 pub use events::{
     EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts,
     PlayerDeath, TextDecision,
@@ -71,7 +72,6 @@ pub use generator::{
 };
 pub use goals::PluginGoal;
 pub use loader::{Manifest, Threading};
-pub use entity_views::EntityView;
 pub use packets::{
     Around, PacketInterest, PacketProtocol, PacketStage, Peer, Protocol, Verdict, packet_id,
 };

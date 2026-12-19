@@ -123,7 +123,9 @@ pub fn entity_view(nbt: &Compound) -> Result<EntityView, String> {
             }
             "TicksFrozen" => {
                 let ticks = i32::try_from(int(key, tag)?.max(0)).unwrap_or(i32::MAX);
-                item(out, TICKS_FROZEN, serializer::INT, |o| write_varint(o, ticks));
+                item(out, TICKS_FROZEN, serializer::INT, |o| {
+                    write_varint(o, ticks)
+                });
             }
             "Pose" => {
                 let Tag::String(name) = tag else {
@@ -134,7 +136,9 @@ pub fn entity_view(nbt: &Compound) -> Result<EntityView, String> {
                     .iter()
                     .find(|(n, _)| n.eq_ignore_ascii_case(name))
                     .ok_or_else(|| format!("unknown pose {name}"))?;
-                item(out, POSE, serializer::POSE, |o| write_varint(o, pose_id(*pose)));
+                item(out, POSE, serializer::POSE, |o| {
+                    write_varint(o, pose_id(*pose))
+                });
             }
             _ => return Err(format!("{key} cannot be shown per viewer")),
         }

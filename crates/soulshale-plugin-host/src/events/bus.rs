@@ -421,7 +421,14 @@ impl Inner {
         let Some(takers) = batch_takers(list.iter().map(|s| (s.plugin, s.flags))) else {
             return false;
         };
-        self.fire_list(&list[..takers], kind, Scope::Local(world), None, false, event);
+        self.fire_list(
+            &list[..takers],
+            kind,
+            Scope::Local(world),
+            None,
+            false,
+            event,
+        );
         true
     }
 

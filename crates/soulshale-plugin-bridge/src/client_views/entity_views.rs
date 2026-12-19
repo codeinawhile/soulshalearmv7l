@@ -39,7 +39,9 @@ pub fn set(
         .plugins
         .set_entity_view(plugin, viewer, entity, view)
         .map_err(|code| match code {
-            soulshale_abi::status::LIMIT => Error::new(code, "the viewer has too many entity views"),
+            soulshale_abi::status::LIMIT => {
+                Error::new(code, "the viewer has too many entity views")
+            }
             code => Error::new(code, "entity views need the server's packet protocol"),
         })?;
     resend(global, viewer, entity);
