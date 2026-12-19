@@ -55,10 +55,8 @@ impl Plugin for Shop {
             hand.set_count(hand.count()? - PRICE)?;
             player.entity().set_slot("weapon.mainhand", &hand)?;
             player.give(&ItemStack::of("minecraft:diamond", 1)?)?;
-            let spent = player.entity().data_int("shop:spent")?.unwrap_or(0);
-            player
-                .entity()
-                .set_data_int("shop:spent", spent + PRICE_DATA)?;
+            let spent = player.entity().get_data::<i32>("shop:spent")?.unwrap_or(0);
+            player.entity().put_data("shop:spent", spent + PRICE_DATA)?;
             Ok(())
         })?;
         Ok(Shop { coin, title })
