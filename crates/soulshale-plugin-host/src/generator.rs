@@ -496,6 +496,39 @@ impl GeneratorInstance {
             .collect()
     }
 
+    /// The column the plugin starts a new world's spawn search at ([`slots::GeneratorSpawnFn`]);
+    /// `None` when it has none, chooses none, fails, failed before or names a column outside
+    /// the world (beyond Vanilla's 30 000 000 blocks).
+    pub fn spawn(&self) -> Option<abi::BlockPos> {
+        const MAX_HORIZONTAL: u32 = 30_000_000;
+        let spawn = self.spec.spawn?;
+        if self.broken.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut pos = abi::BlockPos { x: 0, y: 0, z: 0 };
+        let s = self.plugin.call_provider(|| {
+            // SAFETY: the instance comes from `create`; `pos` is valid for the call.
+            unsafe { spawn(self.instance.0, &raw mut pos) }
+        });
+        match s {
+            status::OK
+                if pos.x.unsigned_abs() <= MAX_HORIZONTAL
+                    && pos.z.unsigned_abs() <= MAX_HORIZONTAL =>
+            {
+                Some(pos)
+            }
+            status::NOT_FOUND => None,
+            _ => {
+                log::warn!(
+                    "Plugin {} could not choose the spawn of {} (status {s}); it is searched from chunk 0, 0",
+                    self.plugin.id(),
+                    self.dimension
+                );
+                None
+            }
+        }
+    }
+
     /// Whether the plugin answers biomes at single cells ([`Self::biomes_at`]).
     pub fn has_biomes_at(&self) -> bool {
         self.spec.biomes.is_some()
