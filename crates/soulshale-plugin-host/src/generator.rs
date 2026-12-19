@@ -497,8 +497,10 @@ impl GeneratorInstance {
     }
 
     /// The column the plugin starts a new world's spawn search at ([`slots::GeneratorSpawnFn`]);
-    /// `None` when it has none, chooses none, fails or failed before.
+    /// `None` when it has none, chooses none, fails, failed before or names a column outside
+    /// the world (beyond Vanilla's 30 000 000 blocks).
     pub fn spawn(&self) -> Option<abi::BlockPos> {
+        const MAX_HORIZONTAL: u32 = 30_000_000;
         let spawn = self.spec.spawn?;
         if self.broken.load(Ordering::Acquire) {
             return None;
@@ -509,7 +511,12 @@ impl GeneratorInstance {
             unsafe { spawn(self.instance.0, &raw mut pos) }
         });
         match s {
-            status::OK => Some(pos),
+            status::OK
+                if pos.x.unsigned_abs() <= MAX_HORIZONTAL
+                    && pos.z.unsigned_abs() <= MAX_HORIZONTAL =>
+            {
+                Some(pos)
+            }
             status::NOT_FOUND => None,
             _ => {
                 log::warn!(
