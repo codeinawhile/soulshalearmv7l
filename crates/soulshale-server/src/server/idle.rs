@@ -30,6 +30,7 @@ impl Server {
     /// Paper, which does not tick during a reload). Console commands and global tasks run.
     pub(super) fn held_tick(&mut self, started: u64, joins: bool) {
         self.global_pre_phase();
+        self.run_console_lines();
         self.input_and_plugin_tasks(false);
         // Scheduled tasks run while paused too (a nightly backup of an empty server).
         crate::operator::schedule::tick(self);
