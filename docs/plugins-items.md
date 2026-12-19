@@ -21,6 +21,9 @@ coin.set_component("minecraft:enchantment_glint_override", "true")?;
   components a stack sets or removes at once, as binary NBT in the form Vanilla saves them;
   `reset_component` puts one back to its item type's default (`set_component` with an empty
   text removes it instead).
+- Since `soulshale.items` 1.3: `wire_len`, `from_wire` and `to_wire` read and write a stack in
+  the network form the server sends in packets (`container_set_content` and others), for
+  plugins that read or change packets.
 
 Events lend their stacks for the call (`ItemRef`): read them, or keep a copy with `to_owned()`.
 
