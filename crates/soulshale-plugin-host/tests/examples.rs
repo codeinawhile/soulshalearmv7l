@@ -377,17 +377,16 @@ fn tablist_plugin_runs_without_interventions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The distant terrain plugin (`plugins/soulshale-distant`) loads through the ABI, starts its
+/// The distant terrain plugin (`soulshale-distant`) loads through the ABI, starts its
 /// worker, answers a Distant Horizons client's session settings, level key question and
 /// terrain request, and stops again without a single plugin intervention: it only reads
 /// chunks, so servers that record their sessions for replays can run it.
 #[test]
 fn distant_plugin_runs_without_interventions() {
-    build(&["soulshale-distant".to_owned()]);
+    let folder = build_external("distant");
     let dir = std::env::temp_dir().join(format!("soulshale-plugin-distant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = root().join("plugins/soulshale-distant");
     let library = target()
         .join("debug")
         .join(loader::library_file(&library_name(&folder)));

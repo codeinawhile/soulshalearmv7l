@@ -13,9 +13,9 @@ when they join).
 
 1. Download `soulshale-<version>-mc<minecraft>-distant.soul` from the
    [plugin release](https://github.com/hthoene/soulshale-distant/releases) matching your server's
-   version (through Beta.34, use the [server release](https://github.com/hthoene/soulshale/releases)).
-   Put the package for all supported systems into the server's `plugins/`
-   folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
+   version (tag `v<version>+mc<minecraft>`; through Beta.34, use the
+   [server release](https://github.com/hthoene/soulshale/releases)). The package holds the plugin
+   for all supported systems; put it into the server's `plugins/` folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
    `soulshale-gnu` for them, which the release archive holds.
 2. Restart the server. Players with the mod see "Server has full DH support" in its debug
    screen once they joined.
@@ -24,10 +24,12 @@ Players need nothing beyond the mod's defaults: its LOD render distance (Distant
 settings, "LOD Render Distance Radius") is 256 chunks, as far as the plugin's default `radius`;
 the nearer of the two counts. Its distant generator must not be off (generator plan `DISABLED`).
 
-To build it yourself: `cargo build --release -p soulshale-distant`, then put
-`plugins/soulshale-distant/plugin.toml` and the library (`libsoulshale_distant.so`,
-`soulshale_distant.dll` or `libsoulshale_distant.dylib`) into `plugins/soulshale-distant/` of the
-server folder.
+To build it yourself, clone the [plugin repository](https://github.com/hthoene/soulshale-distant)
+and run `cargo build --locked --release` there. Its `rust-toolchain.toml` pins the toolchain and
+its `Cargo.toml` pins the plugin SDK `soulshale-plugin` to a commit of this repository; the
+release for a server version builds from the commit `plugins.lock` names. Put `plugin.toml` and
+the library from `target/release/` (`libsoulshale_distant.so`, `soulshale_distant.dll` or
+`libsoulshale_distant.dylib`) into `plugins/soulshale-distant/` of the server folder.
 
 ## What players get
 

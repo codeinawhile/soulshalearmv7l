@@ -386,12 +386,22 @@ struct Ctx<'a> {
     origin: Vec3,
     aabb: Option<Aabb>,
     filter_name: bool,
-    /// The score-only predicate filters as [`soulshale_gamedata::loot::ScoreChecks`], made at
-    /// their first test (by the filter's address); `None`: tested in full.
+    /// The predicate filters as [`Check`]s, made at their first test (by the filter's
+    /// address).
     checks: Checks,
 }
 
-type Checks = std::cell::RefCell<Vec<(usize, Option<soulshale_gamedata::loot::ScoreChecks>)>>;
+type Checks = std::cell::RefCell<Vec<(usize, Check)>>;
+
+/// How a selector's named predicate is tested on each target of one selection.
+enum Check {
+    /// In full ([`super::loot_cmd::test_predicate`]).
+    Full,
+    /// Score-only, its bounds evaluated once.
+    Scores(soulshale_gamedata::loot::ScoreChecks),
+    /// `nbt` of the UUID alone: whether the target has this UUID.
+    Uuid(u128),
+}
 
 fn has_tag(tags: &[String], tag: &str) -> bool {
     if tag.is_empty() {
@@ -516,6 +526,23 @@ fn matches_after_tags(
     })
 }
 
+/// The [`Check`] of a selector's named predicate.
+fn check_of(
+    game_data: Option<&soulshale_gamedata::GameData>,
+    global: &Parts<'_>,
+    id: &str,
+) -> Check {
+    if let Some(c) = super::loot_cmd::score_checks(game_data, global, id) {
+        return Check::Scores(c);
+    }
+    global
+        .world
+        .game()
+        .loot
+        .uuid_check(id)
+        .map_or(Check::Full, Check::Uuid)
+}
+
 fn filter_matches(
     game_data: Option<&soulshale_gamedata::GameData>,
     filter: &Filter,
@@ -601,26 +628,30 @@ fn filter_matches(
         // not reachable here; a random seeded by the game time and the entity stands in.
         Filter::Predicate { id, inverted } => {
             // An `entity_scores` test of `this` with fixed bounds: the same for every target
-            // of this selection, so its bounds are evaluated once.
+            // of this selection, so its bounds are evaluated once. An `nbt` test of the UUID
+            // alone needs no saved data.
             let key = std::ptr::from_ref(filter) as usize;
             let mut checks = ctx.checks.borrow_mut();
             let at = checks
                 .iter()
                 .position(|(k, _)| *k == key)
                 .unwrap_or_else(|| {
-                    checks.push((
-                        key,
-                        super::loot_cmd::score_checks(game_data, ctx.global, id),
-                    ));
+                    checks.push((key, check_of(game_data, ctx.global, id)));
                     checks.len().saturating_sub(1)
                 });
-            if let Some((_, Some(c))) = checks.get(at) {
-                return super::loot_cmd::test_score_checks(
-                    c,
-                    ctx.global,
-                    ctx.entities,
-                    target.entity,
-                ) != *inverted;
+            match checks.get(at) {
+                Some((_, Check::Scores(c))) => {
+                    return super::loot_cmd::test_score_checks(
+                        c,
+                        ctx.global,
+                        ctx.entities,
+                        target.entity,
+                    ) != *inverted;
+                }
+                Some((_, Check::Uuid(uuid))) => {
+                    return (target.entity.is_some() && target.uuid == *uuid) != *inverted;
+                }
+                _ => {}
             }
             drop(checks);
             let origin = target.place.map_or(ctx.origin, |p| p.0);
