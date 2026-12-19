@@ -78,6 +78,28 @@ slots::Generator::named("lands").densities().register(|world| {
 // }
 ```
 
+### Feature rules
+
+A generator that keeps the server's features step can change how often it places single
+placed features: registered with `.feature_rules()`, it returns from
+`ChunkGenerator::feature_rules` (feature, scale) rules for its world. The feature is a
+`worldgen/placed_feature` key as the biomes list it (`minecraft:ore_diamond`,
+`minecraft:trees_plains`) or `#` and a tag of them; the scale is 0 (skipped) to 64: 1 keeps
+Vanilla's placements, 0.5 places each with probability one half, 2.5 runs the placement twice
+and a third time at half the positions. A later rule overrides an earlier one, so a tag can be
+scaled and single features of it set apart. Every other feature keeps its Vanilla random, and an
+unknown key or tag or a scale out of range stops the world from starting (`soulshale.slots`
+1.9).
+
+```rust
+slots::Generator::named("lands").feature_rules().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+// In Lands: fn feature_rules(&self) -> Vec<(String, f32)> {
+//     vec![("minecraft:ore_diamond".into(), 0.5), ("minecraft:trees_plains".into(), 0.0)]
+// }
+```
+
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
 

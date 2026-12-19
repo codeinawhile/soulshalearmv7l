@@ -408,6 +408,44 @@ impl GeneratorInstance {
         );
     }
 
+    /// The rules for the placed features of the built-in features step
+    /// ([`slots::GenFeatureRule`]) as (placed feature key or `#tag`, scale) pairs, in order;
+    /// empty when the plugin has none. An error when the plugin fails or reports an invalid
+    /// record.
+    pub fn feature_rules(&self) -> Result<Vec<(String, f32)>, String> {
+        let Some(features) = self.spec.features else {
+            return Ok(Vec::new());
+        };
+        let mut rules: Vec<Option<(String, f32)>> = Vec::new();
+        let sink = abi::ListSink::<slots::GenFeatureRule> {
+            size: abi::size_of::<abi::ListSink<slots::GenFeatureRule>>(),
+            state: std::ptr::from_mut(&mut rules).cast(),
+            push: push_feature_rule,
+        };
+        let s = self.plugin.call_provider(|| {
+            // SAFETY: the instance comes from `create`; the sink and its state are valid for
+            // the call.
+            unsafe { features(self.instance.0, &raw const sink) }
+        });
+        if s != status::OK {
+            return Err(format!(
+                "plugin {} could not report its generator's feature rules (status {s})",
+                self.plugin.id()
+            ));
+        }
+        rules
+            .into_iter()
+            .map(|rule| {
+                rule.ok_or_else(|| {
+                    format!(
+                        "plugin {} reported an invalid feature rule record",
+                        self.plugin.id()
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// The plugin density functions that replace named density functions of the built-in
     /// parts in `world` ([`slots::GenDensity`]), each created for `world`; empty when the
     /// plugin replaces none. An error when the plugin fails, reports an invalid record or
@@ -664,6 +702,29 @@ impl PluginPopulator {
         });
         s == status::OK
     }
+}
+
+/// The push function of the sink a generator's `features` callback writes to: copies each
+/// record into the `Vec` behind `state` (`None` for a record too small or not UTF-8).
+unsafe extern "C" fn push_feature_rule(
+    state: *mut std::ffi::c_void,
+    item: *const slots::GenFeatureRule,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        // SAFETY: the host passes its own `Vec` as state for the call.
+        let Some(out) = (unsafe { state.cast::<Vec<Option<(String, f32)>>>().as_mut() }) else {
+            return;
+        };
+        // SAFETY: the plugin passes a record valid for the call, or null.
+        let rule = unsafe { item.as_ref() }
+            .filter(|r| r.size as usize >= size_of::<slots::GenFeatureRule>())
+            .and_then(|r| {
+                // SAFETY: the record's string is valid for the call.
+                let feature = unsafe { r.feature.to_str()? };
+                Some((feature.to_owned(), r.scale))
+            });
+        out.push(rule);
+    });
 }
 
 /// The generator call running on a thread that takes post-processing marks

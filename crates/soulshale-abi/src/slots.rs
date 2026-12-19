@@ -126,6 +126,13 @@ decl! {
         /// during the push), asked once after `steps`.
         pub type GeneratorDensitiesFn =
             unsafe extern "C" fn(instance: *mut c_void, out: *const ListSink<GenDensity>) -> Status;
+        /// Since 1.9. Pushes the rules the built-in features step of a generator instance
+        /// applies to placed features (each [`GenFeatureRule`] is copied during the push), asked
+        /// once after `steps`.
+        pub type GeneratorFeaturesFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            out: *const ListSink<GenFeatureRule>,
+        ) -> Status;
     }
     consts {
         /// When a chunk populator runs ([`PopulatorSpec::stage`]).
@@ -302,6 +309,25 @@ decl! {
             /// built-in parts of an instance; null: none. Only for instances with built-in
             /// parts.
             pub densities: Option<GeneratorDensitiesFn>,
+            /// Since 1.9. Rules for the placed features of the built-in features step of an
+            /// instance; null: Vanilla's features. Only for instances with built-in
+            /// `DECORATIONS`.
+            pub features: Option<GeneratorFeaturesFn>,
+        }
+        /// Since 1.9. How often the built-in features step places the placed features a rule
+        /// names. Rules apply in order: a later rule overrides an earlier one for the features
+        /// both name.
+        pub struct GenFeatureRule {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// A `worldgen/placed_feature` key (`minecraft:ore_diamond`) or a tag of them
+            /// (`#minecraft:...`), as the biomes list them for their decoration steps.
+            pub feature: Str,
+            /// How often each placement happens compared to Vanilla (finite, at least 0): 0 skips
+            /// the features, 1 keeps Vanilla's placements, 0.5 places each of Vanilla's
+            /// placements with probability one half, 2.5 runs the placement twice and a third
+            /// time with probability one half.
+            pub scale: f32,
         }
         /// Since 1.8. A density function type `<plugin>:<name>`: a terrain or climate function
         /// the built-in generator samples like its own ([`GenDensity`]).
@@ -418,7 +444,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 8), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 9), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];
