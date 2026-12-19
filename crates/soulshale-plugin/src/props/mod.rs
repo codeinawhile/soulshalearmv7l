@@ -1,8 +1,10 @@
 //! Named, typed properties and actions: one method per property of
 //! [`abi::entities::prop`] (on [`EntityMut`](crate::EntityMut) and, for the `PLAYER_*` ones,
 //! [`PlayerMut`](crate::PlayerMut)) and of [`abi::worlds::world_prop`] (on
-//! [`WorldMut`](crate::WorldMut)), and one [`Action`] per entity action
-//! ([`abi::entities::entity_action`]).
+//! [`WorldMut`](crate::WorldMut)) and of [`abi::blocks::block_prop`] (on
+//! [`BlockEntityMut`](crate::BlockEntityMut)), one [`Action`] per entity action
+//! ([`abi::entities::entity_action`]) and one [`BlockAction`] per block action
+//! ([`abi::blocks::block_action`]).
 //!
 //! The methods are generated from the ABI's definition by `tests/generated.rs`; each carries
 //! the definition's documentation. A property's type is its value's: `bool` for flags, `i64`
@@ -16,6 +18,10 @@ use crate::value::Value;
 
 #[rustfmt::skip]
 mod actions;
+#[rustfmt::skip]
+mod block;
+#[rustfmt::skip]
+mod block_actions;
 #[rustfmt::skip]
 mod entity;
 #[rustfmt::skip]
@@ -153,14 +159,14 @@ macro_rules! prop_method {
     };
 }
 
-/// The constructors of generated actions: `name = CODE;`.
+/// The constructors of generated actions: `impl Type;` then `name = CODE;`.
 macro_rules! action_constructors {
-    ($( $(#[doc = $doc:literal])* $name:ident = $code:expr; )*) => {
-        impl $crate::props::Action {
+    (impl $ty:ident; $( $(#[doc = $doc:literal])* $name:ident = $code:expr; )*) => {
+        impl $crate::props::$ty {
             $(
                 $(#[doc = $doc])*
-                pub fn $name() -> $crate::props::Action {
-                    $crate::props::Action::new($code)
+                pub fn $name() -> $crate::props::$ty {
+                    $crate::props::$ty::new($code)
                 }
             )*
         }
@@ -229,6 +235,71 @@ impl Action {
             arg: self.arg,
             target: self.target,
             pos: self.pos,
+            data: abi::Str::new(&self.data),
+        }
+    }
+}
+
+/// An action of a block ([`BlockEntityMut::act`](crate::BlockEntityMut::act)): one of the
+/// named constructors with what it takes (its documentation says which of `arg`, `target`,
+/// `at` and `data`).
+#[derive(Clone, Debug)]
+pub struct BlockAction {
+    code: u32,
+    arg: i64,
+    target: Uuid,
+    at: BlockPos,
+    data: String,
+}
+
+impl BlockAction {
+    /// The action of a code ([`abi::blocks::block_action`]).
+    pub fn new(code: u32) -> BlockAction {
+        BlockAction {
+            code,
+            arg: 0,
+            target: Uuid::NIL,
+            at: BlockPos { x: 0, y: 0, z: 0 },
+            data: String::new(),
+        }
+    }
+
+    /// The number the action takes.
+    #[must_use]
+    pub fn arg(mut self, arg: i64) -> BlockAction {
+        self.arg = arg;
+        self
+    }
+
+    /// The entity the action is aimed at.
+    #[must_use]
+    pub fn target(mut self, target: Uuid) -> BlockAction {
+        self.target = target;
+        self
+    }
+
+    /// The second position the action takes.
+    #[must_use]
+    pub fn at(mut self, at: BlockPos) -> BlockAction {
+        self.at = at;
+        self
+    }
+
+    /// The text the action takes.
+    #[must_use]
+    pub fn data(mut self, data: impl Into<String>) -> BlockAction {
+        self.data = data.into();
+        self
+    }
+
+    /// The record as the ABI passes it, borrowed from `self`.
+    pub(crate) fn to_raw(&self) -> abi::blocks::BlockActionSpec {
+        abi::blocks::BlockActionSpec {
+            size: abi::size_of::<abi::blocks::BlockActionSpec>(),
+            action: self.code,
+            arg: self.arg,
+            target: self.target,
+            at: self.at,
             data: abi::Str::new(&self.data),
         }
     }

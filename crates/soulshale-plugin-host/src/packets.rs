@@ -1180,6 +1180,15 @@ impl PluginHost {
         }
     }
 
+    /// Entities left for good (their network ids are not used again): their views go. One
+    /// load without any view.
+    pub fn forget_viewed_entities(&self, entities: &[i32]) {
+        let packets = &self.inner.packets;
+        if packets.entity_views.forget_entities(entities) {
+            packets.republish();
+        }
+    }
+
     /// A plugin was disabled: its entity views go; returns the viewers and entities that had
     /// one, whose data the caller sends again. One load without any.
     pub fn drop_entity_views(&self, plugin: &str) -> Vec<(u128, i32)> {
