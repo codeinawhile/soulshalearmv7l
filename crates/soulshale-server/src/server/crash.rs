@@ -79,10 +79,7 @@ pub(crate) fn write_report(dir: &Path, version: &str, description: &str, details
     ));
     let thread = std::thread::current();
     let mut text = String::from("---- Minecraft Crash Report ----\n\n");
-    let _ = writeln!(
-        text,
-        "Time: {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}"
-    );
+    let _ = writeln!(text, "Time: {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}");
     let _ = writeln!(text, "Description: {description}\n");
     let _ = writeln!(text, "{details}\n");
     let _ = writeln!(text, "-- System Details --\nDetails:");
