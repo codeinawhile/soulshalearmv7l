@@ -11,8 +11,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def source(name):
-    if name == "distant":
-        return ROOT / "plugins/soulshale-distant"
     pin = json.loads((ROOT / "plugins.lock").read_text())[name]
     repo, rev = pin["repo"], pin["rev"]
     if repo != f"https://github.com/hthoene/soulshale-{name}" or not re.fullmatch("[0-9a-f]{40}", rev):
