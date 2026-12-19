@@ -43,7 +43,9 @@
 # 168: + the standard contracts (`services`): the C callbacks of placeholder, economy, groups
 # and protection providers and the groups listener, the reads of the host's arguments and
 # sinks in them, and the boxes they free when the host lets go.
-"crates/soulshale-plugin" = 168
+# 179: + the reads of the host's lent strings and lists in the boss bar, scoreboard, known
+# player and data holder pushes, and the C callback of volatile event handlers.
+"crates/soulshale-plugin" = 179
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list

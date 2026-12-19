@@ -252,19 +252,6 @@ pub(crate) fn read_value<T>(call: impl FnOnce(*mut T) -> Status) -> Result<T> {
     Ok(unsafe { value.assume_init() })
 }
 
-/// A borrowed ABI list as a slice.
-///
-/// # Safety
-///
-/// The host's list must be valid for `'a`.
-pub(crate) unsafe fn slice<'a, T>(items: abi::Items<T>) -> &'a [T] {
-    if items.len == 0 || items.ptr.is_null() {
-        return &[];
-    }
-    // SAFETY: the caller promises `len` valid elements at `ptr` for `'a`.
-    unsafe { std::slice::from_raw_parts(items.ptr, items.len) }
-}
-
 thread_local! {
     /// A panic of a list callback, carried over the host call.
     static PANIC: Cell<Option<Box<dyn std::any::Any + Send>>> = const { Cell::new(None) };

@@ -368,7 +368,7 @@ impl KeyedBossBar {
         let mut players = Vec::new();
         raw::bossbars::info(&self.key, &mut |info: &abi::bossbars::BossBarInfo| {
             // SAFETY: the host's list is valid during the push.
-            players = unsafe { raw::slice(info.players) }.to_vec();
+            players = unsafe { info.players.as_slice() }.to_vec();
         })?;
         Ok(players)
     }
@@ -465,7 +465,7 @@ impl<'c> EntityBar<'c> {
     /// The players it is shown to.
     pub fn players(&self) -> Result<Vec<Uuid>> {
         // SAFETY: the host's list is valid during the push.
-        self.info(|info| unsafe { raw::slice(info.players) }.to_vec())
+        self.info(|info| unsafe { info.players.as_slice() }.to_vec())
     }
 
     /// Shows it to a player or hides it.
