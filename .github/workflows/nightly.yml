@@ -92,6 +92,29 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny
+      # Advisories also reach the project inbox; the full check below still fails on them.
+      - name: Report RustSec advisories
+        env:
+          SIGNAL_KEY: ${{ secrets.PLAINBOARD_SIGNAL_KEY }}
+          SIGNAL_URL: ${{ vars.PLAINBOARD_SIGNAL_URL }}
+        run: |
+          cargo deny --log-level warn --all-features check advisories 2> advisories.txt && exit 0
+          ids=$(grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' advisories.txt | sort -u | tr '\n' ' ' || true)
+          {
+            echo "cargo-deny found advisories in the lockfile (nightly run): ${ids:-see the log}"
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo '```'
+            head -c 60000 advisories.txt
+            echo '```'
+          } > summary.md
+          cat advisories.txt
+          [[ -n $SIGNAL_KEY && -n $SIGNAL_URL ]] || exit 0
+          curl -sS --max-time 10 --retry 2 --retry-delay 5 -H "Authorization: Bearer $SIGNAL_KEY" \
+            -F "title=cargo deny: RustSec advisories in soulshale" -F severity=warn \
+            -F category=rustsec -F source=soulshale -F dedupe_key=rustsec-soulshale \
+            -F "text=<summary.md" "$SIGNAL_URL" > /dev/null || true
       - run: cargo deny --log-level warn --all-features check
 
   bulk-tests:
