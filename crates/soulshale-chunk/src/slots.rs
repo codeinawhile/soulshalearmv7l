@@ -734,10 +734,9 @@ pub trait ChunkGenerator: Send + Sync {
     /// chunks within `radius` of `center` to `out`: what the features step places there, also
     /// in those chunks it has not decorated yet; a piece that settles on the ground only when it
     /// is placed (a temple, an igloo) reaches over the world's whole height until then. For a
-    /// step past
-    /// [`ChunkStatus::StructureReferences`]; `targets` and `neighbours` are the step's, and the
-    /// pieces of starts in chunks outside them are left out. Generators without structures keep
-    /// the default (none).
+    /// step past [`ChunkStatus::StructureReferences`]; `targets` and `neighbours` are the
+    /// step's, and the pieces of starts in chunks outside them are left out. Generators without
+    /// structures keep the default (none).
     fn structure_pieces(
         &self,
         _center: ChunkPos,

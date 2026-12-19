@@ -10363,8 +10363,9 @@ struct SoulGenChunk {
      * populate step: what the built-in features step places there, also in chunks of
      * the area it has not decorated yet (pieces of starts more than 8 chunks from the
      * centre are left out). A piece that settles on the ground only when it is placed
-     * (a temple, an igloo, a shipwreck) reaches over the world's whole height until then. Empty in other steps and without built-in `STRUCTURES`.
-     * Records that end before this field have none.
+     * (a temple, an igloo, a shipwreck) reaches over the world's whole height until
+     * then. Empty in other steps and without built-in `STRUCTURES`. Records that end
+     * before this field have none.
      */
     SoulItems_BlockBox structures;
 };
