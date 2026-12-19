@@ -19,6 +19,7 @@
 //! and a contained panic disables the plugin.
 
 pub mod api;
+mod blocks;
 mod children;
 mod click;
 mod commands;
@@ -44,6 +45,7 @@ mod restart;
 mod scheduler;
 mod serial_lock;
 mod server;
+mod services;
 mod settings;
 mod sink;
 pub mod snapshot;
@@ -60,6 +62,7 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use soulshale_abi::{self as abi, Status, status};
 
+pub use blocks::{BlockBox, SetMode};
 pub use click::CLICK_CALLBACK_PREFIX;
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
 pub use density::PluginDensity;
@@ -241,46 +244,6 @@ impl GlobalWorlds for NoWorlds {
 
     fn entity_world(&mut self, _entity: u128) -> Option<u32> {
         None
-    }
-}
-
-/// How plugin block changes update the world ([`soulshale_abi::blocks::set_mode`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetMode {
-    /// Vanilla's `setBlock` with neighbour and shape updates.
-    Update,
-    /// No neighbour and shape updates and no `onPlace` of the new block; clients still see
-    /// the change.
-    NoPhysics,
-}
-
-impl SetMode {
-    /// From [`soulshale_abi::blocks::set_mode`]; `None` for unknown values.
-    pub fn from_abi(mode: u32) -> Option<SetMode> {
-        match mode {
-            soulshale_abi::blocks::set_mode::UPDATE => Some(SetMode::Update),
-            soulshale_abi::blocks::set_mode::NO_PHYSICS => Some(SetMode::NoPhysics),
-            _ => None,
-        }
-    }
-}
-
-/// A box of block positions, both corners inclusive; its blocks are ordered by Y, then Z,
-/// then X (X fastest), as [`soulshale_abi::BlockBox`] arrays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockBox {
-    /// The lowest corner.
-    pub min: [i32; 3],
-    /// The highest corner.
-    pub max: [i32; 3],
-}
-
-impl BlockBox {
-    /// The positions in array order.
-    pub fn positions(self) -> impl Iterator<Item = [i32; 3]> {
-        let [x0, y0, z0] = self.min;
-        let [x1, y1, z1] = self.max;
-        (y0..=y1).flat_map(move |y| (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| [x, y, z])))
     }
 }
 
@@ -580,6 +543,8 @@ pub(crate) struct Inner {
     pub(crate) cookie_requests: CheckedMutex<Vec<(u128, String)>>,
     /// Services by registration order.
     pub(crate) services: CheckedRwLock<Vec<Service>>,
+    /// Providers of the standard contracts (`soulshale.services`).
+    pub(crate) contracts: services::Services,
     /// Plugins that plugins host (`set_hosted_plugins`), by the hosting plugin.
     pub(crate) hosted: CheckedRwLock<Vec<(u32, Vec<PluginEntry>)>>,
     /// Packages that did not load (shown disabled, with the reason).
@@ -741,6 +706,7 @@ impl PluginHost {
             cookie_requests: CheckedMutex::new("host.cookie_requests", Vec::new()),
             data_packs: CheckedMutex::new("host.data_packs", Vec::new()),
             services: CheckedRwLock::new("host.services", Vec::new()),
+            contracts: services::Services::new(),
             hosted: CheckedRwLock::new("host.hosted", Vec::new()),
             failed: CheckedRwLock::new("host.failed", Vec::new()),
             channels: CheckedRwLock::new("host.channels", Vec::new()),
@@ -1274,6 +1240,7 @@ impl PluginHost {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != old.local);
+        self.inner.contracts.remove_plugin(old.local);
         self.inner
             .channels
             .write()
@@ -1472,6 +1439,7 @@ impl Inner {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
+        self.contracts.remove_plugin(local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)
