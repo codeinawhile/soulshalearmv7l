@@ -78,8 +78,13 @@ pub fn behavior_start(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
         } => {
             target_crop(t, *crop);
             let meal = ItemStack::new(items::BONE_MEAL.0, 1);
+            let changed =
+                !crate::item::matches(t.mob_ref().equipment.get(EquipmentSlot::MainHand), &meal);
             t.mob().equipment.set(EquipmentSlot::MainHand, meal);
             t.core_mut().mark_data_dirty();
+            if changed {
+                crate::mob::equipment::broadcast(t);
+            }
             *next_cycle = now;
             *worked = 0;
         }
@@ -192,11 +197,17 @@ fn look_at_interaction_target(t: &mut Tick<'_, '_>) -> Option<EntityId> {
     Some(target)
 }
 
+/// The villager's main hand item; the players tracking it see a change
+/// (`detectEquipmentUpdates`).
 pub(super) fn set_held(t: &mut Tick<'_, '_>, stack: ItemStack, drop_chance: f32) {
     let m = t.mob();
+    let changed = !crate::item::matches(m.equipment.get(EquipmentSlot::MainHand), &stack);
     m.equipment.set(EquipmentSlot::MainHand, stack);
     m.equipment.drop_chances[usize::from(EquipmentSlot::MainHand.ordinal())] = drop_chance;
     t.core_mut().mark_data_dirty();
+    if changed {
+        crate::mob::equipment::broadcast(t);
+    }
 }
 
 /// `WorkAtComposter.useWorkstation`: bread from wheat, then seeds into the composter.
