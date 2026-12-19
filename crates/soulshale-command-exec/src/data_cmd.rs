@@ -41,17 +41,17 @@ fn path_arg<'a>(args: &'a Args, name: &str) -> Result<&'a NbtPath, CommandError>
 }
 
 /// A data accessor: where it reads and writes, and how its messages name it.
-struct Accessor {
-    target: DataTarget,
+struct Accessor<'a> {
+    target: DataTarget<'a>,
     kind: &'static str,
     name: Vec<Arg>,
 }
 
-impl Accessor {
+impl<'a> Accessor<'a> {
     /// `ArgProvider.access`: a single entity, a loaded block position or a storage id. Its
     /// name for the messages is only made when `named` (a silent source gets none).
     fn of(
-        args: &Args,
+        args: &'a Args,
         name: &str,
         source: &CommandSource,
         env: &Env<'_>,
@@ -72,7 +72,7 @@ impl Accessor {
             }
             DataTarget::Block(pos) => ("block", vec![pos.x.into(), pos.y.into(), pos.z.into()]),
             DataTarget::Storage(_) if !named => ("storage", Vec::new()),
-            DataTarget::Storage(id) => ("storage", vec![Arg::from(Component::text(id.as_str()))]),
+            DataTarget::Storage(id) => ("storage", vec![Arg::from(Component::text(&**id))]),
         };
         Ok(Accessor { target, kind, name })
     }

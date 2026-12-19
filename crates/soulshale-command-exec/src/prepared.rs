@@ -20,7 +20,9 @@ use soulshale_command::selector::EntitySelector;
 use crate::Env;
 use crate::engine::Callback;
 use crate::source::CommandSource;
-use crate::syntax::{CommandId, CompareOp, ExecuteCondition, ExecuteOp, ScoreboardOp, StoreTarget};
+use crate::syntax::{
+    CommandId, CompareOp, DataKind, ExecuteCondition, ExecuteOp, ScoreboardOp, StoreTarget,
+};
 
 /// The prepared parts of a line; `None` from [`Prepared::of`] when nothing could be prepared.
 #[derive(Debug)]
@@ -42,6 +44,8 @@ enum StageStep {
         result: bool,
         callback: Option<Callback>,
     },
+    /// `execute store result|success storage ...`: its callback, made here once.
+    StoreStorage(Callback),
 }
 
 /// A score holder argument.
@@ -88,10 +92,7 @@ enum ScoreCommand {
         source_objective: Box<str>,
     },
     /// `scoreboard players get <name> <objective>`.
-    Get {
-        holder: Holder,
-        objective: Box<str>,
-    },
+    Get { holder: Holder, objective: Box<str> },
 }
 
 #[derive(Debug)]
@@ -140,6 +141,12 @@ impl Prepared {
                         result,
                         callback,
                     })
+                }
+                Some(CommandId::Execute(ExecuteOp::Store {
+                    target: StoreTarget::Data(DataKind::Storage, ty),
+                    result,
+                })) => {
+                    crate::execute::storage_store(&st.args, ty, result).map(StageStep::StoreStorage)
                 }
                 _ => None,
             })
@@ -256,14 +263,17 @@ impl Prepared {
         source: &CommandSource,
         env: &Env<'_>,
     ) -> Option<CommandSource> {
-        let Some(StageStep::Store {
-            holder,
-            objective,
-            result,
-            callback,
-        }) = self.stages.get(stage)?
-        else {
-            return None;
+        let (holder, objective, result, callback) = match self.stages.get(stage)? {
+            Some(StageStep::Store {
+                holder,
+                objective,
+                result,
+                callback,
+            }) => (holder, objective, result, callback),
+            Some(StageStep::StoreStorage(callback)) => {
+                return Some(source.with_callback(Callback::chain(&source.callback, callback)));
+            }
+            _ => return None,
         };
         let name = resolve(holder, source, env)?;
         env.global.systems.game.scoreboard().objective(objective)?;
@@ -308,7 +318,9 @@ fn resolve<'a>(
 
 fn name(args: &Args, arg: &str) -> Option<Holder> {
     match args.game(arg)? {
-        GameValue::ScoreHolder(ScoreHolderArg::Name(name)) => Some(Holder::Name(name.as_str().into())),
+        GameValue::ScoreHolder(ScoreHolderArg::Name(name)) => {
+            Some(Holder::Name(name.as_str().into()))
+        }
         GameValue::ScoreHolder(ScoreHolderArg::Selector(s)) if plain_this(s) => Some(Holder::This),
         _ => None,
     }

@@ -90,10 +90,7 @@ fn auto_displays(env: &Env<'_>, auto: bool, holders: &[Holder<'_>]) -> Vec<Optio
     if !auto {
         return Vec::new();
     }
-    holders
-        .iter()
-        .map(|h| h.score_display(env))
-        .collect()
+    holders.iter().map(|h| h.score_display(env)).collect()
 }
 
 fn missing(name: &str) -> CommandError {
@@ -751,10 +748,7 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     {
         return Ok(value);
     }
-    let display = target.map_or_else(
-        || Component::text(&*holder),
-        |t| Holder::of(t).display(env),
-    );
+    let display = target.map_or_else(|| Component::text(&*holder), |t| Holder::of(t).display(env));
     let Some(value) = value else {
         return Err(CommandError::new(
             "commands.scoreboard.players.get.null",

@@ -490,6 +490,11 @@ fn prepared_score_lines_run_like_the_interpreter() {
         "scoreboard players add @s {o} 1",
         "execute store result score @s {q} run scoreboard players get #a {o}",
         "execute if score @s {o} matches 7 run scoreboard players add #hits {q} 1",
+        "execute store result storage t:{o} v double 0.37 run scoreboard players get #a {o}",
+        "execute store success storage t:{o} w.x[0] int 1 run scoreboard players get #none {o}",
+        "execute store result storage t:{o} n byte 2 run scoreboard players get #hits {q}",
+        "execute store result score #sv {q} run data get storage t:{o} v 1000",
+        "execute store result score #sn {q} run data get storage t:{o} n",
     ];
     let mut results = [Vec::new(), Vec::new()];
     for (k, prefix) in ["i", "p"].into_iter().enumerate() {

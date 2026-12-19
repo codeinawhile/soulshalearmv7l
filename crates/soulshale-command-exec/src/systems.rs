@@ -69,7 +69,10 @@ impl CommandStorage {
     /// The compound of an id, taken out (an empty one if none); [`Self::set`] must put it
     /// back, which also drops the entry left empty here.
     pub fn take(&mut self, id: &str) -> Compound {
-        self.entries.get_mut(id).map(std::mem::take).unwrap_or_default()
+        self.entries
+            .get_mut(id)
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// `set`: an empty compound removes the id.

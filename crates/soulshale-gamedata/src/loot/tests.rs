@@ -983,13 +983,23 @@ fn score_checks_test_like_the_predicate() {
     for id in ["test:own", "test:killer", "test:unknown"] {
         let ctx = LootContext::empty();
         let mut rng = XoroshiroRandom::new(1);
-        assert!(tables.score_checks(None, id, &ctx, &mut rng).is_none(), "{id}");
+        assert!(
+            tables.score_checks(None, id, &ctx, &mut rng).is_none(),
+            "{id}"
+        );
     }
-    let mut ids = soulshale_base::slot_map::SlotMap::<soulshale_world::entity::EntityId, ()>::default();
+    let mut ids =
+        soulshale_base::slot_map::SlotMap::<soulshale_world::entity::EntityId, ()>::default();
     let this = ids.insert(());
     let values = [None, Some(-3), Some(0), Some(3), Some(7)];
     let mut tested = 0;
-    for id in ["test:lowest", "test:parent", "test:both", "test:range", "test:any"] {
+    for id in [
+        "test:lowest",
+        "test:parent",
+        "test:both",
+        "test:range",
+        "test:any",
+    ] {
         let mut cases = Vec::new();
         for f in values {
             for i in values {
@@ -1024,7 +1034,11 @@ fn score_checks_test_like_the_predicate() {
             let checks = tables
                 .score_checks(None, id, &ctx, &mut rng)
                 .unwrap_or_else(|| panic!("{id}: a score check"));
-            assert_eq!(checks.test(|o| score(this, o)), full, "{id} {f:?} {i:?} {min:?} {cur:?}");
+            assert_eq!(
+                checks.test(|o| score(this, o)),
+                full,
+                "{id} {f:?} {i:?} {min:?} {cur:?}"
+            );
             tested += 1;
         }
     }
