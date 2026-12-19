@@ -246,6 +246,7 @@ typedef struct SoulEquipmentItem SoulEquipmentItem;
 typedef struct SoulResourcePackSpec SoulResourcePackSpec;
 typedef struct SoulPlayTimes SoulPlayTimes;
 typedef struct SoulPlayerPosition SoulPlayerPosition;
+typedef struct SoulClickCallbackSpec SoulClickCallbackSpec;
 typedef struct SoulKnownPlayer SoulKnownPlayer;
 typedef struct SoulTeamInfo SoulTeamInfo;
 typedef struct SoulObjectiveInfo SoulObjectiveInfo;
@@ -727,6 +728,13 @@ typedef SoulStatus (*SoulCommandFn)(void *user, SoulContext *ctx, const SoulComm
  * Answers a custom suggestion provider of a command argument.
  */
 typedef SoulStatus (*SoulSuggestFn)(void *user, SoulContext *ctx, const SoulSuggestRequest *request, const SoulListSink_Str *sink);
+
+/**
+ * Since 1.21. Runs when a player clicks a text with the action of a click callback
+ * (`Players::click_callback`); `payload` is the click's payload as SNBT, empty
+ * without one.
+ */
+typedef SoulStatus (*SoulClickCallbackFn)(void *user, SoulContext *ctx, SoulUuid player, SoulStr payload);
 
 /**
  * Asks a plugin goal whether it should run (non-zero: yes).
@@ -7689,6 +7697,41 @@ struct SoulPlayerPosition {
 };
 
 /**
+ * Since 1.21. A click callback (`Players::click_callback`).
+ */
+struct SoulClickCallbackSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Runs on a click.
+     */
+    SoulClickCallbackFn run;
+    /**
+     * Frees `user` when the callback has ended (used up, expired, or the plugin is
+     * restarted).
+     */
+    SoulDropFn drop;
+    /**
+     * Passed to `run` and `drop`.
+     */
+    void *user;
+    /**
+     * How often it runs before it ends; 0 = any number of times.
+     */
+    uint32_t uses;
+    /**
+     * Seconds after which it ends; 0 = never.
+     */
+    uint32_t ttl_seconds;
+    /**
+     * The only player whose clicks run it; nil = any player who got the text.
+     */
+    SoulUuid player;
+};
+
+/**
  * Since 1.15. A player the server has data of (`known`).
  */
 struct SoulKnownPlayer {
@@ -11548,7 +11591,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 20
+#define SOUL_PLAYERS_MINOR 21
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -11880,6 +11923,15 @@ struct SoulPlayers {
      * idle). Available in packet callbacks without borrowing the player's world.
      */
     SoulStatus (*item_use_hand)(SoulPluginId plugin, SoulUuid player, int32_t *out);
+    /**
+     * Since 1.21. Registers a click callback (Paper's `ClickEvent.callback`) and writes
+     * its id: a text whose click event is `{"action":"custom","id":"soulshale:callback/<id>"}`
+     * (the id in decimal) runs `run` when a player clicks it, on the player's owner with a
+     * read-only view of its world, like a `PLAYER_CUSTOM_CLICK` handler; such clicks fire
+     * no `PLAYER_CUSTOM_CLICK`. Ids are not guessable. At most 100000 callbacks per plugin
+     * at once (`status::ERROR` beyond).
+     */
+    SoulStatus (*click_callback)(SoulPluginId plugin, const SoulClickCallbackSpec *spec, uint64_t *out);
 };
 
 /**

@@ -9,7 +9,8 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-"crates/soulshale-abi" = 59
+# 60: + the click callback (`players` 1.21).
+"crates/soulshale-abi" = 60
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -38,7 +39,8 @@
 # 134: + the generator's optional biome lookup and population (`slots::Generator`): their
 # three C callbacks, the reads of the host's block entity records and the population sink.
 # 135: + the read of the generator id a world passes (`GenWorldView::generator_id`).
-"crates/soulshale-plugin" = 135
+# 137: + the click callback's trampoline and the read of its box and payload.
+"crates/soulshale-plugin" = 137
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list

@@ -344,6 +344,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "delete_chat",
             "hidden_by_default",
             "item_use_hand",
+            "click_callback",
         ],
     ),
     ("Recipes", &["list", "info"]),

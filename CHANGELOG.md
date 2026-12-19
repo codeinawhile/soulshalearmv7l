@@ -77,6 +77,8 @@ version shows its section.
 - Native plugins can use all of Paper's command argument types, such as worlds, registry
   entries, colours, ranges, item and block predicates, signed messages and player profiles.
   A removed plugin command can be registered again with a new syntax.
+- Native plugins can run their own code when a player clicks a text, limited by uses, time
+  and player.
 
 ### Fixes
 

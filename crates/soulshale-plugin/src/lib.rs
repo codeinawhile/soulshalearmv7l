@@ -91,7 +91,7 @@ pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHan
 /// Vanilla's registry entry and tag names as typed constants (`keys::block::STONE`,
 /// `keys::tag::block::LOGS`), for [`Key::named`].
 pub use soulshale_keys as keys;
-pub use text::Text;
+pub use text::{Text, click_callback};
 pub use value::Value;
 pub use world::{BlockState, ChunkCapture, World, WorldMut};
 
