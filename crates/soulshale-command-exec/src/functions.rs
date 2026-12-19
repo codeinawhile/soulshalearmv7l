@@ -68,6 +68,14 @@ impl Function {
         matches!(self.body, Body::Macro(_))
     }
 
+    /// The names of the macro arguments it reads (none for a plain function).
+    fn parameters(&self) -> &[String] {
+        match &self.body {
+            Body::Plain(_) => &[],
+            Body::Macro(m) => &m.parameters,
+        }
+    }
+
     /// `CommandFunction.instantiate`; the error is the reason (`FunctionInstantiationException`).
     pub fn instantiate(
         &self,
@@ -644,41 +652,52 @@ pub fn resolve(
     }
 }
 
-/// The macro arguments of a `function` command.
+/// The macro arguments of a `function` command. Of a compound read from data only the
+/// arguments the `found` functions read are copied (instantiating reads nothing else); a
+/// command storage's is read in place.
 pub fn arguments(
     command: CommandId,
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
+    found: &[Arc<Function>],
 ) -> Result<Option<Compound>, CommandError> {
     match command {
         CommandId::FunctionWithArguments => Ok(args.compound("arguments").cloned()),
-        CommandId::FunctionWith | CommandId::FunctionWithPath => {
-            if command == CommandId::FunctionWith {
-                return super::data::read_source(args, source, env).map(Some);
-            }
+        CommandId::FunctionWith => {
+            let target = super::data::target(args, "source", source, env)?;
+            super::data::with_compound(&target, env, |c| picked(c, found)).map(Some)
+        }
+        CommandId::FunctionWithPath => {
             let path = args
                 .nbt_path("path")
                 .ok_or_else(|| CommandError::new("command.exception", vec![]))?;
-            // A storage is read in place: only the selected compound is copied.
             let target = super::data::target(args, "source", source, env)?;
-            let mut found = super::data::read_path(&target, path, env)?;
-            if found.len() != 1 {
-                return Err(CommandError::new("commands.data.get.multiple", vec![]));
-            }
-            match found
-                .pop()
-                .ok_or_else(|| CommandError::new("commands.data.get.multiple", vec![]))?
-            {
-                Tag::Compound(c) => Ok(Some(c)),
+            super::data::with_single_path(&target, path, env, |tag| match tag {
+                Tag::Compound(c) => Ok(picked(c, found)),
                 other => Err(CommandError::new(
                     "commands.function.error.argument_not_compound",
-                    vec![ErrArg::Str(super::data::type_name(&other).into())],
+                    vec![ErrArg::Str(super::data::type_name(other).into())],
                 )),
-            }
+            })?
+            .ok_or_else(|| CommandError::new("commands.data.get.multiple", vec![]))?
+            .map(Some)
         }
         _ => Ok(None),
     }
+}
+
+/// The entries of `all` the `found` functions read as macro arguments.
+fn picked(all: &Compound, found: &[Arc<Function>]) -> Compound {
+    let mut out = Compound::new();
+    for name in found.iter().flat_map(|f| f.parameters()) {
+        if out.get(name).is_none()
+            && let Some(tag) = all.get(name)
+        {
+            out.insert(name.clone(), tag.clone());
+        }
+    }
+    out
 }
 
 /// `FunctionCommand.modifySenderForExecution`: silent, at least game master level.

@@ -47,21 +47,34 @@ pub fn snapshot(
     ents: &Entities,
     id: EntityId,
 ) -> Option<Snapshot> {
-    let mut view = base(data, ents, id)?;
+    snapshot_with(data, ents, id, true)
+}
+
+/// [`snapshot`]; without `saved` the views leave out the saved data (`nbt` and the
+/// component values), for predicates that do not read it
+/// (`EntityPredicate::reads_saved_data`).
+pub fn snapshot_with(
+    data: Option<&soulshale_gamedata::GameData>,
+    ents: &Entities,
+    id: EntityId,
+    saved: bool,
+) -> Option<Snapshot> {
+    let base = |id| base_inner(data, ents, id, true, saved);
+    let mut view = base(id)?;
     if let Some(vehicle) = ents.vehicle_of(id)
-        && let Some(mut v) = base(data, ents, vehicle)
+        && let Some(mut v) = base(vehicle)
     {
         v.passengers = ents
             .passengers_of(vehicle)
             .iter()
-            .filter_map(|&p| base(data, ents, p))
+            .filter_map(|&p| base(p))
             .collect();
         view.vehicle = Some(Box::new(v));
     }
     view.passengers = ents
         .passengers_of(id)
         .iter()
-        .filter_map(|&p| base(data, ents, p))
+        .filter_map(|&p| base(p))
         .collect();
     Some(Box::new(view))
 }
@@ -124,25 +137,19 @@ fn target_view(
     data: Option<&soulshale_gamedata::GameData>,
     ents: &Entities,
     id: EntityId,
+    saved: bool,
 ) -> Option<Box<EntityView<'static>>> {
-    base_inner(data, ents, id, false).map(Box::new)
+    base_inner(data, ents, id, false, saved).map(Box::new)
 }
 
-/// The view of one entity without vehicle and passengers.
-fn base(
-    data: Option<&soulshale_gamedata::GameData>,
-    ents: &Entities,
-    id: EntityId,
-) -> Option<EntityView<'static>> {
-    base_inner(data, ents, id, true)
-}
-
-/// [`base`]; `with_target` follows a mob's target one level.
+/// The view of one entity without vehicle and passengers; `with_target` follows a mob's
+/// target one level, `saved` adds the saved data ([`snapshot_with`]).
 fn base_inner(
     data: Option<&soulshale_gamedata::GameData>,
     ents: &Entities,
     id: EntityId,
     with_target: bool,
+    saved: bool,
 ) -> Option<EntityView<'static>> {
     let e = ents.store.get(id)?;
     let flags = e.flags();
@@ -160,12 +167,14 @@ fn base_inner(
                 .hit_entities
                 .iter()
                 .filter(|&&h| Game::lightning_alive(ents, h))
-                .filter_map(|&h| base_inner(data, ents, h, false))
+                .filter_map(|&h| base_inner(data, ents, h, false, saved))
                 .collect();
         }
     }
     v.tags = ents.tags_of(id).to_vec();
-    let nbt = crate::entity_nbt::save_full(data, ents, id);
+    let nbt = saved
+        .then(|| crate::entity_nbt::save_full(data, ents, id))
+        .flatten();
     if let Some(villager) = nbt
         .as_ref()
         .and_then(|n| n.get("VillagerData"))
@@ -215,14 +224,14 @@ fn base_inner(
             v.raider = Some((has_raid, captain));
         }
         if with_target {
-            v.target = m.target.and_then(|t| target_view(data, ents, t));
+            v.target = m.target.and_then(|t| target_view(data, ents, t, saved));
         }
         v.on_fire = m.is_on_fire();
         for (slot, s) in v.equipment.iter_mut().zip(VIEW_SLOTS) {
             *slot = Cow::Owned(m.equipment.get(s).clone());
         }
         v.effects = effects_of(ents, id);
-        if has_variant_component(m.kind) {
+        if saved && has_variant_component(m.kind) {
             let tag = Game::save_mob(data, &e, m);
             if let Some(variant) = tag.get("variant").and_then(soulshale_nbt::Tag::as_str) {
                 let name: &'static str = match m.kind {

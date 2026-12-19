@@ -919,7 +919,7 @@ impl Engine {
                 vec![ErrArg::Str(name)],
             ));
         }
-        let arguments = functions::arguments(command, args, source, env)?;
+        let arguments = functions::arguments(command, args, source, env, &found)?;
         // A silent source (every function line) gets no message: it is not built.
         if !source.silent {
             let message = if let [only] = found.as_slice() {

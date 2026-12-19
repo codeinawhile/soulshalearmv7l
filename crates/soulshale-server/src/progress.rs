@@ -1128,9 +1128,11 @@ struct LootLevel<'a> {
 impl LootLevel<'_> {
     /// `EntityPredicate.createContext`: a player with its statistics, recipes and
     /// advancements, other entities as the triggers see them.
+    /// `saved`: whether the test reads the saved data (`EntityPredicate::reads_saved_data`).
     fn matches(
         &self,
         id: EntityId,
+        saved: bool,
         test: impl FnOnce(&EntityView<'_>, &dyn World) -> bool,
     ) -> bool {
         let level = self.world.level;
@@ -1156,14 +1158,23 @@ impl LootLevel<'_> {
                 team,
             );
             v.tags = self.entities.tags_of(id).to_vec();
-            v.nbt =
-                soulshale_game::mob::nbt_save_full(self.world.level.game_data(), self.entities, id)
-                    .map(Box::new);
+            if saved {
+                v.nbt = soulshale_game::mob::nbt_save_full(
+                    self.world.level.game_data(),
+                    self.entities,
+                    id,
+                )
+                .map(Box::new);
+            }
             if v.vehicle.is_none()
                 && let Some(vehicle) = self.entities.vehicle_of(id)
             {
-                v.vehicle =
-                    advancements::snapshot(self.world.level.game_data(), self.entities, vehicle);
+                v.vehicle = advancements::snapshot_with(
+                    self.world.level.game_data(),
+                    self.entities,
+                    vehicle,
+                    saved,
+                );
             }
             let world = soulshale_game::advancements::WithProgress {
                 world: &self.world,
@@ -1171,7 +1182,7 @@ impl LootLevel<'_> {
             };
             return test(&v, &world);
         }
-        advancements::snapshot(self.world.level.game_data(), self.entities, id)
+        advancements::snapshot_with(self.world.level.game_data(), self.entities, id, saved)
             .is_some_and(|v| test(&v, &self.world))
     }
 }
@@ -1183,7 +1194,7 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
         predicate: &soulshale_game::advancements::predicate::EntityPredicate,
         origin: Option<soulshale_base::Vec3>,
     ) -> bool {
-        self.matches(entity, |v, world| {
+        self.matches(entity, predicate.reads_saved_data(), |v, world| {
             predicate.matches(self.world.level.game_data(), v, world, origin)
         })
     }

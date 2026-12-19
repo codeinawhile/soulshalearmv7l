@@ -679,6 +679,53 @@ impl Default for TeamTable {
     }
 }
 
+/// The scores of a holder, sorted by objective name.
+#[derive(Debug, Default)]
+pub struct HolderScores(Vec<(String, Score)>);
+
+impl HolderScores {
+    fn find(&self, objective: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(o, _)| o.as_str().cmp(objective))
+    }
+
+    /// The score in an objective.
+    pub fn get(&self, objective: &str) -> Option<&Score> {
+        let i = self.find(objective).ok()?;
+        self.0.get(i).map(|(_, s)| s)
+    }
+
+    /// The scores by objective name, in name order.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Score)> {
+        self.0.iter().map(|(o, s)| (o, s))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn remove(&mut self, objective: &str) -> Option<Score> {
+        let i = self.find(objective).ok()?;
+        Some(self.0.remove(i).1)
+    }
+
+    /// The score in an objective, made when missing, and whether it is new.
+    #[allow(
+        clippy::expect_used,
+        reason = "the index was found or inserted just above"
+    )]
+    fn entry(&mut self, objective: &str) -> (&mut Score, bool) {
+        let (i, new) = match self.find(objective) {
+            Ok(i) => (i, false),
+            Err(i) => {
+                self.0.insert(i, (objective.to_owned(), Score::default()));
+                (i, true)
+            }
+        };
+        let (_, score) = self.0.get_mut(i).expect("the index is in range");
+        (score, new)
+    }
+}
+
 /// The scoreboard of the server.
 #[derive(Debug, Default)]
 pub struct Scoreboard {
@@ -687,7 +734,11 @@ pub struct Scoreboard {
     objective_order: Vec<String>,
     /// The objective names as `objectivesByName` (a fastutil open hash map) orders them.
     objective_table: HolderTable,
-    scores: FxHashMap<String, BTreeMap<String, Score>>,
+    /// Where each holder's scores are in `holder_scores`.
+    holder_index: FxHashMap<String, usize>,
+    /// The holders with their scores, in no particular order ([`Scoreboard::holder_order`]
+    /// orders them).
+    holder_scores: Vec<(String, HolderScores)>,
     /// The holders as `playerScores` (a fastutil open hash map) orders them.
     holder_order: HolderTable,
     display: [Option<String>; DISPLAY_SLOTS],
@@ -799,7 +850,7 @@ impl Scoreboard {
                 self.set_display(slot, None);
             }
         }
-        for scores in self.scores.values_mut() {
+        for (_, scores) in &mut self.holder_scores {
             scores.remove(name);
         }
         self.changed(ScoreEvent::ObjectiveRemoved(Box::new(objective)));
@@ -836,26 +887,26 @@ impl Scoreboard {
 
     /// A score, if it exists (`getPlayerScoreInfo`).
     pub fn score(&self, holder: &str, objective: &str) -> Option<&Score> {
-        self.scores.get(holder)?.get(objective)
+        self.holder(holder)?.get(objective)
     }
 
     /// The scores of a holder by objective name.
-    pub fn scores_of(&self, holder: &str) -> Option<&BTreeMap<String, Score>> {
-        self.scores.get(holder)
+    pub fn scores_of(&self, holder: &str) -> Option<&HolderScores> {
+        self.holder(holder)
     }
 
     /// Holders with any score (`getTrackedPlayers`: a stream of `playerScores.keySet()`).
     pub fn holders(&self) -> impl Iterator<Item = &str> {
         self.holder_order
             .iter_ascending()
-            .filter(|h| self.scores.get(*h).is_some_and(|s| !s.is_empty()))
+            .filter(|h| self.holder(h).is_some_and(|s| !s.is_empty()))
     }
 
     /// The scores of an objective as (holder, score) (`listPlayerScores`: `playerScores.forEach`).
     pub fn scores_in(&self, objective: &str) -> Vec<(&str, &Score)> {
         self.holder_order
             .iter()
-            .filter_map(|h| Some((h, self.scores.get(h)?.get(objective)?)))
+            .filter_map(|h| Some((h, self.holder(h)?.get(objective)?)))
             .collect()
     }
 
@@ -897,22 +948,41 @@ impl Scoreboard {
     /// Creates the score if missing (unsynced like Vanilla's `getOrCreate`) and returns it.
     #[allow(clippy::expect_used, reason = "inserted just above when missing")]
     fn score_entry(&mut self, holder: &str, objective: &str) -> (&mut Score, bool) {
-        if !self.scores.contains_key(holder) {
+        let i = if let Some(&i) = self.holder_index.get(holder) {
+            i
+        } else {
             self.holder_order.insert(holder);
-            self.scores.insert(holder.to_owned(), BTreeMap::new());
+            let i = self.holder_scores.len();
+            self.holder_scores
+                .push((holder.to_owned(), HolderScores::default()));
+            self.holder_index.insert(holder.to_owned(), i);
+            i
+        };
+        let (_, scores) = self
+            .holder_scores
+            .get_mut(i)
+            .expect("the holder's scores are at its index");
+        scores.entry(objective)
+    }
+
+    /// A holder's scores.
+    fn holder(&self, holder: &str) -> Option<&HolderScores> {
+        let &i = self.holder_index.get(holder)?;
+        self.holder_scores.get(i).map(|(_, s)| s)
+    }
+
+    /// Removes a holder's scores; `false` if it had none.
+    fn remove_holder(&mut self, holder: &str) -> bool {
+        let Some(i) = self.holder_index.remove(holder) else {
+            return false;
+        };
+        self.holder_scores.swap_remove(i);
+        if let Some((moved, _)) = self.holder_scores.get(i)
+            && let Some(at) = self.holder_index.get_mut(moved)
+        {
+            *at = i;
         }
-        let scores = self
-            .scores
-            .get_mut(holder)
-            .expect("the holder's scores were inserted above");
-        let new = !scores.contains_key(objective);
-        if new {
-            scores.insert(objective.to_owned(), Score::default());
-        }
-        let score = scores
-            .get_mut(objective)
-            .expect("the score was inserted above");
-        (score, new)
+        true
     }
 
     /// Ensures the score exists (`getOrCreatePlayerScore` without a change).
@@ -975,14 +1045,19 @@ impl Scoreboard {
 
     /// `resetSinglePlayerScore`.
     pub fn reset_score(&mut self, holder: &str, objective: &str) -> bool {
-        let Some(scores) = self.scores.get_mut(holder) else {
+        let Some(scores) = self
+            .holder_index
+            .get(holder)
+            .and_then(|&i| self.holder_scores.get_mut(i))
+            .map(|(_, s)| s)
+        else {
             return false;
         };
         if scores.remove(objective).is_none() {
             return false;
         }
         if scores.is_empty() {
-            self.scores.remove(holder);
+            self.remove_holder(holder);
             self.holder_order.remove(holder);
             self.changed(ScoreEvent::HolderRemoved(holder.to_owned()));
         } else {
@@ -996,7 +1071,7 @@ impl Scoreboard {
 
     /// `resetAllPlayerScores`.
     pub fn reset_all(&mut self, holder: &str) -> bool {
-        if self.scores.remove(holder).is_none() {
+        if !self.remove_holder(holder) {
             return false;
         }
         self.holder_order.remove(holder);

@@ -61,7 +61,10 @@ impl Target {
         if self.is_player() {
             self.name.clone()
         } else {
-            soulshale_protocol::types::Uuid(self.uuid).to_string()
+            soulshale_protocol::types::Uuid(self.uuid)
+                .text()
+                .as_str()
+                .to_owned()
         }
     }
 
@@ -399,7 +402,7 @@ fn matching_local(
         }
     }
     let target = local_target(ctx.entities, world, id, ctx.filter_name)?;
-    matches(ctx.level.game_data(), selector, &target, ctx).then_some(target)
+    matches_after_tags(ctx.level.game_data(), selector, &target, ctx, true).then_some(target)
 }
 
 /// Whether a target passes the selector's predicates (`EntitySelector.getPredicate`).
@@ -408,6 +411,18 @@ fn matches(
     selector: &EntitySelector,
     target: &Target,
     ctx: &Ctx<'_>,
+) -> bool {
+    matches_after_tags(data, selector, target, ctx, false)
+}
+
+/// [`matches`]; `tags_passed`: the tag filters before the first predicate filter passed
+/// already ([`matching_local`]), so they are not read again.
+fn matches_after_tags(
+    data: Option<&soulshale_gamedata::GameData>,
+    selector: &EntitySelector,
+    target: &Target,
+    ctx: &Ctx<'_>,
+    tags_passed: bool,
 ) -> bool {
     if let Some(range) = &selector.distance {
         let Some((pos, _, _)) = target.place else {
@@ -457,10 +472,15 @@ fn matches(
     {
         return false;
     }
-    selector
-        .filters
-        .iter()
-        .all(|filter| filter_matches(data, filter, target, ctx))
+    let mut skip_tags = tags_passed;
+    selector.filters.iter().all(|filter| {
+        match filter {
+            Filter::Tag { .. } if skip_tags => return true,
+            Filter::Predicate { .. } => skip_tags = false,
+            _ => {}
+        }
+        filter_matches(data, filter, target, ctx)
+    })
 }
 
 fn filter_matches(

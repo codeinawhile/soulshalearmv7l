@@ -7,8 +7,8 @@ use soulshale_nbt::{Compound, List, Tag};
 use soulshale_protocol::text::{Component, Style};
 
 use super::{
-    COLOR_NAMES, CollisionRule, CriteriaKind, DISPLAY_SLOTS, NumberFormat, Objective, RenderType,
-    Score, Scoreboard, Visibility, color_id,
+    COLOR_NAMES, CollisionRule, CriteriaKind, DISPLAY_SLOTS, HolderScores, NumberFormat, Objective,
+    RenderType, Score, Scoreboard, Visibility, color_id,
 };
 
 /// `DisplaySlot.getSerializedName` of a slot id.
@@ -155,7 +155,7 @@ impl Scoreboard {
         }
         let mut scores = Vec::new();
         for holder in self.holder_order.iter_ascending() {
-            for (objective, score) in self.scores.get(holder).into_iter().flatten() {
+            for (objective, score) in self.holder(holder).into_iter().flat_map(HolderScores::iter) {
                 let mut c = Compound::new()
                     .with("Name", holder)
                     .with("Objective", objective.as_str());
