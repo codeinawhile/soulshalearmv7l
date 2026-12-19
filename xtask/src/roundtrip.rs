@@ -41,6 +41,7 @@ use crate::vanilla::{download, http_json, java_tool, remove_dir, run, sha256_fil
 mod diff;
 mod moddata;
 mod old;
+mod settle;
 use diff::{Groups, diff_worlds, render};
 
 /// The name the load bot's first player gets.
@@ -1128,14 +1129,17 @@ fn session(
         server
             .wait_for(JOINED, Duration::from_secs(60))
             .map_err(|e| format!("{PLAYER} did not join ({e}); see bot.log and the server log"))?;
+        let joined_at = Instant::now();
+        settle::wait_generated(server, dir);
+        let rest = |secs| Duration::from_secs(secs).saturating_sub(joined_at.elapsed());
         if phase == Phase::Seed {
-            server.pause(Duration::from_secs(3));
+            server.pause(rest(3));
             for c in &player {
                 rc(server, c)?;
             }
             server.pause(Duration::from_secs(3));
         } else {
-            server.pause(Duration::from_secs(6));
+            server.pause(rest(6).max(Duration::from_secs(1)));
         }
         Ok(())
     })();
