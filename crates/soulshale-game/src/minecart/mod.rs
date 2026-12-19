@@ -167,6 +167,7 @@ impl MinecartData {
             in_lava: false,
             fluid_tracked: false,
             fall_distance: 0.0,
+            fire_ticks: 0,
             stuck: Vec3::ZERO,
             custom_name: None,
             tick_count: 0,
@@ -329,7 +330,10 @@ pub fn tick(
     }
     update_fluids(level, ents, env, id);
     if ents.minecart(id).is_some_and(|m| m.in_lava) {
-        // `lavaIgnite` (minecarts never burn: they do not tick fire), `lavaHurt`.
+        // `lavaIgnite` (the fire stays: minecarts do not tick it down), `lavaHurt`.
+        if let Some(m) = ents.minecart_mut(id) {
+            crate::vehicle::fire::ignite(&mut m.fire_ticks, crate::vehicle::fire::Ignite::Lava);
+        }
         let source = DamageSource::of(env.types.lava);
         hurt(ents, env, cx, id, source, 4.0);
     }

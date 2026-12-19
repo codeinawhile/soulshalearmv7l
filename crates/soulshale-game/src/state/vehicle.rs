@@ -67,6 +67,10 @@ pub struct BoatData {
     pub in_water: bool,
     pub eye_in_water: bool,
     pub fluid_tracked: bool,
+    /// `isInLava` after the last fluid update.
+    pub in_lava: bool,
+    /// `remainingFireTicks`: the boat burns down like any entity (`Entity.baseTick`).
+    pub fire_ticks: i32,
     /// `Entity.firstTick`: true until the end of the first `baseTick` of this entity object
     /// (also after a load).
     pub first_tick: bool,

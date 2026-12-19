@@ -1099,6 +1099,34 @@ pub(super) fn apply_effects_along(c: &mut Cart<'_, '_>, movements: &[Movement]) 
             c.data_mut().fall_distance = 0.0;
         }
     }
+    // `FIRE_IGNITE` and `LAVA_IGNITE` of the blocks on the way, `EXTINGUISH` of water, then
+    // rain (`isInRain`); the extinguish sound when it went out.
+    let previous = c.data().fire_ticks;
+    if previous != 0 || !hazards.is_empty() {
+        use crate::vehicle::fire;
+        let lava = c.env.types.lava;
+        let (pos, top) = c
+            .ents
+            .store
+            .get(id)
+            .map_or((Vec3::ZERO, 0.0), |e| (e.pos(), e.aabb().max_y));
+        let data = c.data_mut();
+        for &(kind, _) in &hazards {
+            let by = if kind == lava {
+                fire::Ignite::Lava
+            } else {
+                fire::Ignite::Fire
+            };
+            fire::ignite(&mut data.fire_ticks, by);
+        }
+        let rain = data.fire_ticks > 0 && fire::in_rain(c.level, pos, top);
+        let data = c.data_mut();
+        if fire::settle(&mut data.fire_ticks, previous, water_visited, rain)
+            && let Some(m) = c.ents.minecart_mut(id)
+        {
+            fire::extinguished_sound(c.env, &mut m.random, pos);
+        }
+    }
     // Lava and fire hurt once per visited cell, independently of AbstractMinecart.tick.
     for (kind, amount) in hazards {
         let source = super::DamageSource::of(kind);

@@ -25,6 +25,7 @@ use crate::state::Level;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
 
+pub(crate) mod fire;
 mod item;
 pub use item::{apply_stack_entity_data, use_boat_item};
 
@@ -102,6 +103,8 @@ impl BoatData {
             in_water: false,
             eye_in_water: false,
             fluid_tracked: false,
+            in_lava: false,
+            fire_ticks: 0,
             first_tick: true,
         }
     }
@@ -346,6 +349,7 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
     b.in_water = contact.in_water();
     b.eye_in_water = contact.eye_in_water;
     b.fluid_tracked = contact.tracked();
+    b.in_lava = contact.in_lava();
     b.first_tick = false;
     if let Some((volume, pitch)) = splash {
         crate::output::play_sound(
@@ -412,6 +416,9 @@ pub fn tick_boat(
     // `super.tick()`: `Entity.baseTick` with `updateFluidInteraction`, then its end
     // (`Leashable.tickLeash`).
     update_fluids(level, ents, env, id);
+    if !burn(ents, env, cx, id) {
+        return;
+    }
     crate::mob::tame::tick_boat_leash(level, ents, env, id);
     if controlled {
         // The rider's client moves the boat.
@@ -477,6 +484,8 @@ pub fn tick_boat(
         // `HoneyBlock.entityInside`: the slide down its side, then `maybeDoSlideEffects`.
         let mut honey = [None; 4];
         let mut water_visited = false;
+        let mut hazards = Vec::new();
+        let (lava, in_fire) = (env.types.lava, env.types.in_fire);
         let facts = crate::survival::blocks::fluid_facts();
         crate::survival::inside::Walker {
             blocks: &level.view(),
@@ -488,6 +497,15 @@ pub fn tick_boat(
             // `visitedFluidDuringMovement`.
             if cell.in_fluid && facts.is_water(cell.state.fluid_state()) {
                 water_visited = true;
+            }
+            // `LiquidBlock.entityInside` of lava, `BaseFireBlock.entityInside`.
+            if cell.in_fluid && facts.is_lava(cell.state.fluid_state()) {
+                hazards.push((lava, 4.0));
+            }
+            if cell.in_block
+                && let Some(damage) = facts.fire_damage(cell.state)
+            {
+                hazards.push((in_fire, damage));
             }
             if cell.in_block
                 && cell.state.block() == soulshale_data::block::ids::HONEY_BLOCK
@@ -510,6 +528,9 @@ pub fn tick_boat(
         if call == 0 {
             fall(level, ents, id, water_visited);
         }
+        if !inside_fire(level, ents, env, cx, id, (&hazards, water_visited)) {
+            return;
+        }
     }
     // `applyEffectsFromBlocks()` twice (the second time along the whole way of the tick
     // again): the bubble columns, then `tickBubbleColumn`.
@@ -520,6 +541,70 @@ pub fn tick_boat(
     paddle_sounds(level, ents, env, id);
     // Living entities pushed against a boat no player steers get in; the others are pushed.
     board_nearby(level, ents, env, id, !controlled);
+}
+
+/// `Entity.baseTick`'s fire on a boat: the fire damage every second, a tick less, then the
+/// shared flag. Whether the boat is still there.
+fn burn(ents: &mut Entities, env: &mut Env<'_>, cx: &mut MobContext, id: EntityId) -> bool {
+    let hurt = ents.boat_mut(id).is_some_and(|b| {
+        let in_lava = b.in_lava;
+        fire::burn(&mut b.fire_ticks, in_lava)
+    });
+    if hurt {
+        hurt_boat(ents, env, cx, id, DamageSource::of(env.types.on_fire), 1.0);
+        if cx.discarded.contains(&id) {
+            return false;
+        }
+    }
+    let burning = ents.boat(id).is_some_and(|b| b.fire_ticks > 0);
+    if let Some(mut e) = ents.store.get_mut(id)
+        && e.as_ref().flags().contains(EntityFlags::ON_FIRE) != burning
+    {
+        e.set_flags(EntityFlags::ON_FIRE, burning);
+        e.mark_data_dirty();
+    }
+    true
+}
+
+/// The fire of `applyEffectsFromBlocks` on a boat: lava and fire on the way ignite it, water
+/// and rain put it out, then lava and fire hurt it once per block. Whether it is still there.
+fn inside_fire(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    cx: &mut MobContext,
+    id: EntityId,
+    (hazards, water): (&[(soulshale_item::damage::DamageKind, f32)], bool),
+) -> bool {
+    let previous = ents.boat(id).map_or(0, |b| b.fire_ticks);
+    if previous == 0 && hazards.is_empty() {
+        return true;
+    }
+    let (pos, top) = ents
+        .store
+        .get(id)
+        .map_or((Vec3::ZERO, 0.0), |e| (e.pos(), e.aabb().max_y));
+    if let Some(b) = ents.boat_mut(id) {
+        for &(kind, _) in hazards {
+            let by = if kind == env.types.lava {
+                fire::Ignite::Lava
+            } else {
+                fire::Ignite::Fire
+            };
+            fire::ignite(&mut b.fire_ticks, by);
+        }
+        let rain = b.fire_ticks > 0 && fire::in_rain(level, pos, top);
+        if fire::settle(&mut b.fire_ticks, previous, water, rain) {
+            fire::extinguished_sound(env, &mut b.random, pos);
+        }
+    }
+    for &(kind, amount) in hazards {
+        hurt_boat(ents, env, cx, id, DamageSource::of(kind), amount);
+        if cx.discarded.contains(&id) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Bukkit's `VehicleUpdateEvent`, then `VehicleMoveEvent` from where the boat was at the end
