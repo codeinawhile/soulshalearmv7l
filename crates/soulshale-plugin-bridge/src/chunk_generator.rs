@@ -165,7 +165,7 @@ fn arrange_apart<T>(items: &mut [T], pos: impl Fn(&T) -> ChunkPos) -> Vec<usize>
     let mut start = 0;
     while start < items.len() {
         let mut end = start + 1;
-        for i in end..items.len() {
+        for i in start + 1..items.len() {
             if end - start == POPULATE_BATCH {
                 break;
             }
