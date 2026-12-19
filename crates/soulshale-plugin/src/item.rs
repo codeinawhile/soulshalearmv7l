@@ -7,6 +7,12 @@ use crate::key::Key;
 use crate::raw;
 use crate::text::Text;
 
+mod meta;
+pub use meta::{
+    AttributeModifier, Consumable, ConsumeEffect, CustomModelData, Effect, Equippable, Food,
+    ItemMeta, Operation, Potion, Profile, Rarity, SlotGroup, UseAnimation,
+};
+
 /// An item stack the host keeps for this plugin; dropping it releases it. Changes go to this
 /// stack only: put it into an inventory or a menu to show it.
 #[derive(Debug, PartialEq, Eq)]
@@ -85,13 +91,22 @@ impl ItemStack {
 
     /// Sets its custom name.
     pub fn with_name(self, name: &Text) -> Result<ItemStack> {
-        let snbt = if name.is_json() {
-            name.as_str().to_owned()
-        } else {
-            format!("{:?}", name.as_str())
-        };
-        self.set_component("minecraft:custom_name", &snbt)?;
+        self.set_component("minecraft:custom_name", &meta::text_snbt(name))?;
         Ok(self)
+    }
+
+    /// Puts components on it ([`ItemMeta`]) and gives it back.
+    pub fn with(self, meta: &ItemMeta) -> Result<ItemStack> {
+        self.apply(meta)?;
+        Ok(self)
+    }
+
+    /// Puts components on it ([`ItemMeta`]), in order; stops at the first the host rejects.
+    pub fn apply(&self, meta: &ItemMeta) -> Result<()> {
+        for (name, snbt) in meta.components() {
+            self.set_component(&name, &snbt)?;
+        }
+        Ok(())
     }
 
     /// A value of its persistent data (`namespace:key`); `None` without one. Typed:

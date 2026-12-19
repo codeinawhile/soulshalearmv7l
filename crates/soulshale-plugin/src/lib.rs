@@ -47,6 +47,7 @@
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
 pub mod bossbar;
+mod color;
 mod command;
 mod ctx;
 mod data;
@@ -73,8 +74,10 @@ pub mod services;
 pub mod slots;
 mod text;
 mod value;
+pub mod view;
 mod world;
 
+pub use color::Color;
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
 pub use ctx::{Ctx, Owner};
 pub use data::{
@@ -87,7 +90,10 @@ pub use entity::{Damage, EntityMut, Goal};
 pub use entry::{Concurrent, Mode, Serialized};
 pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, EventKind, ItemRef};
-pub use item::ItemStack;
+pub use item::{
+    AttributeModifier, Consumable, ConsumeEffect, CustomModelData, Effect, Equippable, Food,
+    ItemMeta, ItemStack, Operation, Potion, Profile, Rarity, SlotGroup, UseAnimation,
+};
 pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
 pub use metadata::{BlockMeta, EntityMeta};
@@ -104,14 +110,16 @@ pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHan
 pub use soulshale_keys as keys;
 pub use text::Text;
 pub use value::Value;
+pub use view::{EquipmentSlot, FakeEntity, PlayerView, TabEntry};
 pub use world::{BlockState, ChunkCapture, World, WorldMut};
 
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
-        ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, DataHolder, Error, ItemStack, Key, Load,
-        Location, Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid,
-        Value, Vec3, World, WorldHandle, event, event::Event as _, prop, scheduler, text,
+        ArgType, BlockPos, Color, Command, ConcurrentPlugin, Ctx, DataHolder, Error, ItemMeta,
+        ItemStack, Key, Load, Location, Menu, Owner, PermissionDefault, Player, PlayerView, Plugin,
+        Priority, Result, Text, Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _,
+        prop, scheduler, text,
     };
 }
 
