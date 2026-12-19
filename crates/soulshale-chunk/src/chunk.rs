@@ -581,32 +581,26 @@ impl Chunk {
             return;
         };
         let first_available = map.get(x, z).cast_signed() + min_y;
-        if y <= first_available - 2 || (y < first_available && kind.matches(flags)) {
+        let keeps = if kind.matches(flags) {
+            y < first_available
+        } else {
+            first_available - 1 != y
+        };
+        if y <= first_available - 2 || keeps {
             return;
         }
-        self.change_heightmap(kind, x, y, z, flags, first_available);
+        self.change_heightmap(kind, x, y, z, flags);
     }
 
-    /// The rest of [`Chunk::update_heightmap`] when the column's height may change
-    /// (`first_available` the first free Y above it).
+    /// The rest of [`Chunk::update_heightmap`] when the column's height changes.
     #[inline(never)]
-    fn change_heightmap(
-        &mut self,
-        kind: HeightmapKind,
-        x: u32,
-        y: i32,
-        z: u32,
-        flags: u8,
-        first_available: i32,
-    ) {
+    fn change_heightmap(&mut self, kind: HeightmapKind, x: u32, y: i32, z: u32, flags: u8) {
         let min_y = self.min_y();
         let new_height = if kind.matches(flags) {
             y + 1
-        } else if first_available - 1 == y {
+        } else {
             self.highest_matching(kind, x, z, y - 1)
                 .map_or(min_y, |found| found + 1)
-        } else {
-            return;
         };
         if let Some(map) = self.heightmaps.get_mut(kind) {
             map.set(x, z, (new_height - min_y).cast_unsigned());
