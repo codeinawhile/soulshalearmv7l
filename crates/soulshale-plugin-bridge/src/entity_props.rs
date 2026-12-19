@@ -464,6 +464,25 @@ fn items_and_vehicles_answer_their_entity_fields() {
     );
     let saved = level.save_entity(cart).expect("saved");
     assert_eq!(saved.get("Fire").and_then(Tag::as_f64), Some(1000.0));
+    // `setItemStack(null)`: the item entity stays, empty, until its next tick.
+    let item = level.entities.store.by_uuid(1).expect("spawned");
+    let empty = crate::entities::parse_snbt("{Item:{}}").expect("nbt");
+    assert!(crate::entity_ops::empties_item(
+        &mut level.entities,
+        item,
+        &empty
+    ));
+    assert!(
+        level
+            .entities
+            .item(item)
+            .is_some_and(|i| i.stack.is_empty())
+    );
+    assert!(!crate::entity_ops::empties_item(
+        &mut level.entities,
+        cart,
+        &empty
+    ));
 }
 
 #[test]

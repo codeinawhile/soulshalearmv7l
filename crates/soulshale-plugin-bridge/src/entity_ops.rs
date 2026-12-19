@@ -304,6 +304,9 @@ pub(super) fn merge_entity_nbt(
     if entities.player(id).is_some() {
         return merge_player_data(entities, id, nbt);
     }
+    if empties_item(entities, id, nbt) {
+        return Ok(());
+    }
     let old = soulshale_command_exec::entity_nbt(w_data.as_deref(), entities, id)
         .ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
@@ -313,6 +316,26 @@ pub(super) fn merge_entity_nbt(
     }
     soulshale_command_exec::apply_entity_nbt(&seeds, w_data.as_deref(), entities, id, &merged)
         .map_err(|_| status::INVALID_ARGUMENT)
+}
+
+/// Paper's `Item.setItemStack` with no item (`ItemEntity.setItem(EMPTY)`), an `Item` that is an
+/// empty compound: the item entity keeps no stack and goes with its next tick, where a load
+/// without an item would discard it at once. Whether it was such an item entity.
+pub(super) fn empties_item(
+    entities: &mut soulshale_game::entities::Entities,
+    id: soulshale_world::entity::EntityId,
+    nbt: &Compound,
+) -> bool {
+    let empty = nbt.len() == 1
+        && matches!(nbt.get("Item"), Some(soulshale_nbt::Tag::Compound(c)) if c.is_empty());
+    let Some(item) = entities.item_mut(id).filter(|_| empty) else {
+        return false;
+    };
+    *item.stack = soulshale_game::item::ItemStack::EMPTY;
+    if let Some(mut e) = entities.store.get_mut(id) {
+        e.mark_data_dirty();
+    }
+    true
 }
 
 pub(super) fn respawn_config(tag: &soulshale_nbt::Tag) -> Result<Option<RespawnConfig>> {
