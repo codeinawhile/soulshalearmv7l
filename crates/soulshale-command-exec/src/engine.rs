@@ -472,9 +472,10 @@ impl Engine {
                 mut index,
                 source,
             } => {
-                // A local line without queue work of its own runs here: its Build and
-                // Execute entries would run next, with no other work in between, and the
-                // quota ends both the same way. Near the overflow limit the entries are queued.
+                // A local line whose only queue work is function calls runs here: its Build
+                // and Execute entries would run next, with no other work in between, and the
+                // quota ends both the same way. Calls it queues run before the rest of the
+                // function. Near the overflow limit the entries are queued.
                 while let Some(line) = function.lines.get(index) {
                     if !runs_inline(line)
                         || !env.has(source.world)
@@ -482,7 +483,7 @@ impl Engine {
                     {
                         break;
                     }
-                    if line.parsed.stages.is_empty() {
+                    if line.parsed.stages.is_empty() && !is_custom_command(line.parsed.command) {
                         self.cost();
                         run_command(line, &source, Mods::default(), env);
                     } else if let Some((sources, mods)) = self.contexts(
@@ -501,6 +502,20 @@ impl Engine {
                         return;
                     }
                     index = index.saturating_add(1);
+                    if !self.new_top.is_empty() {
+                        // The line queued function calls: the rest of the function follows them.
+                        if index < function.lines.len() {
+                            self.queue(
+                                &frame,
+                                Action::Lines {
+                                    function,
+                                    index,
+                                    source,
+                                },
+                            );
+                        }
+                        return;
+                    }
                 }
                 let Some(line) = function.lines.get(index).cloned() else {
                     return;
@@ -1182,15 +1197,18 @@ fn forward_remote(
     local
 }
 
-/// Whether neither the command nor a modifier of the line works on the queue: then its Build
-/// only queues the Execute entry.
+/// Whether neither a modifier of the line nor its command works on the queue other than by
+/// queueing function calls: then its Build only queues the Execute entry or those calls,
+/// and nothing it does depends on the entries after it (`return` discards them).
 fn runs_inline(line: &Line) -> bool {
-    !is_custom_command(line.parsed.command)
-        && line
-            .parsed
-            .stages
-            .iter()
-            .all(|st| st.modifier.is_none_or(|m| !is_custom_modifier(m)))
+    !matches!(
+        line.parsed.command,
+        CommandId::ReturnValue | CommandId::ReturnFail | CommandId::DebugFunction
+    ) && line
+        .parsed
+        .stages
+        .iter()
+        .all(|st| st.modifier.is_none_or(|m| !is_custom_modifier(m)))
 }
 
 /// Commands that work on the queue themselves (`CustomCommandExecutor`).
