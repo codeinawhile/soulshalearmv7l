@@ -4,15 +4,19 @@
 # How far players get distant terrain, in chunks (16 to 4096).
 radius = 256
 # Sections (4×4 chunks) a player may have waiting at once (1 to 100).
-requests-per-player = 8
+requests-per-player = 20
 # Kilobytes per second of distant terrain to each player (0 = no limit).
 bandwidth = 500
-# Threads that build distant terrain (1 to 16). One keeps the work off the tick on a small host.
-threads = 1
+# Threads that build distant terrain (1 to 16), beside the server's own threads.
+threads = 2
 # Sections waiting to be built, over all players (16 to 4096); more are refused until there is
 # room (the clients ask again).
-queue = 64
-# Push changed terrain to players near it.
+queue = 256
+# Send the terrain deep below the ground too (caves seen from far away). Off, columns end 16
+# blocks below the ground and the rock goes on below: a section takes about a third of the
+# bytes, so the distance fills that much faster (the clients take 500 KB/s by default).
+underground = false
+# Push changed terrain to players near it (only terrain their client has from this server).
 updates = true
 # How far changed terrain is pushed, in chunks (16 to 4096).
 update-radius = 128

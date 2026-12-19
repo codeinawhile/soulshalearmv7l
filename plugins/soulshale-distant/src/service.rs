@@ -29,6 +29,9 @@ use crate::wire::{self, CHANNEL, Incoming, Refused, Section, SessionConfig, exce
 const MAX_CHANGED: usize = 1 << 16;
 /// The most changed sections rebuilt in one update round.
 const UPDATES_PER_ROUND: usize = 16;
+/// The most sections remembered per player as its client has them (changes are pushed only to
+/// those); beyond it the record starts over.
+const MAX_HELD: usize = 1 << 16;
 /// Times a level key is looked for again while the player's position is not published, and
 /// the ticks between them (the client takes its own key after one second).
 const LEVEL_INIT_TRIES: u32 = 8;
@@ -51,6 +54,8 @@ pub struct Settings {
     pub debug: bool,
     /// Generation of missing chunks; `None` when off.
     pub generation: Option<Generation>,
+    /// Blocks scanned below the ground ([`Lod::below_ground`]); `None` scans whole columns.
+    pub depth: Option<u16>,
 }
 
 /// The limits of generating the chunks requested sections miss.
@@ -81,6 +86,11 @@ struct Peer {
     config: Option<SessionConfig>,
     /// Its levels by key.
     levels: HashMap<String, Level>,
+    /// The sections its client has from this server (sent, or current in its own store):
+    /// changes are pushed only to these, as only they are in its store already. A pushed
+    /// section it did not have would stay as the chunks changed at the time and keep it from
+    /// asking for the rest.
+    held: HashSet<Place>,
     /// Its requests queued or being built (sync requests separately).
     in_flight: u32,
     sync_in_flight: u32,
@@ -95,6 +105,7 @@ impl Peer {
             closed: false,
             config: None,
             levels: HashMap::new(),
+            held: HashSet::new(),
             in_flight: 0,
             sync_in_flight: 0,
             allowance: 0.0,
@@ -119,6 +130,14 @@ impl Peer {
         self.allowance = (self.allowance + elapsed * rate).min(rate);
         self.refilled = now;
         self.allowance > 0.0
+    }
+
+    /// Notes that its client has a section.
+    fn holds(&mut self, place: Place) {
+        if self.held.len() >= MAX_HELD && !self.held.contains(&place) {
+            self.held.clear();
+        }
+        self.held.insert(place);
     }
 
     fn sent(&mut self, bytes: usize) {
@@ -162,8 +181,9 @@ struct State {
     stop: bool,
     players: HashMap<u128, Peer>,
     jobs: VecDeque<Job>,
-    /// Sections changed since the last update round.
-    touched: HashSet<Place>,
+    /// Sections changed since the last update round, each with its changed chunks (bit
+    /// `x * 4 + z` within the section).
+    touched: HashMap<Place, u16>,
     /// When sections last changed (milliseconds), since `known_since`.
     changed: HashMap<Place, i64>,
     /// Changes before it are unknown.
@@ -181,7 +201,7 @@ struct State {
 /// What a worker does next.
 enum Work {
     Job(Job),
-    Update(Vec<Place>),
+    Update(Vec<(Place, u16)>),
     Generate(Vec<ChunkOrder>),
 }
 
@@ -247,7 +267,7 @@ impl Service {
                 stop: false,
                 players: HashMap::new(),
                 jobs: VecDeque::new(),
-                touched: HashSet::new(),
+                touched: HashMap::new(),
                 changed: HashMap::new(),
                 known_since: 0,
                 next_buffer: 0,
@@ -426,6 +446,7 @@ impl Service {
                 self.log(player, || {
                     format!("request {request}: {section:?} is up to date")
                 });
+                peer.holds(place);
                 return send(player, &wire::response(request, None));
             }
         }
@@ -450,8 +471,8 @@ impl Service {
         state.generating.retain(|g| g.job.player != player);
     }
 
-    /// Blocks of a chunk changed (or will in a moment): its section is pushed again and
-    /// counts as changed for clients that ask.
+    /// Blocks of a chunk changed (or will in a moment): the chunk is pushed to the clients
+    /// that have its section, and the section counts as changed for clients that ask.
     pub fn touch(&self, world: World, cx: i32, cz: i32) {
         if !self.tracking.load(Ordering::Relaxed) {
             return;
@@ -468,7 +489,7 @@ impl Service {
             state.next_update = Instant::now() + self.settings.update_interval;
             self.wake.notify_one();
         }
-        state.touched.insert(place);
+        *state.touched.entry(place).or_default() |= chunk_bit(section, cx, cz);
     }
 
     /// Stops the workers (they finish the section they build).
@@ -483,8 +504,8 @@ impl Service {
             match work {
                 Work::Job(job) => self.answer(job),
                 Work::Update(places) => {
-                    for place in places {
-                        self.update(place);
+                    for (place, chunks) in places {
+                        self.update(place, chunks);
                     }
                 }
                 Work::Generate(orders) => self.generate(orders),
@@ -515,13 +536,13 @@ impl Service {
             }
             if !state.touched.is_empty() && now >= state.next_update {
                 state.next_update = now + self.settings.update_interval;
-                let places: Vec<Place> = state
+                let places: Vec<(Place, u16)> = state
                     .touched
                     .iter()
                     .take(UPDATES_PER_ROUND)
-                    .copied()
+                    .map(|(&place, &chunks)| (place, chunks))
                     .collect();
-                for place in &places {
+                for (place, _) in &places {
                     state.touched.remove(place);
                 }
                 return Some(Work::Update(places));
@@ -659,7 +680,7 @@ impl Service {
 
     /// Builds a requested section and sends it, or first has the chunks it misses generated.
     fn answer(&self, job: Job) {
-        let mut built = build(&job.level, job.section);
+        let mut built = build(&job.level, job.section, ALL_CHUNKS, self.settings.depth);
         if !job.generated
             && self.settings.generation.is_some()
             && let Ok((_, outcome)) = &mut built
@@ -706,11 +727,19 @@ impl Service {
         if !open {
             return;
         }
+        let place = (job.level.world, job.section.x, job.section.z);
+        if job.sync
+            && let Ok(None) = built
+            && let Some(peer) = state.players.get_mut(&job.player)
+        {
+            peer.holds(place);
+        }
         match built {
             Ok(Some(data)) => {
                 let buffer = next_buffer(&mut state);
                 if let Some(peer) = state.players.get_mut(&job.player) {
                     peer.sent(data.len());
+                    peer.holds(place);
                 }
                 drop(state);
                 stream(
@@ -735,8 +764,9 @@ impl Service {
         }
     }
 
-    /// Pushes a changed section to the players near it.
-    fn update(&self, (world, x, z): Place) {
+    /// Pushes the changed chunks of a section (the others empty: the client keeps what it has
+    /// of them) to the players near it whose clients have the section.
+    fn update(&self, (world, x, z): Place, chunks: u16) {
         let section = Section {
             detail: wire::BLOCK_DETAIL,
             x,
@@ -752,6 +782,9 @@ impl Service {
                     let player = p.player.to_u128();
                     let peer = state.players.get(&player).filter(|peer| !peer.closed)?;
                     let config = peer.config.filter(|c| c.updates)?;
+                    if !peer.held.contains(&(world, x, z)) {
+                        return None;
+                    }
                     let near = section.distance(p.pos.x, p.pos.z)
                         <= i64::from(config.update_distance) * 16;
                     let level = peer.levels.values().find(|l| l.world == world)?;
@@ -762,7 +795,7 @@ impl Service {
         let Some((_, level)) = targets.first() else {
             return;
         };
-        let data = match build(level, section).map(|(data, _)| data) {
+        let data = match build(level, section, chunks, self.settings.depth).map(|(data, _)| data) {
             Ok(Some(data)) => data,
             Ok(None) => return,
             Err(e) => {
@@ -849,12 +882,34 @@ struct Outcome {
     absent: Vec<(i32, i32)>,
 }
 
-/// Builds a block-detail section from the chunks the world has (loaded or saved); `None`
-/// when none of them was generated.
-fn build(level: &Level, section: Section) -> Result<(Option<Vec<u8>>, Outcome)> {
-    let positions = Lod::chunk_positions(section);
+/// Every chunk of a section, as the bits of [`chunk_bit`].
+const ALL_CHUNKS: u16 = u16::MAX;
+
+/// The bit of a chunk within its section's chunks.
+fn chunk_bit(section: Section, cx: i32, cz: i32) -> u16 {
+    let dx = cx.wrapping_sub(section.x.wrapping_mul(4)) & 3;
+    let dz = cz.wrapping_sub(section.z.wrapping_mul(4)) & 3;
+    1 << (dx * 4 + dz)
+}
+
+/// Builds a block-detail section from those of its chunks (bits of [`chunk_bit`]) the world
+/// has (loaded or saved), scanning `depth` blocks below the ground ([`Lod::below_ground`]);
+/// `None` when none of them was generated.
+fn build(
+    level: &Level,
+    section: Section,
+    chunks: u16,
+    depth: Option<u16>,
+) -> Result<(Option<Vec<u8>>, Outcome)> {
+    let positions: Vec<(i32, i32)> = Lod::chunk_positions(section)
+        .into_iter()
+        .filter(|&(cx, cz)| chunks & chunk_bit(section, cx, cz) != 0)
+        .collect();
     let captures = level.world.capture_chunks(&positions)?;
     let mut lod = Lod::new(section, level.height);
+    if let Some(depth) = depth {
+        lod.below_ground(depth);
+    }
     let mut outcome = Outcome::default();
     for (capture, &pos) in captures.into_iter().zip(&positions) {
         add(&mut lod, capture, pos, &mut outcome);
@@ -943,6 +998,7 @@ mod tests {
             queue: 64,
             update_interval: Duration::from_secs(10),
             debug: false,
+            depth: None,
             generation: Some(Generation {
                 rate: 20,
                 per_player: 1,
