@@ -17,6 +17,32 @@ slots::generator("flat", false, |_world| {
 })?;
 ```
 
+`slots::Generator::named(name)` registers one with optional calls, which its `ChunkGenerator`
+answers through default methods; each is made only when chosen:
+
+- `.replace()`: as `replace` above.
+- `.biomes_at()`: a generator with its own biome step answers `biomes_at` for single 4×4×4
+  cells. The server's structures (villages, monuments, strongholds), carvers and
+  `/locate biome` then follow the plugin's biomes instead of the built-in biome source. It is
+  called from many threads at once; an error stops the world's generation.
+- `.population()`: `populate` gets the 3×3 areas of the populate step (blocks as in `step`) and
+  a `Population` that adds entities as SNBT with `id` and an absolute `Pos` inside an area.
+  Without it, `populate` runs `step(gen_step::POPULATE, ..)`.
+- `.block_entities()`: `Population::block_entity(cx, cz, snbt)` also adds block entities (with
+  `id` and absolute `x`, `y`, `z`) to the area of chunk `cx`, `cz`; the block there must have
+  that type.
+- `.existing_block_entities()`: `Population::existing()` lists the block entities the areas hold
+  (type, position, network NBT); the server copies them out for every call.
+
+```rust
+slots::Generator::named("lands").biomes_at().population().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+```
+
+A record the server cannot place (outside the call's areas, a block entity on the wrong block)
+stops the world's generation.
+
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
 
