@@ -32,6 +32,7 @@ of Paper's API:
 | `Scoreboard`, `BossBar` | `raw::scoreboard`, `raw::bossbars` |
 | `getNewScoreboard`, `Bukkit.createBossBar`, `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client` ([Client views](plugins-packets.md#client-views)) |
 | `ServicesManager` | `provide_service`, `find_service` |
+| Vault `Economy`, `Chat`, `Permission` groups; PlaceholderAPI; WorldGuard queries | `services::Economy`, `services::Groups`, `services::resolve_placeholders`, `services::may` ([Standard contracts](plugins-providers.md#standard-contracts)) |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
 | Adventure components, MiniMessage | `Text`, `text!` markup |
 

@@ -9,7 +9,9 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-"crates/soulshale-abi" = 59
+# 69: + the ten function pointer types of the standard contracts (`services`: placeholders,
+# economy, groups, protection), C ABI callbacks the host calls.
+"crates/soulshale-abi" = 69
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -38,12 +40,17 @@
 # 134: + the generator's optional biome lookup and population (`slots::Generator`): their
 # three C callbacks, the reads of the host's block entity records and the population sink.
 # 135: + the read of the generator id a world passes (`GenWorldView::generator_id`).
-"crates/soulshale-plugin" = 135
+# 168: + the standard contracts (`services`): the C callbacks of placeholder, economy, groups
+# and protection providers and the groups listener, the reads of the host's arguments and
+# sinks in them, and the boxes they free when the host lets go.
+"crates/soulshale-plugin" = 168
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
 # (`player_data.rs`).
-"crates/soulshale-plugin-host" = 157
+# 172: + the calls into the providers and listeners of the standard contracts and the push
+# of a provider's group names (`api/services.rs`).
+"crates/soulshale-plugin-host" = 172
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.

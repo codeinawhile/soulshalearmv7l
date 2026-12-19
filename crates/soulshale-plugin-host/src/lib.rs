@@ -41,6 +41,7 @@ mod restart;
 mod scheduler;
 mod serial_lock;
 mod server;
+mod services;
 mod settings;
 mod sink;
 pub mod snapshot;
@@ -572,6 +573,8 @@ pub(crate) struct Inner {
     pub(crate) cookie_requests: CheckedMutex<Vec<(u128, String)>>,
     /// Services by registration order.
     pub(crate) services: CheckedRwLock<Vec<Service>>,
+    /// Providers of the standard contracts (`soulshale.services`).
+    pub(crate) contracts: services::Services,
     /// Plugins that plugins host (`set_hosted_plugins`), by the hosting plugin.
     pub(crate) hosted: CheckedRwLock<Vec<(u32, Vec<PluginEntry>)>>,
     /// Packages that did not load (shown disabled, with the reason).
@@ -730,6 +733,7 @@ impl PluginHost {
             cookie_requests: CheckedMutex::new("host.cookie_requests", Vec::new()),
             data_packs: CheckedMutex::new("host.data_packs", Vec::new()),
             services: CheckedRwLock::new("host.services", Vec::new()),
+            contracts: services::Services::new(),
             hosted: CheckedRwLock::new("host.hosted", Vec::new()),
             failed: CheckedRwLock::new("host.failed", Vec::new()),
             channels: CheckedRwLock::new("host.channels", Vec::new()),
@@ -1262,6 +1266,7 @@ impl PluginHost {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != old.local);
+        self.inner.contracts.remove_plugin(old.local);
         self.inner
             .channels
             .write()
@@ -1459,6 +1464,7 @@ impl Inner {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
+        self.contracts.remove_plugin(local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)

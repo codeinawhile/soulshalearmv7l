@@ -77,9 +77,68 @@ statistics and advancements (UTF-8 JSON).
 - At shutdown the plugins' `disable` comes first, then the players are saved; the store keeps
   answering until `close`, which comes once after the last write.
 
+## Standard contracts
+
+`soulshale.services` 1.0 has four contracts plugins provide and use without knowing each other:
+placeholders, an economy, groups with their meta, and protection. The SDK's
+`soulshale_plugin::services` wraps them. Each provider registers with a `ServicePriority`
+(`Lowest` to `Highest`); a consumer asks the host, which asks the provider of the highest
+priority, of equal priorities the later registration (as Bukkit's services manager). A plugin's
+providers and listeners go away when it is disabled. The contracts are passive: nothing runs
+until a plugin asks, and they never keep a sleeping server awake.
+
+Providers answer from their own data, from any thread and several at once, and read no world:
+a provider that is slow to answer slows the caller, which may be a tick. Every consumer call
+answers `NotFound` when no plugin provides the contract.
+
+| Contract | Provide | Use |
+|---|---|---|
+| Placeholders | `register_placeholders(namespace, priority, \|player, params\| ...)` | `resolve_placeholders(player, text)`, `placeholder(namespace, params, player)` |
+| Economy | `register_economy(priority, impl EconomyProvider)` | `Economy::balance`, `deposit`, `withdraw`, `transfer`, `format`, `currency_name`, `has_account`, `create_account` |
+| Groups | `register_groups(priority, impl GroupsProvider)`, `groups_changed(holder)` | `Groups::of`, `all`, `primary`, `prefix`, `suffix`, `meta`, `value`; `on_groups_changed` |
+| Protection | `register_protection(priority, impl ProtectionProvider)` | `may(player, action, world, pos)` |
+
+```rust
+use soulshale_plugin::services::{self, Action, Economy, ServicePriority};
+
+services::register_placeholders("coins", ServicePriority::Normal, |player, params| {
+    if params != "balance" {
+        return None;
+    }
+    Economy::balance(player?, "").ok().map(|b| b.to_string())
+})?;
+let line = services::resolve_placeholders(Some(player), "You have %coins_balance% coins")?;
+if services::may(Some(player), Action::Break, world, pos)? { /* ... */ }
+```
+
+- **Placeholders** are written `%<namespace>_<params>%` (or `%<namespace>%`; with
+  `resolve_bracket_placeholders`, `{<namespace>_<params>}`). The namespace has ASCII letters,
+  digits, `-` and `.` and is compared without case. A placeholder nobody resolves stays in the
+  text as it is.
+- **Economy**: accounts by player UUID, amounts as `f64`, the default currency is the empty
+  name. A change answers an `Outcome`: done, or refused with a `Refusal` (insufficient funds,
+  no account, invalid amount, limit, failed), with the balance afterwards when known. Negative
+  and non-finite amounts are refused before the provider is asked. A provider without its own
+  `transfer` gets a withdrawal and a deposit; when the deposit fails, the withdrawal is paid
+  back.
+- **Groups**: a player's groups (primary first), every group, and prefix, suffix and meta values
+  of players and groups, per world (empty: everywhere). It adds to the
+  [permission provider](#permission-provider), which still answers permission checks. A groups
+  provider reports changes with `groups_changed`; listeners registered with
+  `on_groups_changed` hear them on the reporting thread.
+- **Protection**: `may` asks the providers by priority until one allows or denies; without an
+  answer (and without providers) the action is allowed, and a provider that fails denies. The
+  actions are placing, breaking, using a block, damaging an entity and entering a position.
+  Providers only answer; protecting the blocks (cancelling events) stays their own work.
+
+With the Open Bukkit Layer, the contracts connect to Paper plugins in both directions: a native
+economy, groups provider and placeholders serve Vault and PlaceholderAPI users, and Vault
+economies and groups, PlaceholderAPI expansions and WorldGuard regions answer native plugins.
+Without a native provider, Paper plugins behave exactly as on Paper.
+
 ## Services
 
-Plugins offer each other C tables:
+Besides the standard contracts, plugins offer each other their own C tables:
 
 ```rust
 #[repr(C)]
