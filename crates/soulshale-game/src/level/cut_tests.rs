@@ -566,3 +566,92 @@ fn full_mode_writes_every_record() {
     level.start_record_round();
     assert_eq!(level.record_cut.round.len(), 0);
 }
+
+/// The stored records of `chunk` with `edit` applied to each record's compound.
+fn rewrite_stored(level: &mut Level, chunk: ChunkPos, edit: impl Fn(&mut soulshale_nbt::Compound)) {
+    let records: Vec<std::sync::Arc<[u8]>> = level
+        .chunks
+        .stored_entities(chunk)
+        .iter()
+        .map(|data| {
+            let mut input = &data[..];
+            let budget = &mut soulshale_nbt::Budget::record(data.len());
+            let Ok(Some(soulshale_nbt::Tag::Compound(mut nbt))) =
+                soulshale_nbt::read::read_network(&mut input, budget)
+            else {
+                panic!("stored record unreadable");
+            };
+            edit(&mut nbt);
+            let mut out = Vec::new();
+            soulshale_nbt::write::write_network_compound(&nbt, &mut out).expect("write");
+            out.into()
+        })
+        .collect();
+    level.chunks.set_stored_entities(chunk, records);
+}
+
+/// The main hand item's components of a stored mob record.
+fn mainhand_components(nbt: &mut soulshale_nbt::Compound) -> &mut soulshale_nbt::Compound {
+    use soulshale_nbt::Tag;
+    let Some(Tag::Compound(equipment)) = nbt.get_mut("equipment") else {
+        panic!("no equipment");
+    };
+    let Some(Tag::Compound(hand)) = equipment.get_mut("mainhand") else {
+        panic!("no main hand");
+    };
+    let Some(Tag::Compound(components)) = hand.get_mut("components") else {
+        panic!("no components");
+    };
+    components
+}
+
+const ARMED_ZOMBIE: &str = "{id:\"minecraft:zombie\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;3,1,4,1],\
+     Tags:[\"a\",\"b\",\"c\"],equipment:{mainhand:{id:\"minecraft:diamond_sword\",count:1,\
+     components:{\"minecraft:damage\":5,\"minecraft:custom_name\":\"Excalibur\",\
+     \"minecraft:repair_cost\":3,\"minecraft:lore\":[\"old\",\"sharp\"],\
+     \"minecraft:enchantments\":{\"minecraft:sharpness\":5,\"minecraft:unbreaking\":2}}}}}";
+
+/// A mob's held item with several components, written in another key order (and its tags in
+/// another order) than the live record serializes: the same record, no divergence, and the
+/// cut's shadow check (a debug assertion) passes.
+#[test]
+fn shadow_check_ignores_component_order() {
+    let mut level = flat_level();
+    spawn(&mut level, ARMED_ZOMBIE);
+    level.save_cut(&inline_fork);
+    let chunk = ChunkPos::new(0, 0);
+    let written = level.chunks.stored_entities(chunk).to_vec();
+    rewrite_stored(&mut level, chunk, |nbt| {
+        let components = mainhand_components(nbt);
+        let mut entries: Vec<(String, soulshale_nbt::Tag)> =
+            std::mem::take(components).into_entries().collect();
+        entries.reverse();
+        for (_, value) in &mut entries {
+            if let soulshale_nbt::Tag::Compound(inner) = value {
+                let mut inner_entries: Vec<_> = std::mem::take(inner).into_entries().collect();
+                inner_entries.reverse();
+                *inner = soulshale_nbt::Compound::from_unique(inner_entries);
+            }
+        }
+        *components = soulshale_nbt::Compound::from_unique(entries);
+        if let Some(soulshale_nbt::Tag::List(tags)) = nbt.get_mut("Tags") {
+            tags.0.reverse();
+        }
+    });
+    assert_ne!(level.chunks.stored_entities(chunk), &written[..]);
+    assert!(level.cut_divergence().is_none());
+    level.save_cut(&inline_fork);
+}
+
+/// A real difference inside a held item's components is still found.
+#[test]
+fn shadow_check_finds_a_changed_component() {
+    let mut level = flat_level();
+    spawn(&mut level, ARMED_ZOMBIE);
+    level.save_cut(&inline_fork);
+    rewrite_stored(&mut level, ChunkPos::new(0, 0), |nbt| {
+        mainhand_components(nbt).insert("minecraft:damage", soulshale_nbt::Tag::Int(6));
+    });
+    let found = level.cut_divergence().expect("divergence");
+    assert!(found.contains("diamond_sword"), "{found}");
+}
