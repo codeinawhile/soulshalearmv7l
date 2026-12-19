@@ -176,7 +176,7 @@ pub fn shoot_tick(t: &mut Tick<'_, '_>, charge_time: &mut i32) {
             }
             let mut d = MissileData::new(MissileKind::Fireball);
             d.explosion_power = st(t.mob_ref()).explosion_power;
-            d.item = super::super::super::equipment::stack(names::item::FIRE_CHARGE);
+            *d.item = super::super::super::equipment::stack(names::item::FIRE_CHARGE);
             // `new LargeFireball(level, ghast, direction.normalize(), power)` normalizes again.
             let dir = Vec3::new(xd, yd, zd).normalize().normalize();
             let velocity = dir * d.acceleration;

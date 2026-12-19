@@ -124,7 +124,7 @@ impl SlotDrop {
         if level
             .entities
             .item(drop)
-            .is_none_or(|d| d.stack != self.item)
+            .is_none_or(|d| *d.stack != self.item)
             || !replace(level, &self.source, rest)
         {
             level.entities.despawn_unspawned(drop);

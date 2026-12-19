@@ -68,7 +68,7 @@ pub fn use_item(
     let uuid = crate::seeds::new_uuid(env.seeds);
     let start = Vec3::new(pos.x, pos.y + f64::from(height) * 0.5, pos.z);
     let mut data = MissileData::new(MissileKind::EyeOfEnder);
-    data.item = stack.with_count(1);
+    *data.item = stack.with_count(1);
     // `signalTo(Vec3.atLowerCornerOf(target))`.
     let to = Vec3::new(
         f64::from(target.x),

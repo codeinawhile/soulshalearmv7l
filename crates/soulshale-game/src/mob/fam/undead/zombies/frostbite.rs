@@ -174,7 +174,7 @@ pub fn frostbite_throw(t: &mut Tick<'_, '_>, target: EntityId) {
         uncertainty,
     );
     let mut data = MissileData::new(MissileKind::IceBall);
-    data.item = item;
+    *data.item = item;
     data.random_state = own.state();
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let pitch = 0.4 / (t.mob().random.next_float() * 0.4 + 0.8);

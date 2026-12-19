@@ -1043,7 +1043,7 @@ fn load_plain(
         }
         data.cancel_drop = nbt.get_bool_or("CancelDrop", false);
         if let Some(Tag::Compound(c)) = nbt.get("TileEntityData") {
-            data.block_data = Some(Box::new(c.clone()));
+            *data.block_data = Some(Box::new(c.clone()));
         }
         entities.spawn_falling_block(new, data)
     } else if kind == ids::TNT {

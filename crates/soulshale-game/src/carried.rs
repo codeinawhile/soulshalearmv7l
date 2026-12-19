@@ -103,7 +103,7 @@ pub fn tick_mob_compasses(
     dimension: &str,
     m: &mut crate::state::MobData,
 ) {
-    for stack in &mut m.equipment.items {
+    for stack in m.equipment.items.iter_mut() {
         if stack.item == soulshale_data::item::ids::COMPASS.0
             && !stack.is_empty()
             && stack.component(ids::LODESTONE_TRACKER).is_some()

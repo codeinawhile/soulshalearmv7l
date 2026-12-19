@@ -274,6 +274,8 @@ pub fn apply_entity_nbt(
     if e.kind() == ids::PLAYER {
         return Err(CommandError::new("commands.data.entity.invalid", vec![]));
     }
+    // Any key may change what the entity holds or drops: its record goes into the next cut.
+    entities.cut_mark(id);
     let tags: Vec<String> = match data.get("Tags") {
         Some(Tag::List(List(l))) => l
             .iter()
@@ -370,7 +372,7 @@ pub fn apply_entity_nbt(
             item.health = health;
         }
         if let Some(Tag::Compound(c)) = data.get("Item") {
-            item.stack = soulshale_game::inventory::stack_from_nbt(c);
+            *item.stack = soulshale_game::inventory::stack_from_nbt(c);
         }
         // `ItemEntity.readAdditionalSaveData`: who may pick it up and who threw it.
         item.target = data.get_uuid("Owner");

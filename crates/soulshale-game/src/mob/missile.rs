@@ -152,7 +152,7 @@ impl MissileData {
             touching_water: false,
             fluid_tracked: false,
             has_been_shot: false,
-            item: ItemStack::default(),
+            item: crate::state::cut::Tracked::new(ItemStack::default()),
             acceleration: 0.1,
             explosion_power: 1,
             target: None,
@@ -705,7 +705,7 @@ fn read(
     d.owner_uuid = tag.get_uuid("Owner");
     d.left_owner = tag.get_bool_or("LeftOwner", false);
     d.has_been_shot = tag.get_bool_or("HasBeenShot", false);
-    d.item = match tag.get("Item") {
+    *d.item = match tag.get("Item") {
         Some(Tag::Compound(c)) => crate::inventory::stack_from_nbt(c),
         _ => default_item(d.kind).map_or_else(ItemStack::default, super::equipment::stack),
     };

@@ -103,7 +103,7 @@ pub fn throw(
     let mut data = MissileData::new(MissileKind::EnderPearl);
     data.owner = Some(player);
     data.owner_uuid = Some(uuid);
-    data.item = stack.with_count(1);
+    *data.item = stack.with_count(1);
     data.ints[1] = 1;
     data.random_state = own.state();
     let start = Vec3::new(pos.x, pos.y + eye - f64::from(0.1_f32), pos.z);

@@ -2,7 +2,7 @@ use soulshale_base::Vec3;
 use soulshale_world::entity::EntityId;
 
 /// The kind data of an experience orb.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct ExperienceOrbData {
     /// `DATA_VALUE`: experience per orb.
     pub value: i32,

@@ -84,7 +84,8 @@ impl Server {
             self.run_in_world(
                 id,
                 Box::new(move |w| {
-                    w.save(flush, skip_chunks);
+                    // The autosave writes the entities like a journal cut.
+                    w.save(flush, skip_chunks, force);
                     w.when_saved(Box::new(move |ok| done.world_saved(ok)));
                 }),
             );
@@ -181,7 +182,11 @@ impl Server {
         for id in self.loaded_worlds() {
             self.run_in_world(
                 id,
-                Box::new(|w| w.level_mut().chunks.start_save_round_full_first()),
+                Box::new(|w| {
+                    let level = w.level_mut();
+                    level.chunks.start_save_round_full_first();
+                    level.start_record_round();
+                }),
             );
         }
     }

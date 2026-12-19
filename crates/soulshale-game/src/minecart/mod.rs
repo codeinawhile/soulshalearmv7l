@@ -171,8 +171,8 @@ impl MinecartData {
             custom_name: None,
             tick_count: 0,
             random: LegacyRandom::new(seed),
-            items: vec![ItemStack::EMPTY; kind.container_size()],
-            loot_table: None,
+            items: crate::state::cut::Tracked::new(vec![ItemStack::EMPTY; kind.container_size()]),
+            loot_table: None.into(),
             enabled: true,
             consumed_item: false,
             fuel: 0,
@@ -184,7 +184,7 @@ impl MinecartData {
             ignited_by: None,
             command: crate::block::technical::command_block::BaseCommandBlock::default(),
             last_activated: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             spawner: (kind == MinecartKind::Spawner).then(Box::default),
             lerp_steps: Vec::new(),
         }
@@ -258,9 +258,9 @@ impl Entities {
     #[inline]
     pub fn container_loot_mut(&mut self, id: EntityId) -> Option<&mut Option<(String, i64)>> {
         if self.minecart(id).is_some() {
-            return self.minecart_mut(id).map(|m| &mut m.loot_table);
+            return self.minecart_mut(id).map(|m| &mut *m.loot_table);
         }
-        self.boat_mut(id).map(|b| &mut b.loot_table)
+        self.boat_mut(id).map(|b| &mut *b.loot_table)
     }
 
     /// The slots of a container entity, mutably.

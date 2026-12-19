@@ -900,14 +900,14 @@ fn merge_with_neighbours(
         let Some(to_data) = entities.item_mut(to) else {
             continue;
         };
-        to_data.stack = item_entity::merge_stacks(&to_data.stack, &mut from_data.stack);
+        *to_data.stack = item_entity::merge_stacks(&to_data.stack, &mut from_data.stack);
         to_data.pickup_delay = to_data.pickup_delay.max(from_data.pickup_delay);
         to_data.age = to_data.age.min(from_data.age);
         if let Some(mut e) = entities.store.get_mut(to) {
             e.mark_data_dirty();
         }
         if let Some(from_item) = entities.item_mut(from) {
-            from_item.stack = from_data.stack.clone();
+            *from_item.stack = from_data.stack.clone();
         }
         if from_data.stack.is_empty() {
             gone.push(from);

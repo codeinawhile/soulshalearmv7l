@@ -86,12 +86,12 @@ impl BoatData {
             fall_distance: 0.0,
             custom_name: None,
             tick_count: 0,
-            items: if kind.chest {
+            items: crate::state::cut::Tracked::new(if kind.chest {
                 vec![ItemStack::EMPTY; 27]
             } else {
                 Vec::new()
-            },
-            loot_table: None,
+            }),
+            loot_table: None.into(),
             paddle_positions: [0.0; 2],
             random: LegacyRandom::new(seed),
             bubble_time: 0,
@@ -1142,7 +1142,7 @@ pub fn hurt_boat(
     let name = b.custom_name.clone();
     // A creative player's hit discards it: `remove(DISCARDED)` drops the contents too.
     let items = if destroy || creative {
-        std::mem::take(&mut b.items)
+        std::mem::take(&mut *b.items)
     } else {
         Vec::new()
     };

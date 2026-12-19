@@ -72,7 +72,7 @@ fn new_rocket(seeds: &crate::seeds::Seeds, stack: &ItemStack) -> (MissileData, V
     let z = own.triangle(0.0, 0.002_297);
     let lifetime = 10 * (1 + flight) + own.next_int_bounded(6) + own.next_int_bounded(7);
     let mut d = MissileData::new(MissileKind::FireworkRocket);
-    d.item = stack.clone();
+    *d.item = stack.clone();
     d.ints[LIFETIME] = lifetime;
     d.random_state = own.state();
     (d, Vec3::new(x, 0.05, z))
@@ -864,7 +864,7 @@ pub fn load(d: &mut MissileData, tag: &Compound) {
     };
     d.life = int("Life");
     d.ints[LIFETIME] = int("LifeTime");
-    d.item = match tag.get("FireworksItem") {
+    *d.item = match tag.get("FireworksItem") {
         Some(Tag::Compound(c)) => soulshale_item::item_nbt::stack_from_nbt(c),
         _ => crate::mob::equipment::stack(names::entity_type::FIREWORK_ROCKET),
     };

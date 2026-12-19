@@ -40,7 +40,7 @@ const LEVEL_XP: [i32; 5] = [0, 10, 70, 150, 250];
 
 /// `addAdditionalSaveData` of `AbstractVillager`: `Offers` and the inventory.
 pub fn save(m: &Merchant, out: &mut Compound) {
-    if let Some(offers) = &m.offers {
+    if let Some(offers) = &*m.offers {
         out.insert(
             "Offers",
             soulshale_gamedata::trading::nbt::offers_to_nbt(offers),
@@ -57,13 +57,13 @@ pub fn save(m: &Merchant, out: &mut Compound) {
 
 /// `readAdditionalSaveData` of `AbstractVillager`.
 pub fn load(m: &mut Merchant, tag: &Compound) {
-    m.offers = match tag.get("Offers") {
+    *m.offers = match tag.get("Offers") {
         Some(Tag::Compound(c)) => Some(soulshale_gamedata::trading::nbt::offers_from_nbt(c)),
         _ => None,
     };
     if let Some(Tag::List(list)) = tag.get("Inventory") {
         // `fromItemList`: cleared, then each stack added.
-        m.inventory = Default::default();
+        m.inventory = crate::state::cut::Tracked::default();
         for c in list.0.iter().filter_map(Tag::as_compound) {
             let stack = soulshale_item::item_nbt::stack_from_nbt(c);
             add_item(m, stack);
@@ -80,7 +80,7 @@ fn slot_max(stack: &ItemStack) -> i32 {
 
 /// `SimpleContainer.addItem`: the rest that did not fit.
 pub fn add_item(m: &mut Merchant, stack: ItemStack) -> ItemStack {
-    container_add(&mut m.inventory, stack)
+    container_add(&mut *m.inventory, stack)
 }
 
 /// `SimpleContainer.addItem` of the container `slots`: the rest that did not fit.
@@ -377,7 +377,7 @@ pub(crate) fn ensure_offers_in(
     if let Some(m) = ents.mob_mut(id) {
         let villager = m.kind == Kind::Villager;
         let s = state_mut(m);
-        s.merchant.offers = Some(offers);
+        *s.merchant.offers = Some(offers);
         // `Villager.updateTrades`: the special prices of a trading player.
         if villager && s.merchant.trading_player.is_some() {
             update_special_prices(m);
@@ -418,7 +418,7 @@ pub fn set_offers_in_level(level: &mut Level, id: EntityId, offers: MerchantOffe
         return false;
     };
     let s = state_mut(m);
-    s.merchant.offers = Some(offers);
+    *s.merchant.offers = Some(offers);
     if let Some(player) = s.merchant.trading_player
         && let Some(p) = ents.player_mut(player)
         && let Some(menu) = p.inventory.container.as_deref_mut()
@@ -629,7 +629,7 @@ pub fn update_trades(t: &mut Tick<'_, '_>) {
         .take()
         .unwrap_or_default();
     add_trades(t.level, t.ents, id, pos, &mut offers, t.env.random);
-    state_mut(t.mob()).merchant.offers = Some(offers);
+    *state_mut(t.mob()).merchant.offers = Some(offers);
     update_prices_in_tick(t);
 }
 
@@ -781,7 +781,7 @@ pub fn notify_trade_in_level(
         add_trades(level, &ents, id, pos, &mut offers, &mut random);
         level.restore_random(random);
         if let Some(m) = ents.mob_mut(id) {
-            state_mut(m).merchant.offers = Some(offers);
+            *state_mut(m).merchant.offers = Some(offers);
             resend = update_special_prices(m);
             crate::effect::living::add_to_mob(
                 level.game_data(),

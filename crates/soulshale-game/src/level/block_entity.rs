@@ -414,6 +414,30 @@ impl BlockEntities {
             }
         }
         self.touched.remove(&chunk);
+        self.written_seq.remove(&chunk);
+    }
+
+    /// The block entities of `chunk` are written into its stored list as they are now.
+    fn mark_written(&mut self, chunk: ChunkPos) {
+        if self.chunks.contains_key(&chunk) {
+            self.written_seq.insert(chunk, self.change_seq);
+        } else {
+            self.written_seq.remove(&chunk);
+        }
+    }
+
+    /// The chunks whose block entities changed since they were last written: a block entity
+    /// added, removed or accessed mutably ([`Self::get_mut`], [`Self::mark_changed`]), or
+    /// what one keeps set. Scans the change sequence of every block entity.
+    pub(crate) fn cut_chunks(&self) -> Vec<ChunkPos> {
+        let mut out: Vec<ChunkPos> = self.touched.iter().copied().collect();
+        for (chunk, entries) in &self.chunks {
+            let written = self.written_seq.get(chunk).copied().unwrap_or(0);
+            if !self.touched.contains(chunk) && entries.values().any(|e| e.changed > written) {
+                out.push(*chunk);
+            }
+        }
+        out
     }
 }
 
@@ -1028,6 +1052,7 @@ impl Level {
             }
         }
         self.block_entities.touched.remove(&chunk);
+        self.block_entities.mark_written(chunk);
     }
 
     /// Writes the live block entities of a chunk into its stored list: live ones replace
@@ -1041,7 +1066,7 @@ impl Level {
 
     /// The block entity list [`Level::write_block_entities`] writes into `chunk`: `None` if
     /// the chunk keeps none. Reads only, so a save point works it out on several threads.
-    fn block_entity_list(&self, chunk: ChunkPos) -> Option<Vec<BlockEntityData>> {
+    pub(super) fn block_entity_list(&self, chunk: ChunkPos) -> Option<Vec<BlockEntityData>> {
         let stored = self.chunks.stored_block_entities(chunk)?.to_vec();
         let mut list: Vec<BlockEntityData> = stored
             .into_iter()
@@ -1082,12 +1107,13 @@ impl Level {
         })
     }
 
-    fn put_block_entities(&mut self, chunk: ChunkPos, list: Vec<BlockEntityData>) {
+    pub(super) fn put_block_entities(&mut self, chunk: ChunkPos, list: Vec<BlockEntityData>) {
         let unchanged = self.stores_block_entities(chunk, &list);
         if !unchanged && let Some(target) = self.chunks.block_entities_mut(chunk) {
             *target = list;
         }
         self.block_entities.touched.remove(&chunk);
+        self.block_entities.mark_written(chunk);
     }
 
     /// The chunk runtime's tick (`Chunks::tick`) with the block entities of chunks that unload
@@ -1223,6 +1249,7 @@ impl Level {
             match list {
                 Some((true, _)) => {
                     self.block_entities.touched.remove(&chunk);
+                    self.block_entities.mark_written(chunk);
                 }
                 Some((false, list)) => self.put_block_entities(chunk, list),
                 None => {}

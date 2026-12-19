@@ -14,6 +14,7 @@
 pub(crate) mod attributes;
 pub(crate) mod block_entity;
 pub(crate) mod border;
+pub(crate) mod cut;
 pub(crate) mod difficulty;
 mod entity_storage;
 pub use entity_storage::load_detached;
@@ -53,6 +54,8 @@ pub type SharedRandomSequences = Arc<std::sync::Mutex<RandomSequences>>;
 
 #[cfg(test)]
 mod block_entity_runtime_tests;
+#[cfg(test)]
+mod cut_tests;
 #[cfg(test)]
 mod physics_batch_tests;
 #[cfg(test)]
@@ -296,6 +299,7 @@ impl Level {
             entity_loads_next_tick: Vec::new(),
             entity_nbt: FxHashMap::default(),
             parked_entities: FxHashMap::default(),
+            record_cut: crate::state::cut::RecordCut::default(),
             entity_chunks: FxHashSet::default(),
             block_events: Vec::new(),
             block_event_set: FxHashSet::default(),

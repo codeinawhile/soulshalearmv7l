@@ -139,8 +139,10 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   pool, and the writer's marker (`FileWriter::publish_when`) takes the records of every
   encode job started before the cut ahead of later jobs. Until then the shared
   `SaveFence` keeps the worlds' new encode jobs back, so no later record joins the group;
-  synchronous saves wait for it. The cut serializes block entities and entities on the
-  compute pool and writes them back in order. Chunks still being generated hold nothing
+  synchronous saves wait for it. The cut serializes the block entities and entities whose
+  items, chunk membership or riding changed on the compute pool and writes them back in order;
+  record rounds before it write the rest ([journal cut](journal-cut.md)). Chunks still being
+  generated hold nothing
   players left; the cut leaves them to a budgeted save round after it. In the half interval
   before a cut, budgeted save rounds capture the changed full chunks first, so the cut only
   captures what changed since; their records join the group like any earlier record. The writer syncs and

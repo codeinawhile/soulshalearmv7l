@@ -5,8 +5,8 @@
 //! group key must be unique across both sets. Performance knobs live under `performance.*`.
 
 use crate::rule::{
-    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, PluginRuntime,
-    RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
+    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, JournalCut,
+    PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
 };
 use crate::rules;
 
@@ -207,6 +207,19 @@ rules! {
             /// `sync-chunk-writes` is on). Save rounds and `save-all flush` commit at their end.
             commit_interval: u32 = "commit-interval", Performance, range = [5, 300],
                 vanilla = 30;
+            /// What a commit writes of the live entities and block entities: `"incremental"`
+            /// takes only those whose items, inventories, chunk or riding changed since they
+            /// were last written, the save rounds before it write the rest from the time left
+            /// in the ticks (their positions and timers are then up to a second older);
+            /// `"full"` writes all of them at every commit, which costs more the bigger the
+            /// world is.
+            journal_cut: JournalCut = "journal-cut", Performance, restart = true,
+                vanilla = JournalCut::Incremental;
+            /// Checks every incremental commit against a full one: a difference in items,
+            /// entities or riding is logged as an error and that commit is written in full.
+            /// For test servers; costs as much as a full commit.
+            journal_cut_verify: bool = "journal-cut-verify", Setting, restart = true,
+                vanilla = false;
             /// Reads the neighbours of a loaded chunk in its 4 × 4 tile along when they lie
             /// next to it in the file, and keeps them for a short time: fewer disk reads for
             /// moving players.

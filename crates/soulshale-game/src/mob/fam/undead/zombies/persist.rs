@@ -117,7 +117,7 @@ pub fn save(game_data: Option<&soulshale_gamedata::GameData>, m: &MobData, out: 
             if let Some(g) = &z.gossips {
                 out.insert("Gossips", g.save());
             }
-            if let Some(o) = &z.offers {
+            if let Some(o) = &*z.offers {
                 crate::mob::fam::village::merchant::save_offers(o, out);
             }
         }
@@ -353,7 +353,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
                     tag.get("Gossips"),
                 ));
             }
-            z.offers = crate::mob::fam::village::merchant::load_offers(tag);
+            *z.offers = crate::mob::fam::village::merchant::load_offers(tag);
             match int("ConversionTime") {
                 Some(t) if t != -1 => {
                     z.curing = true;

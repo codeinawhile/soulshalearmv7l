@@ -21,7 +21,7 @@ impl ServerWorld {
             .duties(self.id(), self.dimension());
         let overworld = self.dimension() == names::dimension::OVERWORLD;
         if let Some(target) = duties.snapshot {
-            self.save(true, false);
+            self.save(true, false, true);
             // The saved data is written in the background: the copy needs it on disk.
             self.data.flush();
             let start = overworld.then(|| self.session_start(global));

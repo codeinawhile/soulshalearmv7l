@@ -598,8 +598,10 @@ impl EntityMut<'_> {
             core.section[row] = section;
             let kind = core.kind[row];
             let class = class_of(kind);
-            self.store.sections.remove(old, class, id);
-            let slot = self.store.sections.insert(section, class, kind, id, aabb);
+            let slot = self
+                .store
+                .sections
+                .relocate(old, section, class, kind, id, aabb);
             self.store.core.section_slot[row] = slot;
             // `onMove`: ticking follows the status of the new section.
             let ticking = &self.store.ticking_chunks;

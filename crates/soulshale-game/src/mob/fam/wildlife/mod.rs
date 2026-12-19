@@ -91,7 +91,7 @@ impl State {
         lay_egg_counter: 0,
         going_home: false,
         suffocating: false,
-        pumpkin: true,
+        pumpkin: crate::state::cut::Tracked::new(true),
         player_created: false,
         attack_animation: 0,
         offer_flower: 0,
@@ -926,7 +926,7 @@ impl FamilyHooks for Hooks {
                 w.int(18, if m.boosting { m.boost_total } else { 0 }, 0);
                 w.boolean(19, s.suffocating, false);
             }
-            Kind::SnowGolem => w.byte(16, if s.pumpkin { 16 } else { 0 }, 16),
+            Kind::SnowGolem => w.byte(16, if *s.pumpkin { 16 } else { 0 }, 16),
             Kind::IronGolem => w.byte(16, u8::from(s.player_created), 0),
             Kind::Bat => w.byte(16, u8::from(s.resting), 0),
             _ => {}
@@ -954,7 +954,7 @@ impl FamilyHooks for Hooks {
                 out.insert("has_egg", s.has_egg);
             }
             Kind::Mooshroom => mooshroom::save(m, out),
-            Kind::SnowGolem => out.insert("Pumpkin", s.pumpkin),
+            Kind::SnowGolem => out.insert("Pumpkin", *s.pumpkin),
             Kind::IronGolem => {
                 out.insert("PlayerCreated", s.player_created);
                 crate::mob::common::save_anger(m, out);
@@ -986,7 +986,7 @@ impl FamilyHooks for Hooks {
                 s.has_egg = tag.get_bool_or("has_egg", false);
             }
             Kind::Mooshroom => mooshroom::load(m, tag),
-            Kind::SnowGolem => st_mut(m).pumpkin = tag.get_bool_or("Pumpkin", true),
+            Kind::SnowGolem => *st_mut(m).pumpkin = tag.get_bool_or("Pumpkin", true),
             Kind::IronGolem => {
                 st_mut(m).player_created = tag.get_bool_or("PlayerCreated", false);
                 crate::mob::common::load_anger(m, tag, 0);

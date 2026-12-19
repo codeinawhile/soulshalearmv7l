@@ -565,7 +565,7 @@ impl EncodeJob {
                 poi: false,
             };
             if snapshot.blocks && !newer(&written.blocks) {
-                match codec.encode(chunk) {
+                match codec.encode(&packed(chunk)) {
                     Ok((meta, bytes)) => ops.push((
                         &written.blocks,
                         StoreOp::Put {
@@ -643,4 +643,15 @@ impl EncodeJob {
             failed,
         });
     }
+}
+
+/// Storage sees packed blocks only: a dense chunk captured from a live one is packed here, on
+/// the pool, into a copy (the live chunk stays as it is).
+pub(super) fn packed(chunk: &Arc<ProtoChunk>) -> std::borrow::Cow<'_, Arc<ProtoChunk>> {
+    if !chunk.chunk.is_dense() {
+        return std::borrow::Cow::Borrowed(chunk);
+    }
+    let mut copy = ProtoChunk::clone(chunk);
+    copy.chunk.pack_blocks();
+    std::borrow::Cow::Owned(Arc::new(copy))
 }

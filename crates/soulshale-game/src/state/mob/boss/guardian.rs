@@ -3,7 +3,7 @@ use soulshale_base::{BlockPos, Vec3};
 use soulshale_world::entity::EntityId;
 
 /// The kind state.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, soulshale_macros::CutTracked)]
 pub struct State {
     /// `DATA_ID_MOVING`: swimming under its move control (spikes retracted).
     pub moving: bool,

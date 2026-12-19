@@ -461,7 +461,7 @@ pub fn update_activity_from_schedule(t: &mut Tick<'_, '_>) {
 pub fn set_profession(m: &mut MobData, p: u16) {
     let s = state_mut(m);
     if s.villager.profession != p {
-        s.merchant.offers = None;
+        *s.merchant.offers = None;
     }
     s.villager.profession = p;
 }
@@ -1132,7 +1132,7 @@ pub fn cured(
     s.villager.level = level;
     s.villager.data_finalized = finalized;
     s.villager.gossips.put_all(gossips);
-    s.merchant.offers = offers;
+    *s.merchant.offers = offers;
     s.merchant.villager_xp = xp;
     rebuild_brain(m, None);
     crate::effect::living::add_to_mob(data, m, EffectInstance::new(MobEffect::NAUSEA, 200, 0));

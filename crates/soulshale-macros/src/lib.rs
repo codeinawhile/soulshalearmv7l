@@ -2,9 +2,23 @@
 
 #![forbid(unsafe_code)]
 
+mod cut;
 mod packet;
 
 use proc_macro::TokenStream;
+
+/// Derives `soulshale_game::state::cut::CutTracked` (the journal cut's check of entity
+/// state, design B+) from all fields: a field whose type is `CutTracked` (a `Tracked`
+/// field, a nested derived type, a bare item stack or NBT compound) takes part, any other is
+/// state. `#[cut(state = "why")]` leaves a field of such a type out, with the reason it holds
+/// no items. Only for `soulshale-game`.
+#[proc_macro_derive(CutTracked, attributes(cut))]
+pub fn derive_cut_tracked(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    cut::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
 
 /// Derives `Encode`, `Decode` and `Packet` for a packet struct (architecture 8.2).
 ///

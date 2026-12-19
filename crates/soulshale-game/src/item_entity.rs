@@ -43,7 +43,7 @@ impl ItemData {
         random: i64,
     ) -> ItemData {
         ItemData {
-            stack,
+            stack: crate::state::cut::Tracked::new(stack),
             age: 0,
             pickup_delay,
             thrower,

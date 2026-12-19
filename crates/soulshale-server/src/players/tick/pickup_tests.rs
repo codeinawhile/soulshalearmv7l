@@ -171,7 +171,7 @@ fn check_pickup(profile: Profile) {
     };
     collect(&mut level, &tracker, Some(&hooks));
     assert!(hooks.slots.lock().unwrap().is_empty());
-    assert_eq!(level.entities.item(first).unwrap().stack, logs(6));
+    assert_eq!(*level.entities.item(first).unwrap().stack, logs(6));
     assert_eq!(
         level.entities.player(a).unwrap().inventory.items[0],
         logs(59)
@@ -180,7 +180,7 @@ fn check_pickup(profile: Profile) {
     hooks.cancel = false;
     collect(&mut level, &tracker, Some(&hooks));
     assert_eq!(*hooks.slots.lock().unwrap(), [36]);
-    assert_eq!(level.entities.item(first).unwrap().stack, logs(1));
+    assert_eq!(*level.entities.item(first).unwrap().stack, logs(1));
     assert_eq!(
         level.entities.player(a).unwrap().inventory.items[0],
         logs(64)

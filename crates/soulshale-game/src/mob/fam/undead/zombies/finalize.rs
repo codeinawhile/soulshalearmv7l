@@ -127,7 +127,7 @@ pub fn set_villager_trades(
 ) {
     let z = zs_mut(m);
     z.gossips = Some(gossips);
-    z.offers = Some(offers);
+    *z.offers = Some(offers);
     z.villager_xp = xp;
 }
 

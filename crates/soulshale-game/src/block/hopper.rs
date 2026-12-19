@@ -454,7 +454,7 @@ pub fn add_item_entity(
     let rest = add_item(level, None, into, stack, None);
     if rest.is_empty() {
         if let Some(data) = level.entities.item_mut(id) {
-            data.stack = ItemStack::EMPTY;
+            *data.stack = ItemStack::EMPTY;
         }
         level.entities.despawn(id);
         return true;
@@ -462,7 +462,7 @@ pub fn add_item_entity(
     if rest.count < count
         && let Some(data) = level.entities.item_mut(id)
     {
-        data.stack = rest;
+        *data.stack = rest;
         if let Some(mut entity) = level.entities.store.get_mut(id) {
             entity.mark_data_dirty();
         }
