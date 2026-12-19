@@ -2,10 +2,10 @@
 //! custom click action `soulshale:callback/<id>` runs a plugin's function. Ids come from a keyed
 //! hash of a counter, so a player cannot guess the id of a text it never got.
 
+use soulshale_platform::time::{Duration, Instant, now as time_now};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, PoisonError};
-use soulshale_platform::time::{Duration, Instant, now as time_now};
 
 use soulshale_abi::players::{ClickCallbackFn, ClickCallbackSpec};
 use soulshale_abi::{self as abi, status};
