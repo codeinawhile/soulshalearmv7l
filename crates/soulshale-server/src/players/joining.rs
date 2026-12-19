@@ -53,10 +53,10 @@ impl WorldPlayers {
             arrival.game_mode = mode;
         }
         // A new `Player` keeps `enchantmentSeed` 0 (only a load draws one), like Vanilla.
-        let mut survival = arrival.saved.as_ref().map_or_else(
-            Survival::default,
-            |saved| Survival::load(&saved.other),
-        );
+        let mut survival = arrival
+            .saved
+            .as_ref()
+            .map_or_else(Survival::default, |saved| Survival::load(&saved.other));
         // `loadGameTypes` → `updatePlayerAbilities`: creative keeps the saved flying state.
         survival.update_abilities(arrival.game_mode);
         let (pos, rot, on_ground) = match &arrival.saved {
