@@ -846,7 +846,14 @@ pub(super) fn set_live_mob(
             m.tick_count = whole(value, 0..=i32::MAX)?;
             data_changed = false;
         }
-        _ => return Err(status::INVALID_ARGUMENT),
+        // A mob flag (`setJumping`, `setAggressive`, ...) as outside events.
+        _ => {
+            let flag = super::entity_gaps::mob_flag(prop).ok_or(status::INVALID_ARGUMENT)?;
+            let on = whole(value, 0..=1)? == 1;
+            if !soulshale_game::mob::plugin_state::set(m, flag, on) {
+                return Err(status::INVALID_ARGUMENT);
+            }
+        }
     }
     if data_changed && let Some(mut e) = entities.store.get_mut(id) {
         e.mark_data_dirty();

@@ -57,6 +57,7 @@ impl Container {
             lock: None,
             lid: None,
             plugin_open: false,
+            max_stack: None,
         }
     }
 }

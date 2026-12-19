@@ -141,7 +141,7 @@ interface! {
     /// Items of entities and menus. Slots of entities are named as `/item` names them
     /// (`container.0`, `weapon.mainhand`, `armor.head`, `enderchest.3`, ...); slots of menus
     /// are numbered as click events report them.
-    pub interface Inventories = "soulshale.inventories" (1, 6), export soulshale_inventories {
+    pub interface Inventories = "soulshale.inventories" (1, 7), export soulshale_inventories {
         /// A copy of the stack in a slot of an entity (the empty stack for an empty slot).
         fn slot(ctx: Ctx, holder: Uuid, slot: Str) -> ItemStack [read(holder)];
         /// Puts a copy of a stack into a slot of an entity ([`item_stack::EMPTY`] clears it).
@@ -250,6 +250,18 @@ interface! {
         /// see the new offers at once, and the result slot of their menu is made again from
         /// them. At most 1024 offers.
         fn set_offers(ctx: Ctx, holder: In<Holder>, offers: Items<MerchantOffer>) [write(holder)];
+        /// Since 1.7. The most items of one slot of a container block (`BLOCK`,
+        /// `BLOCK_ENTITY`; Vanilla's `Container.getMaxStackSize`, Bukkit's
+        /// `Inventory.getMaxStackSize`): what a plugin set, else 99. A double chest reads its
+        /// first half. [`status::UNSUPPORTED`] for other holders and for block entities
+        /// without the setting (hoppers, furnaces, brewing stands, crafters, ...).
+        fn holder_max_stack(ctx: Ctx, holder: In<Holder>) -> u32 [read(holder)];
+        /// Since 1.7. Sets it (Bukkit's `Inventory.setMaxStackSize`, any value): it limits
+        /// `setItem`, the slots of menus over the container and the comparator signal, as
+        /// Paper's; hoppers still merge up to the item's own size. Lowering it shortens no
+        /// stack. Kept in memory only: it is gone when the block entity unloads. Both halves of
+        /// a double chest. [`status::UNSUPPORTED`] as for [`holder_max_stack`](Self::holder_max_stack).
+        fn set_holder_max_stack(ctx: Ctx, holder: In<Holder>, max: u32) [write(holder)];
     }
 }
 

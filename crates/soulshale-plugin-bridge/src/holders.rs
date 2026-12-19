@@ -351,3 +351,30 @@ pub(super) fn set_offers(
         _ => Err(Error::invalid("only entities and menus trade")),
     }
 }
+
+/// The container block of a holder whose slot size a plugin sets: `UNSUPPORTED` for other
+/// holders and blocks without the setting.
+fn sized(level: &Level, h: &Holder) -> Result<ContainerRef> {
+    match h.kind {
+        holder::BLOCK | holder::BLOCK_ENTITY => block(level, h),
+        _ => Err(Error::unsupported()),
+    }
+}
+
+/// Bukkit's `Inventory.getMaxStackSize` of a container block (`holder_max_stack`).
+pub(super) fn max_stack(level: &Level, h: &Holder) -> Result<u32> {
+    sized(level, h)?
+        .plugin_max_stack(level)
+        .ok_or_else(Error::unsupported)
+}
+
+/// Bukkit's `Inventory.setMaxStackSize` of a container block (`set_holder_max_stack`): kept
+/// in memory with its block entity; no stack changes.
+pub(super) fn set_max_stack(w: &mut impl super::LevelWrite, h: &Holder, max: u32) -> Result<()> {
+    let c = sized(w.level()?, h)?;
+    if c.set_plugin_max_stack(w.level_mut()?, max) {
+        Ok(())
+    } else {
+        Err(Error::unsupported())
+    }
+}

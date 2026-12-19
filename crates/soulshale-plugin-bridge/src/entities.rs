@@ -1403,3 +1403,29 @@ fn only_a_spawn_without_data_is_finalized() {
         "{UUID:[I;1,2,3,4],IsBaby:0b,Health:20.0f}"
     )));
 }
+
+/// Inside another player's event (a `BlockBreakEvent`'s listener), `ArmorStand.setJumping` keeps
+/// the flag as outside events.
+#[test]
+fn event_listeners_set_a_mob_flag_of_an_armor_stand() {
+    use soulshale_game::hooks::HookWorld;
+
+    let mut level = crate::test_level::flat_level();
+    let stand = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d]}}"#,
+        names::entity_type::ARMOR_STAND
+    ))
+    .expect("armor stand")
+    .with("UUID", Tag::uuid(5));
+    assert!(level.load_entity(stand));
+    let stacks = crate::items::Stacks::default();
+    {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.peers = Some(&mut level);
+        let on = super::entity_gaps::float(1.0);
+        view.set(Uuid::from_u128(5), prop::JUMPING, &on)
+            .expect("jumping");
+    }
+    let id = level.entities.store.by_uuid(5).expect("stand");
+    assert!(level.entities.mob(id).expect("a mob").jumping);
+}

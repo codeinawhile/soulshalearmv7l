@@ -410,6 +410,10 @@ impl InventoriesRead for PluginWorld<'_> {
         let offers = holders::offers(self.0.level(), holders::checked(holder)?)?;
         holders::deliver_offers(&self.1.plugin().item_stacks, &offers, out)
     }
+
+    fn holder_max_stack(&self, holder: &Holder) -> Result<u32> {
+        holders::max_stack(self.0.level(), holders::checked(holder)?)
+    }
 }
 
 impl InventoriesWrite for PluginWorld<'_> {
@@ -556,6 +560,10 @@ impl InventoriesWrite for PluginWorld<'_> {
 
     fn set_offers(&mut self, holder: &Holder, offers: &[MerchantOffer]) -> Result<()> {
         holders::set_offers(self, holders::checked(holder)?, offers)
+    }
+
+    fn set_holder_max_stack(&mut self, holder: &Holder, max: u32) -> Result<()> {
+        holders::set_max_stack(self, holders::checked(holder)?, max)
     }
 
     fn set_anvil(&mut self, player: Uuid, state: &AnvilState) -> Result<()> {
@@ -742,6 +750,10 @@ impl InventoriesRead for LevelView<'_> {
         let offers = holders::offers(self.level()?, holder)?;
         holders::deliver_offers(self.stacks, &offers, out)
     }
+
+    fn holder_max_stack(&self, holder: &Holder) -> Result<u32> {
+        holders::max_stack(self.level()?, holders::checked(holder)?)
+    }
 }
 
 /// The slots of a player's inventory as Vanilla's `Inventory` numbers them.
@@ -921,6 +933,10 @@ impl InventoriesWrite for LevelView<'_> {
             }
             _ => Err(Error::code(status::WRONG_OWNER)),
         }
+    }
+
+    fn set_holder_max_stack(&mut self, holder: &Holder, max: u32) -> Result<()> {
+        holders::set_max_stack(self, holders::checked(holder)?, max)
     }
 
     fn move_slot(&mut self, _holder: Uuid, _from: &str, _to: &str, _count: u32) -> Result<u32> {

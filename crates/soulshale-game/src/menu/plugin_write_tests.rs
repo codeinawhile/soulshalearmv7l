@@ -589,3 +589,48 @@ fn shared_click_requires_the_same_untouched_menu_and_runs_once() {
     assert!(store.get(0).is_some_and(|s| s.is_empty()));
     assert_eq!(super::cursor(&level, viewer), Some(stack("gold_ingot", 5)));
 }
+
+/// A chest whose slot size a plugin set to 1 (Bukkit's `Inventory.setMaxStackSize`): a
+/// shift-click puts one diamond into each free slot and the rest stays in the source slot;
+/// nothing is created or lost.
+#[test]
+fn shift_click_into_a_chest_follows_its_plugin_max_stack() {
+    let installed = crate::menu::tests::install_data();
+    let data: Option<&soulshale_gamedata::GameData> = Some(&installed);
+    let mut level = level_with(CHEST, blocks::CHEST.default_state());
+    if let Some(items) = items_mut(&mut level, CHEST) {
+        for slot in items.iter_mut().skip(2) {
+            *slot = stack("stone", 64);
+        }
+    }
+    assert!(crate::block::ContainerRef::Block(CHEST).set_plugin_max_stack(&mut level, 1));
+    let mut inv = PlayerInventory::default();
+    inv.items[0] = stack("diamond", 5);
+    open(
+        &mut inv,
+        &mut level,
+        request(
+            MenuKind::Generic { rows: 3 },
+            Storage::Block(CHEST),
+            CHEST,
+            blocks::CHEST,
+        ),
+    );
+    let mut drops = Vec::new();
+    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+        let ctx = ClickContext { infinite: false };
+        super::container::click(
+            data,
+            view,
+            54,
+            0,
+            ContainerInput::QuickMove,
+            ctx,
+            &mut drops,
+        );
+    });
+    let chest = crate::block::container::items(&level, CHEST).expect("chest");
+    assert_eq!((chest[0].count, chest[1].count), (1, 1));
+    assert_eq!(inv.items[0].count, 3);
+    assert_eq!(drops, [] as [crate::state::inventory::Drop; 0]);
+}
