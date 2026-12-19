@@ -236,7 +236,7 @@ impl Authenticator for SessionServer {
 }
 
 /// Parses the session server's profile JSON with the protocol's limits.
-fn parse_profile(body: &str) -> Option<GameProfile> {
+pub(crate) fn parse_profile(body: &str) -> Option<GameProfile> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let id = Uuid::parse(v.get("id")?.as_str()?)?;
     let name = v.get("name")?.as_str()?;

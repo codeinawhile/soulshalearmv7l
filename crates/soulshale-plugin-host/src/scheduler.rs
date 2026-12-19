@@ -38,6 +38,11 @@ thread_local! {
     static SAME_TICK_WORLD_TASKS: Cell<u64> = const { Cell::new(0) };
 }
 
+/// Whether a background task runs on this thread.
+pub(crate) fn in_background() -> bool {
+    IN_BACKGROUND.get()
+}
+
 /// How many world tasks due at once this thread scheduled so far ([`SAME_TICK_WORLD_TASKS`]).
 pub(crate) fn same_tick_world_tasks() -> u64 {
     SAME_TICK_WORLD_TASKS.with(Cell::get)

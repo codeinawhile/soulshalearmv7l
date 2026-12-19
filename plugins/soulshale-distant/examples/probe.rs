@@ -8,8 +8,10 @@
 //! It asks for the block-detail sections in a square of `sections` (default 3) around the
 //! player, for a coarser section (must be split), one far away (out of range) and whether the
 //! player's section changed (sync, both sides of the plugin's start), then prints what it got.
-//! With a third argument it then waits that many seconds for changed terrain (change a block
-//! near the player and save meanwhile). Exit code 0 when every answer is as the protocol says.
+//! With a third argument it then stays that many seconds and counts the changed terrain pushed
+//! (change a block near the player and save meanwhile). Sections the server generates first and refuses while
+//! too many wait ("rate limited (generating)") are asked for again. Exit code 0 when every
+//! answer is as the protocol says.
 
 #![allow(
     clippy::unwrap_used,
@@ -289,8 +291,10 @@ fn main() {
     let mut announced = false;
     let mut waiting = std::collections::VecDeque::new();
     let mut next_id = 0i32;
-    let limit = Duration::from_secs(120 + wait_update.unwrap_or(0));
-    while start.elapsed() < limit {
+    let limit = Duration::from_secs(900 + wait_update.unwrap_or(0));
+    let (mut terrain, mut not_generated, mut retries) = (0, 0, 0);
+    let mut stay_until: Option<Instant> = None;
+    while start.elapsed() < limit && stay_until.is_none_or(|t| Instant::now() < t) {
         let frame = client.recv_raw().unwrap();
         let mut r = McReader::new(&frame);
         let id = r.varint().unwrap();
@@ -400,11 +404,23 @@ fn main() {
                             rec.points,
                             rec.mapping.len()
                         );
+                        terrain += 1;
                         "terrain".to_owned()
                     };
+                    if got.starts_with("rejected (not generated") {
+                        not_generated += 1;
+                    }
+                    if what == "terrain" && got == "rate limited (generating)" {
+                        // The server generates other sections first: ask again later.
+                        retries += 1;
+                        waiting.push_back(section);
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
                     assert!(m.0.is_empty(), "trailing bytes in answer");
                     let ok = got == what
-                        || (what == "terrain" && got.starts_with("rejected (not generated"));
+                        || (what == "terrain"
+                            && (got.starts_with("rejected (not generated")
+                                || got == "rate limited (generating)"));
                     if !ok {
                         failures += 1;
                     }
@@ -419,8 +435,16 @@ fn main() {
                         ask(&mut client, key, next_id, section, None);
                         expected.insert(next_id, ("terrain", section));
                     }
-                    if expected.is_empty() && wait_update.is_none() {
-                        break;
+                    if expected.is_empty() && waiting.is_empty() {
+                        println!(
+                            "all answered after {:.1} s (unix time {})",
+                            start.elapsed().as_secs_f64(),
+                            millis() / 1000
+                        );
+                        match wait_update {
+                            None => break,
+                            Some(w) => stay_until = Some(Instant::now() + Duration::from_secs(w)),
+                        }
                     }
                 }
                 9 => {
@@ -440,9 +464,6 @@ fn main() {
                         rec.points
                     );
                     updates += 1;
-                    if expected.is_empty() {
-                        break;
-                    }
                 }
                 other => println!("message {other} ({} bytes)", m.0.len()),
             }
@@ -501,6 +522,10 @@ fn main() {
         println!("{} requests unanswered", expected.len());
         failures += expected.len();
     }
+    println!(
+        "{terrain} sections with terrain, {not_generated} not generated, {retries} asked again, in {:.1} s",
+        start.elapsed().as_secs_f64()
+    );
     println!("{failures} failures");
     std::process::exit(i32::from(failures > 0));
 }

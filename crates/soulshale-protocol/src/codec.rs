@@ -469,6 +469,18 @@ macro_rules! varint_enum {
                     .ok_or($crate::codec::Error::Invalid(stringify!($name)))
             }
         }
+
+        impl $crate::value::PacketValue for $name {
+            fn to_tag(&self, _: $crate::value::Names<'_>) -> $crate::value::Tag {
+                $crate::value::variant_tag(&[$(stringify!($variant)),*], self.id())
+            }
+
+            fn from_tag(tag: &$crate::value::Tag, _: $crate::value::Names<'_>) -> $crate::codec::Result<Self> {
+                $crate::value::variant_of(tag, &[$(stringify!($variant)),*])
+                    .and_then(|i| Self::ALL.get(i).copied())
+                    .ok_or($crate::codec::Error::Invalid(stringify!($name)))
+            }
+        }
     };
 }
 

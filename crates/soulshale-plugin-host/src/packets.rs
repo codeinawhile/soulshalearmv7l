@@ -47,6 +47,32 @@ pub trait PacketProtocol: Send + Sync {
     /// packets of `wanted` to the host (an entry with id `None` means every packet of its
     /// state and stage), and no others.
     fn interest(&self, wanted: &[PacketInterest]);
+    /// A packet body (`id` + fields) of a state and direction as its value form (`decode` of
+    /// [`net`]); `Err` with a status and a message.
+    fn decode_value(
+        &self,
+        _state: u32,
+        _direction: u32,
+        _body: &[u8],
+    ) -> Result<soulshale_nbt::Compound, (Status, String)> {
+        Err((
+            status::UNSUPPORTED,
+            "packets have no value form here".into(),
+        ))
+    }
+    /// The body of packet `id` from its value form (`encode` of [`net`]).
+    fn encode_value(
+        &self,
+        _state: u32,
+        _direction: u32,
+        _id: i32,
+        _value: &soulshale_nbt::Compound,
+    ) -> Result<Vec<u8>, (Status, String)> {
+        Err((
+            status::UNSUPPORTED,
+            "packets have no value form here".into(),
+        ))
+    }
 }
 
 /// The server's [`PacketProtocol`] in [`crate::Settings`].
@@ -425,6 +451,11 @@ impl Packets {
         }
         body.extend_from_slice(&id.to_be_bytes());
         Some(body)
+    }
+
+    /// The server's protocol; [`status::UNSUPPORTED`] without one.
+    pub(crate) fn protocol(&self) -> Result<&dyn PacketProtocol, Status> {
+        self.protocol.as_deref().ok_or(status::UNSUPPORTED)
     }
 
     /// The protocol version packet bodies are encoded for.
