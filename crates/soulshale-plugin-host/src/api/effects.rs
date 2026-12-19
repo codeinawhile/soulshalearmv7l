@@ -315,6 +315,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "subscribe_transactions",
             "unsubscribe_transactions",
             "send_transaction",
+            "decode",
+            "encode",
         ],
     ),
     (
@@ -352,6 +354,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "delete_chat",
             "hidden_by_default",
             "item_use_hand",
+            "find_known",
+            "lookup_profile",
         ],
     ),
     ("Recipes", &["list", "info"]),
@@ -586,10 +590,12 @@ mod tests {
         }
     }
 
-    /// Every host function the distant terrain plugin (`plugins/soulshale-distant`) calls, by
-    /// table. It reads chunks through captures and only sends plugin messages, so servers
-    /// that record their sessions for replays can run it: none may count as an intervention;
-    /// its event handlers change no record. Keep in step with the plugin.
+    /// Every host function the distant terrain plugin (`plugins/soulshale-distant`) calls with
+    /// `generate = false`, by table. It reads chunks through captures and only sends plugin
+    /// messages, so servers that record their sessions for replays can run it so: none may
+    /// count as an intervention; its event handlers change no record. With `generate` it also
+    /// calls `Chunks::request`, which counts (it generates chunks). Keep in step with the
+    /// plugin.
     const DISTANT_PLUGIN_CALLS: &[(&str, &[&str])] = &[
         ("Data", &["config_load", "config_int", "config_bool"]),
         ("Network", &["register_channel", "send_plugin_message"]),
