@@ -23,15 +23,16 @@ pub struct AttackerName {
 }
 
 /// The names of a damage source's entities, resolved when the damage is taken by callers that
-/// have the entities (the death message needs them after the entities may be gone).
+/// have the entities (the death message needs them after the entities may be gone). Boxed: a
+/// tracker keeps one per hit, and most hits have no entity to name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceNames {
     /// The causing entity (`getEntity`).
-    pub cause: Option<AttackerName>,
+    pub cause: Option<Box<AttackerName>>,
     /// The direct entity (`getDirectEntity`).
-    pub direct: Option<Component>,
+    pub direct: Option<Box<Component>>,
     /// The player responsible for the damage (`resolvePlayerResponsibleForDamage`).
-    pub responsible: Option<Component>,
+    pub responsible: Option<Box<Component>>,
     /// Network ids of the causing and the direct entity (`ClientboundDamageEventPacket`).
     pub cause_id: Option<i32>,
     pub direct_id: Option<i32>,
