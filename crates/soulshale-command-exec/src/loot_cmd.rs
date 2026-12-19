@@ -212,6 +212,50 @@ pub fn score_of(
     board.score(uuid.as_str(), objective).map(|s| s.value)
 }
 
+/// A named predicate as [`soulshale_gamedata::loot::ScoreChecks`] ([`test_predicate`] with
+/// its bounds evaluated once), when it is one.
+pub fn score_checks(
+    game_data: Option<&soulshale_gamedata::GameData>,
+    global: &crate::Parts<'_>,
+    id: &str,
+) -> Option<soulshale_gamedata::loot::ScoreChecks> {
+    let data = &*global.world.game();
+    let named_score = |holder: &str, objective: &str| named_score(global, holder, objective);
+    let ctx = LootContext {
+        named_score: Some(&named_score),
+        ..LootContext::empty()
+    };
+    // The bounds read no random; a test of them in [`test_predicate`] draws none either.
+    let mut rng = soulshale_base::random::LegacyRandom::new(0);
+    data.loot.score_checks(game_data, id, &ctx, &mut rng)
+}
+
+/// [`soulshale_gamedata::loot::ScoreChecks::test`] with `this` as the entity: the scores of
+/// [`score_of`], its holder name made once.
+pub fn test_score_checks(
+    checks: &soulshale_gamedata::loot::ScoreChecks,
+    global: &crate::Parts<'_>,
+    entities: &soulshale_game::entities::Entities,
+    this: Option<EntityId>,
+) -> bool {
+    let Some(id) = this else {
+        return false;
+    };
+    let board = global.systems.game.scoreboard();
+    if let Some(p) = entities.player(id) {
+        return checks.test(|objective| board.score(&p.profile.name, objective).map(|s| s.value));
+    }
+    let uuid = entities
+        .store
+        .get(id)
+        .map(|e| soulshale_protocol::types::Uuid(e.uuid()).text());
+    checks.test(|objective| {
+        uuid.as_ref()
+            .and_then(|u| board.score(u.as_str(), objective))
+            .map(|s| s.value)
+    })
+}
+
 /// The score of a holder name in an objective (`score` providers with a `fixed` name).
 fn named_score(global: &crate::Parts<'_>, holder: &str, objective: &str) -> Option<i32> {
     global

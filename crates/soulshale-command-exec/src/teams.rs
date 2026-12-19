@@ -304,7 +304,7 @@ fn membership(
             tracker.feedback(source, env, true, false, None, |one, n, _| match one {
                 Some(h) => t(
                     "commands.team.join.success.single",
-                    vec![c(h.display(global)), c(team)],
+                    vec![c(h.display(env)), c(team)],
                 ),
                 None => t(
                     "commands.team.join.success.multiple",
@@ -326,7 +326,7 @@ fn membership(
             tracker.feedback(source, env, true, false, None, |one, n, _| match one {
                 Some(h) => t(
                     "commands.team.leave.success.single",
-                    vec![c(h.display(global))],
+                    vec![c(h.display(env))],
                 ),
                 None => t("commands.team.leave.success.multiple", vec![Arg::Int(n)]),
             })
