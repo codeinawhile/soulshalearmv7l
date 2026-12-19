@@ -37,6 +37,7 @@ use crate::global::Global;
 use crate::level::LevelState;
 
 mod deliver;
+mod kills;
 mod player_ticks;
 #[allow(
     unused_imports,
@@ -118,6 +119,9 @@ pub(crate) struct WorldSurvival {
     /// What holds a player's place while plugins see the world from its tick (kept while
     /// plugins listen to damage events).
     lend_spares: Option<survival::LendSpares>,
+    /// The world's dimension key (the plugins' hooks and the advancement checks of a kill,
+    /// [`kills::award_now`]).
+    dimension: String,
 }
 
 /// Receivers from which effects are delivered in parallel parts (fewer: on the tick thread).
@@ -344,6 +348,7 @@ impl WorldSurvival {
             },
             can_have_weather,
             ticks_time: overworld,
+            dimension: dimension.to_owned(),
             tick_time: None,
             effects: Vec::new(),
             settled: 0,
@@ -755,6 +760,7 @@ impl WorldSurvival {
         level.tracking_effects.extend(out.extract_if(.., |e| {
             matches!(e, Effect::Tracking { .. } | Effect::TrackingAt { .. })
         }));
+        kills::award_now(level, global, frame, dimension, &mut out);
         if out.iter().any(|e| !matches!(e, Effect::GameEvent { .. })) {
             let mut random = level.lend_random();
             let seeds = level.seeds.clone();

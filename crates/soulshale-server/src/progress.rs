@@ -550,12 +550,22 @@ const SETTLE_ROUNDS: usize = 16;
 /// recipes) or commands queued fire now, before anything else changes the progress, and
 /// what they complete is rewarded in turn.
 pub(crate) fn settle(global: &Global, env: &mut Env<'_>, dimension: &str) {
+    settle_players(global, env, dimension, None);
+}
+
+/// [`settle`] of the player `id` alone (a kill's `PLAYER_KILLED_ENTITY` inside the death).
+pub(crate) fn settle_player(global: &Global, env: &mut Env<'_>, dimension: &str, id: EntityId) {
+    settle_players(global, env, dimension, Some(id));
+}
+
+/// [`settle`] of every player, or of `only`.
+fn settle_players(global: &Global, env: &mut Env<'_>, dimension: &str, only: Option<EntityId>) {
     for _ in 0..SETTLE_ROUNDS {
         let pending: Vec<EntityId> = env
             .level
             .entities
             .all_players()
-            .filter(|(_, p)| p.advancements.has_events())
+            .filter(|&(id, p)| only.is_none_or(|o| o == id) && p.advancements.has_events())
             .map(|(id, _)| id)
             .collect();
         if pending.is_empty() {
