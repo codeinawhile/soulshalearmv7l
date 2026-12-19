@@ -307,6 +307,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "subscribe_transactions",
             "unsubscribe_transactions",
             "send_transaction",
+            "decode",
+            "encode",
         ],
     ),
     (
