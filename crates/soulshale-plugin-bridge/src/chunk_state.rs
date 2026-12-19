@@ -9,7 +9,7 @@ use super::ReadWorld;
 use soulshale_abi::{chunks::chunk_state, status};
 use soulshale_base::ChunkPos;
 use soulshale_base::hash::FxHashMap;
-use soulshale_game::level::{FORCED_TICKET_LEVEL, Level};
+use soulshale_game::level::FORCED_TICKET_LEVEL;
 use soulshale_world::chunks::{
     BLOCK_TICKING_LEVEL, Chunks, ENTITY_TICKING_LEVEL, TicketId, Visibility,
 };
@@ -86,8 +86,7 @@ impl soulshale_plugin_host::api::chunks::ChunkCaptured for Captured {
 /// `ServerLevel.setChunkForced` as `/forceload add` and `remove` of one chunk (saved with the
 /// world's chunk tickets).
 pub(super) fn force_load(w: &mut PluginWorld<'_>, x: i32, z: i32, on: bool) {
-    let Level { chunks, forced, .. } = w.0.level_mut();
-    forced.set(chunks, ChunkPos::new(x, z), on);
+    w.0.level_mut().set_chunk_forced(ChunkPos::new(x, z), on);
 }
 
 /// The chunk tickets plugins hold in a world: while at least one plugin holds one on a chunk,

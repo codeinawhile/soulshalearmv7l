@@ -163,11 +163,10 @@ pub fn force_load(
             }
             // `CommandResponseTracker` over the changed chunks.
             let mut changed = Vec::new();
-            let Level { chunks, forced, .. } = &mut *env.level;
             for x in min.x..=max.x {
                 for z in min.z..=max.z {
                     let pos = ChunkPos::new(x, z);
-                    if forced.set(chunks, pos, add) {
+                    if env.level.set_chunk_forced(pos, add) {
                         changed.push(pos);
                     }
                 }
