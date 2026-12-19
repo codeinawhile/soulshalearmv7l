@@ -155,6 +155,38 @@ const TERRAIN_PLUGIN: [u32; 4] = [
 /// Chunks per populate call: each brings the arrays of its 3×3 area.
 const POPULATE_BATCH: usize = 4;
 
+/// Orders `items` (chunks at `pos`) into runs of at most [`POPULATE_BATCH`] that lie at least
+/// 3 chunks apart, so their 3×3 areas do not overlap, and returns the runs' lengths. A populate
+/// call reads the areas of all its targets before it writes any back: a target in the area of
+/// another target of its call would lose its changes to that target's older copy.
+fn arrange_apart<T>(items: &mut [T], pos: impl Fn(&T) -> ChunkPos) -> Vec<usize> {
+    let apart = |a: ChunkPos, b: ChunkPos| (a.x - b.x).abs().max((a.z - b.z).abs()) >= 3;
+    let mut sizes = Vec::new();
+    let mut start = 0;
+    while start < items.len() {
+        let mut end = start + 1;
+        for i in end..items.len() {
+            if end - start == POPULATE_BATCH {
+                break;
+            }
+            let (run, after) = items.split_at(i);
+            let Some(candidate) = after.first().map(&pos) else {
+                break;
+            };
+            if run
+                .get(start..end)
+                .is_some_and(|run| run.iter().all(|t| apart(pos(t), candidate)))
+            {
+                items.swap(end, i);
+                end += 1;
+            }
+        }
+        sizes.push(end - start);
+        start = end;
+    }
+    sizes
+}
+
 /// The built-in parts of the features step for the built-in steps `built_in`, `None` without
 /// any. Structures' pieces are placed with the decorations only, as Bukkit's
 /// `addVanillaDecorations` places them: a generator with structures but no decorations (the
@@ -403,11 +435,29 @@ impl PluginGenerator {
 
     /// The plugin's populators on the 3×3 area of each target, a few targets per call; the
     /// chunks of the area that changed take the changes (nothing outside the area is kept).
+    /// The targets of one call lie apart ([`arrange_apart`]), so no target's changes are written
+    /// over by the area another target of its call read before; the order of `targets` stays.
     fn populate(&self, targets: &mut [ProtoChunk], neighbours: &mut Neighbours<'_>) {
+        let order: Vec<ChunkPos> = targets.iter().map(|t| t.pos).collect();
+        let sizes = arrange_apart(targets, |t| t.pos);
+        self.populate_groups(targets, &sizes, neighbours);
+        targets.sort_by_key(|t| order.iter().position(|&p| p == t.pos));
+    }
+
+    /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each.
+    fn populate_groups(
+        &self,
+        targets: &mut [ProtoChunk],
+        sizes: &[usize],
+        neighbours: &mut Neighbours<'_>,
+    ) {
         let area = Area::new(1, &self.world);
         let air = u32::from(self.world.air);
         let count = self.world.biomes.len();
-        for group in targets.chunks_mut(POPULATE_BATCH) {
+        let mut rest = targets;
+        for &size in sizes {
+            let (group, tail) = std::mem::take(&mut rest).split_at_mut(size.min(rest.len()));
+            rest = tail;
             let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut existing = Vec::new();
@@ -1244,6 +1294,29 @@ fn valid_biome(biome: u32, count: usize) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn populate_calls_take_targets_whose_areas_do_not_overlap() {
+        let mut targets: Vec<ChunkPos> = (0..6)
+            .flat_map(|z| (0..6).map(move |x| ChunkPos::new(x, z)))
+            .collect();
+        let sizes = arrange_apart(&mut targets, |&p| p);
+        assert_eq!(sizes.iter().sum::<usize>(), 36);
+        assert!(sizes.iter().all(|&n| (1..=POPULATE_BATCH).contains(&n)));
+        let mut start = 0;
+        for n in sizes {
+            let run = &targets[start..start + n];
+            for (i, a) in run.iter().enumerate() {
+                for b in &run[i + 1..] {
+                    assert!((a.x - b.x).abs().max((a.z - b.z).abs()) >= 3, "{a:?} {b:?}");
+                }
+            }
+            start += n;
+        }
+        targets.sort_unstable();
+        targets.dedup();
+        assert_eq!(targets.len(), 36);
+    }
 
     #[test]
     fn population_rows_preserve_neighbours_and_ignore_invalid_states() {
