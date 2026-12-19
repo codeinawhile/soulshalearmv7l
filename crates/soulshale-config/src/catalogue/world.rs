@@ -191,6 +191,12 @@ rules! {
             /// through chunks it does not have.
             unsent_chunk_check: bool = "unsent-chunk-check", Fix,
                 vanilla = false, balanced = true, spigot = true;
+            /// A player who gets off a vehicle with the sneak key stands up and lets go of the
+            /// key, like Paper (`setShiftKeyDown(false)` after `stopRiding`): no crouching pose
+            /// until the key is pressed again. Off keeps the key down like Vanilla, so the
+            /// player crouches right after getting off.
+            dismount_releases_sneak: bool = "dismount-releases-sneak", Gameplay,
+                vanilla = false, balanced = true, spigot = true;
         }
         /// Hunger of the players of this world.
         hunger: HungerRules = "hunger" {

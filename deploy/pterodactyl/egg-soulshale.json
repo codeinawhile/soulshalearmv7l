@@ -2544,6 +2544,16 @@
       "field_type": "text"
     },
     {
+      "name": "Movement: Dismount Releases Sneak",
+      "description": "A player who gets off a vehicle with the sneak key stands up and lets go of the key, like Paper (`setShiftKeyDown(false)` after `stopRiding`): no crouching pose until the key is pressed again. Off keeps the key down like Vanilla, so the player crouches right after getting off. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: movement.dismount-releases-sneak.",
+      "env_variable": "SOULSHALE_MOVEMENT__DISMOUNT_RELEASES_SNEAK",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Exploits: TNT Duplication",
       "description": "TNT can be duplicated with pistons and slime or honey blocks. Applies to every world. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: exploits.tnt-duplication.",
       "env_variable": "SOULSHALE_EXPLOITS__TNT_DUPLICATION",

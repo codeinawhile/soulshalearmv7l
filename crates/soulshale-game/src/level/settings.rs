@@ -148,6 +148,7 @@ impl Default for LevelSettings {
             hopper_sleep: true,
             report_partial_pickups: false,
             invulnerable_heal_exhaustion: true,
+            dismount_releases_sneak: false,
             xp_merge_radius: 0.5,
             dragon_arena_in_background: false,
             peaceful: false,

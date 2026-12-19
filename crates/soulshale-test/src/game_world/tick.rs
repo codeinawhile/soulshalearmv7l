@@ -55,7 +55,8 @@ impl GameWorld {
         {
             let id = match step {
                 soulshale_game::riding::Walk::Tick { id, .. } => id,
-                soulshale_game::riding::Walk::StopRiding(id) => {
+                soulshale_game::riding::Walk::StopRiding(id)
+                | soulshale_game::riding::Walk::SneakOff(id) => {
                     self.with_env(|_, ents, env, _| {
                         soulshale_game::riding::stop_riding(ents, env, id);
                     });
