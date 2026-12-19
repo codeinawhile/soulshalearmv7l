@@ -513,20 +513,8 @@ pub fn died(
         );
     }
     let killer = killer.filter(|k| *k != victim);
-    // `Player.die`: `ENTITY_KILLED_BY` of the killer's type (also of a killer in another
-    // world, given by its type only).
-    let killed_by = match killer {
-        Some(k) => killer_kind.or_else(|| entities.store.get(k).map(|e| e.kind())),
-        None => killer_kind,
-    };
-    if victim_player
-        && let Some(kind) = killed_by
-        && let Some(p) = entities.player_mut(victim)
-    {
-        p.stats.award(
-            soulshale_game::stats::Stat::of(soulshale_game::stats::StatType::KilledBy, kind.0),
-            1,
-        );
+    if victim_player {
+        killed_by(entities, victim, killer, killer_kind);
     }
     let victim = KillVictim {
         name: &name,
@@ -536,6 +524,57 @@ pub fn died(
         team: team.as_ref(),
     };
     award_kill(global, entities, killer?, &victim)
+}
+
+/// `ServerPlayer.die`: `ENTITY_KILLED_BY` of the killer's type (also of a killer in another
+/// world, given by its type only).
+fn killed_by(
+    entities: &mut Entities,
+    victim: EntityId,
+    killer: Option<EntityId>,
+    killer_kind: Option<soulshale_data::entity::EntityTypeId>,
+) {
+    let kind = match killer {
+        Some(k) => killer_kind.or_else(|| entities.store.get(k).map(|e| e.kind())),
+        None => killer_kind,
+    };
+    if let Some(kind) = kind
+        && let Some(p) = entities.player_mut(victim)
+    {
+        p.stats.award(
+            soulshale_game::stats::Stat::of(soulshale_game::stats::StatType::KilledBy, kind.0),
+            1,
+        );
+    }
+}
+
+/// The kill part of [`died`] for the player `victim` killed by `killer` of this world, ahead
+/// of its delivery: the victim's `ENTITY_KILLED_BY`, then the killer's `awardKillScore` (kill
+/// counts, `PLAYER_KILLS`, `handleTeamKill`). The delivery's [`died`] then runs without the
+/// killer.
+pub fn player_killed(
+    global: &Parts<'_>,
+    entities: &mut Entities,
+    victim: EntityId,
+    killer: EntityId,
+) {
+    if killer == victim {
+        return;
+    }
+    let Some((name, uuid, true)) = holder_name(entities, victim) else {
+        return;
+    };
+    killed_by(entities, victim, Some(killer), None);
+    let team = global.systems.game.scoreboard().team_of(&name).cloned();
+    let victim = KillVictim {
+        name: &name,
+        uuid,
+        kind: Some(soulshale_data::entity::ids::PLAYER),
+        player: true,
+        team: team.as_ref(),
+    };
+    // `ServerPlayer.die` calls no `killedEntity`: no `ENTITY_KILLED` of a player.
+    let _ = award_kill(global, entities, killer, &victim);
 }
 
 /// The `ENTITY_KILLED` statistic [`died`] leaves to its caller: the killing player and the
@@ -639,6 +678,10 @@ fn award_kill(
         let kind = CriteriaKind::KilledByTeam(color);
         let display = team_display_name(victim.team, victim.name, victim.uuid);
         board.for_criteria(&kind, victim.name, Some(&display), increment);
+    }
+    // `Player.killedEntity` runs in `LivingEntity.die`, which `ServerPlayer.die` replaces.
+    if victim.player {
+        return None;
     }
     let stat =
         soulshale_game::stats::Stat::of(soulshale_game::stats::StatType::Killed, victim.kind?.0);

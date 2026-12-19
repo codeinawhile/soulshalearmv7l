@@ -56,3 +56,69 @@ fn a_kill_outside_the_tick_awards_the_killer_once_at_once() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A player killed by a player outside the tick: the victim's `ENTITY_KILLED_BY` and the
+/// killer's `PLAYER_KILLS` once inside the call, no `ENTITY_KILLED` of a player
+/// (`ServerPlayer.die` calls no `killedEntity`); the delivery and the next ticks add nothing.
+#[test]
+fn a_player_kill_outside_the_tick_awards_both_once_at_once() {
+    use soulshale_game::stats::{Stat, StatType};
+
+    let (dir, mut server) = start("pvp-stats", "");
+    let (killer_uuid, victim_uuid) = (0x7712, 0x7713);
+    let _killer_inbound = server.join_unread("Killer", killer_uuid, None, 2);
+    server.step_until_held(WorldId(0), killer_uuid);
+    let _victim_inbound = server.join_unread("Victim", victim_uuid, None, 2);
+    server.step_until_held(WorldId(0), victim_uuid);
+    let player = soulshale_data::entity::ids::PLAYER.0;
+    let killed = Stat::of(StatType::Killed, player);
+    let killed_by = Stat::of(StatType::KilledBy, player);
+    let player_kills = Stat::by_criteria_name("minecraft.custom:minecraft.player_kills").unwrap();
+    let stats = |server: &mut Server| {
+        let mut worlds = lent::LentWorlds::new(server);
+        worlds.lend();
+        let entities = worlds.world(0).unwrap().entities();
+        let of = |uuid| {
+            &entities
+                .player(entities.player_by_uuid(uuid).unwrap())
+                .unwrap()
+                .stats
+        };
+        let (k, v) = (of(killer_uuid), of(victim_uuid));
+        (k.get(player_kills), k.get(killed), v.get(killed_by))
+    };
+    assert_eq!(stats(&mut server), (0, 0, 0));
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let world = worlds.world(0).unwrap();
+        let dimension = world.dimension().to_owned();
+        let (level, frame) = world.level_and_frame();
+        let killer = level.entities.player_by_uuid(killer_uuid).unwrap();
+        let victim = level.entities.player_by_uuid(victim_uuid).unwrap();
+        // A player is invulnerable until its client loaded the world.
+        level
+            .entities
+            .player_mut(victim)
+            .unwrap()
+            .connection
+            .movement
+            .mark_client_loaded();
+        let kind = frame.global.world.level.damage_types.generic_kill;
+        let source = soulshale_game::survival::DamageSource {
+            cause: Some(killer),
+            direct: Some(killer),
+            ..soulshale_game::survival::DamageSource::of(kind)
+        };
+        assert!(soulshale_command_exec::hurt_any(
+            level, &**frame, &dimension, victim, source, 1.0e9
+        ));
+    }
+    assert_eq!(stats(&mut server), (1, 0, 1));
+    for _ in 0..3 {
+        server.step_once();
+    }
+    assert_eq!(stats(&mut server), (1, 0, 1));
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
