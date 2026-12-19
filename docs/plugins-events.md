@@ -31,6 +31,12 @@ load.on::<event::BlockBreak>()
 - **Later**: through the C ABI (`events.subscribe`, `soulshale.events` 1.14) a handler can also
   be added while the plugin is enabled, from any thread; the next event of its kind reaches it.
 
+The smaller actions of entities share one record (`ActionEvent`, the kind `GAMEPLAY_ACTION`
+and a few own kinds for frequent ones); `event::action` has one kind per action
+(`load.on::<event::action::HangingPlace>()`, `ArmorStandManipulate`, `EntityPlace`,
+`BucketEntity`, `OpenSign`, ...), whose handler gets only that action. Each says which fields
+of the record it fills; it is generated from the ABI's definition, so new actions get one.
+
 The kinds cover players (join, leave, login, chat, commands, movement, interaction, items,
 deaths, respawns, game modes, advancements, plugin messages, ...), entities (damage, death,
 spawn, drops, targets, explosions, taming, breeding, portals, ...), projectiles, vehicles,

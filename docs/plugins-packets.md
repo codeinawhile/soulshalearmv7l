@@ -152,14 +152,22 @@ Bedrock frontend maps the same calls to its own protocol.
 
 | Area | Functions | Kept by the host |
 |---|---|---|
-| Boss bars | `bar_create`, `bar_set`, `bar_show`, `bar_release` | yes |
-| Scoreboards per player (Bukkit's `getNewScoreboard`) | `board_create`, `board_objective`, `board_display`, `board_score`, `board_team`, `board_team_members`, `board_show`, `board_release` | yes |
+| Boss bars (typed: `bossbar::BossBar`) | `bar_create`, `bar_set`, `bar_show`, `bar_release` | yes |
+| Scoreboards per player (Bukkit's `getNewScoreboard`; typed: `scoreboard::Board`) | `board_create`, `board_objective`, `board_display`, `board_score`, `board_team`, `board_team_members`, `board_show`, `board_release` | yes |
 | A player's own world border | `set_border` | yes, over world changes and respawns |
 | Fake entities (holograms, packet NPCs) | `fake_spawn` (type, place, `/summon`-style NBT), `fake_move`, `fake_data`, `fake_equipment`, `fake_show`, `fake_remove` | yes, spawned while a viewer is in range |
 | Tab list entries and listing | `tab_entry`, `tab_remove`, `tab_listed` | yes |
+| How a real entity looks (glowing, invisible, name, pose, silent, …) | `entity_view` (`Player::entity_view`) | yes, over the entity leaving and coming back into range |
 | Animations and effects | `animate`, `block_damage`, `level_event`, `show_effect`, `hide_effect`, `show_block_entity` | one-shot |
 | The player's own display | `show_health`, `show_experience`, `camera`, `clear_title`, `show_screen`, `look_at`, `show_op_level` | one-shot |
 | Maps, cookies, links, completions | `map_update`, `store_cookie`, `request_cookie` (answer: `event::CookieResponse`), `server_links`, `chat_completions` | one-shot |
+
+`entity_view` takes the entity's network id and NBT with the keys of the data every entity has:
+`Glowing`, `Invisible`, `HasVisualFire`, `Sneaking`, `Sprinting`, `Swimming`, `FallFlying`,
+`CustomName`, `CustomNameVisible`, `Silent`, `NoGravity`, `TicksFrozen` and `Pose` (e.g.
+`sleeping`). Each key replaces the entity's own value for that viewer, the rest stays the
+entity's. Empty NBT removes the plugin's view; views of several plugins apply in the order they
+were set. A view goes when the plugin removes it, is disabled or the viewer leaves the server.
 
 The typed view is `PlayerView` (one player: `PlayerView::of(uuid)` or `player.view()`,
 several: `PlayerView::for_all(&uuids)`): fake blocks and signs, block entity data, block damage,

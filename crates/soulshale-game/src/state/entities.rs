@@ -135,6 +135,10 @@ pub struct Entities {
     /// The UUIDs of the entities (not players) destroyed since [`Entities::take_destroyed`]
     /// (`EntityCallbacks.onDestroyed`): their scores and team go (`Scoreboard.entityRemoved`).
     pub(crate) destroyed: Vec<u128>,
+    /// The network ids of the entities that left the world for good since
+    /// [`Entities::drain_gone_network_ids`] (destroyed, unloaded, moved to another world as a
+    /// new entity, players that left the server): what plugins showed of them goes.
+    pub(crate) gone_network_ids: Vec<i32>,
     /// Player entities by UUID (owners and leash holders are found by it).
     pub players_by_uuid: FxHashMap<u128, EntityId>,
     /// Players that left for another world ([`Entities::despawn_player`]) by their id here,

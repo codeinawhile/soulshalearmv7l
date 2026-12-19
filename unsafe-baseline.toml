@@ -47,9 +47,13 @@
 # callbacks, the reads of the host's grid and output array and the push to its sink.
 # 147: + feature rules (`Generator::feature_rules`): their C callback, the read of the host's
 # sink and the push to it.
-# 153: + the click callback's trampoline and the read of its box and payload; the chat
+# 146: - a persistent data read that `DataHolder` now shares.
+# 159: + the reads of the host's lists and strings in boss bar and scoreboard records
+# (`raw::slice` and its five uses, two names, one string copy) and the self-clearing
+# metadata's C event callback with its two reads.
+# 165: + the click callback's trampoline and the read of its box and payload; the chat
 # renderer's trampoline, the read of its request and the call of the host's setter and text out.
-"crates/soulshale-plugin" = 153
+"crates/soulshale-plugin" = 165
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list

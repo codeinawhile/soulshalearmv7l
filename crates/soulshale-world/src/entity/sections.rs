@@ -263,12 +263,6 @@ impl SectionIndex {
         self.members_changed.iter().copied()
     }
 
-    /// Whether a non-player entity entered or left the chunk since it was cleaned.
-    #[inline]
-    pub fn members_changed_in(&self, x: i32, z: i32) -> bool {
-        !self.members_changed.is_empty() && self.members_changed.contains(&(x, z))
-    }
-
     /// Counts the chunk's entities as changed (an entity in it got another UUID).
     pub(super) fn mark_members(&mut self, x: i32, z: i32) {
         self.members_changed.insert((x, z));

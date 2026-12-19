@@ -1,5 +1,6 @@
 //! The named properties and actions of the SDK (`src/props/`), generated from the ABI's
-//! constant groups `entities::prop`, `worlds::world_prop` and `entities::entity_action`.
+//! constant groups `entities::prop`, `worlds::world_prop`, `blocks::block_prop`,
+//! `entities::entity_action` and `blocks::block_action`.
 //!
 //! A property's type comes from its documentation where it names a [`value_tag`] (a UUID, a
 //! vector, a float, an integer); every other property is listed below. A property the ABI adds
@@ -66,6 +67,8 @@ const BOOLS: &str = "
     PLAYER_MAY_FLY PLAYER_SLEEPING_IGNORED PLAYER_TRANSFERRED PLAYER_AFFECTS_SPAWNING
     PLAYER_SEEN_CREDITS
     VOID_DAMAGE HARDCORE RAINING THUNDERING
+    LID_OPEN CHEST_BLOCKED ENDER_CHEST_BLOCKED CLEAR_CUSTOM_NAME CLEAR_PROFILE
+    CLEAR_NOTE_BLOCK_SOUND CLEAR_EXIT_PORTAL CLEAR_FLOWER
 ";
 
 /// Counts, ticks, ids and states without a value tag in their documentation.
@@ -91,6 +94,7 @@ const INTS: &str = "
     PLAYER_VIEW_DISTANCE PLAYER_SIMULATION_DISTANCE PLAYER_ENCHANTMENT_SEED
     PLAYER_WARDEN_LEVEL PLAYER_WARDEN_COOLDOWN PLAYER_WARDEN_SINCE_WARNING
     BLOCK_ENTITIES TICKING_BLOCK_ENTITIES
+    CAMPFIRE_STOPPED BREWING_RECIPE_TIME SCULK_LISTENER_RANGE
 ";
 
 /// Numbers without a value tag in their documentation.
@@ -109,7 +113,8 @@ const UUIDS: &str = "WITHER_TARGET_LEFT WITHER_TARGET_RIGHT";
 /// Properties that are only set (they read a constant).
 const WRITE_ONLY: &str = "
     JUMP ITEM_USE_START ITEM_USE_END EYE_SIGNAL_TO DANCE_TICKS
-    CLEAR_POTION_COLOR CLEAR_BASE_POTION
+    CLEAR_POTION_COLOR CLEAR_BASE_POTION CLEAR_CUSTOM_NAME CLEAR_PROFILE
+    CLEAR_NOTE_BLOCK_SOUND CLEAR_EXIT_PORTAL CLEAR_FLOWER
 ";
 
 /// Properties whose getter and setter take different types: name, getter's, setter's.
@@ -163,7 +168,11 @@ fn listed(list: &str, name: &str) -> bool {
 
 /// Whether the documentation says the property is only read.
 fn read_only(docs: &str) -> bool {
-    let lower = docs.to_ascii_lowercase();
+    let lower = docs
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
     lower
         .match_indices("read only")
         .any(|(at, _)| !lower[at..].starts_with("read only for"))
@@ -234,23 +243,24 @@ fn props_file(
     finish(out)
 }
 
-fn actions_file(consts: &[ConstLayout]) -> String {
-    let mut out = String::from(
-        "//! Generated from the ABI's definition of the entity actions by `tests/generated.rs`: do not edit.\n\n\
+fn actions_file(of: &str, ty: &str, import: &str, consts: &[ConstLayout]) -> String {
+    let group = import.rsplit("::").next().unwrap_or(import);
+    let mut out = format!(
+        "//! Generated from the ABI's definition of the {of} by `tests/generated.rs`: do not edit.\n\n\
          #![allow(clippy::doc_markdown, reason = \"the documentation is the definition's\")]\n\n\
-         use soulshale_abi::entities::entity_action;\n\n\
-         crate::props::action_constructors! {\n",
+         use soulshale_abi::{import};\n\n\
+         crate::props::action_constructors! {{\n    impl {ty};\n",
     );
     for c in consts {
-        let Some(name) = c.name.strip_prefix("entity_action::") else {
+        let Some(name) = c
+            .name
+            .strip_prefix(group)
+            .and_then(|n| n.strip_prefix("::"))
+        else {
             continue;
         };
         doc(&mut out, "    ", c.docs);
-        let _ = writeln!(
-            out,
-            "    {} = entity_action::{name};",
-            name.to_ascii_lowercase()
-        );
+        let _ = writeln!(out, "    {} = {group}::{name};", name.to_ascii_lowercase());
     }
     out.push_str("}\n");
     finish(out)
@@ -260,6 +270,7 @@ fn actions_file(consts: &[ConstLayout]) -> String {
 pub fn render() -> Vec<(String, String)> {
     let entities: &Abi = &soulshale_abi::entities::LAYOUT;
     let worlds: &Abi = &soulshale_abi::worlds::LAYOUT;
+    let blocks: &Abi = &soulshale_abi::blocks::LAYOUT;
     vec![
         (
             "entity.rs".to_owned(),
@@ -294,6 +305,34 @@ pub fn render() -> Vec<(String, String)> {
                 |name| Some(name.to_ascii_lowercase()),
             ),
         ),
-        ("actions.rs".to_owned(), actions_file(entities.consts)),
+        (
+            "block.rs".to_owned(),
+            props_file(
+                "the block properties",
+                "blocks::block_prop",
+                "crate::data_holder::BlockEntityMut",
+                "block_prop::",
+                blocks.consts,
+                |name| Some(name.to_ascii_lowercase()),
+            ),
+        ),
+        (
+            "actions.rs".to_owned(),
+            actions_file(
+                "entity actions",
+                "Action",
+                "entities::entity_action",
+                entities.consts,
+            ),
+        ),
+        (
+            "block_actions.rs".to_owned(),
+            actions_file(
+                "block actions",
+                "BlockAction",
+                "blocks::block_action",
+                blocks.consts,
+            ),
+        ),
     ]
 }

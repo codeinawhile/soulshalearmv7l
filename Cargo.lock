@@ -2003,6 +2003,7 @@ dependencies = [
  "soulshale-chunk",
  "soulshale-config",
  "soulshale-data",
+ "soulshale-datafix",
  "soulshale-datapack",
  "soulshale-gamedata",
  "soulshale-item",
