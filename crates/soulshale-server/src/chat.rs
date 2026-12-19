@@ -295,29 +295,41 @@ pub(crate) fn deliver(
 ) -> bool {
     // Bukkit's `AsyncPlayerChatEvent`: cancelled, nobody sees the message; a new text is
     // shown as its unsigned content (`PlayerChatMessage.withUnsignedContent`), the signature
-    // stays. A whole line (a plugin's chat format) goes with the raw chat type, like Paper.
+    // stays. A whole line (a plugin's chat format) goes with the raw chat type, like Paper;
+    // so do the lines of a renderer (Paper's `ChatRenderer`), one per viewer.
     let (mut chat_type, mut log_key) = (global.roster.chat_types.chat, "chat.type.text");
-    if global
-        .plugin
-        .plugins
-        .wants(soulshale_abi::events::event::PLAYER_CHAT)
-    {
-        let decision = global.plugin.plugins.player_chat(
+    let (mut audience, mut renderer) = (None, None);
+    let plugins = &global.plugin.plugins;
+    if plugins.wants(soulshale_abi::events::event::PLAYER_CHAT) {
+        let recipients: Vec<u128> = global.roster.players.uuids().iter().map(|u| u.0).collect();
+        let decision = plugins.player_chat(
             world,
             uuid,
             name,
             &message.decorated_content().plain(),
+            &recipients,
         );
         if decision.cancelled {
             return false;
         }
+        (audience, renderer) = (decision.recipients, decision.renderer);
         if let Some(text) = decision.text {
             let text = crate::plugins::new_component(&text);
-            if decision.line {
+            if decision.line && renderer.is_none() {
                 let Some(raw) = global.roster.chat_types.raw else {
                     // The `vanilla` profile has no raw chat type: the line as a system message.
                     log::info!("{}", global.edge.console_text(&text));
-                    global.roster.players.broadcast_system(text, false, None);
+                    match &audience {
+                        None => global.roster.players.broadcast_system(text, false, None),
+                        Some(to) => {
+                            for viewer in to {
+                                global
+                                    .roster
+                                    .players
+                                    .send_system(Uuid(*viewer), text.clone());
+                            }
+                        }
+                    }
                     return true;
                 };
                 (chat_type, log_key) = (raw, "%s");
@@ -330,8 +342,84 @@ pub(crate) fn deliver(
         name: chat_name(global, name, uuid),
         target_name: None,
     };
-    broadcast_chat(global, &message, &chat_type, log_key);
+    match (renderer, audience) {
+        (Some(renderer), audience) => {
+            let to = audience
+                .unwrap_or_else(|| global.roster.players.uuids().iter().map(|u| u.0).collect());
+            render_chat(global, &renderer, (name, uuid), (&message, &chat_type), &to);
+        }
+        (None, None) => broadcast_chat(global, &message, &chat_type, log_key),
+        (None, Some(to)) => {
+            log_chat(global, &message, &chat_type, log_key);
+            let max = global.roster.chat.max_pending_messages;
+            for viewer in to {
+                global
+                    .roster
+                    .players
+                    .send_chat(Uuid(viewer), &message, &chat_type, max);
+            }
+        }
+    }
     true
+}
+
+/// A chat message whose lines a plugin's renderer makes, one per viewer and one for the log:
+/// a line goes as the message's unsigned content with the raw chat type (the signature stays),
+/// a viewer without one gets the message as it is.
+fn render_chat(
+    global: &Global,
+    renderer: &soulshale_plugin_host::ChatRenderer,
+    (name, uuid): (&str, u128),
+    (message, chat_type): (&ChatMessage, &ChatTypeBound),
+    to: &[u128],
+) {
+    let plugins = &global.plugin.plugins;
+    let (message_json, display_name) = (
+        message.decorated_content().to_json_string(),
+        chat_type.name.to_json_string(),
+    );
+    let line = |viewer| soulshale_plugin_host::ChatLine {
+        viewer,
+        player: uuid,
+        name,
+        display_name: &display_name,
+        message: &message_json,
+    };
+    match plugins.render_chat(renderer, &line(None)) {
+        Some(text) => {
+            let text = global
+                .edge
+                .console_text(&crate::plugins::new_component(&text));
+            if message.is_trusted(now_millis()) {
+                log::info!("{text}");
+            } else {
+                log::info!("[Not Secure] {text}");
+            }
+        }
+        None => log_chat(global, message, chat_type, "chat.type.text"),
+    }
+    let max = global.roster.chat.max_pending_messages;
+    let players = &global.roster.players;
+    for &viewer in to {
+        let Some(text) = plugins.render_chat(renderer, &line(Some(viewer))) else {
+            players.send_chat(Uuid(viewer), message, chat_type, max);
+            continue;
+        };
+        let text = crate::plugins::new_component(&text);
+        let Some(raw) = global.roster.chat_types.raw else {
+            // The `vanilla` profile has no raw chat type: the line as a system message.
+            players.send_system(Uuid(viewer), text);
+            continue;
+        };
+        let mut rendered = message.clone();
+        rendered.unsigned_content = Some(text);
+        let bound = ChatTypeBound {
+            chat_type: raw,
+            name: chat_type.name.clone(),
+            target_name: None,
+        };
+        players.send_chat(Uuid(viewer), &rendered, &bound, max);
+    }
 }
 
 /// The name a player's chat messages bind: a plugin's (Bukkit's display name, without the
@@ -354,6 +442,16 @@ pub(crate) fn broadcast_chat(
     chat_type: &ChatTypeBound,
     log_key: &str,
 ) {
+    log_chat(global, message, chat_type, log_key);
+    global.roster.players.broadcast_chat(
+        message,
+        chat_type,
+        global.roster.chat.max_pending_messages,
+    );
+}
+
+/// The server log line of a chat message, as `broadcastChatMessage` logs it.
+fn log_chat(global: &Global, message: &ChatMessage, chat_type: &ChatTypeBound, log_key: &str) {
     let content = global.edge.console_text(&message.decorated_content());
     let line = decorate_for_log(
         log_key,
@@ -366,11 +464,6 @@ pub(crate) fn broadcast_chat(
     } else {
         log::info!("[Not Secure] {line}");
     }
-    global.roster.players.broadcast_chat(
-        message,
-        chat_type,
-        global.roster.chat.max_pending_messages,
-    );
 }
 
 /// The English text of a chat type decoration, for the server log (`ChatType.Bound.decorate`

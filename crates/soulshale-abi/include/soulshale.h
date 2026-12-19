@@ -45,6 +45,8 @@ typedef struct SoulCustomEvent SoulCustomEvent;
 typedef struct SoulPlayerJoinEvent SoulPlayerJoinEvent;
 typedef struct SoulLoginEvent SoulLoginEvent;
 typedef struct SoulPlayerTextEvent SoulPlayerTextEvent;
+typedef struct SoulChatRendererOut SoulChatRendererOut;
+typedef struct SoulChatRenderRequest SoulChatRenderRequest;
 typedef struct SoulPlayerMove SoulPlayerMove;
 typedef struct SoulPlayersMovedEvent SoulPlayersMovedEvent;
 typedef struct SoulPlayerMoveEvent SoulPlayerMoveEvent;
@@ -246,6 +248,7 @@ typedef struct SoulEquipmentItem SoulEquipmentItem;
 typedef struct SoulResourcePackSpec SoulResourcePackSpec;
 typedef struct SoulPlayTimes SoulPlayTimes;
 typedef struct SoulPlayerPosition SoulPlayerPosition;
+typedef struct SoulClickCallbackSpec SoulClickCallbackSpec;
 typedef struct SoulKnownPlayer SoulKnownPlayer;
 typedef struct SoulTeamInfo SoulTeamInfo;
 typedef struct SoulObjectiveInfo SoulObjectiveInfo;
@@ -752,6 +755,19 @@ typedef SoulStatus (*SoulRegistryEntryFn)(void *user, SoulStr registry, SoulStr 
 typedef SoulStatus (*SoulEventFn)(void *user, SoulContext *ctx, SoulEventHeader *event);
 
 /**
+ * Since 1.36. Renders a chat message for one viewer (`ChatRendererOut`): sets the
+ * whole line the viewer sees through `out` (a JSON text component or plain text); a
+ * viewer whose line is not set gets the server's.
+ */
+typedef SoulStatus (*SoulChatRenderFn)(void *user, SoulContext *ctx, const SoulChatRenderRequest *request, const SoulTextOut *out);
+
+/**
+ * Since 1.36. Sets the renderer of a chat message (`ChatRendererOut`); `ctx` is the
+ * handler's context, `render` null removes it.
+ */
+typedef void (*SoulChatRendererSetFn)(void *state, SoulContext *ctx, SoulChatRenderFn render, void *user);
+
+/**
  * Runs a command; `result` receives the command's result value.
  */
 typedef SoulStatus (*SoulCommandFn)(void *user, SoulContext *ctx, const SoulCommandInvocation *invocation, int32_t *result);
@@ -760,6 +776,13 @@ typedef SoulStatus (*SoulCommandFn)(void *user, SoulContext *ctx, const SoulComm
  * Answers a custom suggestion provider of a command argument.
  */
 typedef SoulStatus (*SoulSuggestFn)(void *user, SoulContext *ctx, const SoulSuggestRequest *request, const SoulListSink_Str *sink);
+
+/**
+ * Since 1.22. Runs when a player clicks a text with the action of a click callback
+ * (`Players::click_callback`); `payload` is the click's payload as SNBT, empty
+ * without one.
+ */
+typedef SoulStatus (*SoulClickCallbackFn)(void *user, SoulContext *ctx, SoulUuid player, SoulStr payload);
 
 /**
  * Asks a plugin goal whether it should run (non-zero: yes).
@@ -1908,6 +1931,75 @@ struct SoulPlayerTextEvent {
      * whole line), for commands the command line that runs (plain).
      */
     const SoulTextOut *text_out;
+    /**
+     * Since 1.36. `PLAYER_CHAT`: the online players the message may go to (Bukkit's
+     * recipients, Paper's viewers); empty for commands.
+     */
+    SoulItems_Uuid recipients;
+    /**
+     * Since 1.36. One entry per entry of `recipients`: non-zero when that player sees
+     * the message (all at first). Handlers clear an entry to hide the message from the
+     * player, or set it again. The signature stays as it is.
+     */
+    SoulItemsMut_Bool receives;
+    /**
+     * Since 1.36. `PLAYER_CHAT` (null for commands): sets a renderer (Paper's
+     * `ChatRenderer`), the last one set wins. After the handlers, unless the message is
+     * cancelled, the server calls it once per player who sees the message and once for
+     * the console (a nil `viewer`) on the handler's plugin, with no world; each line
+     * it renders goes to that viewer like `chat_format::CHAT_LINE` (the message
+     * stays signed). `user` must stay valid until the plugin is disabled.
+     */
+    const SoulChatRendererOut *renderer_out;
+};
+
+/**
+ * Since 1.36. Where a `PLAYER_CHAT` handler sets the message's renderer.
+ */
+struct SoulChatRendererOut {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Passed to `set`.
+     */
+    void *state;
+    /**
+     * Sets the renderer.
+     */
+    SoulChatRendererSetFn set;
+};
+
+/**
+ * Since 1.36. A chat message to render for one viewer (`ChatRenderFn`).
+ */
+struct SoulChatRenderRequest {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The player who sees the line; nil for the server console.
+     */
+    SoulUuid viewer;
+    /**
+     * The player who sent the message.
+     */
+    SoulUuid player;
+    /**
+     * Its name.
+     */
+    SoulStr name;
+    /**
+     * Its name as chat shows it (a JSON text component, e.g. with its team's format).
+     */
+    SoulStr display_name;
+    /**
+     * The message as a JSON text component (a handler's replacement text, else what
+     * the player wrote).
+     */
+    SoulStr message;
 };
 
 /**
@@ -7819,6 +7911,41 @@ struct SoulPlayerPosition {
 };
 
 /**
+ * Since 1.22. A click callback (`Players::click_callback`).
+ */
+struct SoulClickCallbackSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Runs on a click.
+     */
+    SoulClickCallbackFn run;
+    /**
+     * Frees `user` when the callback has ended (used up, expired, or the plugin is
+     * restarted).
+     */
+    SoulDropFn drop;
+    /**
+     * Passed to `run` and `drop`.
+     */
+    void *user;
+    /**
+     * How often it runs before it ends; 0 = any number of times.
+     */
+    uint32_t uses;
+    /**
+     * Seconds after which it ends; 0 = never.
+     */
+    uint32_t ttl_seconds;
+    /**
+     * The only player whose clicks run it; nil = any player who got the text.
+     */
+    SoulUuid player;
+};
+
+/**
  * Since 1.15. A player the server has data of (`known`).
  */
 struct SoulKnownPlayer {
@@ -12107,7 +12234,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 21
+#define SOUL_PLAYERS_MINOR 22
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -12464,6 +12591,15 @@ struct SoulPlayers {
      * player name or unknown flags.
      */
     SoulStatus (*lookup_profile)(SoulPluginId plugin, SoulStr name, SoulUuid id, uint32_t flags, SoulStrBuf *out);
+    /**
+     * Since 1.22. Registers a click callback (Paper's `ClickEvent.callback`) and writes
+     * its id: a text whose click event is `{"action":"custom","id":"soulshale:callback/<id>"}`
+     * (the id in decimal) runs `run` when a player clicks it, on the player's owner with a
+     * read-only view of its world, like a `PLAYER_CUSTOM_CLICK` handler; such clicks fire
+     * no `PLAYER_CUSTOM_CLICK`. Ids are not guessable. At most 100000 callbacks per plugin
+     * at once (`status::ERROR` beyond).
+     */
+    SoulStatus (*click_callback)(SoulPluginId plugin, const SoulClickCallbackSpec *spec, uint64_t *out);
 };
 
 /**

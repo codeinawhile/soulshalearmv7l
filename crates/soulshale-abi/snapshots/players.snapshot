@@ -1,4 +1,5 @@
-abi 1.21
+abi 1.22
+type ClickCallbackFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,player:Uuid,payload:Str,)->Status
 const sound_source::MASTER: u32 = 0
 const sound_source::MUSIC: u32 = 1
 const sound_source::RECORD: u32 = 2
@@ -144,12 +145,20 @@ struct PlayerPosition size=96 align=8
   yaw: f32 @80
   pitch: f32 @84
   flags: u32 @88
+struct ClickCallbackSpec size=56 align=8
+  size: u32 @0
+  run: ClickCallbackFn @8
+  drop: Option<DropFn> @16
+  user: *mutc_void @24
+  uses: u32 @32
+  ttl_seconds: u32 @36
+  player: Uuid @40
 struct KnownPlayer size=48 align=8
   size: u32 @0
   player: Uuid @8
   name: Str @24
   last_seen: i64 @40
-struct Players size=480 align=8
+struct Players size=488 align=8
   online(plugin:PluginId)->Each<Uuid> [global] @8
   find(plugin:PluginId,name:Str)->Uuid [global] @16
   name(plugin:PluginId,player:Uuid)->Str [global] @24
@@ -209,3 +218,4 @@ struct Players size=480 align=8
   item_use_hand(plugin:PluginId,player:Uuid)->i32 [global] @456
   find_known(plugin:PluginId,name:Str)->Each<KnownPlayer> [global] @464
   lookup_profile(plugin:PluginId,name:Str,id:Uuid,flags:u32)->Str [global] @472
+  click_callback(plugin:PluginId,spec:In<ClickCallbackSpec>)->u64 [host] @480

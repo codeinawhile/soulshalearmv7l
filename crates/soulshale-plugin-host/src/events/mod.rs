@@ -13,11 +13,13 @@ use soulshale_abi::{self as abi, Status, status};
 use crate::{Inner, PluginHost};
 
 pub(crate) mod bus;
+mod chat;
 mod game;
 mod server_events;
 
 use bus::record;
 pub(crate) use bus::{Events, Slot};
+pub use chat::{ChatLine, ChatRenderer};
 pub use game::GameEvent;
 pub use server_events::PingStatus;
 
@@ -256,16 +258,25 @@ impl PluginHost {
         slot.take()
     }
 
-    /// A player sends a chat message: whether a plugin cancelled it, and the text players
-    /// see instead (the message's unsigned content). `world`: the worlds the handlers use.
+    /// A player sends a chat message to `recipients` (the online players): whether a plugin
+    /// cancelled it, the text players see instead (the message's unsigned content), who sees
+    /// it and the renderer of its lines ([`Self::render_chat`]). `world`: the worlds the
+    /// handlers use.
     pub fn player_chat(
         &self,
         world: EventWorlds<'_>,
         player: u128,
         name: &str,
         message: &str,
+        recipients: &[u128],
     ) -> TextDecision {
-        self.player_text(event::PLAYER_CHAT, world, player, name, message)
+        self.player_text(
+            event::PLAYER_CHAT,
+            world,
+            player,
+            (name, message),
+            recipients,
+        )
     }
 
     /// A player runs a command (without `/`): whether a plugin cancelled it, and the command
@@ -277,7 +288,7 @@ impl PluginHost {
         name: &str,
         command: &str,
     ) -> TextDecision {
-        self.player_text(event::PLAYER_COMMAND, world, player, name, command)
+        self.player_text(event::PLAYER_COMMAND, world, player, (name, command), &[])
     }
 
     fn player_text(
@@ -285,8 +296,8 @@ impl PluginHost {
         kind: u32,
         world: EventWorlds<'_>,
         player: u128,
-        name: &str,
-        text: &str,
+        (name, text): (&str, &str),
+        recipients: &[u128],
     ) -> TextDecision {
         if !self.wants(kind) {
             return TextDecision::default();
@@ -298,6 +309,18 @@ impl PluginHost {
             TextSlot::display()
         };
         let (name, text) = (abi::Str::new(name), abi::Str::new(text));
+        let recipient_ids: Vec<abi::Uuid> = recipients.iter().map(|&u| id(u)).collect();
+        let mut receives: Vec<abi::Bool> = vec![1; recipients.len()];
+        let receives_raw = abi::ItemsMut {
+            ptr: receives.as_mut_ptr(),
+            len: receives.len(),
+        };
+        let renderer = chat::RendererSlot::new();
+        let renderer_out = if kind == event::PLAYER_CHAT {
+            renderer.out()
+        } else {
+            std::ptr::null()
+        };
         let cancelled = self.inner.fire_kind_in(
             kind,
             world,
@@ -312,15 +335,28 @@ impl PluginHost {
                         name,
                         text,
                         text_out: slot.out(),
+                        recipients: abi::Items::new(&recipient_ids),
+                        receives: receives_raw,
+                        renderer_out,
                     }
                 );
             },
         );
         let (text, line) = slot.take_line();
+        let recipients = receives.contains(&0).then(|| {
+            recipients
+                .iter()
+                .zip(&receives)
+                .filter(|(_, r)| **r != 0)
+                .map(|(u, _)| *u)
+                .collect()
+        });
         TextDecision {
             cancelled,
             text,
             line,
+            recipients,
+            renderer: renderer.take(),
         }
     }
 
@@ -628,6 +664,11 @@ pub struct TextDecision {
     /// Chat only: `text` is the whole chat line
     /// ([`chat_format::CHAT_LINE`](ev::chat_format::CHAT_LINE)).
     pub line: bool,
+    /// Chat only: the players who see the message when a handler hid it from some; `None`:
+    /// every recipient.
+    pub recipients: Option<Vec<u128>>,
+    /// Chat only: the renderer a handler set ([`PluginHost::render_chat`]).
+    pub renderer: Option<ChatRenderer>,
 }
 
 /// What the plugins decided about a login.

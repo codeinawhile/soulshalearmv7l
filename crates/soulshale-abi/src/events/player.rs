@@ -3,7 +3,25 @@
 use crate::prelude::*;
 
 decl! {
-    types {}
+    types {
+        /// Since 1.36. Renders a chat message for one viewer ([`ChatRendererOut`]): sets the
+        /// whole line the viewer sees through `out` (a JSON text component or plain text); a
+        /// viewer whose line is not set gets the server's.
+        pub type ChatRenderFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            ctx: Ctx,
+            request: *const ChatRenderRequest,
+            out: *const TextOut,
+        ) -> Status;
+        /// Since 1.36. Sets the renderer of a chat message ([`ChatRendererOut`]); `ctx` is the
+        /// handler's context, `render` null removes it.
+        pub type ChatRendererSetFn = unsafe extern "C" fn(
+            state: *mut c_void,
+            ctx: Ctx,
+            render: Option<ChatRenderFn>,
+            user: *mut c_void,
+        );
+    }
     consts {
         /// What a player does with an item frame ([`ItemFrameChangeEvent::action`]). Since 1.30.
         pub mod item_frame_action: u32 {
@@ -179,6 +197,45 @@ decl! {
             /// new text is sent as its unsigned content; [`chat_format::CHAT_LINE`] replaces the
             /// whole line), for commands the command line that runs (plain).
             pub text_out: *const TextOut,
+            /// Since 1.36. `PLAYER_CHAT`: the online players the message may go to (Bukkit's
+            /// recipients, Paper's viewers); empty for commands.
+            pub recipients: Items<Uuid>,
+            /// Since 1.36. One entry per entry of `recipients`: non-zero when that player sees
+            /// the message (all at first). Handlers clear an entry to hide the message from the
+            /// player, or set it again. The signature stays as it is.
+            pub receives: ItemsMut<Bool>,
+            /// Since 1.36. `PLAYER_CHAT` (null for commands): sets a renderer (Paper's
+            /// `ChatRenderer`), the last one set wins. After the handlers, unless the message is
+            /// cancelled, the server calls it once per player who sees the message and once for
+            /// the console (a nil `viewer`) on the handler's plugin, with no world; each line
+            /// it renders goes to that viewer like [`chat_format::CHAT_LINE`] (the message
+            /// stays signed). `user` must stay valid until the plugin is disabled.
+            pub renderer_out: *const ChatRendererOut,
+        }
+        /// Since 1.36. Where a `PLAYER_CHAT` handler sets the message's renderer.
+        pub struct ChatRendererOut {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Passed to `set`.
+            pub state: *mut c_void,
+            /// Sets the renderer.
+            pub set: ChatRendererSetFn,
+        }
+        /// Since 1.36. A chat message to render for one viewer ([`ChatRenderFn`]).
+        pub struct ChatRenderRequest {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The player who sees the line; nil for the server console.
+            pub viewer: Uuid,
+            /// The player who sent the message.
+            pub player: Uuid,
+            /// Its name.
+            pub name: Str,
+            /// Its name as chat shows it (a JSON text component, e.g. with its team's format).
+            pub display_name: Str,
+            /// The message as a JSON text component (a handler's replacement text, else what
+            /// the player wrote).
+            pub message: Str,
         }
         /// One move of [`PlayersMovedEvent`].
         pub struct PlayerMove {

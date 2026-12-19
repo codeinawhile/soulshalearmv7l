@@ -22,6 +22,10 @@ soulshale_abi::soulshale_players!(crate::api::generate::host_interface {
 });
 
 impl PlayersHost for crate::api::HostCall<'_> {
+    fn click_callback(&self, spec: &ClickCallbackSpec) -> crate::api::Result<u64> {
+        self.inner.clicks.register(self.plugin, spec)
+    }
+
     fn move_now(
         &self,
         ctx: &mut crate::context::CallCtx<'_, '_>,

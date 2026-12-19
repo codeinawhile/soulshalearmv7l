@@ -385,7 +385,9 @@ fn custom_click(
     id: &str,
     payload: &[u8],
 ) {
-    if !global.plugin.plugins.wants_custom_click() {
+    let plugins = &global.plugin.plugins;
+    let callback = id.starts_with(soulshale_plugin_host::CLICK_CALLBACK_PREFIX);
+    if !callback && !plugins.wants_custom_click() {
         return;
     }
     let payload =
@@ -396,8 +398,8 @@ fn custom_click(
             .unwrap_or_default();
     let hooks = crate::plugins::hooks_of_world(global, world);
     let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
-    global
-        .plugin
-        .plugins
-        .player_custom_click(Some(&mut view), uuid, id, &payload);
+    // A plugin's click callback (`players.click_callback`) instead of the event.
+    if !plugins.click_callback(Some(&mut view), uuid, id, &payload) {
+        plugins.player_custom_click(Some(&mut view), uuid, id, &payload);
+    }
 }

@@ -91,6 +91,10 @@ version shows its section.
   the plugin's terrain.
 - World generators can skip or scale single features of the server's own decoration, such as
   trees or ores, per world.
+- Native plugins can choose who sees a chat message and render it differently for each
+  player, while the message stays signed.
+- Native plugins can run their own code when a player clicks a text, limited by uses, time
+  and player.
 
 ### Fixes
 
