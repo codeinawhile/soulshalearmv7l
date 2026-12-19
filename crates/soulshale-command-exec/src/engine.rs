@@ -632,17 +632,31 @@ impl Engine {
                 }
                 self.cost();
                 // Tests only drop sources. Below the fork limit no prefix can
-                // overflow, and a forked test error drops just that source.
+                // overflow; a forked test error drops just that source, an unforked one
+                // ends the command after its message.
                 if let CommandId::Execute(ExecuteOp::Test { condition, unless }) = modifier
-                    && mods.forked
                     && sources.len() < self.fork_limit
                 {
+                    let mut failed = false;
                     sources.retain(|source| {
-                        env.at(source.world, |env| {
+                        if failed {
+                            return false;
+                        }
+                        let tested = env.at(source.world, |env| {
                             execute::test(condition, &st.args, source, env)
-                                .is_ok_and(|count| (count > 0) != unless)
-                        })
+                        });
+                        match tested {
+                            Ok(count) => (count > 0) != unless,
+                            Err(e) => {
+                                handle_error(source, env, &e, mods.forked);
+                                failed = !mods.forked;
+                                false
+                            }
+                        }
                     });
+                    if failed {
+                        return None;
+                    }
                     stage = stage.saturating_add(1);
                     continue;
                 }

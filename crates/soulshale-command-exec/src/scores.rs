@@ -7,6 +7,8 @@ use soulshale_command::{Arg as ErrArg, Args, GameValue, ScoreHolderArg, ScoreOpe
 use soulshale_game::scoreboard::{CriteriaKind, NumberFormat, Objective, RenderType};
 use soulshale_protocol::text::{Arg, Component, HoverEvent};
 
+use std::borrow::Cow;
+
 use super::Env;
 use super::exec::format_list;
 use super::select;
@@ -158,12 +160,12 @@ fn named(env: &Env<'_>, source: &CommandSource, text: &str) -> Option<select::Ta
 }
 
 /// Reads do not need the holder's formatted name until feedback is sent.
-fn read_holder(
-    args: &Args,
+fn read_holder<'a>(
+    args: &'a Args,
     name: &str,
     source: &CommandSource,
     env: &Env<'_>,
-) -> Result<(String, Option<select::Target>), CommandError> {
+) -> Result<(Cow<'a, str>, Option<select::Target>), CommandError> {
     let Some(GameValue::ScoreHolder(arg)) = args.game(name) else {
         return Err(missing(name));
     };
@@ -172,22 +174,22 @@ fn read_holder(
             .ok_or_else(|| CommandError::new("argument.entity.notfound.entity", vec![]))?,
         ScoreHolderArg::Name(text) => match named(env, source, text) {
             Some(target) => target,
-            None => return Ok((text.clone(), None)),
+            None => return Ok((Cow::Borrowed(text.as_str()), None)),
         },
         ScoreHolderArg::Wildcard => {
             return Err(CommandError::new("argument.scoreHolder.empty", vec![]));
         }
     };
-    Ok((target.score_name(), Some(target)))
+    Ok((Cow::Owned(target.score_name()), Some(target)))
 }
 
 /// `ScoreHolderArgument.getName`: the first holder's name.
-pub fn single_holder(
-    args: &Args,
+pub fn single_holder<'a>(
+    args: &'a Args,
     name: &str,
     source: &CommandSource,
     env: &Env<'_>,
-) -> Result<String, CommandError> {
+) -> Result<Cow<'a, str>, CommandError> {
     read_holder(args, name, source, env).map(|(name, _)| name)
 }
 
@@ -743,7 +745,7 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
         return Ok(value);
     }
     let display = target.map_or_else(
-        || Component::text(holder.as_str()),
+        || Component::text(&*holder),
         |t| Holder::of(&t).display(env.global),
     );
     let Some(value) = value else {
