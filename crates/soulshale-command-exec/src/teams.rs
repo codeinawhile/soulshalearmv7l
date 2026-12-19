@@ -6,7 +6,7 @@ use soulshale_command::error::CommandError;
 use soulshale_command::{Arg as ErrArg, Args, GameValue};
 use soulshale_game::scoreboard::{COLOR_NAMES, CollisionRule, Team, Visibility};
 use soulshale_protocol::packets::play::clientbound::{SetPlayerTeam, TeamAction, TeamParameters};
-use soulshale_protocol::text::{Arg, Color, Component, HoverEvent, NamedColor};
+use soulshale_protocol::text::{Arg, Color, Component, NamedColor};
 
 use super::Env;
 use super::scores::{self, Holder};
@@ -274,7 +274,7 @@ fn membership(
             tracker.feedback(source, env, true, false, None, |one, n, _| match one {
                 Some(h) => t(
                     "commands.team.join.success.single",
-                    vec![c(h.refreshed(global).display), c(team)],
+                    vec![c(h.display(global)), c(team)],
                 ),
                 None => t(
                     "commands.team.join.success.multiple",
@@ -296,7 +296,7 @@ fn membership(
             tracker.feedback(source, env, true, false, None, |one, n, _| match one {
                 Some(h) => t(
                     "commands.team.leave.success.single",
-                    vec![c(h.refreshed(global).display)],
+                    vec![c(h.display(global))],
                 ),
                 None => t("commands.team.leave.success.multiple", vec![Arg::Int(n)]),
             })
@@ -316,15 +316,7 @@ fn own_holder(source: &CommandSource) -> Result<Holder, CommandError> {
     } else {
         soulshale_protocol::types::Uuid(e.uuid).to_string()
     };
-    Ok(Holder {
-        display: e
-            .display
-            .clone()
-            .hover(HoverEvent::ShowText(Component::text(name.as_str()))),
-        score_display: Some(e.display.clone()),
-        name,
-        target: None,
-    })
+    Ok(Holder::fixed(name, e.display.clone()))
 }
 
 /// A visibility or collision rule from its id.

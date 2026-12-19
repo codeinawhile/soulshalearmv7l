@@ -13,51 +13,86 @@ use super::select;
 use super::source::CommandSource;
 use super::tracker::Tracker;
 
-/// A resolved score holder (`ScoreHolder`).
+/// A resolved score holder (`ScoreHolder`). Its names are made only when asked for, like
+/// Vanilla's feedback suppliers: a silent source never pays for them.
 #[derive(Clone, Debug)]
 pub struct Holder {
     /// `getScoreboardName`.
     pub name: String,
-    /// `getFeedbackDisplayName`.
-    pub display: Component,
-    /// `getDisplayName`: what a `displayAutoUpdate` objective shows (none for a plain name).
-    pub score_display: Option<Component>,
-    /// The entity, for the names after a team change ([`Holder::refreshed`]).
-    pub target: Option<select::Target>,
+    shown: Shown,
+}
+
+/// Where a holder's display name comes from.
+#[derive(Clone, Debug)]
+enum Shown {
+    /// A plain name: shown as it is, no `displayAutoUpdate` name.
+    Name,
+    /// An entity: its names as they are when asked for.
+    Entity(select::Target),
+    /// An entity's name taken earlier.
+    Fixed(Component),
 }
 
 impl Holder {
     fn name_only(name: &str) -> Holder {
         Holder {
             name: name.to_owned(),
-            display: Component::text(name),
-            score_display: None,
-            target: None,
+            shown: Shown::Name,
         }
     }
 
-    fn of(target: &select::Target, global: &crate::Parts<'_>) -> Holder {
-        let name = target.score_name();
-        let shown = target.display(global);
+    fn of(target: &select::Target) -> Holder {
         Holder {
-            display: shown
-                .clone()
-                .hover(HoverEvent::ShowText(Component::text(name.as_str()))),
-            score_display: Some(shown),
-            name,
-            target: Some(target.clone()),
+            name: target.score_name(),
+            shown: Shown::Entity(target.clone()),
         }
     }
 
-    /// The holder with its names as they are now (`getFeedbackDisplayName` is evaluated after
-    /// a team change).
-    #[must_use]
-    pub fn refreshed(&self, global: &crate::Parts<'_>) -> Holder {
-        match &self.target {
-            Some(t) => Holder::of(t, global),
-            None => self.clone(),
+    /// An entity holder with its display name taken already.
+    pub fn fixed(name: String, display: Component) -> Holder {
+        Holder {
+            name,
+            shown: Shown::Fixed(display),
         }
     }
+
+    /// `getFeedbackDisplayName`, as it is now.
+    pub fn display(&self, global: &crate::Parts<'_>) -> Component {
+        let hover = || HoverEvent::ShowText(Component::text(self.name.as_str()));
+        match &self.shown {
+            Shown::Name => Component::text(self.name.as_str()),
+            Shown::Entity(t) => t.display(global).hover(hover()),
+            Shown::Fixed(c) => c.clone().hover(hover()),
+        }
+    }
+
+    /// `getDisplayName`: what a `displayAutoUpdate` objective shows (none for a plain name).
+    pub fn score_display(&self, global: &crate::Parts<'_>) -> Option<Component> {
+        match &self.shown {
+            Shown::Name => None,
+            Shown::Entity(t) => Some(t.display(global)),
+            Shown::Fixed(c) => Some(c.clone()),
+        }
+    }
+}
+
+/// The `getDisplayName` of each holder when `objective` updates the shown names
+/// (`displayAutoUpdate`), else none: made before the scoreboard is locked.
+fn auto_displays(env: &Env<'_>, objective: &str, holders: &[Holder]) -> Vec<Option<Component>> {
+    let auto = env
+        .global
+        .systems
+        .game
+        .scoreboard()
+        .objective(objective)
+        .is_some_and(|o| o.display_auto_update);
+    if !auto {
+        return Vec::new();
+    }
+    holders
+        .iter()
+        .map(|h| h.score_display(env.global))
+        .collect()
 }
 
 fn missing(name: &str) -> CommandError {
@@ -81,7 +116,7 @@ pub fn holders(
     let found = match arg {
         ScoreHolderArg::Selector(selector) => select::optional(env, source, selector)?
             .iter()
-            .map(|t| Holder::of(t, env.global))
+            .map(Holder::of)
             .collect(),
         ScoreHolderArg::Wildcard => {
             let tracked: Vec<Holder> = if wildcard {
@@ -101,8 +136,7 @@ pub fn holders(
             tracked
         }
         ScoreHolderArg::Name(text) => vec![
-            named(env, source, text)
-                .map_or_else(|| Holder::name_only(text), |t| Holder::of(&t, env.global)),
+            named(env, source, text).map_or_else(|| Holder::name_only(text), |t| Holder::of(&t)),
         ],
     };
     if found.is_empty() {
@@ -663,7 +697,7 @@ fn list_tracked_player_scores(
             env.global,
             t(
                 "commands.scoreboard.players.list.entity.empty",
-                vec![c(holder.display)],
+                vec![c(holder.display(env.global))],
             ),
             false,
         );
@@ -672,7 +706,7 @@ fn list_tracked_player_scores(
             env.global,
             t(
                 "commands.scoreboard.players.list.entity.success",
-                vec![c(holder.display), Arg::Int(n)],
+                vec![c(holder.display(env.global)), Arg::Int(n)],
             ),
             false,
         );
@@ -707,7 +741,7 @@ fn get_score(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     }
     let display = target.map_or_else(
         || Component::text(holder.as_str()),
-        |t| Holder::of(&t, env.global).display,
+        |t| Holder::of(&t).display(env.global),
     );
     let Some(value) = value else {
         return Err(CommandError::new(
@@ -739,16 +773,22 @@ fn set_add_remove_score(
     let name = writable(env, args, "objective")?;
     let amount = args.int("score").copied().unwrap_or(0);
     let mut tracker = Tracker::<&Holder>::default();
+    let displays = auto_displays(env, &name, &targets);
     {
         let mut board = systems.game.scoreboard();
-        for holder in &targets {
+        for (i, holder) in targets.iter().enumerate() {
             let before = board.score(&holder.name, &name).map_or(0, |s| s.value);
             let value = match op {
                 S::Set => amount,
                 S::Add => before.wrapping_add(amount),
                 _ => before.wrapping_sub(amount),
             };
-            board.set_score(&holder.name, &name, value, holder.score_display.as_ref());
+            board.set_score(
+                &holder.name,
+                &name,
+                value,
+                displays.get(i).and_then(Option::as_ref),
+            );
             tracker.track(&holder, value);
         }
     }
@@ -760,7 +800,7 @@ fn set_add_remove_score(
         tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.set.success.single",
-                vec![c(objective), c(h.display.clone()), Arg::Int(amount)],
+                vec![c(objective), c(h.display(env.global)), Arg::Int(amount)],
             ),
             None => t(
                 "commands.scoreboard.players.set.success.multiple",
@@ -775,7 +815,7 @@ fn set_add_remove_score(
                 vec![
                     Arg::Int(amount),
                     c(objective),
-                    c(h.display.clone()),
+                    c(h.display(env.global)),
                     Arg::Int(total),
                 ],
             ),
@@ -806,7 +846,7 @@ fn reset_scores(
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             "commands.scoreboard.players.reset.all.single",
-            vec![c(h.display.clone())],
+            vec![c(h.display(env.global))],
         ),
         None => t(
             "commands.scoreboard.players.reset.all.multiple",
@@ -836,7 +876,7 @@ fn reset_score(
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             "commands.scoreboard.players.reset.specific.single",
-            vec![c(objective), c(h.display.clone())],
+            vec![c(objective), c(h.display(env.global))],
         ),
         None => t(
             "commands.scoreboard.players.reset.specific.multiple",
@@ -889,7 +929,7 @@ fn enable_trigger(
         |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.enable.success.single",
-                vec![c(objective), c(h.display.clone())],
+                vec![c(objective), c(h.display(env.global))],
             ),
             None => t(
                 "commands.scoreboard.players.enable.success.multiple",
@@ -928,7 +968,7 @@ fn set_score_display(
         None => tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.display.name.clear.success.single",
-                vec![c(h.display.clone()), c(objective)],
+                vec![c(h.display(env.global)), c(objective)],
             ),
             None => t(
                 "commands.scoreboard.players.display.name.clear.success.multiple",
@@ -938,7 +978,7 @@ fn set_score_display(
         Some(d) => tracker.feedback(source, env, true, false, None, |one, n, _| match one {
             Some(h) => t(
                 "commands.scoreboard.players.display.name.set.success.single",
-                vec![c(d), c(h.display.clone()), c(objective)],
+                vec![c(d), c(h.display(env.global)), c(objective)],
             ),
             None => t(
                 "commands.scoreboard.players.display.name.set.success.multiple",
@@ -973,7 +1013,7 @@ fn set_score_number_format(
     tracker.feedback(source, env, true, false, None, |one, n, _| match one {
         Some(h) => t(
             &format!("commands.scoreboard.players.display.numberFormat.{kind}.success.single"),
-            vec![c(h.display.clone()), c(objective)],
+            vec![c(h.display(env.global)), c(objective)],
         ),
         None => t(
             &format!("commands.scoreboard.players.display.numberFormat.{kind}.success.multiple"),
@@ -997,11 +1037,17 @@ fn perform_operation(
     let sources = holders(args, "source", source, env, true)?;
     let source_objective = objective(env, args, "sourceObjective")?;
     let mut tracker = Tracker::<&Holder>::default();
+    let target_displays = auto_displays(env, &target_objective, &targets);
+    let source_displays = if *operation == ScoreOperation::Swap {
+        auto_displays(env, &source_objective, &sources)
+    } else {
+        Vec::new()
+    };
     {
         let mut board = systems.game.scoreboard();
-        for target in &targets {
+        for (i, target) in targets.iter().enumerate() {
             board.touch_score(&target.name, &target_objective);
-            for from in &sources {
+            for (j, from) in sources.iter().enumerate() {
                 board.touch_score(&from.name, &source_objective);
                 let a = board
                     .score(&target.name, &target_objective)
@@ -1014,14 +1060,14 @@ fn perform_operation(
                     &target.name,
                     &target_objective,
                     new_a,
-                    target.score_display.as_ref(),
+                    target_displays.get(i).and_then(Option::as_ref),
                 );
                 if *operation == ScoreOperation::Swap {
                     board.set_score(
                         &from.name,
                         &source_objective,
                         new_b,
-                        from.score_display.as_ref(),
+                        source_displays.get(j).and_then(Option::as_ref),
                     );
                 }
             }
@@ -1038,7 +1084,7 @@ fn perform_operation(
     tracker.feedback(source, env, true, true, None, |one, n, total| match one {
         Some(h) => t(
             "commands.scoreboard.players.operation.success.single",
-            vec![c(objective), c(h.display.clone()), Arg::Int(total)],
+            vec![c(objective), c(h.display(env.global)), Arg::Int(total)],
         ),
         None => t(
             "commands.scoreboard.players.operation.success.multiple",
