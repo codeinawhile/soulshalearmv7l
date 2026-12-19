@@ -59,8 +59,8 @@ use soulshale_abi::{self as abi, Status, status};
 
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender};
 pub use events::{
-    EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts,
-    PlayerDeath, TextDecision,
+    ChatLine, ChatRenderer, EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText,
+    PingStatus, PlaceFacts, PlayerDeath, TextDecision,
 };
 pub use generator::{
     GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,

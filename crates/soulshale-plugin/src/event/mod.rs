@@ -27,6 +27,7 @@ use std::marker::PhantomData;
 
 use soulshale_abi::{self as abi, EventHeader};
 
+mod chat;
 #[rustfmt::skip]
 mod kinds;
 #[rustfmt::skip]
@@ -34,6 +35,7 @@ mod kinds_world;
 #[rustfmt::skip]
 mod records;
 
+pub use chat::{ChatRender, ChatRenderFn};
 pub use kinds::*;
 pub use kinds_world::*;
 pub use records::*;

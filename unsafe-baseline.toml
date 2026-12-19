@@ -9,7 +9,8 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-"crates/soulshale-abi" = 59
+# 61: + the chat renderer callback and its setter (`events` 1.36).
+"crates/soulshale-abi" = 61
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14

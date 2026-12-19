@@ -1,5 +1,7 @@
-abi 1.35
+abi 1.36
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
+type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
+type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
 const event::PLAYER_JOIN: u32 = 257
 const event::PLAYER_LEAVE: u32 = 258
 const event::PLAYER_LOGIN: u32 = 259
@@ -608,12 +610,26 @@ struct LoginEvent size=136 align=8
   hostname: Str @96
   properties: Str @112
   profile_out: *constTextOut @128
-struct PlayerTextEvent size=72 align=8
+struct PlayerTextEvent size=112 align=8
   header: EventHeader @0
   player: Uuid @16
   name: Str @32
   text: Str @48
   text_out: *constTextOut @64
+  recipients: Items<Uuid> @72
+  receives: ItemsMut<Bool> @88
+  renderer_out: *constChatRendererOut @104
+struct ChatRendererOut size=24 align=8
+  size: u32 @0
+  state: *mutc_void @8
+  set: ChatRendererSetFn @16
+struct ChatRenderRequest size=88 align=8
+  size: u32 @0
+  viewer: Uuid @8
+  player: Uuid @24
+  name: Str @40
+  display_name: Str @56
+  message: Str @72
 struct PlayerMove size=64 align=8
   player: Uuid @0
   from: Vec3 @16

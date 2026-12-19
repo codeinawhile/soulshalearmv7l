@@ -45,6 +45,8 @@ typedef struct SoulCustomEvent SoulCustomEvent;
 typedef struct SoulPlayerJoinEvent SoulPlayerJoinEvent;
 typedef struct SoulLoginEvent SoulLoginEvent;
 typedef struct SoulPlayerTextEvent SoulPlayerTextEvent;
+typedef struct SoulChatRendererOut SoulChatRendererOut;
+typedef struct SoulChatRenderRequest SoulChatRenderRequest;
 typedef struct SoulPlayerMove SoulPlayerMove;
 typedef struct SoulPlayersMovedEvent SoulPlayersMovedEvent;
 typedef struct SoulPlayerMoveEvent SoulPlayerMoveEvent;
@@ -717,6 +719,19 @@ typedef SoulStatus (*SoulRegistryEntryFn)(void *user, SoulStr registry, SoulStr 
  * An event handler; `event` points to the record of the event's kind.
  */
 typedef SoulStatus (*SoulEventFn)(void *user, SoulContext *ctx, SoulEventHeader *event);
+
+/**
+ * Since 1.36. Renders a chat message for one viewer (`ChatRendererOut`): sets the
+ * whole line the viewer sees through `out` (a JSON text component or plain text); a
+ * viewer whose line is not set gets the server's.
+ */
+typedef SoulStatus (*SoulChatRenderFn)(void *user, SoulContext *ctx, const SoulChatRenderRequest *request, const SoulTextOut *out);
+
+/**
+ * Since 1.36. Sets the renderer of a chat message (`ChatRendererOut`); `ctx` is the
+ * handler's context, `render` null removes it.
+ */
+typedef void (*SoulChatRendererSetFn)(void *state, SoulContext *ctx, SoulChatRenderFn render, void *user);
 
 /**
  * Runs a command; `result` receives the command's result value.
@@ -1778,6 +1793,75 @@ struct SoulPlayerTextEvent {
      * whole line), for commands the command line that runs (plain).
      */
     const SoulTextOut *text_out;
+    /**
+     * Since 1.36. `PLAYER_CHAT`: the online players the message may go to (Bukkit's
+     * recipients, Paper's viewers); empty for commands.
+     */
+    SoulItems_Uuid recipients;
+    /**
+     * Since 1.36. One entry per entry of `recipients`: non-zero when that player sees
+     * the message (all at first). Handlers clear an entry to hide the message from the
+     * player, or set it again. The signature stays as it is.
+     */
+    SoulItemsMut_Bool receives;
+    /**
+     * Since 1.36. `PLAYER_CHAT` (null for commands): sets a renderer (Paper's
+     * `ChatRenderer`), the last one set wins. After the handlers, unless the message is
+     * cancelled, the server calls it once per player who sees the message and once for
+     * the console (a nil `viewer`) on the handler's plugin, with no world; each line
+     * it renders goes to that viewer like `chat_format::CHAT_LINE` (the message
+     * stays signed). `user` must stay valid until the plugin is disabled.
+     */
+    const SoulChatRendererOut *renderer_out;
+};
+
+/**
+ * Since 1.36. Where a `PLAYER_CHAT` handler sets the message's renderer.
+ */
+struct SoulChatRendererOut {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Passed to `set`.
+     */
+    void *state;
+    /**
+     * Sets the renderer.
+     */
+    SoulChatRendererSetFn set;
+};
+
+/**
+ * Since 1.36. A chat message to render for one viewer (`ChatRenderFn`).
+ */
+struct SoulChatRenderRequest {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The player who sees the line; nil for the server console.
+     */
+    SoulUuid viewer;
+    /**
+     * The player who sent the message.
+     */
+    SoulUuid player;
+    /**
+     * Its name.
+     */
+    SoulStr name;
+    /**
+     * Its name as chat shows it (a JSON text component, e.g. with its team's format).
+     */
+    SoulStr display_name;
+    /**
+     * The message as a JSON text component (a handler's replacement text, else what
+     * the player wrote).
+     */
+    SoulStr message;
 };
 
 /**
@@ -11379,7 +11463,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 35
+#define SOUL_EVENTS_MINOR 36
 struct SoulEvents {
     uint32_t size;
     uint16_t major;

@@ -51,6 +51,27 @@ harvests of berry bushes and cave vines, item frame changes, cookie answers
 than a bit test. The crate
 documentation of `soulshale_plugin::event` lists every kind with its record.
 
+## Chat
+
+`event::PlayerChat` (events 1.36) carries the online players the message may go to
+(`e.recipients()`, Bukkit's recipients and Paper's viewers) and one flag per player
+(`e.receives()`): clear a flag to hide the message from that player. `e.set_text(..)` replaces
+what players see, `chat_format::CHAT_LINE` the whole line. `e.set_renderer(ctx, render)` sets a
+renderer like Paper's `ChatRenderer`: after the handlers the server calls it once per player who
+sees the message and once for the console, and each line it returns goes to that viewer as the
+whole line. The message stays signed in every case.
+
+```rust
+fn line(_ctx: &Ctx<'_>, msg: &ChatRender<'_>) -> Option<Text> {
+    let to_console = msg.viewer().is_none();
+    Some(Text::plain(format!("[{}] {}", if to_console { "log" } else { "chat" }, msg.name())))
+}
+load.on::<event::PlayerChat>().handle(|_, ctx, e| {
+    e.set_renderer(ctx, line);
+    Ok(())
+})?;
+```
+
 ## Plugin events
 
 Plugins define their own events by name and fire them with data of their own format:

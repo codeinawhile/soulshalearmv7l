@@ -201,6 +201,19 @@ impl<'a> PlayerTextEvent<'a> {
     pub fn set_text(&mut self, text: &crate::Text) {
         self.lent.set_text(self.raw.text_out, text);
     }
+
+    ///  Since 1.36. `PLAYER_CHAT`: the online players the message may go to (Bukkit's
+    ///  recipients, Paper's viewers); empty for commands.
+    pub fn recipients(&self) -> &'a [abi::Uuid] {
+        self.lent.items(self.raw.recipients)
+    }
+
+    ///  Since 1.36. One entry per entry of `recipients`: non-zero when that player sees
+    ///  the message (all at first). Handlers clear an entry to hide the message from the
+    ///  player, or set it again. The signature stays as it is.
+    pub fn receives(&mut self) -> &mut [abi::Bool] {
+        self.lent.items_mut(self.raw.receives)
+    }
 }
 
 ///  `PLAYERS_MOVED`: all moves of one world in one tick.

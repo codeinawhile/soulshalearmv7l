@@ -527,6 +527,21 @@ impl PlayerList {
         }
     }
 
+    /// A system message to one online player that accepts chat; `false` when it is not
+    /// online.
+    pub fn send_system(&self, viewer: Uuid, content: Component) -> bool {
+        let Some((sink, inbox)) = self.connection(viewer) else {
+            return false;
+        };
+        if lock_inbox(&inbox).accepts_system(false) {
+            sink.send_shared(&SharedPacket::of(&SystemChat {
+                content,
+                overlay: false,
+            }));
+        }
+        true
+    }
+
     /// `ServerPlayer.sendChatMessage` to one online player; `false` when it is not online.
     pub fn send_chat(
         &self,

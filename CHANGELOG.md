@@ -74,6 +74,8 @@ version shows its section.
   populating chunks.
 - World generators written with the Rust plugin SDK can read the id a world passes to them
   (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
+- Native plugins can choose who sees a chat message and render it differently for each
+  player, while the message stays signed.
 
 ### Fixes
 
