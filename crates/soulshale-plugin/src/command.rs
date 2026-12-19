@@ -12,7 +12,7 @@
 //!         .requires("myplugin.heal")
 //!         .then(Command::argument("target", ArgType::Player).executes(|_, ctx, inv| {
 //!             for player in inv.players("target") {
-//!                 ctx.entity(player).set(prop::HEALTH, &Value::float(20.0))?;
+//!                 ctx.entity(player).set_health(20.0)?;
 //!             }
 //!             Ok(1)
 //!         })),
