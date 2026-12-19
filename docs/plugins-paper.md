@@ -20,6 +20,7 @@ of Paper's API:
 | `Player.sendMessage`, titles, action bar, tab list, sounds, particles | `Player::send`, `title`, `action_bar`, `tab_list`, `sound`, `particles` |
 | `Player.teleport` across worlds | `Player::move_to` |
 | `Entity` and its subtypes | `ctx.entity(uuid)` with properties, attributes, effects, data |
+| `Metadatable` (`setMetadata`, `getMetadata`) | `EntityMeta<T>`, `BlockMeta<T>`: values while the server runs, cleared when an entity is gone for good or a world unloads |
 | `PersistentDataContainer` | Persistent data of entities, players and item stacks |
 | `MobGoals`, `Pathfinder` | `Goal`, `navigate`, `move_to`, `set_target` |
 | `Block`, `BlockData` | `ctx.world(w).block(pos)`, `BlockState` |
