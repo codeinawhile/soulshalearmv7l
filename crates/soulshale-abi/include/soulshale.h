@@ -14529,7 +14529,7 @@ struct SoulWorldgen {
 /* Tier: common. */
 #define SOUL_CLIENT_NAME "soulshale.client"
 #define SOUL_CLIENT_MAJOR 1
-#define SOUL_CLIENT_MINOR 1
+#define SOUL_CLIENT_MINOR 2
 struct SoulClient {
     uint32_t size;
     uint16_t major;
@@ -14744,6 +14744,22 @@ struct SoulClient {
      * `COOKIE_RESPONSE` (also when it has none).
      */
     SoulStatus (*request_cookie)(SoulPluginId plugin, SoulUuid player, SoulStr key);
+    /**
+     * Since 1.2. How the player `viewer` sees the real entity with network id `entity`
+     * (`super::entities::prop::NETWORK_ID`), as binary NBT of its common data: `Glowing`,
+     * `Invisible`, `HasVisualFire`, `Sneaking`, `Sprinting`, `Swimming`, `FallFlying`
+     * (flags), `CustomName` (a text component), `CustomNameVisible`, `Silent`, `NoGravity`,
+     * `TicksFrozen` and `Pose` (a pose name such as `sleeping` or `crouching`). Each key
+     * given shows that value to the viewer instead of the entity's own; the others show
+     * the entity's own. The host keeps it with the viewer and applies it whenever the
+     * viewer gets the entity's data again (the entity coming into range, a respawn, a world
+     * change, a reconfiguration), until the plugin calls this again (a new view replaces
+     * its old one; empty NBT removes it and the viewer sees the entity's own data), is
+     * disabled or the viewer leaves. Views of several plugins on one entity apply in the
+     * order they were set. Other keys are `status::INVALID_ARGUMENT`; more than
+     * `client_limits::MAX_ENTITY_VIEWS` views of one viewer `status::LIMIT`.
+     */
+    SoulStatus (*entity_view)(SoulPluginId plugin, SoulUuid viewer, int32_t entity, SoulBytes nbt);
 };
 
 /**
@@ -17139,6 +17155,7 @@ struct SoulTrim {
 #define SOUL_CLIENT_LIMITS_MAX_COOKIE 5120u
 #define SOUL_CLIENT_LIMITS_MAX_LINKS 64u
 #define SOUL_CLIENT_LIMITS_MAX_NAMES 4096u
+#define SOUL_CLIENT_LIMITS_MAX_ENTITY_VIEWS 1024u
 
 /**
  * Rotations of a placed template (`PlaceSpec::rotation`), clockwise seen from above.
