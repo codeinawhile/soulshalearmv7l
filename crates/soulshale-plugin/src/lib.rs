@@ -43,8 +43,10 @@
 //! - **Errors**: calls return [`Result`]; a failed host call carries the host's message.
 //!   Handlers return `Result` too: an error is logged under the plugin's name, a panic
 //!   disables the plugin.
+//! - **Boss bars and scoreboards**: [`bossbar`] and [`scoreboard`], global and per player.
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
+pub mod bossbar;
 mod command;
 mod ctx;
 mod data;
@@ -60,6 +62,7 @@ mod owner_local;
 mod player;
 pub mod raw;
 pub mod scheduler;
+pub mod scoreboard;
 pub mod server;
 pub mod slots;
 mod text;
