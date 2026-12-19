@@ -34,6 +34,11 @@ answers through default methods; each is made only when chosen:
   that type.
 - `.existing_block_entities()`: `Population::existing()` lists the block entities the areas hold
   (type, position, network NBT); the server copies them out for every call.
+- `.spawn()`: `spawn` names the column where the spawn search of a new world starts (Vanilla's
+  generator origin, the role of Bukkit's `getFixedSpawnLocation`), for example dry land the
+  generator knows of. The server searches that chunk first, then the chunks around it, for a
+  column a player can spawn on. Without it, or when `spawn` returns `None`, the search starts
+  at chunk 0, 0.
 
 ```rust
 slots::Generator::named("lands").biomes_at().population().register(|world| {

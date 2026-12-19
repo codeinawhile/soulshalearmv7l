@@ -943,6 +943,12 @@ impl Chunks {
         self.slots.generator.tables_in_memory()
     }
 
+    /// The column the generator starts a new world's spawn search at, when it chooses one
+    /// ([`soulshale_chunk::slots::ChunkGenerator::spawn_origin`]).
+    pub fn generator_spawn_origin(&self) -> Option<soulshale_base::BlockPos> {
+        self.slots.generator.spawn_origin()
+    }
+
     /// The generator's jobs running now and the heap bytes of the chunk copies they work on
     /// (`/soulshale memory`).
     pub fn generator_jobs(&self) -> (usize, usize) {

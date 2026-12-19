@@ -12,7 +12,8 @@
 # 63: + the four function pointer types of slots 1.8's density functions (`Density*Fn`,
 # `GeneratorDensitiesFn`).
 # 64: + `GeneratorFeaturesFn` of slots 1.9's feature rules.
-"crates/soulshale-abi" = 64
+# 65: + the function pointer type of slots 1.10's generator spawn origin (`GeneratorSpawnFn`).
+"crates/soulshale-abi" = 65
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -45,7 +46,9 @@
 # callbacks, the reads of the host's grid and output array and the push to its sink.
 # 147: + feature rules (`Generator::feature_rules`): their C callback, the read of the host's
 # sink and the push to it.
-"crates/soulshale-plugin" = 147
+# 149: + the generator's spawn origin (`Generator::spawn`): its C callback and the write of
+# the host's position.
+"crates/soulshale-plugin" = 149
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
@@ -55,7 +58,8 @@
 # (`density.rs`).
 # 171: + the call of a generator's `features` and the push of its feature rule records with
 # the reads of their strings (`generator.rs`).
-"crates/soulshale-plugin-host" = 171
+# 172: + the call of a generator's spawn origin (`GeneratorInstance::spawn`).
+"crates/soulshale-plugin-host" = 172
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.

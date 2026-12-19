@@ -857,6 +857,16 @@ typedef SoulStatus (*SoulGeneratorPopulateDataFn)(void *instance, SoulItems_GenC
 typedef SoulStatus (*SoulGeneratorBiomesFn)(void *instance, SoulItems_BlockPos positions, SoulItemsMut_u32 out);
 
 /**
+ * Since 1.10. Writes the column a new world's spawn search starts at to `out`
+ * (`ChunkGenerator.getOrigin`, the role of Bukkit's `getFixedSpawnLocation`): the
+ * host searches its chunk first, then the chunks around it, for a column a player can
+ * spawn on, as Vanilla does around the origin it finds. Only `x` and `z` are used.
+ * `status::NOT_FOUND`: the search starts at chunk 0, 0. Asked once, before the spawn
+ * search of a new world, on the thread that creates it.
+ */
+typedef SoulStatus (*SoulGeneratorSpawnFn)(void *instance, SoulBlockPos *out);
+
+/**
  * Populates a batch of generated chunks: their blocks are filled in, changes are kept.
  */
 typedef SoulStatus (*SoulPopulateFn)(void *user, const SoulGenWorld *world, SoulItems_GenChunk chunks);
@@ -10224,6 +10234,11 @@ struct SoulGeneratorSpec {
      * `DECORATIONS`.
      */
     SoulGeneratorFeaturesFn features;
+    /**
+     * Since 1.10. Where the spawn search of a new world starts; null: at chunk 0, 0.
+     * Records that end before this field have none.
+     */
+    SoulGeneratorSpawnFn spawn;
 };
 
 /**
@@ -14263,7 +14278,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 9
+#define SOUL_SLOTS_MINOR 10
 struct SoulSlots {
     uint32_t size;
     uint16_t major;

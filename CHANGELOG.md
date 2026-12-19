@@ -91,6 +91,8 @@ version shows its section.
   the plugin's terrain.
 - World generators can skip or scale single features of the server's own decoration, such as
   trees or ores, per world.
+- World generators written with the Rust plugin SDK can choose where the spawn of a new world
+  is searched, for example to keep it out of the ocean.
 
 ### Fixes
 

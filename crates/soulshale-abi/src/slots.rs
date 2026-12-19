@@ -52,6 +52,14 @@ decl! {
             positions: Items<BlockPos>,
             out: ItemsMut<u32>,
         ) -> Status;
+        /// Since 1.10. Writes the column a new world's spawn search starts at to `out`
+        /// (`ChunkGenerator.getOrigin`, the role of Bukkit's `getFixedSpawnLocation`): the
+        /// host searches its chunk first, then the chunks around it, for a column a player can
+        /// spawn on, as Vanilla does around the origin it finds. Only `x` and `z` are used.
+        /// [`status::NOT_FOUND`]: the search starts at chunk 0, 0. Asked once, before the spawn
+        /// search of a new world, on the thread that creates it.
+        pub type GeneratorSpawnFn =
+            unsafe extern "C" fn(instance: *mut c_void, out: *mut BlockPos) -> Status;
         /// Populates a batch of generated chunks: their blocks are filled in, changes are kept.
         pub type PopulateFn = unsafe extern "C" fn(
             user: *mut c_void,
@@ -313,6 +321,9 @@ decl! {
             /// instance; null: Vanilla's features. Only for instances with built-in
             /// `DECORATIONS`.
             pub features: Option<GeneratorFeaturesFn>,
+            /// Since 1.10. Where the spawn search of a new world starts; null: at chunk 0, 0.
+            /// Records that end before this field have none.
+            pub spawn: Option<GeneratorSpawnFn>,
         }
         /// Since 1.9. How often the built-in features step places the placed features a rule
         /// names. Rules apply in order: a later rule overrides an earlier one for the features
@@ -444,7 +455,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 9), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 10), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

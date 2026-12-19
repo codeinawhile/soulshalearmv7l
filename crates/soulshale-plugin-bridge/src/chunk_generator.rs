@@ -862,6 +862,12 @@ impl ChunkGenerator for PluginGenerator {
         true
     }
 
+    fn spawn_origin(&self) -> Option<BlockPos> {
+        self.inner
+            .spawn()
+            .map(|pos| BlockPos::new(pos.x, pos.y, pos.z))
+    }
+
     fn failed(&self) -> bool {
         self.inner.failed()
     }
