@@ -118,6 +118,9 @@ version shows its section.
 - Selectors only select living entities where Vanilla does, and deprecated translation keys
   show the same text as in Vanilla.
 - Tab completion places suggestions where the command expects them.
+- The console and `logs/latest.log` show every line again, as in Vanilla and Paper. Before,
+  many lines in a row from commands or plugins were cut short with "(N similar lines left
+  out)", which also hid different lines such as the error of the next command.
 
 ### Server settings and connections
 
