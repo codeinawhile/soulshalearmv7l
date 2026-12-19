@@ -102,6 +102,30 @@ decl! {
         /// Since 1.2. The server stops: called once after the last write, which the store
         /// answers until then (also after the plugin's `disable`, which comes first).
         pub type PlayerDataCloseFn = unsafe extern "C" fn(user: *mut c_void);
+        /// Since 1.8. Creates the instance of a density function type for one world and writes
+        /// it with its bounds to `out` (`size` set by the host). The world record is valid only
+        /// during the call.
+        pub type DensityCreateFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            world: *const GenWorld,
+            out: *mut DensityInstance,
+        ) -> Status;
+        /// Since 1.8. Destroys a density function instance.
+        pub type DensityDestroyFn = unsafe extern "C" fn(instance: *mut c_void);
+        /// Since 1.8. Writes the values of a density function instance at the points of `grid`
+        /// to `out` (one per point, in the grid's order). Each value is a pure function of the
+        /// position: the same point gives the same value in every call. Called from many world
+        /// generation threads at once; the grid and `out` are valid only during the call.
+        pub type DensitySampleFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            grid: *const DensityGrid,
+            out: ItemsMut<f32>,
+        ) -> Status;
+        /// Since 1.8. Pushes the named density functions of the built-in generator that plugin
+        /// density functions replace for a generator instance (each [`GenDensity`] is copied
+        /// during the push), asked once after `steps`.
+        pub type GeneratorDensitiesFn =
+            unsafe extern "C" fn(instance: *mut c_void, out: *const ListSink<GenDensity>) -> Status;
     }
     consts {
         /// When a chunk populator runs ([`PopulatorSpec::stage`]).
@@ -159,6 +183,16 @@ decl! {
             /// compound containing id and absolute integer x, y, z inside that area.
             /// The final block must have the given block entity type.
             BLOCK_ENTITIES = 2,
+        }
+        /// Since 1.8. The axes a density function's value depends on
+        /// ([`DensityInstance::axes`]).
+        pub mod density_axis: u32 {
+            /// Block X.
+            X = 1,
+            /// Block Y.
+            Y = 2,
+            /// Block Z.
+            Z = 4,
         }
     }
     structs {
@@ -264,6 +298,81 @@ decl! {
             pub populate: Option<GeneratorPopulateFn>,
             /// Since 1.5. Takes precedence over `populate` when present.
             pub populate_with_data: Option<GeneratorPopulateDataFn>,
+            /// Since 1.8. The named density functions plugin density functions replace in the
+            /// built-in parts of an instance; null: none. Only for instances with built-in
+            /// parts.
+            pub densities: Option<GeneratorDensitiesFn>,
+        }
+        /// Since 1.8. A density function type `<plugin>:<name>`: a terrain or climate function
+        /// the built-in generator samples like its own ([`GenDensity`]).
+        pub struct DensityFunctionSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Its name in the plugin's namespace (lowercase letters, digits, `_`, `-`, `.`,
+            /// `/`).
+            pub name: Str,
+            /// Passed to `create`; never freed.
+            pub user: *mut c_void,
+            /// Creates the instance of a world.
+            pub create: DensityCreateFn,
+            /// Destroys an instance.
+            pub destroy: DensityDestroyFn,
+            /// Samples an instance on a grid of points.
+            pub sample: DensitySampleFn,
+        }
+        /// Since 1.8. The instance of a density function type for one world.
+        pub struct DensityInstance {
+            /// Size of this record in bytes (set by the host).
+            pub size: u32,
+            /// Passed to `sample` and `destroy`.
+            pub instance: *mut c_void,
+            /// The least value it can have (finite).
+            pub min: f32,
+            /// The greatest value it can have (finite, at least `min`). The built-in generator
+            /// skips sampling where the bounds show a result cannot change, so values outside
+            /// them generate wrong terrain.
+            pub max: f32,
+            /// The axes its value depends on ([`density_axis`] bits): along the others it is
+            /// sampled once per column or plane.
+            pub axes: u32,
+        }
+        /// Since 1.8. A regular grid of block positions: `count_x × count_y × count_z` points from
+        /// (`min_x`, `min_y`, `min_z`) in steps of `step_x`, `step_y`, `step_z` blocks. Values are
+        /// in the order Y fastest, then X, then Z: index `(z * count_x + x) * count_y + y`.
+        pub struct DensityGrid {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// X of the first point.
+            pub min_x: i32,
+            /// Y of the first point.
+            pub min_y: i32,
+            /// Z of the first point.
+            pub min_z: i32,
+            /// Blocks between points along X (positive).
+            pub step_x: i32,
+            /// Blocks between points along Y (positive).
+            pub step_y: i32,
+            /// Blocks between points along Z (positive).
+            pub step_z: i32,
+            /// Points along X (at least 1).
+            pub count_x: u32,
+            /// Points along Y (at least 1).
+            pub count_y: u32,
+            /// Points along Z (at least 1).
+            pub count_z: u32,
+        }
+        /// Since 1.8. A named density function of the built-in generator and the plugin density
+        /// function that replaces it.
+        pub struct GenDensity {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// What it replaces: a field of the noise router (`final_density`, `depth`,
+            /// `continents`, ...) or a `worldgen/density_function` entry the noise settings use
+            /// (`minecraft:overworld/offset`), wherever it is used.
+            pub target: Str,
+            /// The density function type (`<plugin>:<name>`, registered with
+            /// `density_function`).
+            pub function: Str,
         }
         /// A chunk populator: runs on generated chunks after a stage of the built-in
         /// generation, from many threads at once.
@@ -309,7 +418,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 7), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 8), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];
@@ -334,6 +443,10 @@ interface! {
         /// call are dropped. [`status::WRONG_PHASE`] outside such a call,
         /// [`status::INVALID_ARGUMENT`] for a record of another call.
         fn mark_post_processing(plugin: PluginId, chunk: In<GenChunk>, positions: Items<BlockPos>) [host];
+        /// Since 1.8. Registers the density function type `<plugin>:<name>` (`load` only), which
+        /// generators use instead of named density functions of the built-in generator
+        /// ([`GeneratorSpec::densities`]); [`status::ERROR`] when the name is taken.
+        fn density_function(plugin: PluginId, spec: In<DensityFunctionSpec>) [host];
     }
 }
 

@@ -250,7 +250,7 @@ impl GeneratorInstance {
     /// The generator failed: the world cannot be generated further without it, so it stops
     /// generating (the chunks of the failed steps are dropped, nothing incomplete is saved)
     /// while the server and the other worlds go on; the next start tries again.
-    fn fail(&self, what: &str, s: abi::Status) {
+    pub(crate) fn fail(&self, what: &str, s: abi::Status) {
         if self.broken.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -406,6 +406,56 @@ impl GeneratorInstance {
             "invalid population entity or destination",
             status::INVALID_ARGUMENT,
         );
+    }
+
+    /// The plugin density functions that replace named density functions of the built-in
+    /// parts in `world` ([`slots::GenDensity`]), each created for `world`; empty when the
+    /// plugin replaces none. An error when the plugin fails, reports an invalid record or
+    /// names a type no plugin registered.
+    pub fn densities(
+        self: &Arc<Self>,
+        world: &GeneratorWorld<'_>,
+    ) -> Result<Vec<crate::PluginDensity>, String> {
+        let Some(densities) = self.spec.densities else {
+            return Ok(Vec::new());
+        };
+        let mut wanted: Vec<Option<(String, String)>> = Vec::new();
+        let sink = abi::ListSink::<slots::GenDensity> {
+            size: abi::size_of::<abi::ListSink<slots::GenDensity>>(),
+            state: std::ptr::from_mut(&mut wanted).cast(),
+            push: crate::density::push_density,
+        };
+        let s = self.plugin.call_provider(|| {
+            // SAFETY: the instance comes from `create`; the sink and its state are valid for
+            // the call.
+            unsafe { densities(self.instance.0, &raw const sink) }
+        });
+        if s != status::OK {
+            return Err(format!(
+                "plugin {} could not report its generator's density functions (status {s})",
+                self.plugin.id()
+            ));
+        }
+        let biomes: Vec<abi::Str> = world.biomes.iter().map(|b| abi::Str::new(b)).collect();
+        let info = gen_world(world, &biomes);
+        wanted
+            .into_iter()
+            .map(|entry| {
+                let (target, function) = entry.ok_or_else(|| {
+                    format!(
+                        "plugin {} reported an invalid density function record",
+                        self.plugin.id()
+                    )
+                })?;
+                crate::PluginDensity::create(
+                    &self.host,
+                    Arc::downgrade(self),
+                    &info,
+                    target,
+                    function,
+                )
+            })
+            .collect()
     }
 
     /// Whether the plugin answers biomes at single cells ([`Self::biomes_at`]).

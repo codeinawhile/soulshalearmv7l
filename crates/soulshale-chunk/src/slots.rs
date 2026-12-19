@@ -812,6 +812,52 @@ pub trait StructureHook: Send + Sync + std::fmt::Debug {
 pub trait ChunkGeneratorProvider: Send + Sync {
     /// The generator of one world.
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String>;
+
+    /// The generator of one world whose built-in parts sample `densities` instead of the named
+    /// density functions they replace (the built-in parts of a plugin generator). The default
+    /// takes none.
+    fn create_with_densities(
+        &self,
+        world: &WorldInfo,
+        densities: &[PluginDensity],
+    ) -> Result<Arc<dyn ChunkGenerator>, String> {
+        if densities.is_empty() {
+            self.create(world)
+        } else {
+            Err(format!(
+                "the generator of {} cannot use plugin density functions",
+                world.dimension
+            ))
+        }
+    }
+}
+
+/// A density function a plugin computes for a world's built-in generator in place of a named
+/// density function of its noise settings ([`ChunkGeneratorProvider::create_with_densities`]).
+#[derive(Clone, Debug)]
+pub struct PluginDensity {
+    /// What it replaces: a noise router field (`final_density`, `depth`, ...) or a
+    /// `worldgen/density_function` key (`minecraft:overworld/offset`).
+    pub target: String,
+    /// Its type, `<plugin>:<name>`.
+    pub function: String,
+    /// The least value it can have.
+    pub min: f32,
+    /// The greatest value it can have.
+    pub max: f32,
+    /// The axes its value depends on: bit 1 X, 2 Y, 4 Z.
+    pub axes: u8,
+    /// Computes its values.
+    pub source: Arc<dyn DensitySource>,
+}
+
+/// What computes a [`PluginDensity`], from many generator threads at once.
+pub trait DensitySource: Send + Sync + std::fmt::Debug {
+    /// Writes the values at `count` points per axis (X, Y, Z) from the block `min` in steps of
+    /// `step` blocks to `out`, Y fastest, then X, then Z. Each value is a pure function of its
+    /// position. When the plugin fails, `out` holds anything and its world's generator fails
+    /// ([`ChunkGenerator::failed`]).
+    fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]);
 }
 
 /// The built-in stand-in generator until Vanilla's noise generator fills the slot: flat
