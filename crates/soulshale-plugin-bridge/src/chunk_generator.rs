@@ -187,6 +187,20 @@ fn arrange_apart<T>(items: &mut [T], pos: impl Fn(&T) -> ChunkPos) -> Vec<usize>
     sizes
 }
 
+/// `items` cut into consecutive runs of the lengths `sizes` (shorter where `items` ends).
+fn runs_mut<'a, T>(items: &'a mut [T], sizes: &[usize]) -> Vec<&'a mut [T]> {
+    let mut rest = items;
+    sizes
+        .iter()
+        .map(|&size| {
+            let len = size.min(rest.len());
+            let (run, tail) = std::mem::take(&mut rest).split_at_mut(len);
+            rest = tail;
+            run
+        })
+        .collect()
+}
+
 /// The built-in parts of the features step for the built-in steps `built_in`, `None` without
 /// any. Structures' pieces are placed with the decorations only, as Bukkit's
 /// `addVanillaDecorations` places them: a generator with structures but no decorations (the
@@ -473,10 +487,7 @@ impl PluginGenerator {
         let area = Area::new(1, &self.world);
         let air = u32::from(self.world.air);
         let count = self.world.biomes.len();
-        let mut rest = targets;
-        for &size in sizes {
-            let (group, tail) = std::mem::take(&mut rest).split_at_mut(size.min(rest.len()));
-            rest = tail;
+        for group in runs_mut(targets, sizes) {
             let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut existing = Vec::new();
@@ -1333,15 +1344,15 @@ mod tests {
         let sizes = arrange_apart(&mut targets, |&p| p);
         assert_eq!(sizes.iter().sum::<usize>(), 36);
         assert!(sizes.iter().all(|&n| (1..=POPULATE_BATCH).contains(&n)));
-        let mut start = 0;
-        for n in sizes {
-            let run = &targets[start..start + n];
+        let runs = runs_mut(&mut targets, &sizes);
+        let lens: Vec<usize> = runs.iter().map(|run| run.len()).collect();
+        assert_eq!(lens, sizes);
+        for run in runs {
             for (i, a) in run.iter().enumerate() {
                 for b in &run[i + 1..] {
                     assert!((a.x - b.x).abs().max((a.z - b.z).abs()) >= 3, "{a:?} {b:?}");
                 }
             }
-            start += n;
         }
         targets.sort_unstable();
         targets.dedup();
