@@ -671,12 +671,12 @@ pub fn prepare_villager_beds(
     for (_, bed) in picked {
         let chunk = bed.chunk();
         if !ents.poi.is_loaded(chunk) {
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             level.load_chunk(chunk);
             if level.is_loaded(bed) {
                 level.load_poi(chunk);
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
         }
     }
 }

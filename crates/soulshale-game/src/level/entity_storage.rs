@@ -347,6 +347,20 @@ impl Level {
         true
     }
 
+    /// Takes the entities out of the level for code that needs them next to the level it
+    /// only reads; the level holds an empty set until [`Level::return_entities`]. Moves two
+    /// pointers: the empty set is kept for the next time.
+    pub fn lend_entities(&mut self) -> Box<crate::state::Entities> {
+        let spare = self.spare_entities.take().unwrap_or_default();
+        std::mem::replace(&mut self.entities, spare)
+    }
+
+    /// Puts back the entities of [`Level::lend_entities`]. The level was only read while
+    /// they were out, so the stand-in is still empty and is kept for the next time.
+    pub fn return_entities(&mut self, entities: Box<crate::state::Entities>) {
+        self.spare_entities = Some(std::mem::replace(&mut self.entities, entities));
+    }
+
     /// Runs `f` with this level's entities and their network ids. While a plugin listens to
     /// spawn or launch events the entities are taken out and `f` gets the level for the
     /// plugins' reads ([`crate::state::Entities::spawned`]); else `None`, at no cost.
@@ -367,9 +381,9 @@ impl Level {
         {
             return f(&mut self.entities, None, &self.network_ids);
         }
-        let mut ents = std::mem::take(&mut self.entities);
+        let mut ents = self.lend_entities();
         let r = f(&mut ents, Some(self), &self.network_ids);
-        self.entities = ents;
+        self.return_entities(ents);
         r
     }
 

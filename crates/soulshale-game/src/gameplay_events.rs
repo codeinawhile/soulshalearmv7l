@@ -460,7 +460,7 @@ pub fn uuid_in(
     };
     world
         .entities
-        .or(world.level.map(|l| &l.entities))
+        .or(world.level.map(|l| &*l.entities))
         .and_then(|e| e.store.get(id))
         .map_or(0, |e| e.uuid())
 }

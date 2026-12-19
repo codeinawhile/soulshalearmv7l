@@ -1332,7 +1332,7 @@ pub fn teleport_event(
     };
     let Some(entity) = world
         .entities
-        .or(world.level.map(|l| &l.entities))
+        .or(world.level.map(|l| &*l.entities))
         .and_then(|ents| ents.store.get(id))
     else {
         return Some(to);

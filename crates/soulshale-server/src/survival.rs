@@ -686,7 +686,7 @@ impl WorldSurvival {
         let mut random = level.lend_random();
         let mut out = Vec::new();
         let mut cx = soulshale_game::mob::MobContext::default();
-        let mut ents = std::mem::take(&mut level.entities);
+        let mut ents = level.lend_entities();
         let r = {
             let level: &soulshale_game::level::Level = level;
             let blocks = WorldBlocks(&level.chunks);
@@ -733,7 +733,7 @@ impl WorldSurvival {
             };
             f(level, &mut ents, &mut env, &mut cx)
         };
-        level.entities = ents;
+        level.return_entities(ents);
         level.restore_random(random);
         for action in std::mem::take(&mut cx.actions) {
             use soulshale_game::mob::WorldAction;

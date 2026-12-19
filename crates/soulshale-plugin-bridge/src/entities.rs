@@ -272,16 +272,16 @@ impl LevelView<'_> {
 
     pub(super) fn event_entities(&mut self) -> Result<&mut Entities> {
         if let Some(level) = self.peers.as_deref_mut() {
-            return Ok(&mut level.entities);
+            return Ok(&mut *level.entities);
         }
         match &mut self.damage {
             Some(DamageWorld::Split(_, entities)) => Ok(entities),
-            Some(DamageWorld::Level(level)) => Ok(&mut level.entities),
+            Some(DamageWorld::Level(level)) => Ok(&mut *level.entities),
             _ => self
                 .play
                 .as_deref_mut()
                 .and_then(|play| play.level_mut())
-                .map(|level| &mut level.entities)
+                .map(|level| &mut *level.entities)
                 .ok_or_else(Error::wrong_owner),
         }
     }
@@ -386,15 +386,43 @@ fn in_box(
         return Err(Error::invalid("the box is out of range"));
     }
     entity_ops::entities_in_box(w.entities()?, min, max, opt_name(kind)?, &mut |e| {
-        out(&EntityInfo {
-            uuid: Uuid::from_u128(e.uuid),
-            pos: to_vec3(e.pos),
-            yaw: e.yaw,
-            pitch: e.pitch,
-            kind: type_key(e.kind),
-        });
+        out(&info(&e));
     });
     Ok(())
+}
+
+fn info(e: &entity_ops::EntityInfo) -> EntityInfo {
+    EntityInfo {
+        uuid: Uuid::from_u128(e.uuid),
+        pos: to_vec3(e.pos),
+        yaw: e.yaw,
+        pitch: e.pitch,
+        kind: type_key(e.kind),
+    }
+}
+
+/// A query into `out`: the first entities it finds and how many it found.
+fn found_into(
+    out: &mut [EntityInfo],
+    query: impl FnOnce(&mut dyn FnMut(&EntityInfo)) -> Result<()>,
+) -> Result<u32> {
+    let mut n = 0usize;
+    query(&mut |e| {
+        if let Some(slot) = out.get_mut(n) {
+            *slot = *e;
+        }
+        n += 1;
+    })?;
+    u32::try_from(n).map_err(|_| Error::invalid("too many entities"))
+}
+
+fn all_into(w: &impl ReadWorld, kind: Key, out: &mut [EntityInfo]) -> Result<u32> {
+    let entities = w.entities()?;
+    let kind = opt_name(kind)?;
+    found_into(out, |f| {
+        entity_ops::all_entities(entities, kind, &mut |e| f(&info(&e)));
+        Ok(())
+    })
 }
 
 /// `get` of several properties; one the entity does not have reads as [`value_tag::NONE`].
@@ -542,6 +570,25 @@ macro_rules! entities_read {
                 out: &mut dyn FnMut(&EntityInfo),
             ) -> Result<()> {
                 in_box(self, area, kind, out)
+            }
+
+            fn in_box_into(
+                &self,
+                _world: WorldHandle,
+                area: Aabb,
+                kind: Key,
+                out: &mut [EntityInfo],
+            ) -> Result<u32> {
+                found_into(out, |f| in_box(self, area, kind, f))
+            }
+
+            fn all_into(
+                &self,
+                _world: WorldHandle,
+                kind: Key,
+                out: &mut [EntityInfo],
+            ) -> Result<u32> {
+                all_into(self, kind, out)
             }
 
             fn get(&self, entity: Uuid, p: u32) -> Result<Value> {

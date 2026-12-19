@@ -156,6 +156,44 @@ pub(super) fn remove_entity(
         .ok_or(status::INVALID_ARGUMENT)
 }
 
+/// What a query reports of an entity.
+fn entity_info(e: soulshale_world::entity::EntityRef<'_>) -> EntityInfo {
+    let (pos, rot) = (e.pos(), e.rot());
+    EntityInfo {
+        uuid: e.uuid(),
+        pos: [pos.x, pos.y, pos.z],
+        yaw: rot.y_rot,
+        pitch: rot.x_rot,
+        kind: u32::from(e.kind().0),
+    }
+}
+
+/// Every entity of the world in row order (`getAllEntities`), of type `kind` if given;
+/// nothing for an unknown type. Of entities sharing a UUID only the one the UUID index
+/// holds, as Paper's entity lookup keeps only that one.
+pub(super) fn all_entities(
+    entities: &soulshale_game::entities::Entities,
+    kind: Option<&str>,
+    found: &mut dyn FnMut(EntityInfo),
+) {
+    let kind = match kind {
+        Some(name) => match EntityTypeId::by_name(name) {
+            Some(kind) => Some(kind),
+            None => return,
+        },
+        None => None,
+    };
+    let store = &entities.store;
+    for id in store.ids() {
+        if let Some(e) = store.get(id)
+            && kind.is_none_or(|k| e.kind() == k)
+            && store.by_uuid(e.uuid()) == Some(id)
+        {
+            found(entity_info(e));
+        }
+    }
+}
+
 /// The entities whose bounding box intersects the box from `min` to `max`, in section order.
 pub(super) fn entities_in_box(
     entities: &soulshale_game::entities::Entities,
@@ -178,14 +216,7 @@ pub(super) fn entities_in_box(
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
-            let (pos, rot) = (e.pos(), e.rot());
-            found(EntityInfo {
-                uuid: e.uuid(),
-                pos: [pos.x, pos.y, pos.z],
-                yaw: rot.y_rot,
-                pitch: rot.x_rot,
-                kind: u32::from(e.kind().0),
-            });
+            found(entity_info(e));
         }
     });
 }

@@ -172,7 +172,7 @@ fn with_tick<R>(
     let r = {
         let mut t = Tick {
             level,
-            ents: &mut ents,
+            ents: &mut *ents,
             env: &mut env,
             cx,
             id,

@@ -156,8 +156,11 @@ pub enum EventKind {
 pub struct Level {
     /// Chunks, tickets, scheduled ticks.
     pub chunks: Chunks,
-    /// Entities.
-    pub entities: Entities,
+    /// Entities; boxed, so lending them out of the level ([`Level::lend_entities`]) moves a
+    /// pointer, not the whole set.
+    pub entities: Box<Entities>,
+    /// The empty set that stands in for the entities while they are lent out.
+    pub(crate) spare_entities: Option<Box<Entities>>,
     /// Rules and budgets.
     pub settings: LevelSettings,
     pub(crate) behaviours: Arc<Behaviours>,

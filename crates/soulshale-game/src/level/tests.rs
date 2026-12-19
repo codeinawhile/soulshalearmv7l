@@ -1250,7 +1250,7 @@ mod hook_reads {
             let [x, y, z] = event.to.pos;
             let pos = BlockPos::containing(x, y, z);
             let block = world.level.and_then(|l| l.loaded_block(pos)).is_some();
-            let entities = world.entities.or(world.level.map(|l| &l.entities));
+            let entities = world.entities.or(world.level.map(|l| &*l.entities));
             let entity = entities.is_some_and(|e| e.store.by_uuid(event.entity).is_some());
             self.0.lock().unwrap().push((block, entity));
         }

@@ -72,7 +72,7 @@ pub(crate) fn with_tick<R>(
         };
         let mut t = Tick {
             level,
-            ents: &mut ents,
+            ents: &mut *ents,
             env: &mut env,
             cx: &mut cx,
             id,
