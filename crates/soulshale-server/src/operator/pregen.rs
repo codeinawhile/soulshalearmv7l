@@ -367,6 +367,9 @@ pub(crate) struct Job {
     pub(crate) done: AtomicU64,
     /// Chunks of `done` that existed already and were skipped (in this run of the server).
     pub(crate) skipped: AtomicU64,
+    /// Chunks of `done` that could not be loaded, or a chunk they need (refused records): left
+    /// as they are (in this run of the server).
+    pub(crate) failed: AtomicU64,
     /// Every chunk of the order before this position is done.
     resume_at: AtomicU64,
     pub(crate) paused: AtomicBool,
@@ -720,6 +723,7 @@ pub(crate) fn start(
         total: spec.area.total(),
         done: AtomicU64::new(done),
         skipped: AtomicU64::new(0),
+        failed: AtomicU64::new(0),
         resume_at: AtomicU64::new(spec.resume_at),
         paused: AtomicBool::new(spec.paused),
         cancelled: AtomicBool::new(false),
@@ -954,8 +958,12 @@ pub(crate) fn progress_text(job: &Job) -> String {
     } else {
         ""
     };
+    let failed = match job.failed.load(Ordering::Relaxed) {
+        0 => String::new(),
+        n => format!(", {n} not loadable"),
+    };
     format!(
-        "Pregenerating {}: {}.{}% ({done}/{} chunks, {:.1} chunks/s{left}, {} on disk{paused})",
+        "Pregenerating {}: {}.{}% ({done}/{} chunks{failed}, {:.1} chunks/s{left}, {} on disk{paused})",
         job.dimension,
         p / 10,
         p % 10,
@@ -1007,6 +1015,14 @@ fn finish(frame: &std::sync::Arc<crate::frame::Frame>, job: Arc<Job>, finished: 
             .color(Color::Named(NamedColor::Yellow))
         };
         log::info!("{}", global.edge.console_text(&line));
+        let failed = job.failed.load(Ordering::Relaxed);
+        if failed > 0 {
+            log::warn!(
+                "Pregeneration of {}: {failed} chunks were skipped, they or a chunk they need \
+                 could not be loaded",
+                job.dimension
+            );
+        }
         if let Some(source) = &job.source
             && !matches!(source.kind, crate::commands::SourceKind::Console)
         {
