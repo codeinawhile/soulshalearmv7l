@@ -1,6 +1,8 @@
 //! The order of the chunk work: focus points, urgent areas and Vanilla's order of features
 //! steps.
 
+use std::borrow::Cow;
+
 use soulshale_base::ChunkPos;
 use soulshale_chunk::ChunkStatus;
 use soulshale_chunk::slots::RADIUS_AROUND_FULL;
@@ -8,6 +10,9 @@ use soulshale_chunk::slots::RADIUS_AROUND_FULL;
 use super::{ChunkSystem, LivePort};
 use crate::chunks::MAX_FOCUS;
 use crate::chunks::levels::{FULL_LEVEL, required_status};
+
+/// Up to this many player centers are searched as they are ([`near_centers`]).
+const FEW_CENTERS: usize = 4;
 
 impl ChunkSystem {
     /// The order of a chunk within its level: its chessboard distance to the nearest focus
@@ -89,7 +94,17 @@ impl ChunkSystem {
         pos: ChunkPos,
         port: &impl LivePort,
     ) -> (u8, u64, ChunkPos, u8) {
-        let centers = port.player_centers();
+        self.decoration_order_near(pos, port, &near_centers(port.player_centers(), pos, 1))
+    }
+
+    /// [`Self::decoration_order`] with `centers` holding at least the player centers that can
+    /// be the nearest to a chunk within 1 of `pos` ([`near_centers`]).
+    fn decoration_order_near(
+        &self,
+        pos: ChunkPos,
+        port: &impl LivePort,
+        centers: &[ChunkPos],
+    ) -> (u8, u64, ChunkPos, u8) {
         let mut order = (
             self.holder_level(pos, port).unwrap_or(u8::MAX),
             nearest_square(centers, pos),
@@ -122,6 +137,8 @@ impl ChunkSystem {
         decorated_first: impl Fn(ChunkPos) -> bool,
     ) -> Option<ChunkPos> {
         let mut order = None;
+        // The tasks of the chunks within 2 lie within 3.
+        let centers = near_centers(port.player_centers(), pos, 3);
         for dx in -2..=2 {
             for dz in -2..=2 {
                 let other = ChunkPos::new(pos.x + dx, pos.z + dz);
@@ -137,8 +154,11 @@ impl ChunkSystem {
                 {
                     continue;
                 }
-                let own = *order.get_or_insert_with(|| self.decoration_order(pos, port));
-                if self.decoration_order(other, port) < own && !decorated_first(other) {
+                let own =
+                    *order.get_or_insert_with(|| self.decoration_order_near(pos, port, &centers));
+                if self.decoration_order_near(other, port, &centers) < own
+                    && !decorated_first(other)
+                {
                     return Some(other);
                 }
             }
@@ -172,6 +192,28 @@ impl ChunkSystem {
     }
 }
 
+/// The player centers that can be the nearest to some chunk within `reach` (chessboard) of
+/// `pos`, without repeats: a chunk that close is at most `r` = `reach`·√2 from `pos`, so its
+/// nearest center is at most `r` farther from `pos` than the one nearest to `pos`, and no
+/// center more than `2r` beyond that is the nearest to it. [`nearest_square`] over these gives
+/// the same as over all centers, at the cost of one pass over them instead of one per chunk.
+fn near_centers(centers: &[ChunkPos], pos: ChunkPos, reach: i32) -> Cow<'_, [ChunkPos]> {
+    if centers.len() <= FEW_CENTERS {
+        return Cow::Borrowed(centers);
+    }
+    // Rounded up (3 > 2·√2, the root plus 1): a center too many changes nothing.
+    let reach = u64::from(reach.unsigned_abs());
+    let limit = nearest_square(centers, pos).isqrt() + 1 + 3 * reach;
+    let mut near: Vec<ChunkPos> = centers
+        .iter()
+        .copied()
+        .filter(|&c| nearest_square(&[c], pos) <= limit * limit)
+        .collect();
+    near.sort_unstable();
+    near.dedup();
+    Cow::Owned(near)
+}
+
 /// The squared distance from `pos` to the nearest of `centers` (0 without any).
 fn nearest_square(centers: &[ChunkPos], pos: ChunkPos) -> u64 {
     centers
@@ -183,4 +225,37 @@ fn nearest_square(centers: &[ChunkPos], pos: ChunkPos) -> u64 {
         })
         .min()
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{near_centers, nearest_square};
+    use soulshale_base::ChunkPos;
+
+    /// Over the centers [`near_centers`] keeps, every chunk within the reach finds the same
+    /// nearest distance as over all centers.
+    #[test]
+    fn near_centers_keep_every_nearest() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = |range: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            i32::try_from(seed % 1_000_000).unwrap_or(0) % (2 * range + 1) - range
+        };
+        for _ in 0..200 {
+            let centers: Vec<ChunkPos> =
+                (0..40).map(|_| ChunkPos::new(next(40), next(40))).collect();
+            let pos = ChunkPos::new(next(50), next(50));
+            for reach in [1, 3] {
+                let near = near_centers(&centers, pos, reach);
+                for dz in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let at = ChunkPos::new(pos.x + dx, pos.z + dz);
+                        assert_eq!(nearest_square(&near, at), nearest_square(&centers, at));
+                    }
+                }
+            }
+        }
+    }
 }
