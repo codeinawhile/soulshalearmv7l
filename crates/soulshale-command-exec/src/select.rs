@@ -386,7 +386,12 @@ struct Ctx<'a> {
     origin: Vec3,
     aabb: Option<Aabb>,
     filter_name: bool,
+    /// The score-only predicate filters as [`soulshale_gamedata::loot::ScoreChecks`], made at
+    /// their first test (by the filter's address); `None`: tested in full.
+    checks: Checks,
 }
+
+type Checks = std::cell::RefCell<Vec<(usize, Option<soulshale_gamedata::loot::ScoreChecks>)>>;
 
 fn has_tag(tags: &[String], tag: &str) -> bool {
     if tag.is_empty() {
@@ -595,6 +600,29 @@ fn filter_matches(
         // `LootContextParamSets.SELECTOR`: the entity at its position. The level's random is
         // not reachable here; a random seeded by the game time and the entity stands in.
         Filter::Predicate { id, inverted } => {
+            // An `entity_scores` test of `this` with fixed bounds: the same for every target
+            // of this selection, so its bounds are evaluated once.
+            let key = std::ptr::from_ref(filter) as usize;
+            let mut checks = ctx.checks.borrow_mut();
+            let at = checks
+                .iter()
+                .position(|(k, _)| *k == key)
+                .unwrap_or_else(|| {
+                    checks.push((
+                        key,
+                        super::loot_cmd::score_checks(game_data, ctx.global, id),
+                    ));
+                    checks.len().saturating_sub(1)
+                });
+            if let Some((_, Some(c))) = checks.get(at) {
+                return super::loot_cmd::test_score_checks(
+                    c,
+                    ctx.global,
+                    ctx.entities,
+                    target.entity,
+                ) != *inverted;
+            }
+            drop(checks);
             let origin = target.place.map_or(ctx.origin, |p| p.0);
             let mut rng = soulshale_base::random::LegacyRandom::new(
                 ctx.global.world.level.game_time() ^ (target.uuid as i64),
@@ -638,6 +666,7 @@ fn context<'a>(selector: &EntitySelector, source: &CommandSource, env: &'a Env<'
             .filters
             .iter()
             .any(|f| matches!(f, Filter::Name { .. })),
+        checks: Checks::default(),
     }
 }
 
@@ -680,12 +709,48 @@ pub fn first(
     Ok(if selector.current_entity {
         current(selector, source, env, true)
     } else {
-        select(selector, source, env).into_iter().next()
+        let mut first = select_unnamed(selector, source, env).into_iter().next();
+        if let Some(t) = &mut first {
+            name_local(t, selector, env);
+        }
+        first
     })
 }
 
 /// `EntitySelector.findEntities`. The caller checks counts and the selector permission.
 pub fn select(selector: &EntitySelector, source: &CommandSource, env: &Env<'_>) -> Vec<Target> {
+    let mut found = select_unnamed(selector, source, env);
+    for t in &mut found {
+        name_local(t, selector, env);
+    }
+    found
+}
+
+/// The names of a non-player of the command's level that [`select_unnamed`] left out (`getName`, the
+/// custom name and the type name key). They only read the entity, so making them after the
+/// selection (sorted and cut to its limit) gives the same names.
+fn name_local(target: &mut Target, selector: &EntitySelector, env: &Env<'_>) {
+    // Only targets of `env.level` keep their entity id.
+    if let Some(id) = target.entity
+        && target.name.is_empty()
+        && !target.is_player()
+        && !selector
+            .filters
+            .iter()
+            .any(|f| matches!(f, Filter::Name { .. }))
+    {
+        set_name(target, &env.level.entities, id);
+    }
+}
+
+/// [`select`] without the names of the non-players of the command's level (`name` is empty
+/// for them):
+/// for callers that only need UUIDs, players' names, places and types (score holders).
+pub fn select_unnamed(
+    selector: &EntitySelector,
+    source: &CommandSource,
+    env: &Env<'_>,
+) -> Vec<Target> {
     let (entities, global) = (&env.level.entities, env.global);
     let here = source.world;
     let players = || online_players(entities, global, here);
@@ -727,7 +792,7 @@ pub fn select(selector: &EntitySelector, source: &CommandSource, env: &Env<'_>) 
             .collect();
     }
     if selector.current_entity {
-        return current(selector, source, env, true).into_iter().collect();
+        return current(selector, source, env, false).into_iter().collect();
     }
     let ctx = context(selector, source, env);
     let origin = ctx.origin;
@@ -829,7 +894,7 @@ pub fn count(
         select_entities(selector, env, &ctx, source.world, limit, &mut hits);
         return Ok(hits.len());
     }
-    Ok(select(selector, source, env).len())
+    Ok(select_unnamed(selector, source, env).len())
 }
 
 /// The entity scan of [`select`] for a selector that includes non-players.
@@ -853,7 +918,7 @@ fn select_entities(
             if found.len() < limit
                 && let Some(t) = matching_local(selector, ctx, here, id)
             {
-                found.push(|| named(t, ctx, id));
+                found.push(|| t);
             }
         };
         if let Some(kind) = type_id {
@@ -872,7 +937,7 @@ fn select_entities(
         if type_id.is_none_or(|t| entities.store.loc(id).is_some_and(|l| l.kind == t))
             && let Some(t) = matching_local(selector, ctx, here, id)
         {
-            found.push(|| named(t, ctx, id));
+            found.push(|| t);
         }
     }
     if !selector.world_limited {
@@ -885,6 +950,7 @@ fn select_entities(
                 origin,
                 aabb: ctx.aabb,
                 filter_name: ctx.filter_name,
+                checks: Checks::default(),
             };
             for id in level.entities.store.ids() {
                 let kind = level.entities.store.loc(id).map(|l| l.kind);
@@ -950,6 +1016,29 @@ pub fn optional(
 ) -> Result<Vec<Target>, CommandError> {
     check_permission(source, selector)?;
     Ok(select(selector, source, env))
+}
+
+/// [`optional`] without the names of non-players ([`select_unnamed`]); [`with_names`] makes
+/// them when a target is shown.
+pub fn optional_unnamed(
+    env: &Env<'_>,
+    source: &CommandSource,
+    selector: &EntitySelector,
+) -> Result<Vec<Target>, CommandError> {
+    check_permission(source, selector)?;
+    Ok(select_unnamed(selector, source, env))
+}
+
+/// A target of [`select_unnamed`] with its names, as [`select`] gives it.
+pub fn with_names<'t>(target: &'t Target, env: &Env<'_>) -> std::borrow::Cow<'t, Target> {
+    match target.entity {
+        Some(id) if target.name.is_empty() && !target.is_player() => {
+            let mut named = target.clone();
+            set_name(&mut named, &env.level.entities, id);
+            std::borrow::Cow::Owned(named)
+        }
+        _ => std::borrow::Cow::Borrowed(target),
+    }
 }
 
 fn check_permission(source: &CommandSource, selector: &EntitySelector) -> Result<(), CommandError> {

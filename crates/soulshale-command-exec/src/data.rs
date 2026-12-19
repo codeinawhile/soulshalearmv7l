@@ -23,7 +23,7 @@ use crate::WorldId;
 
 /// Where data lives.
 #[derive(Clone, Debug, PartialEq)]
-pub enum DataTarget {
+pub enum DataTarget<'a> {
     /// An entity of the command's world or of another world at hand.
     Entity {
         uuid: u128,
@@ -32,8 +32,21 @@ pub enum DataTarget {
     },
     /// A block entity.
     Block(BlockPos),
-    /// Command storage.
-    Storage(String),
+    /// Command storage (its id borrowed from the command while it runs).
+    Storage(std::borrow::Cow<'a, str>),
+}
+
+impl DataTarget<'_> {
+    /// The target with an owned storage id, to keep beyond the command.
+    pub fn into_owned(self) -> DataTarget<'static> {
+        match self {
+            DataTarget::Entity { uuid, id, world } => DataTarget::Entity { uuid, id, world },
+            DataTarget::Block(pos) => DataTarget::Block(pos),
+            DataTarget::Storage(id) => {
+                DataTarget::Storage(std::borrow::Cow::Owned(id.into_owned()))
+            }
+        }
+    }
 }
 
 /// `NbtTagArgument`-style type names (`Tag.getType().getName()`).
@@ -55,12 +68,12 @@ pub fn type_name(tag: &Tag) -> &'static str {
 }
 
 /// The target named `name` in `args`: a single entity, a block position or a storage id.
-pub fn target(
-    args: &Args,
+pub fn target<'a>(
+    args: &'a Args,
     name: &str,
     source: &CommandSource,
     env: &Env<'_>,
-) -> Result<DataTarget, CommandError> {
+) -> Result<DataTarget<'a>, CommandError> {
     match args.get(name) {
         Some(ArgValue::Entity(selector)) => {
             let t = select::single(env, source, selector)?;
@@ -96,7 +109,7 @@ pub fn target(
             }
             Ok(DataTarget::Block(pos))
         }
-        Some(ArgValue::Identifier(id)) => Ok(DataTarget::Storage(id.clone())),
+        Some(ArgValue::Identifier(id)) => Ok(DataTarget::Storage(std::borrow::Cow::Borrowed(id))),
         _ => Err(CommandError::new("command.exception", vec![])),
     }
 }
@@ -109,7 +122,7 @@ pub fn block_pos(source: &CommandSource, c: &Coordinates) -> BlockPos {
 }
 
 /// `DataAccessor.getData`.
-pub fn read(target: &DataTarget, env: &Env<'_>) -> Result<Compound, CommandError> {
+pub fn read(target: &DataTarget<'_>, env: &Env<'_>) -> Result<Compound, CommandError> {
     match target {
         DataTarget::Storage(id) => Ok(env
             .global
@@ -142,7 +155,7 @@ pub fn read(target: &DataTarget, env: &Env<'_>) -> Result<Compound, CommandError
 /// The tags `path` selects in the data of `target` ([`read`], then [`nbt_ops::get`]); a command
 /// storage is read in place, without a copy of all its data.
 pub fn read_path(
-    target: &DataTarget,
+    target: &DataTarget<'_>,
     path: &NbtPath,
     env: &Env<'_>,
 ) -> Result<Vec<Tag>, CommandError> {
@@ -161,7 +174,7 @@ pub fn read_path(
 /// [`read`] for `f` only: a command storage's data is read in place, with the storage
 /// locked (`f` must not use it).
 pub fn with_compound<R>(
-    target: &DataTarget,
+    target: &DataTarget<'_>,
     env: &Env<'_>,
     f: impl FnOnce(&Compound) -> R,
 ) -> Result<R, CommandError> {
@@ -176,7 +189,7 @@ pub fn with_compound<R>(
 /// The number of tags `path` selects in the data of `target` ([`read_path`] without copying
 /// what a command storage holds).
 pub fn count_path(
-    target: &DataTarget,
+    target: &DataTarget<'_>,
     path: &NbtPath,
     env: &Env<'_>,
 ) -> Result<usize, CommandError> {
@@ -191,7 +204,7 @@ pub fn count_path(
 /// [`read_path`] of one tag: `f` reads it (a command storage's in place, with the storage
 /// locked: `f` must not use it); `None` when `path` selects several.
 pub fn with_single_path<R>(
-    target: &DataTarget,
+    target: &DataTarget<'_>,
     path: &NbtPath,
     env: &Env<'_>,
     f: impl FnOnce(&Tag) -> R,
@@ -211,7 +224,7 @@ pub fn with_single_path<R>(
 /// [`read`] for a change: a command storage's data is taken out (put it back with [`write`]),
 /// the others are copied. A storage never holds a `-0.0` (every value is turned positive on
 /// its way in), so it is taken as it is.
-pub fn take(target: &DataTarget, env: &Env<'_>) -> Result<Compound, CommandError> {
+pub fn take(target: &DataTarget<'_>, env: &Env<'_>) -> Result<Compound, CommandError> {
     match target {
         DataTarget::Storage(id) => Ok(env.global.systems.game.storage().take(id)),
         _ => read(target, env),
@@ -231,11 +244,15 @@ fn metadata_last(mut c: Compound) -> Compound {
 }
 
 /// `DataAccessor.setData`.
-pub fn write(target: &DataTarget, env: &mut Env<'_>, data: Compound) -> Result<(), CommandError> {
+pub fn write(
+    target: &DataTarget<'_>,
+    env: &mut Env<'_>,
+    data: Compound,
+) -> Result<(), CommandError> {
     let level_data = env.level.game_data_arc().cloned();
     match target {
         DataTarget::Storage(id) => {
-            env.global.systems.game.storage().set(id.clone(), data);
+            env.global.systems.game.storage().set(id, data);
             Ok(())
         }
         DataTarget::Entity { uuid, id, world } => {
@@ -469,7 +486,7 @@ fn e_kind_is_item(entities: &Entities, id: EntityId) -> bool {
 
 /// Writes a number at a path of a target (`execute store ... <path> <type> <scale>`).
 pub fn store_number(
-    target: &DataTarget,
+    target: &DataTarget<'_>,
     path: &NbtPath,
     mut tag: Tag,
     env: &mut Env<'_>,

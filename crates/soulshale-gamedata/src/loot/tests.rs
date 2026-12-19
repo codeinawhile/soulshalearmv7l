@@ -923,3 +923,124 @@ fn predicates_that_read_only_scores() {
         assert_eq!(tables.reads_only_scores(id), only, "{id}");
     }
 }
+
+#[test]
+fn score_checks_test_like_the_predicate() {
+    // Every predicate that [`LootTables::score_checks`] takes gives the same answer through
+    // the checks as through the full test, for scores of `this` and of the fixed holders
+    // missing, below, at and above the bounds.
+    let parse = |t: &str| serde_json::from_str::<Value>(t).expect("json");
+    let named = |id: &str, json: &str| (id.to_owned(), Ok(parse(json)));
+    let fixed = |name: &str, objective: &str| {
+        format!(
+            r#"{{"type": "minecraft:score", "target": {{"type": "minecraft:fixed", "name": "{name}"}}, "score": "{objective}"}}"#
+        )
+    };
+    let tables = LootTables::from_files(
+        Vec::new(),
+        vec![
+            named(
+                "test:lowest",
+                &format!(
+                    r#"{{"type": "minecraft:entity_scores", "entity": "this", "scores": {{"f": {{"max": {}}}}}}}"#,
+                    fixed("min", "f")
+                ),
+            ),
+            named(
+                "test:parent",
+                &format!(
+                    r#"{{"type": "minecraft:entity_scores", "entity": "this", "scores": {{"i": {}}}}}"#,
+                    fixed("cur", "p")
+                ),
+            ),
+            named(
+                "test:both",
+                &format!(
+                    r#"{{"type": "minecraft:entity_scores", "entity": "this", "scores": {{"f": {{"min": -2, "max": {}}}, "i": 3}}}}"#,
+                    fixed("min", "f")
+                ),
+            ),
+            named(
+                "test:range",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f": {"min": 0, "max": 5}}}"#,
+            ),
+            named(
+                "test:any",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f": {}}}"#,
+            ),
+            named(
+                "test:own",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f": {"max":
+                    {"type": "minecraft:score", "target": "this", "score": "i"}}}}"#,
+            ),
+            named(
+                "test:killer",
+                r#"{"type": "minecraft:entity_scores", "entity": "attacker", "scores": {"f": 1}}"#,
+            ),
+        ],
+        Vec::new(),
+    );
+    for id in ["test:own", "test:killer", "test:unknown"] {
+        let ctx = LootContext::empty();
+        let mut rng = XoroshiroRandom::new(1);
+        assert!(
+            tables.score_checks(None, id, &ctx, &mut rng).is_none(),
+            "{id}"
+        );
+    }
+    let mut ids =
+        soulshale_base::slot_map::SlotMap::<soulshale_world::entity::EntityId, ()>::default();
+    let this = ids.insert(());
+    let values = [None, Some(-3), Some(0), Some(3), Some(7)];
+    let mut tested = 0;
+    for id in [
+        "test:lowest",
+        "test:parent",
+        "test:both",
+        "test:range",
+        "test:any",
+    ] {
+        let mut cases = Vec::new();
+        for f in values {
+            for i in values {
+                for min in values {
+                    for cur in values {
+                        cases.push((f, i, min, cur));
+                    }
+                }
+            }
+        }
+        for (f, i, min, cur) in cases {
+            let score = |_: soulshale_world::entity::EntityId, objective: &str| match objective {
+                "f" => f,
+                "i" => i,
+                _ => None,
+            };
+            let named_score = |holder: &str, _: &str| match holder {
+                "min" => min,
+                "cur" => cur,
+                _ => None,
+            };
+            let ctx = LootContext {
+                this_entity: Some(this),
+                score: Some(&score),
+                named_score: Some(&named_score),
+                ..LootContext::empty()
+            };
+            let mut rng = XoroshiroRandom::new(1);
+            let full = tables
+                .test_predicate(None, Some(id), None, &ctx, &mut rng)
+                .expect("known predicate");
+            let checks = tables
+                .score_checks(None, id, &ctx, &mut rng)
+                .unwrap_or_else(|| panic!("{id}: a score check"));
+            assert_eq!(
+                checks.test(|o| score(this, o)),
+                full,
+                "{id} {f:?} {i:?} {min:?} {cur:?}"
+            );
+            tested += 1;
+        }
+    }
+    assert_eq!(tested, 5 * 625);
+}
