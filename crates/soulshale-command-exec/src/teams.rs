@@ -336,7 +336,7 @@ fn membership(
 }
 
 /// The source entity as a score holder (`getEntityOrException`).
-fn own_holder(source: &CommandSource) -> Result<Holder, CommandError> {
+fn own_holder(source: &CommandSource) -> Result<Holder<'static>, CommandError> {
     let e = source
         .entity
         .as_ref()

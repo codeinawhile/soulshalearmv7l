@@ -18,9 +18,9 @@ use super::tracker::Tracker;
 /// A resolved score holder (`ScoreHolder`). Its names are made only when asked for, like
 /// Vanilla's feedback suppliers: a silent source never pays for them.
 #[derive(Clone, Debug)]
-pub struct Holder {
-    /// `getScoreboardName`.
-    pub name: String,
+pub struct Holder<'a> {
+    /// `getScoreboardName`: a plain name is borrowed from the command.
+    pub name: Cow<'a, str>,
     shown: Shown,
 }
 
@@ -35,34 +35,37 @@ enum Shown {
     Source(std::sync::Arc<crate::source::SourceEntity>),
 }
 
-impl Holder {
-    fn name_only(name: &str) -> Holder {
+impl<'a> Holder<'a> {
+    fn name_only(name: &'a str) -> Holder<'a> {
         Holder {
-            name: name.to_owned(),
+            name: Cow::Borrowed(name),
             shown: Shown::Name,
         }
     }
 
-    fn of(target: &select::Target) -> Holder {
+    fn of(target: &select::Target) -> Holder<'a> {
         Holder {
-            name: target.score_name(),
+            name: Cow::Owned(target.score_name()),
             shown: Shown::Entity(target.clone()),
         }
     }
 
     /// The entity a command runs as.
-    pub fn of_source(name: String, entity: std::sync::Arc<crate::source::SourceEntity>) -> Holder {
+    pub fn of_source(
+        name: String,
+        entity: std::sync::Arc<crate::source::SourceEntity>,
+    ) -> Holder<'a> {
         Holder {
-            name,
+            name: Cow::Owned(name),
             shown: Shown::Source(entity),
         }
     }
 
     /// `getFeedbackDisplayName`, as it is now.
     pub fn display(&self, global: &crate::Parts<'_>) -> Component {
-        let hover = || HoverEvent::ShowText(Component::text(self.name.as_str()));
+        let hover = || HoverEvent::ShowText(Component::text(&*self.name));
         match &self.shown {
-            Shown::Name => Component::text(self.name.as_str()),
+            Shown::Name => Component::text(&*self.name),
             Shown::Entity(t) => t.display(global).hover(hover()),
             Shown::Source(e) => e.display(global).hover(hover()),
         }
@@ -80,7 +83,7 @@ impl Holder {
 
 /// The `getDisplayName` of each holder when `objective` updates the shown names
 /// (`displayAutoUpdate`), else none: made before the scoreboard is locked.
-fn auto_displays(env: &Env<'_>, objective: &str, holders: &[Holder]) -> Vec<Option<Component>> {
+fn auto_displays(env: &Env<'_>, objective: &str, holders: &[Holder<'_>]) -> Vec<Option<Component>> {
     let auto = env
         .global
         .systems
@@ -105,13 +108,13 @@ fn missing(name: &str) -> CommandError {
 }
 
 /// `ScoreHolderArgument.getNames`, with the tracked holders for `*` when `wildcard`.
-pub fn holders(
-    args: &Args,
+pub fn holders<'a>(
+    args: &'a Args,
     name: &str,
     source: &CommandSource,
     env: &Env<'_>,
     wildcard: bool,
-) -> Result<Vec<Holder>, CommandError> {
+) -> Result<Vec<Holder<'a>>, CommandError> {
     let Some(GameValue::ScoreHolder(arg)) = args.game(name) else {
         return Err(missing(name));
     };
@@ -127,7 +130,10 @@ pub fn holders(
                     .game
                     .scoreboard()
                     .holders()
-                    .map(Holder::name_only)
+                    .map(|h| Holder {
+                        name: Cow::Owned(h.to_owned()),
+                        shown: Shown::Name,
+                    })
                     .collect()
             } else {
                 Vec::new()
@@ -1053,24 +1059,29 @@ fn perform_operation(
     };
     {
         let mut board = systems.game.scoreboard();
+        let swap = *operation == ScoreOperation::Swap;
         for (i, target) in targets.iter().enumerate() {
-            board.touch_score(&target.name, target_objective);
+            // The target's value as set last: only a swap with the same score changes it
+            // through the source.
+            let mut a = board
+                .touch_value(&target.name, target_objective)
+                .unwrap_or(0);
             for (j, from) in sources.iter().enumerate() {
-                board.touch_score(&from.name, source_objective);
-                let a = board
-                    .score(&target.name, target_objective)
-                    .map_or(0, |s| s.value);
-                let b = board
-                    .score(&from.name, source_objective)
-                    .map_or(0, |s| s.value);
+                let b = board.touch_value(&from.name, source_objective).unwrap_or(0);
+                if swap && j > 0 {
+                    a = board
+                        .score(&target.name, target_objective)
+                        .map_or(0, |s| s.value);
+                }
                 let (new_a, new_b) = operate(*operation, a, b)?;
+                a = new_a;
                 board.set_score(
                     &target.name,
                     target_objective,
                     new_a,
                     target_displays.get(i).and_then(Option::as_ref),
                 );
-                if *operation == ScoreOperation::Swap {
+                if swap {
                     board.set_score(
                         &from.name,
                         source_objective,
@@ -1079,10 +1090,12 @@ fn perform_operation(
                     );
                 }
             }
-            let value = board
-                .score(&target.name, target_objective)
-                .map_or(0, |s| s.value);
-            tracker.track(&target, value);
+            if swap {
+                a = board
+                    .score(&target.name, target_objective)
+                    .map_or(0, |s| s.value);
+            }
+            tracker.track(&target, a);
         }
     }
     if source.silent {
