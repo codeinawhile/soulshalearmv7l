@@ -29,14 +29,14 @@ of Paper's API:
 | `World` (time, weather, game rules, border) | `World`, `WorldMut` |
 | `WorldCreator` | `World::create` |
 | `ChunkGenerator`, `BlockPopulator` | `slots::generator`, `slots::populator` |
-| `ItemStack`, `ItemMeta`, data components | `ItemStack` with components and persistent data |
+| `ItemStack`, `ItemMeta`, data components | `ItemStack` with `ItemMeta`, components and persistent data |
 | `Inventory`, custom inventories | `slot`, `set_slot`, `give`, `Menu` |
 | `Scoreboard` (main), `Objective`, `Team`, `KeyedBossBar` | `scoreboard::Objective`, `scoreboard::Team`, `bossbar::KeyedBossBar` |
 | `getNewScoreboard`, `Bukkit.createBossBar`, a boss's bar | `scoreboard::Board`, `bossbar::BossBar`, `ctx.entity(e).boss_bar()` |
 | `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client`; `PlayerView`, `FakeEntity`, `TabEntry` ([Client views](plugins-packets.md#client-views)) |
 | `ServicesManager` | `provide_service`, `find_service` |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
-| Adventure components, MiniMessage | `Text`, `text!` markup |
+| Adventure components, MiniMessage, `LegacyComponentSerializer` | `Component`, `Text::mini` / `text!`, `Text::legacy` |
 
 | `StructureManager`, `Structure.place`, `fill` | `raw::structures` ([Structure templates](plugins-worlds.md#structure-templates)) |
 | `PaperServerListPingEvent` | `event::ServerListPing` |

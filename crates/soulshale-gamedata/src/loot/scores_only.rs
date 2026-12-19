@@ -50,16 +50,7 @@ impl LootTables {
         ctx: &LootContext<'_>,
         rng: &mut dyn LootRandom,
     ) -> Option<ScoreChecks> {
-        let mut cond = self
-            .predicates
-            .get(usize::try_from(*self.predicate_ids.get(id)?).ok()?)?;
-        for _ in 0..MAX_DEPTH {
-            let Cond::Ref(i) = cond else {
-                break;
-            };
-            cond = self.predicates.get(usize::try_from(*i).ok()?)?;
-        }
-        let Cond::Scores(EntityTarget::This, scores) = cond else {
+        let Cond::Scores(EntityTarget::This, scores) = self.named(id)? else {
             return None;
         };
         let fixed = |p: &IntProvider| self.int_fixed(p, 0);
@@ -99,6 +90,31 @@ impl LootTables {
             })
             .collect();
         Some(ScoreChecks(checks))
+    }
+
+    /// The UUID of a named predicate that is one `entity_properties` test of `this` with only
+    /// `nbt` of `{UUID: [I; …]}` ([`crate::advancements::predicate::EntityPredicate::nbt_uuid_only`]):
+    /// it holds exactly for the entity with this UUID.
+    pub fn uuid_check(&self, id: &str) -> Option<u128> {
+        match self.named(id)? {
+            Cond::Entity(EntityTarget::This, _, Some(full))
+            | Cond::EntityFull(EntityTarget::This, full) => full.nbt_uuid_only(),
+            _ => None,
+        }
+    }
+
+    /// The condition of a named predicate, references followed.
+    fn named(&self, id: &str) -> Option<&Cond> {
+        let mut cond = self
+            .predicates
+            .get(usize::try_from(*self.predicate_ids.get(id)?).ok()?)?;
+        for _ in 0..MAX_DEPTH {
+            let Cond::Ref(i) = cond else {
+                break;
+            };
+            cond = self.predicates.get(usize::try_from(*i).ok()?)?;
+        }
+        Some(cond)
     }
 
     /// Whether a provider gives the same value for every `this`: constants, scores of fixed

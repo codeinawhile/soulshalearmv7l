@@ -50,6 +50,7 @@ mod block_entity;
 pub mod bossbar;
 mod color;
 mod command;
+mod container;
 mod ctx;
 mod data;
 mod data_holder;
@@ -61,6 +62,7 @@ pub mod event;
 mod item;
 mod key;
 mod load;
+mod menu;
 mod metadata;
 pub mod nbt;
 pub mod network;
@@ -82,6 +84,7 @@ mod world;
 pub use block_entity::{BannerPattern, ProfileProperty, SignSide, SkullProfile, SpawnerSettings};
 pub use color::Color;
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
+pub use container::Container;
 pub use ctx::{Ctx, Owner};
 pub use data::{
     Config, block_type, data_dir, find_service, in_tag, item_type, keep_awake, plugins,
@@ -99,10 +102,13 @@ pub use item::{
 };
 pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
+pub use menu::{
+    LockedSlots, Menu, MenuTarget, Offer, OpenMenu, merchant_offers, set_merchant_offers,
+};
 pub use metadata::{BlockMeta, EntityMeta};
 pub use offline::{OfflinePlayer, PlayTimes};
 pub use owner_local::OwnerLocal;
-pub use player::{Menu, Player, PlayerMut};
+pub use player::{Player, PlayerMut};
 pub use props::{Action, BlockAction, PropValue};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
@@ -111,7 +117,7 @@ pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHan
 /// Vanilla's registry entry and tag names as typed constants (`keys::block::STONE`,
 /// `keys::tag::block::LOGS`), for [`Key::named`].
 pub use soulshale_keys as keys;
-pub use text::Text;
+pub use text::{ClickEvent, Component, Decoration, Head, HoverEvent, NbtSource, Text, TextColor};
 pub use value::Value;
 pub use view::{EquipmentSlot, FakeEntity, PlayerView, TabEntry};
 pub use world::{BlockState, ChunkCapture, World, WorldMut};
@@ -119,10 +125,10 @@ pub use world::{BlockState, ChunkCapture, World, WorldMut};
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
-        ArgType, BlockPos, Color, Command, ConcurrentPlugin, Ctx, DataHolder, Error, ItemMeta,
-        ItemStack, Key, Load, Location, Menu, Owner, PermissionDefault, Player, PlayerView, Plugin,
-        Priority, Result, Text, Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _,
-        prop, scheduler, text,
+        ArgType, BlockPos, Color, Command, Component, ConcurrentPlugin, Container, Ctx, DataHolder,
+        Error, ItemMeta, ItemStack, Key, Load, Location, LockedSlots, Menu, Owner,
+        PermissionDefault, Player, PlayerView, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
+        World, WorldHandle, event, event::Event as _, prop, scheduler, text,
     };
 }
 
