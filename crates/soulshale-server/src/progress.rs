@@ -543,8 +543,9 @@ fn location_due(player: &PlayerData) -> bool {
     player.survival.tick_count % 20 == 0 && player.advancements.listens(TriggerKind::LOCATION)
 }
 
-/// Rounds of the triggers that rewards fire at most ([`settle`]).
-const SETTLE_ROUNDS: usize = 16;
+/// Rounds of [`settle`] at most: each gives the rewards of a completion and fires the
+/// triggers queued or left after it; a reward that revokes and completes again stops here.
+const SETTLE_ROUNDS: usize = 1024;
 
 /// `CriterionTrigger.trigger` runs at once in Vanilla: the triggers that rewards (unlocked
 /// recipes) or commands queued fire now, before anything else changes the progress, and
@@ -560,14 +561,25 @@ pub(crate) fn settle_player(global: &Global, env: &mut Env<'_>, dimension: &str,
 
 /// [`settle`] of every player, or of `only`.
 fn settle_players(global: &Global, env: &mut Env<'_>, dimension: &str, only: Option<EntityId>) {
+    let due = |p: &PlayerData| p.advancements.has_events() || p.advancements.has_completed();
     for _ in 0..SETTLE_ROUNDS {
-        let pending: Vec<EntityId> = env
-            .level
-            .entities
-            .all_players()
-            .filter(|&(id, p)| only.is_none_or(|o| o == id) && p.advancements.has_events())
-            .map(|(id, _)| id)
-            .collect();
+        let pending: Vec<EntityId> = match only {
+            Some(id) => env
+                .level
+                .entities
+                .player(id)
+                .filter(|p| due(p))
+                .map(|_| id)
+                .into_iter()
+                .collect(),
+            None => env
+                .level
+                .entities
+                .all_players()
+                .filter(|(_, p)| due(p))
+                .map(|(id, _)| id)
+                .collect(),
+        };
         if pending.is_empty() {
             return;
         }
@@ -597,7 +609,8 @@ fn settle_players(global: &Global, env: &mut Env<'_>, dimension: &str, only: Opt
             };
             let structures = RefCell::new(StructureIndex::default());
             for (id, player) in players.iter_mut() {
-                if pending.contains(&id) {
+                // Due rewards go first: `process` stops after the completion they follow.
+                if pending.contains(&id) && !player.advancements.has_completed() {
                     process_events(&ctx, &structures, id, player, Vec::new());
                 }
             }
@@ -1018,6 +1031,17 @@ pub(crate) fn done_gate(
     }))
 }
 
+/// `PlayerAdvancements.award` of a command or a plugin: the rewards of what it completed,
+/// and the triggers they fire, before the next award.
+pub(crate) fn rewards_now(global: &Global, env: &mut Env<'_>, id: EntityId) {
+    grant_rewards(global, env, id);
+    let dimension = global.world.dimensions.name_or_overworld(env.world);
+    settle_player(global, env, dimension, id);
+}
+
+/// The rewards (`AdvancementRewards.grant`) and the announcement of the advancements the
+/// player `id` completed: one, as the awards stop after each completion
+/// ([`PlayerAdvancements::process`](soulshale_game::advancements::PlayerAdvancements::process)).
 pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
     let Some(uuid) = env.level.entities.store.get(id).map(|e| e.uuid()) else {
         return;

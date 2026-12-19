@@ -269,7 +269,7 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Lets the players' advancement progress follow what a command changed.
     fn settle_advancements(&self, env: &mut Env<'_>, dimension: &str);
 
-    /// The rewards of the advancements player `id` completed.
+    /// The rewards of the advancements player `id` completed and the triggers they fire.
     fn grant_rewards(&self, env: &mut Env<'_>, id: EntityId);
 
     /// The level as data pack loot conditions read it.

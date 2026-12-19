@@ -49,6 +49,7 @@ pub enum Grant {
     Revoke,
 }
 
+use crate::state::advancements::progress::Paused;
 pub use crate::state::advancements::progress::{
     Completed, DoneFn, DoneGate, GrantFn, GrantGate, PlayerAdvancements,
 };
@@ -101,6 +102,7 @@ impl PlayerAdvancements {
             explosion_cause: None,
             grant_gate: None,
             done_gate: None,
+            paused: Vec::new(),
         };
         if let Some(json) = json {
             me.apply_json(json);
@@ -476,20 +478,60 @@ impl PlayerAdvancements {
         }
     }
 
-    /// Whether events wait for [`process`](Self::process).
+    /// Whether events wait for [`process`](Self::process), also those after a completion.
     pub fn has_events(&self) -> bool {
-        !self.events.is_empty()
+        !self.events.is_empty() || !self.paused.is_empty()
     }
 
-    /// Evaluates the queued events, then `extra`.
+    /// Evaluates the queued events, then `extra`. Stops right after an award that completes
+    /// an advancement: Vanilla's `award` grants its rewards there, before the next criterion,
+    /// so the caller gives them ([`take_completed_announced`](Self::take_completed_announced))
+    /// and calls again for the rest. Events queued meanwhile (by the rewards) run first, as
+    /// Vanilla's triggers run inside the rewards.
     pub fn process(
         &mut self,
         game_data: Option<&soulshale_gamedata::GameData>,
         extra: impl IntoIterator<Item = Event>,
         ctx: &TriggerContext<'_>,
     ) {
-        for event in std::mem::take(&mut self.events).into_iter().chain(extra) {
-            self.fire(game_data, &event, ctx);
+        let mut fresh = std::mem::take(&mut self.events);
+        fresh.extend(extra);
+        if !fresh.is_empty() {
+            self.paused.push(Paused {
+                awards: Vec::new().into_iter(),
+                events: fresh.into_iter(),
+            });
+        }
+        while let Some(mut rest) = self.paused.pop() {
+            while let Some((a, c)) = rest.awards.next() {
+                if self.award_completes(a, c) {
+                    self.pause(rest);
+                    return;
+                }
+            }
+            while let Some(event) = rest.events.next() {
+                rest.awards = self.matched(game_data, &event, ctx).into_iter();
+                while let Some((a, c)) = rest.awards.next() {
+                    if self.award_completes(a, c) {
+                        self.pause(rest);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`award`](Self::award); whether it completed the advancement.
+    fn award_completes(&mut self, index: u32, criterion: u16) -> bool {
+        let before = self.completed.len();
+        self.award(index, criterion);
+        self.completed.len() > before
+    }
+
+    /// Keeps what [`process`](Self::process) has left after a completion.
+    fn pause(&mut self, rest: Paused) {
+        if rest.awards.len() > 0 || rest.events.len() > 0 {
+            self.paused.push(rest);
         }
     }
 
@@ -500,11 +542,24 @@ impl PlayerAdvancements {
         event: &Event,
         ctx: &TriggerContext<'_>,
     ) {
+        for (a, c) in self.matched(data, event, ctx) {
+            self.award(a, c);
+        }
+    }
+
+    /// The listening criteria the event meets, in the order `trigger` awards them: all are
+    /// matched before the first award.
+    fn matched(
+        &self,
+        data: Option<&soulshale_gamedata::GameData>,
+        event: &Event,
+        ctx: &TriggerContext<'_>,
+    ) -> Vec<(u32, u16)> {
         let Some(listeners) = self.listeners.get(event.kind().index()) else {
-            return;
+            return Vec::new();
         };
         if listeners.is_empty() {
-            return;
+            return Vec::new();
         }
         let set = Arc::clone(&self.set);
         // The player predicates read this progress as it is before the awards.
@@ -539,9 +594,7 @@ impl PlayerAdvancements {
                 })
             });
         }
-        for (a, c) in matched {
-            self.award(a, c);
-        }
+        matched
     }
 
     /// `evaluateVisibility` of the tree under `index`; returns whether it or a descendant is
@@ -866,6 +919,62 @@ mod tests {
         let mut q = PlayerAdvancements::load(set, None);
         assert!(q.award(root, 0));
         assert_eq!(q.take_completed_announced(), [(root, None)]);
+    }
+
+    /// `trigger` matches every listener of an event first, then `award` grants each and the
+    /// rewards of a completion right after it: `process` stops there for them, and the
+    /// triggers the rewards fire run before the rest (each completion due once).
+    #[test]
+    fn process_stops_after_each_completion_for_its_rewards() {
+        struct Nowhere;
+        impl soulshale_gamedata::advancements::predicate::World for Nowhere {
+            fn dimension(&self) -> &'static str {
+                "minecraft:overworld"
+            }
+            fn block(
+                &self,
+                _: soulshale_base::BlockPos,
+            ) -> Option<soulshale_data::block::BlockState> {
+                None
+            }
+            fn biome(&self, _: soulshale_base::BlockPos) -> Option<String> {
+                None
+            }
+            fn in_tag(&self, _: &str, _: &str, _: &str) -> bool {
+                false
+            }
+        }
+        let mut files = BTreeMap::new();
+        let one =
+            |trigger: &str| format!("{{\"criteria\": {{\"x\": {{\"trigger\": \"{trigger}\"}}}}}}");
+        files.insert("minecraft:a".to_owned(), one("minecraft:tick"));
+        files.insert("minecraft:b".to_owned(), one("minecraft:tick"));
+        files.insert("minecraft:c".to_owned(), one("minecraft:inventory_changed"));
+        let set = Arc::new(Advancements::load(&files));
+        let [a, b, c] =
+            ["minecraft:a", "minecraft:b", "minecraft:c"].map(|id| set.index(id).unwrap());
+        let mut p = PlayerAdvancements::load(Arc::clone(&set), None);
+        let inventory = PlayerInventory::default();
+        let view = soulshale_gamedata::advancements::predicate::EntityView::new(
+            "minecraft:player",
+            soulshale_base::Vec3::ZERO,
+        );
+        let ctx = TriggerContext::new(&Nowhere, &view, &inventory);
+        p.trigger(Event::Tick);
+        p.process(None, [], &ctx);
+        let first = p.take_completed();
+        assert!(first == [a] || first == [b], "{first:?}");
+        assert!(p.has_events());
+        // A reward's trigger (an unlocked recipe, an item given) runs before the event's rest.
+        p.trigger(Event::InventoryChanged(ItemStack::EMPTY));
+        p.process(None, [], &ctx);
+        assert_eq!(p.take_completed(), [c]);
+        p.process(None, [], &ctx);
+        let second = p.take_completed();
+        assert_eq!(second, [if first == [a] { b } else { a }]);
+        assert!(!p.has_events());
+        p.process(None, [], &ctx);
+        assert_eq!(p.take_completed(), Vec::<u32>::new());
     }
 
     /// Counts the `INVENTORY_SLOT_CHANGE` events plugins would see.

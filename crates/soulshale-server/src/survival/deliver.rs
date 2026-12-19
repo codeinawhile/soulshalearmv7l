@@ -13,7 +13,7 @@ use soulshale_base::{ChunkPos, Vec3};
 use soulshale_data::entity::ids;
 use soulshale_game::entities::Entities;
 use soulshale_game::player::PacketSink;
-use soulshale_game::survival::{Effect, Rule};
+use soulshale_game::survival::Effect;
 use soulshale_protocol::tap::BatchMark;
 use soulshale_world::entity::{EntityFlags, EntityId};
 use std::sync::Arc;
@@ -65,17 +65,6 @@ impl WorldSurvival {
         }
         let (entities, _, _) = world.entity_parts();
         let mut fresh = self.effects.split_off(self.settled);
-        // `ServerPlayer.die` → `tellNeutralMobsThatIDied` with `forgive_dead_players`, before
-        // the drops (`dropAllDeathLoot`): right after the tick that killed the player.
-        if global.world.level.rules().bool(Rule::FORGIVE_DEAD_PLAYERS) {
-            for effect in &fresh {
-                if let Effect::Died { victim, .. } = effect
-                    && entities.player(*victim).is_some()
-                {
-                    soulshale_game::mob::tell_neutral_mobs_player_died(entities, *victim);
-                }
-            }
-        }
         // `addEntity` pairs an entity at once: what it does before the tracker paired it
         // waits for that, so its viewers get it after the entity.
         let tracker = &*self.tracker;
@@ -94,23 +83,28 @@ impl WorldSurvival {
             }
             !waits
         });
+        // `ServerPlayer.die` → `tellNeutralMobsThatIDied` before the drops: right after the
+        // tick that killed the player ([`super::kills::award_now`]).
         super::kills::award_now(world, global, frame, &self.dimension, &mut fresh);
         collect_game_events(&fresh, &mut self.game_events);
-        let mut random = world.lend_random();
         let seeds = world.seeds.clone();
-        world.with_spawn_world(|entities, level, ids| {
-            spawn_drops(
-                &seeds,
-                &fresh,
-                entities,
-                level,
-                ids,
-                &mut random,
-                global,
-                frame,
-            );
-        });
-        world.restore_random(random);
+        let spawn = |world: &mut soulshale_game::level::Level, part: &[Effect]| {
+            let mut random = world.lend_random();
+            world.with_spawn_world(|entities, level, ids| {
+                spawn_drops(
+                    &seeds,
+                    part,
+                    entities,
+                    level,
+                    ids,
+                    &mut random,
+                    global,
+                    frame,
+                );
+            });
+            world.restore_random(random);
+        };
+        super::kills::spawn_with_deaths(world, global, frame, &self.dimension, &mut fresh, spawn);
         self.effects.append(&mut fresh);
         self.settled = self.effects.len();
     }
@@ -618,12 +612,6 @@ pub(super) fn deliver_simple(
                 killer_kind,
                 message,
             } => {
-                // `ServerPlayer.die`: `tellNeutralMobsThatIDied` with `forgive_dead_players`.
-                if entities.player(*victim).is_some()
-                    && global.world.level.rules().bool(Rule::FORGIVE_DEAD_PLAYERS)
-                {
-                    soulshale_game::mob::tell_neutral_mobs_player_died(entities, *victim);
-                }
                 let killed = crate::scoreboard::died(
                     &global.parts(),
                     &|m| log::info!("System chat: {}", global.edge.english(m)),

@@ -761,13 +761,16 @@ impl WorldSurvival {
             matches!(e, Effect::Tracking { .. } | Effect::TrackingAt { .. })
         }));
         kills::award_now(level, global, frame, dimension, &mut out);
-        if out.iter().any(|e| !matches!(e, Effect::GameEvent { .. })) {
+        let seeds = level.seeds.clone();
+        let deliver = |level: &mut Level, part: &[Effect]| {
+            if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
+                return;
+            }
             let mut random = level.lend_random();
-            let seeds = level.seeds.clone();
             level.with_spawn_world(|entities, level, network_ids| {
                 deliver_simple(
                     &seeds,
-                    &out,
+                    part,
                     entities,
                     level,
                     network_ids,
@@ -777,7 +780,8 @@ impl WorldSurvival {
                 );
             });
             level.restore_random(random);
-        }
+        };
+        kills::spawn_with_deaths(level, global, frame, dimension, &mut out, deliver);
         for effect in &out {
             if let Effect::GameEvent {
                 event,
@@ -887,17 +891,22 @@ impl WorldSurvival {
             // The kills' rewards may draw from the level random.
             world.restore_random(random);
             kills::award_now(world, global, frame, dimension, &mut out);
+            let deliver = |world: &mut Level, part: &[Effect]| {
+                let mut random = world.lend_random();
+                deliver_simple(
+                    &world.seeds,
+                    part,
+                    &mut world.entities,
+                    None,
+                    &global.roster.network_ids,
+                    &mut random,
+                    global,
+                    frame,
+                );
+                world.restore_random(random);
+            };
+            kills::spawn_with_deaths(world, global, frame, dimension, &mut out, deliver);
             random = world.lend_random();
-            deliver_simple(
-                &world.seeds,
-                &out,
-                &mut world.entities,
-                None,
-                &global.roster.network_ids,
-                &mut random,
-                global,
-                frame,
-            );
         }
         world.restore_random(random);
         for effect in out {

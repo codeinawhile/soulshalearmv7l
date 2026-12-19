@@ -920,8 +920,7 @@ pub(super) fn set_advancement(
         .entities
         .player_by_uuid(player)
         .ok_or_else(|| Error::not_found("no such player in this world"))?;
-    soulshale_command_exec::perform_advancement(env.level, id, action, &[index], criterion, true);
-    global.grant_rewards(&mut env, id);
+    soulshale_command_exec::perform_advancement(&mut env, id, action, &[index], criterion, true);
     Ok(())
 }
 

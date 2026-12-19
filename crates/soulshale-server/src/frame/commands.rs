@@ -345,7 +345,7 @@ impl CommandFrame for Frame {
     }
 
     fn grant_rewards(&self, env: &mut Env<'_>, id: EntityId) {
-        crate::progress::grant_rewards(&self.global, env, id);
+        crate::progress::rewards_now(&self.global, env, id);
     }
 
     fn loot(&self) -> &dyn soulshale_game::loot::LootAccess {

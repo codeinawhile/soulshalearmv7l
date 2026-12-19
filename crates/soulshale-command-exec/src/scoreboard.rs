@@ -472,35 +472,7 @@ pub fn died(
     };
     let team = global.systems.game.scoreboard().team_of(&name).cloned();
     if victim_player && let Some(message) = message {
-        // `broadcastSystemMessage` logs the message (`MinecraftServer.sendSystemMessage`).
-        let broadcast = || {
-            log_system(message);
-            global
-                .roster
-                .players
-                .broadcast_system(message.clone(), false, None);
-        };
-        match &team {
-            None => broadcast(),
-            Some(t) => match t.death_message_visibility {
-                Visibility::Always => broadcast(),
-                Visibility::Never => {}
-                // `broadcastSystemToTeam`: the other members.
-                Visibility::HideForOtherTeams => {
-                    global
-                        .roster
-                        .players
-                        .broadcast_system_to(message.clone(), |p| {
-                            p != name && t.players.iter().any(|m| m == p)
-                        });
-                }
-                // `broadcastSystemToAllExceptTeam`.
-                Visibility::HideForOwnTeam => global
-                    .roster
-                    .players
-                    .broadcast_system_to(message.clone(), |p| !t.players.iter().any(|m| m == p)),
-            },
-        }
+        broadcast_death(global, log_system, &name, team.as_ref(), message);
     }
     let increment = |v: i32| v.wrapping_add(1);
     let display = team_display_name(team.as_ref(), &name, uuid);
@@ -524,6 +496,60 @@ pub fn died(
         team: team.as_ref(),
     };
     award_kill(global, entities, killer?, &victim)
+}
+
+/// `ServerPlayer.die`: the death message of the player `victim` to the others, by its team's
+/// `deathMessageVisibility`.
+pub fn death_message(
+    global: &Parts<'_>,
+    log_system: &dyn Fn(&Component),
+    entities: &Entities,
+    victim: EntityId,
+    message: &Component,
+) {
+    if let Some((name, _, true)) = holder_name(entities, victim) {
+        let team = global.systems.game.scoreboard().team_of(&name).cloned();
+        broadcast_death(global, log_system, &name, team.as_ref(), message);
+    }
+}
+
+/// [`death_message`] of the player `name` in `team`.
+fn broadcast_death(
+    global: &Parts<'_>,
+    log_system: &dyn Fn(&Component),
+    name: &str,
+    team: Option<&soulshale_game::scoreboard::Team>,
+    message: &Component,
+) {
+    // `broadcastSystemMessage` logs the message (`MinecraftServer.sendSystemMessage`).
+    let broadcast = || {
+        log_system(message);
+        global
+            .roster
+            .players
+            .broadcast_system(message.clone(), false, None);
+    };
+    match team {
+        None => broadcast(),
+        Some(t) => match t.death_message_visibility {
+            Visibility::Always => broadcast(),
+            Visibility::Never => {}
+            // `broadcastSystemToTeam`: the other members.
+            Visibility::HideForOtherTeams => {
+                global
+                    .roster
+                    .players
+                    .broadcast_system_to(message.clone(), |p| {
+                        p != name && t.players.iter().any(|m| m == p)
+                    });
+            }
+            // `broadcastSystemToAllExceptTeam`.
+            Visibility::HideForOwnTeam => global
+                .roster
+                .players
+                .broadcast_system_to(message.clone(), |p| !t.players.iter().any(|m| m == p)),
+        },
+    }
 }
 
 /// `ServerPlayer.die`: `ENTITY_KILLED_BY` of the killer's type (also of a killer in another

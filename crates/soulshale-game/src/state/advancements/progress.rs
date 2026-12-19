@@ -29,6 +29,14 @@ pub type DoneFn = dyn Fn(&crate::state::advancements::Advancement) -> Option<sou
 /// its index and, when a [`DoneGate`] ran at the completion, the announcement it decided.
 pub type Completed = (u32, Option<Option<soulshale_protocol::text::Component>>);
 
+/// What [`PlayerAdvancements::process`] left after an award that completed an advancement:
+/// the other criteria the event met, then the events after it.
+#[derive(Debug)]
+pub(crate) struct Paused {
+    pub(crate) awards: std::vec::IntoIter<(u32, u16)>,
+    pub(crate) events: std::vec::IntoIter<Event>,
+}
+
 /// The unfinished criteria (advancement, criterion) of one trigger type, sorted: a list shared
 /// with [`Advancements::fresh_listeners`] and the player's few differences to it, so an award
 /// does not copy thousands of criteria per player.
@@ -74,4 +82,6 @@ pub struct PlayerAdvancements {
     /// The plugins' event of a completed advancement at the completion; `None`: it fires with
     /// the rewards.
     pub done_gate: Option<DoneGate>,
+    /// What `process` left at completions whose rewards were due, the latest last.
+    pub(crate) paused: Vec<Paused>,
 }

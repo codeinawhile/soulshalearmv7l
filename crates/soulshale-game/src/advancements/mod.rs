@@ -885,13 +885,16 @@ mod tests {
         );
         progress.check_inventory(&inventory, None);
         let view = EntityView::new("minecraft:player", soulshale_base::Vec3::ZERO);
-        progress.process(
-            game_data,
-            [],
-            &TriggerContext::new(&Nowhere, &view, &inventory),
-        );
+        let ctx = TriggerContext::new(&Nowhere, &view, &inventory);
+        progress.process(game_data, [], &ctx);
+        let mut completed = progress.take_completed();
+        // The awards stop after each completion for its rewards.
+        while progress.has_events() {
+            progress.process(game_data, [], &ctx);
+            completed.extend(progress.take_completed());
+        }
         assert!(progress.is_done(root));
-        assert!(progress.take_completed().contains(&root));
+        assert!(completed.contains(&root));
         let packet = progress.flush(true).unwrap();
         assert!(packet.reset);
         assert!(
