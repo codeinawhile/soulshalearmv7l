@@ -1,7 +1,30 @@
 //! Which named predicates read nothing but scores ([`LootTables::reads_only_scores`]): a test of
 //! such a predicate needs neither the level nor the facts of the entities.
 
-use super::{Cond, EntityTarget, IntProvider, IntRange, LootTables, ScoreTarget};
+use super::{
+    Cond, EntityTarget, Eval, IntProvider, IntRange, LootContext, LootRandom, LootTables,
+    ScoreTarget,
+};
+
+/// A named predicate that is one `entity_scores` test of `this` whose bounds read no score of
+/// `this` and no random ([`LootTables::score_checks`]): the bounds as they are now, so testing
+/// many entities against it reads only their own scores.
+#[derive(Debug)]
+pub struct ScoreChecks(Box<[ScoreCheck]>);
+
+/// One objective of [`ScoreChecks`] with its evaluated bounds (`min`, `max`).
+type ScoreCheck = (Box<str>, Option<i32>, Option<i32>);
+
+impl ScoreChecks {
+    /// `entity_scores`: each objective in order has a score of `this` (`score`) within its
+    /// bounds.
+    pub fn test(&self, mut score: impl FnMut(&str) -> Option<i32>) -> bool {
+        self.0.iter().all(|(objective, min, max)| {
+            score(objective)
+                .is_some_and(|v| min.is_none_or(|m| v >= m) && max.is_none_or(|m| v <= m))
+        })
+    }
+}
 
 /// How deep named predicates and providers are followed before the answer is "no".
 const MAX_DEPTH: u32 = 16;
@@ -15,6 +38,93 @@ impl LootTables {
             .and_then(|&i| self.scores_only.get(usize::try_from(i).ok()?))
             .copied()
             .unwrap_or(false)
+    }
+
+    /// The named predicate as [`ScoreChecks`], with its bounds evaluated in `ctx` (which needs
+    /// only the scores of fixed holders) the way a test of it evaluates them: `None` when it
+    /// is not one such `entity_scores` test.
+    pub fn score_checks(
+        &self,
+        game_data: Option<&crate::GameData>,
+        id: &str,
+        ctx: &LootContext<'_>,
+        rng: &mut dyn LootRandom,
+    ) -> Option<ScoreChecks> {
+        let mut cond = self
+            .predicates
+            .get(usize::try_from(*self.predicate_ids.get(id)?).ok()?)?;
+        for _ in 0..MAX_DEPTH {
+            let Cond::Ref(i) = cond else {
+                break;
+            };
+            cond = self.predicates.get(usize::try_from(*i).ok()?)?;
+        }
+        let Cond::Scores(EntityTarget::This, scores) = cond else {
+            return None;
+        };
+        let fixed = |p: &IntProvider| self.int_fixed(p, 0);
+        if !scores.iter().all(|(_, range)| match range {
+            IntRange::Point(p) => fixed(p),
+            IntRange::Line(min, max) => [min, max].into_iter().flatten().all(fixed),
+        }) {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut eval = Eval {
+            tables: self,
+            ctx,
+            rng,
+            out: &mut out,
+            post: Vec::new(),
+            depth: 0,
+            allow_additional_cost: false,
+            keep_empty: false,
+            failed: false,
+        };
+        // `IntRangePredicate.test`: `int` of each bound (0 on an arithmetic failure).
+        let checks = scores
+            .iter()
+            .map(|(objective, range)| {
+                let (min, max) = match range {
+                    IntRange::Point(p) => {
+                        let v = eval.int(game_data, p);
+                        (Some(v), Some(v))
+                    }
+                    IntRange::Line(min, max) => (
+                        min.as_ref().map(|p| eval.int(game_data, p)),
+                        max.as_ref().map(|p| eval.int(game_data, p)),
+                    ),
+                };
+                (objective.clone(), min, max)
+            })
+            .collect();
+        Some(ScoreChecks(checks))
+    }
+
+    /// Whether a provider gives the same value for every `this`: constants, scores of fixed
+    /// holders and arithmetic of them (no random, no condition).
+    fn int_fixed(&self, p: &IntProvider, depth: u32) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        let deeper = depth.saturating_add(1);
+        match p {
+            IntProvider::Const(_) => true,
+            IntProvider::Aggregate(_, all) => all.iter().all(|p| self.int_fixed(p, deeper)),
+            IntProvider::Unary(_, p) => self.int_fixed(p, deeper),
+            IntProvider::Binary(_, pair) => {
+                self.int_fixed(&pair.0, deeper) && self.int_fixed(&pair.1, deeper)
+            }
+            IntProvider::Score(score) => {
+                let (target, _, fallback) = &**score;
+                matches!(target, ScoreTarget::Fixed(_)) && self.int_fixed(fallback, deeper)
+            }
+            IntProvider::Ref(i) => usize::try_from(*i)
+                .ok()
+                .and_then(|i| self.int_providers.get(i))
+                .is_some_and(|p| self.int_fixed(p, deeper)),
+            _ => false,
+        }
     }
 
     /// [`LootTables::reads_only_scores`] of every named predicate, by index.

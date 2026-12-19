@@ -578,16 +578,18 @@ pub fn kill(source: &CommandSource, env: &mut Env<'_>, victims: &[Target]) -> i3
             }
         }
     }
-    let message = match victims {
-        [one] => Component::translatable_args(
-            "commands.kill.success.single",
-            vec![Arg::Component(Box::new(one.display(global)))],
-        ),
-        _ => Component::translatable_args(
-            "commands.kill.success.multiple",
-            vec![Arg::Int(i32::try_from(victims.len()).unwrap_or(i32::MAX))],
-        ),
-    };
-    source.send_success(global, message, true);
+    if !source.silent {
+        let message = match victims {
+            [one] => Component::translatable_args(
+                "commands.kill.success.single",
+                vec![Arg::Component(Box::new(one.display(global)))],
+            ),
+            _ => Component::translatable_args(
+                "commands.kill.success.multiple",
+                vec![Arg::Int(i32::try_from(victims.len()).unwrap_or(i32::MAX))],
+            ),
+        };
+        source.send_success(global, message, true);
+    }
     i32::try_from(victims.len()).unwrap_or(i32::MAX)
 }
