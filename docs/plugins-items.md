@@ -30,7 +30,8 @@ each value as Vanilla's codec reads it.
 
 - `kind`, `count`, `set_count`, `same` (same item and components, counts aside).
 - Data components by name as SNBT: `component("minecraft:custom_name")`, `set_component`.
-- Persistent data under the plugin's own keys: `data`, `set_data`, `remove_data`, `data_keys`.
+- Persistent data under the plugin's own keys, typed through `DataHolder` (in the prelude):
+  `get_data::<i32>("uses")`, `put_data("uses", 3)`, `has_data`, `remove_data`, `data_keys`.
 - `to_snbt`, `from_snbt`, `to_nbt`, `from_nbt` for import and export (files, databases).
 - Since `soulshale.items` 1.2: `components` and `set_components` read and replace all
   components a stack sets or removes at once, as binary NBT in the form Vanilla saves them;

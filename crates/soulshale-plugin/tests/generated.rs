@@ -9,6 +9,8 @@ use std::path::Path;
 
 use soulshale_abi::events::LAYOUT;
 
+#[path = "generated/actions.rs"]
+mod actions;
 #[path = "generated/props.rs"]
 mod props;
 use soulshale_abi::layout::{FieldLayout, StructLayout};
@@ -440,6 +442,22 @@ fn event_views_are_current() {
             path.display()
         );
     }
+}
+
+#[test]
+fn action_kinds_are_current() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/event/action.rs");
+    let text = actions::render();
+    if std::env::var_os("SOULSHALE_BLESS").is_some() {
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        current == text,
+        "{} is out of date: SOULSHALE_BLESS=1 cargo test -p soulshale-plugin --test generated",
+        path.display()
+    );
 }
 
 #[test]

@@ -97,8 +97,6 @@ crate::props::prop_methods! {
     /// The width of its bounding box in blocks, for its current pose and size (read
     /// only).
     get width: f64 = prop::WIDTH;
-    /// Sets [`width`](Self::width).
-    set set_width: f64 = prop::WIDTH;
     /// The height of its bounding box in blocks (read only).
     get height: f64 = prop::HEIGHT;
     /// Its yaw (`yRot`) in degrees; setting it turns it in place without a teleport (a
@@ -343,8 +341,6 @@ crate::props::prop_methods! {
     /// 2 under flowing water, 3 on land, 4 in the air; -1 before its first tick; read
     /// only).
     get boat_status: i64 = prop::BOAT_STATUS;
-    /// Sets [`boat_status`](Self::boat_status).
-    set set_boat_status: i64 = prop::BOAT_STATUS;
     /// Since 1.8. Why the entity was added to its world (one of `spawn_reason` of the
     /// events, `value_tag::INT`; read only): recorded while a plugin is loaded and saved
     /// as Paper's `Paper.SpawnReason`; `DEFAULT` (0) when it is not known.
@@ -580,13 +576,9 @@ crate::props::prop_methods! {
     /// Since 1.11. The ticks of the current or last combat (`getCombatDuration`), read
     /// only.
     get combat_duration: i64 = prop::COMBAT_DURATION;
-    /// Sets [`combat_duration`](Self::combat_duration).
-    set set_combat_duration: i64 = prop::COMBAT_DURATION;
     /// Since 1.11. The `tickCount` of the last recorded damage (`lastDamageTime`), read
     /// only.
     get combat_last_damage_time: i64 = prop::COMBAT_LAST_DAMAGE_TIME;
-    /// Sets [`combat_last_damage_time`](Self::combat_last_damage_time).
-    set set_combat_last_damage_time: i64 = prop::COMBAT_LAST_DAMAGE_TIME;
     /// Since 1.12. A fox is interested in something (`isInterested`, its flag 8).
     get fox_interested: bool = prop::FOX_INTERESTED;
     /// Sets [`fox_interested`](Self::fox_interested).
@@ -745,8 +737,6 @@ crate::props::prop_methods! {
     /// Since 1.12. The size of the school a fish leads (`schoolSize`, 1 alone); read
     /// only.
     get fish_school_size: i64 = prop::FISH_SCHOOL_SIZE;
-    /// Sets [`fish_school_size`](Self::fish_school_size).
-    set set_fish_school_size: i64 = prop::FISH_SCHOOL_SIZE;
     /// Since 1.12. The largest school of its kind (`getMaxSchoolSize`); read only.
     get fish_max_school_size: i64 = prop::FISH_MAX_SCHOOL_SIZE;
     /// Since 1.12. A thrown trident's loyalty (`ID_LOYALTY`, 0 to 127): how fast it
@@ -770,8 +760,6 @@ crate::props::prop_methods! {
     /// Since 1.12. A lightning bolt only shows (`visualOnly`: no fire, no damage); read
     /// only.
     get lightning_visual_only: bool = prop::LIGHTNING_VISUAL_ONLY;
-    /// Sets [`lightning_visual_only`](Self::lightning_visual_only).
-    set set_lightning_visual_only: bool = prop::LIGHTNING_VISUAL_ONLY;
     /// Since 1.12. The living entity a firework rocket is attached to
     /// (`attachedToEntity`), a `value_tag::UUID` (nil: none). Set a living entity of
     /// the world to attach it (as the action `FIREWORK_ATTACH`), nil to detach it.
@@ -810,8 +798,6 @@ crate::props::prop_methods! {
     /// `spawningEntity`, saved as `Paper.SpawningEntity`), a `value_tag::UUID`; read
     /// only.
     get phantom_spawner: Option<Uuid> = prop::PHANTOM_SPAWNER;
-    /// Sets [`phantom_spawner`](Self::phantom_spawner).
-    set set_phantom_spawner: Option<Uuid> = prop::PHANTOM_SPAWNER;
     /// Since 1.13. The ticks a skeleton has been in powder snow (`inPowderSnowTime`,
     /// -1 outside); read only.
     get skeleton_powder_snow_ticks: i64 = prop::SKELETON_POWDER_SNOW_TICKS;
