@@ -196,6 +196,12 @@ impl Caller<'_> {
     pub fn number(&self) -> u32 {
         self.plugin.map_or(0, |p| p.abi_id)
     }
+
+    /// Whether the calling thread may wait for slow work such as a request to a service: one
+    /// outside plugin callbacks (a plugin's own thread) or a background task's.
+    pub fn may_wait(&self) -> bool {
+        !crate::crash::in_plugin_call() || crate::scheduler::in_background()
+    }
 }
 
 /// The subject of an owner-bound function: what the calling context must own.

@@ -152,7 +152,25 @@ In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packet
 
 Since `soulshale.players` 1.15, `known` lists every player with saved data in the default world
 (Bukkit's `getOfflinePlayers`) with the name the user cache, operator, whitelist or ban lists
-know, in one call.
+know, in one call. Since 1.21 each entry also says when the server last saw the player: now
+for an online one, else its last login the user cache keeps (a month), 0 when unknown.
+`find_known` finds one player by name the same way (Bukkit's `getOfflinePlayerIfCached`):
+online players first, then the user cache, operator, whitelist and ban lists, without a request
+to Mojang. The Rust SDK has both as `OfflinePlayer::all` and `OfflinePlayer::find`.
+
+## Profiles and skins
+
+Since `soulshale.players` 1.21, `lookup_profile` completes the profile of any player by name,
+UUID or both (Paper's `PlayerProfile.complete`) and answers it as the session server's JSON
+object `{"id", "name", "properties"}`, the format `set_profile` takes. Online players and the
+user cache answer first. In online mode the account service resolves an unknown name and the
+session server an unknown UUID and, with `profile_flag::TEXTURES`, the skin (`textures`). In
+offline mode a name gets its offline UUID and nothing is requested. The server caches the answers
+(six hours, ten minutes for unknown accounts) and rate-limits the requests of all plugins
+together (`LIMIT` when exceeded). A lookup waits for Mojang, so it is called from a background
+task or a plugin's own thread; elsewhere it fails with `WRONG_OWNER`, unless
+`profile_flag::CACHED` restricts it to what the server knows already. In the Rust SDK:
+`OfflinePlayer::lookup(name, flags)` and `OfflinePlayer::profile(flags)`.
 
 ## When players played
 
