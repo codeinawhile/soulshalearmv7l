@@ -20,12 +20,71 @@ network::listen(true, packet_state::PLAY, id).handle(|packet| {
 - `broadcast()` receives a packet sent to many players once, before it is encoded per player.
 - Listeners run on the network threads, in order per connection and direction, without the
   plugin's state. Keep them short.
-- Typed packets: `soulshale-protocol` decodes and encodes the packets of one Minecraft version.
-  It is not on crates.io; a plugin that wants it depends on it from the repository (a git
-  dependency on the server's release tag) and is then tied to that Minecraft version.
 
 `network::send` sends a packet to a player, `network::receive` handles one as if the player had
 sent it.
+
+## Packet values
+
+`network::decode` turns a body into a value and `network::encode` a value into a body, with the
+server's own codec (`soulshale.network` 1.4 `decode`/`encode`; in a listener `packet.value()`
+and `packet.set_value(..)`):
+
+```rust
+network::listen(true, packet_state::PLAY, title_id).handle(|packet| {
+    let mut value = packet.value()?;                  // {text: "..."}
+    value.insert("text", "Replaced");
+    packet.set_value(&value)
+})?;
+```
+
+- The value is an NBT compound with one entry per field, named as in the server's protocol
+  definition. The names stay the same across Minecraft versions (a renamed field keeps its old
+  name as an alias), so a plugin is not tied to one version.
+- Registry ids are entry names (`entity_type: "minecraft:zombie"`), block states
+  `name[property=value,..]` (properties left out keep the block's default), items
+  `{id, count, components}` as Vanilla saves them, texts in their NBT form, UUIDs int arrays,
+  positions `[x, y, z]`, vectors double lists, enums snake case names (`hand: "off_hand"`). An
+  absent optional field is left out; reading takes any number type for a number.
+- Entity data (`set_entity_data` `items`) is a list of `{index, type, value}`: `type` names the
+  serializer (`byte`, `int`, `float`, `string`, `component`, `optional_component`,
+  `item_stack`, `boolean`, `block_state`, `pose`, `vector3`, `quaternion`, …); `index` is
+  Vanilla's index of the server's version.
+- Variants with data are compounds with a `type` (`boss_event` `operation: {type: "add", name,
+  progress, color, overlay, flags}`, slot displays, recipe displays, movement paths, waypoint
+  targets, command nodes); a packet with one wrapped field (`commands`, `client_information`,
+  `player_input`, `chat_session_update`, `seen_advancements`) is that field's compound itself.
+  Signatures and bit sets are byte arrays, item sets `#tag` or a list of items.
+- Every packet of every state has a value form. Payloads without structure the client could
+  read field by field stay byte arrays: chunk and light data (`level_chunk_with_light` and
+  `light_update` `data`, `chunks_biomes` `buffer`), particle options (`level_particles`
+  `particle.options`, `explode` `effects`), map colours, favicons and public keys. `encode`
+  checks every body with the server's decoder, so a wrong value is `INVALID_ARGUMENT`, never a
+  broken packet; `UNSUPPORTED` only answers a packet id the state does not have.
+- The calls run on the calling thread without world access, also in listeners, and cost
+  nothing while no plugin makes them. C plugins pass `packet_value::SNBT` to use SNBT text
+  instead of binary NBT.
+
+`soulshale_plugin::packets` builds the packets plugins send most from these values:
+
+| Builder | Packet |
+|---|---|
+| `system_chat`, `title`, `subtitle`, `action_bar`, `title_times`, `clear_titles` | chat and titles |
+| `entity_data(id)` with `glowing`, `invisible`, `custom_name`, `pose`, `display_*`, … | entity data, also of display entities |
+| `equipment` | what an entity wears and holds |
+| `add_entity`, `remove_entities`, `teleport_entity` | spawning, removing and moving entities |
+| `block_update` | one block |
+| `container_slot`, `container_content` | container slots |
+| `player_info`, `player_info_remove` | player list entries |
+| `objective`, `objective_remove`, `display_objective`, `score`, `reset_score` | scoreboards |
+
+```rust
+packets::entity_data(entity_id).glowing(true).build().send(viewer)?;
+packets::block_update(10, 64, 10, "minecraft:oak_stairs[facing=east]").send(viewer)?;
+```
+
+Each builder gives an `OutPacket`: `send(player)`, `encode()` for a listener's `insert`, or
+`value_mut()` for fields the builder does not cover.
 
 ## Plugin channels
 

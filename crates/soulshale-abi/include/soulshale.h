@@ -7749,6 +7749,13 @@ struct SoulKnownPlayer {
      * empty when none does.
      */
     SoulStr name;
+    /**
+     * Since 1.21. When the server last saw it, in milliseconds since the Unix epoch:
+     * now for an online player, else its last login as the user cache keeps it (for a
+     * month, Vanilla's `expiresOn`); 0 when unknown. `play_times` reads the exact
+     * times from its saved data. Present when `size` covers it.
+     */
+    int64_t last_seen;
 };
 
 /**
@@ -11753,7 +11760,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 20
+#define SOUL_PLAYERS_MINOR 21
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -12085,6 +12092,31 @@ struct SoulPlayers {
      * idle). Available in packet callbacks without borrowing the player's world.
      */
     SoulStatus (*item_use_hand)(SoulPluginId plugin, SoulUuid player, int32_t *out);
+    /**
+     * Since 1.21. A player by name as the server knows it, without a request to the
+     * services (Bukkit's `getOfflinePlayerIfCached`): an online player first, else the
+     * user cache, operator, whitelist and ban lists (an exact spelling wins); one element,
+     * also for a player without saved data. `status::NOT_FOUND` when none knows it.
+     */
+    SoulStatus (*find_known)(SoulPluginId plugin, SoulStr name, const SoulListSink_KnownPlayer *out);
+    /**
+     * Since 1.21. Completes a profile by name, UUID or both (an empty name or the zero
+     * UUID for none; Paper's `PlayerProfile.complete`): online players and the user cache
+     * first; in online mode the account service resolves an unknown name and the session
+     * server an unknown UUID and, with `profile_flag::TEXTURES`, the skin. Found names
+     * enter the user cache. In offline mode a name gets its offline UUID and nothing is
+     * requested. Answers are cached (six hours, ten minutes for unknown accounts) and
+     * requests rate-limited for the whole server. The profile is the session server's
+     * JSON object: `{"id", "name", "properties"}` with the hyphenated UUID and
+     * `properties` as `profile_properties` gives them, the format `set_profile` takes.
+     * Waits for the services: call it from a background task or the plugin's own threads;
+     * `status::WRONG_OWNER` from another callback unless `profile_flag::CACHED`.
+     * `status::NOT_FOUND` for an unknown account (or, cached only, one the server does
+     * not know), `status::LIMIT` when rate-limited, `status::ERROR` when the services
+     * do not answer, `status::INVALID_ARGUMENT` without name and UUID, for an invalid
+     * player name or unknown flags.
+     */
+    SoulStatus (*lookup_profile)(SoulPluginId plugin, SoulStr name, SoulUuid id, uint32_t flags, SoulStrBuf *out);
 };
 
 /**
@@ -14049,7 +14081,7 @@ struct SoulScheduler {
 /* Tier: common. */
 #define SOUL_NETWORK_NAME "soulshale.network"
 #define SOUL_NETWORK_MAJOR 1
-#define SOUL_NETWORK_MINOR 3
+#define SOUL_NETWORK_MINOR 4
 struct SoulNetwork {
     uint32_t size;
     uint16_t major;
@@ -14163,6 +14195,25 @@ struct SoulNetwork {
      * for a closed connection.
      */
     SoulStatus (*set_login_profile)(SoulPluginId plugin, uint64_t connection, SoulUuid uuid, SoulStr name, SoulStr properties);
+    /**
+     * Since 1.4. A packet body (`id` + fields, the server's protocol version) of a state
+     * (`packet_state`) and direction (`packet_direction`) as its value: a compound
+     * with one entry per field, named as in the server's protocol definition (see
+     * `docs/plugins-packets.md`). The names stay the same across Minecraft versions;
+     * registry ids are entry names, block states `name[property=value]`, items and texts
+     * as Vanilla saves them. Binary NBT (a compound with an empty name, as Vanilla saves
+     * stacks) or SNBT with `packet_value::SNBT`. Runs on the calling thread without
+     * world access, also in packet listeners. `status::UNSUPPORTED` for a packet
+     * without a value form, `status::INVALID_ARGUMENT` for a body that does not decode.
+     */
+    SoulStatus (*decode)(SoulPluginId plugin, uint32_t state, uint32_t direction, SoulBytes body, uint32_t flags, const SoulByteSink *out);
+    /**
+     * Since 1.4. The body (`id` + fields) of packet `id` of a state and direction from its
+     * value (the form of `decode`; fields a packet may leave out can be left out),
+     * checked with the server's own decoder. `status::UNSUPPORTED` for a packet without
+     * a value form, `status::INVALID_ARGUMENT` for a value that does not fit it.
+     */
+    SoulStatus (*encode)(SoulPluginId plugin, uint32_t state, uint32_t direction, int32_t id, SoulBytes value, uint32_t flags, const SoulByteSink *out);
 };
 
 /**
@@ -15995,6 +16046,12 @@ struct SoulTrim {
 #define SOUL_EQUIPMENT_SLOT_SADDLE 7u
 
 /**
+ * Since 1.21. Bits of the `flags` of `Players::lookup_profile`.
+ */
+#define SOUL_PROFILE_FLAG_TEXTURES 1u
+#define SOUL_PROFILE_FLAG_CACHED 2u
+
+/**
  * Scoreboard display slots, Vanilla's `DisplaySlot` ids; the team sidebars follow as
  * `SIDEBAR_TEAM_BLACK + colour index`.
  */
@@ -16837,6 +16894,11 @@ struct SoulTrim {
  * Flags of `send` and `receive`.
  */
 #define SOUL_PACKET_SEND_SKIP_LISTENERS 1u
+
+/**
+ * Since 1.4. Flags of `decode` and `encode`.
+ */
+#define SOUL_PACKET_VALUE_SNBT 1u
 
 /**
  * Where `PacketOut::insert` and `PacketOut::transaction` put a packet.

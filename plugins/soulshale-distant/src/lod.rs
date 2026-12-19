@@ -53,23 +53,61 @@ struct Runs {
     /// The light of the block above, per column: open sky above the world.
     above: [u8; 256],
     done: Vec<(u16, Run, i32)>,
+    /// Blocks scanned below the ground under the sky; `None` scans every column to the bottom.
+    depth: Option<i32>,
+    /// Per column: whether its ground was found, and the lowest Y scanned (below it the run
+    /// there goes on to the bottom).
+    ground: [bool; 256],
+    floor: [i32; 256],
+    /// Columns with a floor, and the lowest floor.
+    floors: usize,
+    lowest_floor: i32,
 }
 
 impl Runs {
-    fn new() -> Runs {
+    fn new(depth: Option<i32>) -> Runs {
         Runs {
             open: [None; 256],
             above: [15; 256],
             done: Vec::with_capacity(256 * 8),
+            depth,
+            ground: [false; 256],
+            floor: [i32::MIN; 256],
+            floors: 0,
+            lowest_floor: i32::MAX,
         }
+    }
+
+    /// Whether every column has its floor at `y` or above: nothing below is scanned.
+    fn all_floored_above(&self, y: i32) -> bool {
+        self.floors == 256 && y <= self.lowest_floor
     }
 
     /// The block at `y` of a column.
     fn step(&mut self, names: &Names, column: usize, block: Block, y: i32) {
-        let (Some(open), Some(above)) = (self.open.get_mut(column), self.above.get_mut(column))
-        else {
+        let (Some(open), Some(above), Some(ground), Some(floor)) = (
+            self.open.get_mut(column),
+            self.above.get_mut(column),
+            self.ground.get_mut(column),
+            self.floor.get_mut(column),
+        ) else {
             return;
         };
+        if y < *floor {
+            return;
+        }
+        if !*ground
+            && let Some(depth) = self.depth
+            && !names.is_above_ground(block.state)
+        {
+            *ground = true;
+            // Under a roof (the nether's) every block is scanned.
+            if *above & 15 > 0 {
+                *floor = y.saturating_sub(depth);
+                self.floors += 1;
+                self.lowest_floor = self.lowest_floor.min(*floor);
+            }
+        }
         let same = open.is_some_and(|r| {
             r.state == block.state && (r.biome == block.biome || names.is_air(r.state))
         });
@@ -124,6 +162,8 @@ pub struct Lod {
     /// `x * 16 + z`; `None` while the chunk is missing.
     chunks: [Option<Vec<(u32, u32)>>; CHUNKS * CHUNKS],
     points: Vec<Point>,
+    /// See [`Lod::below_ground`].
+    depth: Option<i32>,
 }
 
 impl Lod {
@@ -137,7 +177,16 @@ impl Lod {
             mapping: Vec::new(),
             chunks: Default::default(),
             points: Vec::new(),
+            depth: None,
         }
+    }
+
+    /// Columns end `depth` blocks below their ground (the highest block that is not air, water
+    /// or what grows in water) where it is under the sky: the run there goes on to the bottom
+    /// of the world, as the fast builders of other servers do. Caves deep down cannot be seen
+    /// from far away, and the section takes a fraction of the points and bytes.
+    pub fn below_ground(&mut self, depth: u16) {
+        self.depth = Some(i32::from(depth));
     }
 
     /// The chunks of the section (all 16, whether they exist or not).
@@ -177,9 +226,9 @@ impl Lod {
         };
         let top = self.height.max_y.min(chunk.max_y());
         let bottom = self.height.min_y.max(chunk.min_y);
-        let mut runs = Runs::new();
+        let mut runs = Runs::new(self.depth);
         let mut y = top;
-        while y > bottom {
+        while y > bottom && !runs.all_floored_above(y) {
             y -= 1;
             let Some(layer) = chunk.layer(y) else {
                 continue;
@@ -464,6 +513,26 @@ mod tests {
             .collect();
         assert_eq!(shape, [(11, 5, 15), (1, 4, 15), (4, 0, 15)]);
         assert!(lod.encode(0).is_ok());
+    }
+
+    #[test]
+    fn columns_end_below_the_ground() {
+        let mut lod = Lod::new(
+            Section::of_chunk(0, 0),
+            Height {
+                min_y: 0,
+                max_y: 16,
+            },
+        );
+        lod.below_ground(0);
+        let chunk = Chunk::decode(&chunk_record(), lod.names())
+            .map_err(|_| ())
+            .unwrap_or_else(|()| panic!("decodes"));
+        lod.add(&chunk);
+        let column = lod.points_at(16 + 3, 7).unwrap_or_default();
+        let shape: Vec<(u32, u32)> = column.iter().map(|p| (p.height, p.bottom)).collect();
+        // The grass block goes on to the bottom: the stone below it is not scanned.
+        assert_eq!(shape, [(11, 5), (5, 0)]);
     }
 
     #[test]

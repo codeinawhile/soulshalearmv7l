@@ -1,8 +1,8 @@
 //! Distant terrain for players with the Distant Horizons client mod: its clients ask for the
 //! terrain far beyond the view distance, section by section (4×4 chunks), and this plugin
-//! answers from the chunks the world has, loaded or saved. It never loads, generates or
-//! changes a chunk: sections nobody generated stay empty, and nothing it does changes what a
-//! session replay compares.
+//! answers from the chunks the world has, loaded or saved. The chunks a requested section
+//! misses it has the world generate (`generate`), as players' chunks are, after them and
+//! within its limits; it never changes a chunk.
 //!
 //! Work happens on the plugin's own threads ([`service`]), bounded per player and in total;
 //! players without the mod cost nothing.
@@ -19,8 +19,11 @@ use std::time::Duration;
 use soulshale_plugin::prelude::*;
 use soulshale_plugin::{Concurrent, ConcurrentPlugin, Config};
 
-use crate::service::{Service, Settings};
+use crate::service::{Generation, Service, Settings};
 use crate::wire::{CHANNEL, SessionConfig, plan};
+
+/// Blocks below the ground sent without `underground`.
+const GROUND_DEPTH: u16 = 16;
 
 /// An integer setting within its bounds; the default (with a warning) otherwise.
 fn int(config: Config, key: &str, range: std::ops::RangeInclusive<i32>, default: i32) -> i32 {
@@ -51,7 +54,7 @@ fn read_settings(config: Config) -> Settings {
             bounds_x: 0,
             bounds_z: 0,
             bounds_radius: 0,
-            request_rate: int(config, "requests-per-player", 1..=100, 8),
+            request_rate: int(config, "requests-per-player", 1..=100, 20),
             updates: config.bool_or("updates", true),
             update_distance: int(config, "update-radius", 16..=4096, 128),
             sync: config.bool_or("sync", true),
@@ -59,10 +62,16 @@ fn read_settings(config: Config) -> Settings {
             sync_rate: int(config, "sync-requests-per-player", 1..=100, 4),
             bandwidth: int(config, "bandwidth", 0..=1_000_000, 500),
         },
-        threads: count("threads", 1..=16, 1),
-        queue: count("queue", 16..=4096, 64),
+        threads: count("threads", 1..=16, 2),
+        queue: count("queue", 16..=4096, 256),
         update_interval: Duration::from_secs(u64::from(seconds.unsigned_abs())),
         debug: config.bool_or("debug", false),
+        depth: (!config.bool_or("underground", false)).then_some(GROUND_DEPTH),
+        generation: config.bool_or("generate", true).then(|| Generation {
+            rate: int(config, "generate-chunks-per-second", 1..=1000, 32).unsigned_abs(),
+            per_player: count("generate-sections-per-player", 1..=100, 4),
+            queue: count("generate-sections", 1..=1024, 16),
+        }),
     }
 }
 
