@@ -130,17 +130,19 @@ pub(super) fn spawn_drops(
             soulshale_game::gameplay_events::fire_player_stats(level, entities, id);
         }
     }
-    // Where Paper's tracker sends the motion: after the deaths.
-    for effect in effects {
-        if let Effect::DyingVelocity { player, velocity } = *effect {
-            soulshale_game::survival::dying_velocity(entities, player, velocity);
-        }
-    }
-    // Then the dead player's `broadcastChanges`: the slots its drops emptied
-    // (`PlayerInventorySlotChangeEvent`), before its equipment check.
+    // The dead player's `broadcastChanges` (`ServerPlayer.tick`): the slots its drops emptied
+    // (`PlayerInventorySlotChangeEvent`).
     for effect in effects {
         if let Effect::DeathStats(id) = *effect {
             soulshale_game::player::sync_inventory(entities, id);
+        }
+    }
+    // Then where Paper's tracker sends the motion (`ServerEntity.sendChanges` after the entity
+    // ticks), before the equipment check of `doTick`: a death from a packet or a plugin's call
+    // shows the slots first on Paper.
+    for effect in effects {
+        if let Effect::DyingVelocity { player, velocity } = *effect {
+            soulshale_game::survival::dying_velocity(entities, player, velocity);
         }
     }
 }

@@ -447,12 +447,12 @@ impl StuckArrows {
         *self == StuckArrows::default()
     }
 
-    fn countdown(count: &mut u16, time: &mut i16) -> bool {
+    fn countdown(count: &mut i32, time: &mut i16) -> bool {
         if *count == 0 {
             return false;
         }
         if *time <= 0 {
-            *time = 20 * (30 - i16::try_from(*count).unwrap_or(i16::MAX).min(30));
+            *time = 20 * (30 - i16::try_from((*count).min(30)).unwrap_or(30));
         }
         *time -= 1;
         if *time <= 0 {

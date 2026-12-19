@@ -451,7 +451,10 @@ pub(super) fn entity_set(
     if prop == p::GLOWING {
         return set_glowing(w.0.entities_mut(), id, on);
     }
+    // An armor stand keeps `Invulnerable` as its entity flag, as the other mobs do.
+    let stand_flag = prop == p::INVULNERABLE && w.0.entities().mob(id).is_some();
     if let Some(key) = decor_key(prop)
+        && !stand_flag
         && decor_like(w.0.entities(), id)
     {
         return set_decor_flag(
@@ -468,10 +471,8 @@ pub(super) fn entity_set(
     match prop {
         // `setNoGravity`, `setInvisible`: the shared flags (an invisibility effect sets the
         // latter again when the effects change, as in Vanilla).
-        // `setCustomNameVisible` of a player or mob: the flag its data and NBT show.
-        p::NO_GRAVITY | p::INVISIBLE | p::CUSTOM_NAME_VISIBLE
-            if prop != p::CUSTOM_NAME_VISIBLE || is_player || is_mob =>
-        {
+        // `setCustomNameVisible` of any other entity: the flag its data and NBT show.
+        p::NO_GRAVITY | p::INVISIBLE | p::CUSTOM_NAME_VISIBLE => {
             if prop == p::INVISIBLE
                 && let Some(m) = w.0.entities_mut().mob_mut(id)
             {

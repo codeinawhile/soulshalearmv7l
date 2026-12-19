@@ -199,7 +199,11 @@ fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
 /// synced to the entity's viewers.
 fn set_stuck(ents: &mut Entities, id: EntityId, p: u32, v: &Value) -> Result<()> {
     let value = whole(v)?;
-    let count = || u16::try_from(value).map_err(|_| status::INVALID_ARGUMENT);
+    let count = || {
+        Some(value)
+            .filter(|c| *c >= 0)
+            .ok_or(status::INVALID_ARGUMENT)
+    };
     let time = || {
         i16::try_from(value)
             .ok()
