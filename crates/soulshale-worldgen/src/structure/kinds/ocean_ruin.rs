@@ -433,6 +433,11 @@ impl StructurePiece for OceanRuinPiece {
         &mut self.template.base
     }
 
+    /// Every placement moves the piece to the ocean floor.
+    fn height_settled(&self) -> bool {
+        false
+    }
+
     /// `addAdditionalSaveData`.
     fn additional_save_data(&self) -> Option<Compound> {
         let biome_type = match self.shared.temp {

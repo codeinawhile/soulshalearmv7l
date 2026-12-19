@@ -34,6 +34,12 @@ answers through default methods; each is made only when chosen:
   that type.
 - `.existing_block_entities()`: `Population::existing()` lists the block entities the areas hold
   (type, position, network NBT); the server copies them out for every call.
+
+In the populate step, `GenChunkView::structures()` lists the boxes (lowest and highest block) of
+the structure pieces that reach the area, also in its chunks whose structures the server
+places later, so a generator can keep its trees and rocks out of villages and outposts
+(`soulshale.slots` 1.12). A piece that settles on the ground only when it is placed (a temple,
+an igloo, a shipwreck) reaches over the world's whole height until then. It is empty in other steps and without the built-in structures.
 - `.spawn()`: `spawn` names the column where the spawn search of a new world starts (Vanilla's
   generator origin, the role of Bukkit's `getFixedSpawnLocation`), for example dry land the
   generator knows of. The server searches that chunk first, then the chunks around it, for a

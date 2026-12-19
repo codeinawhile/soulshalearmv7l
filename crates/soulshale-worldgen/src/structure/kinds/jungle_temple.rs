@@ -349,6 +349,10 @@ impl StructurePiece for JungleTemplePiece {
         &mut self.scattered.base
     }
 
+    fn height_settled(&self) -> bool {
+        self.scattered.height_position >= 0
+    }
+
     /// `addAdditionalSaveData`.
     fn additional_save_data(&self) -> Option<Compound> {
         Some(

@@ -208,6 +208,13 @@ pub trait StructurePiece: Any + Send + Sync + fmt::Debug {
         None
     }
 
+    /// Whether the height of [`Self::bounding_box`] is final. Pieces that settle on the ground
+    /// when they are placed (temples, swamp huts, igloos, shipwrecks, ocean ruins) say `false`
+    /// until then: their box stands at a placeholder height before.
+    fn height_settled(&self) -> bool {
+        true
+    }
+
     /// `getBoundingBox()`.
     fn bounding_box(&self) -> &BoundingBox {
         &self.base().bounding_box

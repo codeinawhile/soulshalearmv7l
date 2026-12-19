@@ -65,7 +65,8 @@
 # the host's position.
 # 200: + per-chunk feature factors (`ChunkGenerator::feature_factors`): their C callback and the
 # write to the host's output array.
-"crates/soulshale-plugin" = 200
+# 201: + the read of a populate area's structure boxes (`GenChunkView::structures`).
+"crates/soulshale-plugin" = 201
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list

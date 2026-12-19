@@ -446,6 +446,9 @@ typedef uint64_t SoulItemStack;
 typedef struct SoulItems_AdvancementRequirement { const SoulAdvancementRequirement *ptr; size_t len; } SoulItems_AdvancementRequirement;
 
 /** An array the caller passes. */
+typedef struct SoulItems_BlockBox { const SoulBlockBox *ptr; size_t len; } SoulItems_BlockBox;
+
+/** An array the caller passes. */
 typedef struct SoulItems_BlockChange { const SoulBlockChange *ptr; size_t len; } SoulItems_BlockChange;
 
 /** An array the caller passes. */
@@ -10355,6 +10358,15 @@ struct SoulGenChunk {
      * has none.
      */
     SoulItemsMut_u32 biomes;
+    /**
+     * Since 1.12. The boxes of the structure pieces that reach the area in the
+     * populate step: what the built-in features step places there, also in chunks of
+     * the area it has not decorated yet (pieces of starts more than 8 chunks from the
+     * centre are left out). A piece that settles on the ground only when it is placed
+     * (a temple, an igloo, a shipwreck) reaches over the world's whole height until then. Empty in other steps and without built-in `STRUCTURES`.
+     * Records that end before this field have none.
+     */
+    SoulItems_BlockBox structures;
 };
 
 /**
@@ -14755,7 +14767,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 11
+#define SOUL_SLOTS_MINOR 12
 struct SoulSlots {
     uint32_t size;
     uint16_t major;

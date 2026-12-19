@@ -476,20 +476,55 @@ impl PluginGenerator {
     fn populate(&self, targets: &mut [ProtoChunk], neighbours: &mut Neighbours<'_>) {
         let order: Vec<ChunkPos> = targets.iter().map(|t| t.pos).collect();
         let sizes = arrange_apart(targets, |t| t.pos);
-        self.populate_groups(targets, &sizes, neighbours);
+        let structures: Vec<Vec<abi::BlockBox>> = targets
+            .iter()
+            .map(|t| self.structure_boxes(t.pos, targets, neighbours))
+            .collect();
+        self.populate_groups(targets, &sizes, &structures, neighbours);
         targets.sort_by_key(|t| order.iter().position(|&p| p == t.pos));
     }
 
-    /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each.
+    /// The boxes of the structure pieces that reach the populate area of `center`, when the
+    /// built-in features step places structures.
+    fn structure_boxes(
+        &self,
+        center: ChunkPos,
+        targets: &[ProtoChunk],
+        neighbours: &Neighbours<'_>,
+    ) -> Vec<abi::BlockBox> {
+        let mut pieces = Vec::new();
+        if feature_steps(self.built_in_steps()).is_some_and(|s| s.structures)
+            && let Some(built_in) = &self.built_in
+        {
+            built_in.structure_pieces(center, 1, targets, neighbours, &mut pieces);
+        }
+        let corner = |p: BlockPos| abi::BlockPos {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        };
+        pieces
+            .into_iter()
+            .map(|(min, max)| abi::BlockBox {
+                min: corner(min),
+                max: corner(max),
+            })
+            .collect()
+    }
+
+    /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each;
+    /// `structures` holds the structure boxes of each target.
     fn populate_groups(
         &self,
         targets: &mut [ProtoChunk],
         sizes: &[usize],
+        structures: &[Vec<abi::BlockBox>],
         neighbours: &mut Neighbours<'_>,
     ) {
         let area = Area::new(1, &self.world);
         let air = u32::from(self.world.air);
         let count = self.world.biomes.len();
+        let mut structures = structures.iter();
         for group in runs_mut(targets, sizes) {
             let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
@@ -516,7 +551,11 @@ impl PluginGenerator {
             let records: Vec<GenChunk> = group
                 .iter()
                 .zip(blocks.iter_mut().zip(biomes.iter_mut()))
-                .map(|(t, (b, q))| area.record(t.pos, Some(b), q))
+                .zip(structures.by_ref())
+                .map(|((t, (b, q)), boxes)| GenChunk {
+                    structures: abi::Items::new(boxes),
+                    ..area.record(t.pos, Some(b), q)
+                })
                 .collect();
             let mut entities = std::collections::BTreeMap::<ChunkPos, Vec<Tag>>::new();
             let mut tiles = std::collections::BTreeMap::<ChunkPos, TileChanges>::new();
@@ -755,6 +794,19 @@ impl ChunkGenerator for PluginGenerator {
             built_in.set_structure_hook(hook);
         }
     }
+
+    fn structure_pieces(
+        &self,
+        center: ChunkPos,
+        radius: u32,
+        targets: &[ProtoChunk],
+        neighbours: &Neighbours<'_>,
+        out: &mut Vec<(BlockPos, BlockPos)>,
+    ) {
+        if let Some(built_in) = &self.built_in {
+            built_in.structure_pieces(center, radius, targets, neighbours, out);
+        }
+    }
 }
 
 /// The plugin's biomes for the built-in parts of its world ([`PluginGenerator::share_biomes`]);
@@ -905,6 +957,7 @@ impl Area {
                 ptr: biomes.as_mut_ptr(),
                 len: biomes.len(),
             },
+            structures: abi::Items::EMPTY,
         }
     }
 

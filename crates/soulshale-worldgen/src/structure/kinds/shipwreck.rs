@@ -213,6 +213,10 @@ impl StructurePiece for ShipwreckPiece {
         &mut self.template.base
     }
 
+    fn height_settled(&self) -> bool {
+        self.height_adjusted
+    }
+
     /// `addAdditionalSaveData`.
     fn additional_save_data(&self) -> Option<Compound> {
         Some(

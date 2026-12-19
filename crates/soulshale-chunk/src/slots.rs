@@ -730,6 +730,24 @@ pub trait ChunkGenerator: Send + Sync {
     /// starts; generators without structures (and wrappers that pass it on) keep the default.
     fn set_structure_hook(&self, _hook: Arc<dyn StructureHook>) {}
 
+    /// Pushes the box (lowest and highest block) of every structure piece that reaches the
+    /// chunks within `radius` of `center` to `out`: what the features step places there, also
+    /// in those chunks it has not decorated yet; a piece that settles on the ground only when it
+    /// is placed (a temple, an igloo) reaches over the world's whole height until then. For a
+    /// step past
+    /// [`ChunkStatus::StructureReferences`]; `targets` and `neighbours` are the step's, and the
+    /// pieces of starts in chunks outside them are left out. Generators without structures keep
+    /// the default (none).
+    fn structure_pieces(
+        &self,
+        _center: ChunkPos,
+        _radius: u32,
+        _targets: &[ProtoChunk],
+        _neighbours: &Neighbours<'_>,
+        _out: &mut Vec<(BlockPos, BlockPos)>,
+    ) {
+    }
+
     /// Makes `biomes` the generator's biome source where it asks one beyond a chunk's own
     /// biomes (structure biome checks, carvers, `/locate biome`): Bukkit's custom biome source
     /// of a plugin generator. Once before the first chunk; other generators keep the default.

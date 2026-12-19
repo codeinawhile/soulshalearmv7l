@@ -1,4 +1,4 @@
-abi 1.11
+abi 1.12
 type GeneratorCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,instance:*mut*mutc_void,)->Status
 type GeneratorDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type GeneratorStepsFn = unsafeextern"C"fn(instance:*mutc_void,out:*mutGenStepMask)->Status
@@ -53,7 +53,7 @@ struct GenStepMask size=12 align=4
   size: u32 @0
   built_in: u32 @4
   plugin: u32 @8
-struct GenChunk size=56 align=8
+struct GenChunk size=72 align=8
   size: u32 @0
   x: i32 @4
   z: i32 @8
@@ -62,6 +62,7 @@ struct GenChunk size=56 align=8
   height: u32 @20
   blocks: ItemsMut<u32> @24
   biomes: ItemsMut<u32> @40
+  structures: Items<BlockBox> @56
 struct GenBlockEntity size=56 align=8
   size: u32 @0
   area: u32 @4

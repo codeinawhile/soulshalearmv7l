@@ -772,6 +772,9 @@ static void conf_fill_GenChunk(ConfCall *c, SoulGenChunk *r) {
     r->blocks.ptr = e6; r->blocks.len = conf_count(c, 4); }
     { uint32_t *e8 = (uint32_t *)conf_alloc(c, 4 * sizeof *e8);
     r->biomes.ptr = e8; r->biomes.len = conf_count(c, 4); }
+    { SoulBlockBox *e10 = (SoulBlockBox *)conf_alloc(c, 1 * sizeof *e10);
+    conf_fill_BlockBox(c, &e10[0]);
+    r->structures.ptr = e10; r->structures.len = conf_count(c, 1); }
 }
 static void conf_fill_GeneratorSpec(ConfCall *c, SoulGeneratorSpec *r) {
     memset(r, 0, sizeof *r);
