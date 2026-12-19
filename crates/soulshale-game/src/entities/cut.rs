@@ -193,33 +193,15 @@ impl Entities {
         }
     }
 
-    /// Whether the record of `chunk` is marked as changed by itself (not through one of its
-    /// entities).
-    pub(crate) fn cut_chunk_marked(&self, chunk: ChunkPos) -> bool {
-        self.cut.chunks.contains(&chunk)
-            || self.store.sections().members_changed_in(chunk.x, chunk.z)
-    }
-
-    /// The entities `loaded` of a chunk are loaded from its record and equal what it holds;
-    /// the chunk's own mark stays if it was `marked` before (an entity moved into it while
-    /// its record was still loading). A record its load `changed` (a duplicate UUID dropped,
-    /// an entity that lies in another chunk) no longer equals the chunk: it is marked.
-    pub(crate) fn cut_loaded(
-        &mut self,
-        chunk: ChunkPos,
-        loaded: &[EntityId],
-        marked: bool,
-        changed: bool,
-    ) {
-        if changed {
-            self.cut.chunks.insert(chunk);
-        }
-        if marked || changed {
-            for &id in loaded {
-                self.cut_clean_entity(id);
-            }
-        } else {
-            self.cut_written(chunk, loaded);
+    /// The entities `loaded` of a chunk are loaded from its record. Their marks go, the
+    /// chunk's stays until a record round or a cut writes it: the load may change what a full
+    /// write would write (legacy fields the upgrade keeps, a duplicate UUID dropped, an entity
+    /// that lies in another chunk, a record it cannot read), so the record as loaded is not
+    /// yet what the journal must hold.
+    pub(crate) fn cut_loaded(&mut self, chunk: ChunkPos, loaded: &[EntityId]) {
+        self.cut.chunks.insert(chunk);
+        for &id in loaded {
+            self.cut_clean_entity(id);
         }
     }
 

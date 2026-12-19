@@ -58,9 +58,11 @@ drops them.
 4. POI and the chunk capture follow as before. Dense chunks being generated are packed by their
    encode job on the pool, not on the tick.
 
-Loading a chunk's entities clears their marks: they equal the record. A chunk that was marked
-before its entities loaded keeps the mark, because an entity moved in meanwhile. A chunk whose
-entities unload is written and cleared.
+Loading a chunk's entities or block entities clears the entities' marks but marks the chunk: the
+load can change what a full write would write (legacy fields the upgrade keeps, text in another
+form, items a loot table replaces, a duplicate UUID, an entity lying in another chunk), so the
+record as loaded is not yet what the journal must hold. The record round or the cut writes it
+once. A chunk whose entities unload is written and cleared.
 
 ## Record rounds
 
