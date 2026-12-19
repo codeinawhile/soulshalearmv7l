@@ -45,6 +45,7 @@
 //!   disables the plugin.
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
+mod color;
 mod command;
 mod container;
 mod ctx;
@@ -57,17 +58,22 @@ mod item;
 mod key;
 mod load;
 mod menu;
+pub mod nbt;
 pub mod network;
 mod owner_local;
+pub mod packets;
 mod player;
+mod props;
 pub mod raw;
 pub mod scheduler;
 pub mod server;
 pub mod slots;
 mod text;
 mod value;
+pub mod view;
 mod world;
 
+pub use color::Color;
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
 pub use container::Container;
 pub use ctx::{Ctx, Owner};
@@ -76,18 +82,22 @@ pub use data::{
     provide_service, registry_entries, registry_entry, registry_tags, server_rule, tag_entries,
     withdraw_service,
 };
-pub use entity::{EntityMut, Goal};
+pub use entity::{Damage, EntityMut, Goal};
 pub use entry::{Concurrent, Mode, Serialized};
 pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, EventKind, ItemRef};
-pub use item::ItemStack;
+pub use item::{
+    AttributeModifier, Consumable, ConsumeEffect, CustomModelData, Effect, Equippable, Food,
+    ItemMeta, ItemStack, Operation, Potion, Profile, Rarity, SlotGroup, UseAnimation,
+};
 pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
 pub use menu::{
     LockedSlots, Menu, MenuTarget, Offer, OpenMenu, merchant_offers, set_merchant_offers,
 };
 pub use owner_local::OwnerLocal;
-pub use player::{Player, PlayerMut};
+pub use player::{OfflinePlayer, Player, PlayerMut};
+pub use props::{Action, PropValue};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;
@@ -97,15 +107,16 @@ pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHan
 pub use soulshale_keys as keys;
 pub use text::Text;
 pub use value::Value;
+pub use view::{EquipmentSlot, FakeEntity, PlayerView, TabEntry};
 pub use world::{BlockState, ChunkCapture, World, WorldMut};
 
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
-        ArgType, BlockPos, Command, ConcurrentPlugin, Container, Ctx, Error, ItemStack, Key, Load,
-        Location, LockedSlots, Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result,
-        Text, Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _, prop, scheduler,
-        text,
+        ArgType, BlockPos, Color, Command, ConcurrentPlugin, Container, Ctx, Error, ItemMeta,
+        ItemStack, Key, Load, Location, LockedSlots, Menu, Owner, PermissionDefault, Player,
+        PlayerView, Plugin, Priority, Result, Text, Uuid, Value, Vec3, World, WorldHandle, event,
+        event::Event as _, prop, scheduler, text,
     };
 }
 

@@ -8,10 +8,25 @@ An `ItemStack` is a handle to a stack the server keeps for the plugin; dropping 
 releases it. Changes go to that stack only: put it into an inventory or menu to show it.
 
 ```rust
-let coin = ItemStack::of("minecraft:gold_nugget", 5)?
-    .with_name(&text!("<yellow>Coin"))?;
-coin.set_component("minecraft:enchantment_glint_override", "true")?;
+let sword = ItemStack::of("minecraft:diamond_sword", 1)?.with(
+    &ItemMeta::new()
+        .name(text!("<gold>Excalibur"))
+        .lore([Text::plain("Pulled from a stone")])
+        .enchant("minecraft:sharpness", 5)
+        .unbreakable()
+        .hide("minecraft:enchantments"),
+)?;
 ```
+
+`ItemMeta` sets data components the way Paper's `ItemMeta` does, in the form Vanilla saves them:
+name, item name and lore (`Text`), enchantments and stored enchantments, glint,
+`CustomModelData` (floats, flags, strings, colours), unbreakable, `AttributeModifier`s (slot
+group, hidden or replaced tooltip line), a head's `Profile` (name, id or `textures` value),
+`Potion` contents with `Effect`s, dye `Color`, tooltip (hide all or single components, style),
+model, rarity, stack size, durability and damage, repair cost, `Food`, `Consumable` (with
+`ConsumeEffect`s) and `Equippable`. `component(name, snbt)` and `remove(name)` cover any other
+component. `stack.with(&meta)` or `stack.apply(&meta)` puts them on a stack; the server checks
+each value as Vanilla's codec reads it.
 
 - `kind`, `count`, `set_count`, `same` (same item and components, counts aside).
 - Data components by name as SNBT: `component("minecraft:custom_name")`, `set_component`.
@@ -131,6 +146,11 @@ slots of menus over the container and the comparator signal; hoppers still merge
 item's own size, and lowering it shortens no stack. It lives in memory only and is gone when the
 block entity unloads. Other holders give `UNSUPPORTED`.
 
+Since 1.8 `slot_contents` and `set_slot_contents` read and write the same slots as `slots` and
+`set_slots` with one `SlotContent` record per slot: a stack without component changes is its
+item's protocol id and count alone, so it costs no handle, no text and no release; any other
+stack comes and goes as a handle.
+
 `offers` and `set_offers` read and replace a merchant's trades as `MerchantOffer` records (price
 stacks, result, uses, demand, ...): a villager's or wandering trader's (`ENTITY`), or those of a
 player's open merchant menu (`MENU`, a plugin merchant to change them). Players trading with it
@@ -141,6 +161,9 @@ see the new offers at once.
 Since `soulshale.players` 1.4 a plugin can show a single player something else than the world
 holds, as Paper's `Player.send…Change` methods do. Nothing of it changes the world: the next
 real change, or the chunk sent again, shows the world's state again.
+In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packets.md#client-views)):
+`block`/`blocks`, `sign` (`view::Sign`), `equipment` (`view::Equipment`), and
+`Player::set_list_name`/`set_list_order`.
 
 - `send_block_changes` shows other block states (up to 4096 per call, grouped per section);
   `send_sign` shows a sign's text, front and back, colour and glow, also on a sign that only
@@ -162,7 +185,25 @@ real change, or the chunk sent again, shows the world's state again.
 
 Since `soulshale.players` 1.15, `known` lists every player with saved data in the default world
 (Bukkit's `getOfflinePlayers`) with the name the user cache, operator, whitelist or ban lists
-know, in one call.
+know, in one call. Since 1.21 each entry also says when the server last saw the player: now
+for an online one, else its last login the user cache keeps (a month), 0 when unknown.
+`find_known` finds one player by name the same way (Bukkit's `getOfflinePlayerIfCached`):
+online players first, then the user cache, operator, whitelist and ban lists, without a request
+to Mojang. The Rust SDK has both as `OfflinePlayer::all` and `OfflinePlayer::find`.
+
+## Profiles and skins
+
+Since `soulshale.players` 1.21, `lookup_profile` completes the profile of any player by name,
+UUID or both (Paper's `PlayerProfile.complete`) and answers it as the session server's JSON
+object `{"id", "name", "properties"}`, the format `set_profile` takes. Online players and the
+user cache answer first. In online mode the account service resolves an unknown name and the
+session server an unknown UUID and, with `profile_flag::TEXTURES`, the skin (`textures`). In
+offline mode a name gets its offline UUID and nothing is requested. The server caches the answers
+(six hours, ten minutes for unknown accounts) and rate-limits the requests of all plugins
+together (`LIMIT` when exceeded). A lookup waits for Mojang, so it is called from a background
+task or a plugin's own thread; elsewhere it fails with `WRONG_OWNER`, unless
+`profile_flag::CACHED` restricts it to what the server knows already. In the Rust SDK:
+`OfflinePlayer::lookup(name, flags)` and `OfflinePlayer::profile(flags)`.
 
 ## When players played
 

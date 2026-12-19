@@ -44,7 +44,7 @@ pub enum StoreKind {
     },
     /// A number at a path.
     Data {
-        target: DataTarget,
+        target: DataTarget<'static>,
         path: NbtPath,
         ty: NumType,
         scale: f64,
@@ -70,6 +70,23 @@ pub fn score_store(holder: &str, objective: &str, result: bool) -> Callback {
         },
         result,
     }))
+}
+
+/// The callback of `execute store result|success storage <id> <path> <type> <scale>`: a
+/// storage target needs nothing of the run, so a function line makes it once.
+pub fn storage_store(args: &Args, ty: NumType, result: bool) -> Option<Callback> {
+    let Some(soulshale_command::ArgValue::Identifier(id)) = args.get("target") else {
+        return None;
+    };
+    Some(Callback::Store(Arc::new(Store {
+        kind: StoreKind::Data {
+            target: DataTarget::Storage(std::borrow::Cow::Owned(id.clone())),
+            path: args.nbt_path("path")?.clone(),
+            ty,
+            scale: args.double("scale").copied().unwrap_or(1.0),
+        },
+        result,
+    })))
 }
 
 /// `onResult` of a store callback.
@@ -533,7 +550,7 @@ fn store_modifier(
             }
         }
         StoreTarget::Data(_, ty) => StoreKind::Data {
-            target: data::target(args, "target", source, env)?,
+            target: data::target(args, "target", source, env)?.into_owned(),
             path: args
                 .nbt_path("path")
                 .ok_or_else(|| missing("path"))?

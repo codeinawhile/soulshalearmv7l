@@ -66,19 +66,27 @@ impl CommandStorage {
         self.entries.get(id)
     }
 
-    /// The compound of an id, taken out (an empty one if none); [`Self::set`] puts it back.
+    /// The compound of an id, taken out (an empty one if none); [`Self::set`] must put it
+    /// back, which also drops the entry left empty here.
     pub fn take(&mut self, id: &str) -> Compound {
-        self.entries.remove(id).unwrap_or_default()
+        self.entries
+            .get_mut(id)
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// `set`: an empty compound removes the id.
-    pub fn set(&mut self, id: String, data: Compound) {
-        self.dirty
-            .insert(soulshale_data::registry::split_identifier(&id).0.to_owned());
+    pub fn set(&mut self, id: &str, data: Compound) {
+        let namespace = soulshale_data::registry::split_identifier(id).0;
+        if !self.dirty.contains(namespace) {
+            self.dirty.insert(namespace.to_owned());
+        }
         if data.is_empty() {
-            self.entries.remove(&id);
+            self.entries.remove(id);
+        } else if let Some(slot) = self.entries.get_mut(id) {
+            *slot = data;
         } else {
-            self.entries.insert(id, data);
+            self.entries.insert(id.to_owned(), data);
         }
     }
 

@@ -22,6 +22,7 @@ pub mod commands;
 pub mod components;
 pub mod components_nbt;
 pub mod compress;
+pub mod entity_data_value;
 pub mod frame;
 pub mod ids;
 pub mod item;
@@ -34,6 +35,7 @@ pub mod shared;
 pub mod tap;
 pub mod text;
 pub mod types;
+pub mod value;
 
 pub use codec::{Decode, DecodeLimited, Encode, Error, Reader, Result};
 pub use shared::{Inbound, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue};

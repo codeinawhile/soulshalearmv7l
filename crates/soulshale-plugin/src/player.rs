@@ -1,7 +1,8 @@
 //! Players: [`Player`] for what any thread may do, [`PlayerMut`] on the player's owner.
 
 use soulshale_abi::players::{
-    ClientInfo, ParticleSpec, PlayerInfo, PlayerPosition, PlayerState, SoundSpec, TitleSpec,
+    ClientInfo, KnownPlayer, ParticleSpec, PlayerInfo, PlayerPosition, PlayerState, SoundSpec,
+    TitleSpec,
 };
 use soulshale_abi::{self as abi, Location, Uuid, Vec3};
 
@@ -9,6 +10,7 @@ use crate::ctx::Ctx;
 use crate::entity::EntityMut;
 use crate::error::Result;
 use crate::item::ItemStack;
+use crate::props::Props;
 use crate::raw;
 use crate::text::Text;
 
@@ -216,16 +218,40 @@ impl Player {
 }
 
 /// A player on the owner of the context: its movement state, statistics, advancements,
-/// inventory and menus; as an entity through [`PlayerMut::entity`].
+/// inventory and menus; as an entity through [`PlayerMut::entity`], whose methods it has too
+/// (`ctx.player(p).health()`).
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerMut<'c> {
     ctx: &'c Ctx<'c>,
     uuid: Uuid,
+    entity: EntityMut<'c>,
+}
+
+impl<'c> std::ops::Deref for PlayerMut<'c> {
+    type Target = EntityMut<'c>;
+
+    fn deref(&self) -> &EntityMut<'c> {
+        &self.entity
+    }
+}
+
+impl Props for PlayerMut<'_> {
+    fn prop(&self, prop: u32) -> Result<crate::Value> {
+        self.entity.get(prop)
+    }
+
+    fn set_prop(&self, prop: u32, value: &crate::Value) -> Result<()> {
+        self.entity.set(prop, value)
+    }
 }
 
 impl<'c> PlayerMut<'c> {
     pub(crate) fn new(ctx: &'c Ctx<'c>, uuid: Uuid) -> Self {
-        PlayerMut { ctx, uuid }
+        PlayerMut {
+            ctx,
+            uuid,
+            entity: EntityMut::new(ctx, uuid),
+        }
     }
 
     /// The player for calls from any thread.
@@ -235,7 +261,7 @@ impl<'c> PlayerMut<'c> {
 
     /// The player as an entity.
     pub fn entity(&self) -> EntityMut<'c> {
-        EntityMut::new(self.ctx, self.uuid)
+        self.entity
     }
 
     /// Its movement state as the server sees it.
@@ -311,5 +337,70 @@ impl<'c> PlayerMut<'c> {
     /// Its open menu: cursor, title, data slots, anvil and merchant.
     pub fn menu(&self) -> crate::menu::OpenMenu<'c> {
         crate::menu::OpenMenu::new(self.ctx, self.uuid)
+    }
+}
+
+/// A player the server has data of or knows by name, online or not (Bukkit's
+/// `OfflinePlayer`).
+#[derive(Clone, Copy, Debug)]
+pub struct OfflinePlayer {
+    /// Its UUID.
+    pub uuid: Uuid,
+    /// When the server last saw it in milliseconds since the Unix epoch: now when it is
+    /// online, else its last login the user cache keeps; 0 when unknown.
+    pub last_seen: i64,
+}
+
+impl OfflinePlayer {
+    fn of(k: &KnownPlayer) -> OfflinePlayer {
+        let covers = k.size as usize >= std::mem::offset_of!(KnownPlayer, last_seen) + 8;
+        OfflinePlayer {
+            uuid: k.player,
+            last_seen: if covers { k.last_seen } else { 0 },
+        }
+    }
+
+    /// The players of a `KnownPlayer` list with their names.
+    fn list(
+        call: impl FnOnce(&mut dyn FnMut(&KnownPlayer)) -> Result<()>,
+    ) -> Result<Vec<(OfflinePlayer, String)>> {
+        let mut players = Vec::new();
+        let names = raw::strings(|name| {
+            call(&mut |k| {
+                players.push(OfflinePlayer::of(k));
+                name(&k.name);
+            })
+        })?;
+        Ok(players.into_iter().zip(names).collect())
+    }
+
+    /// Every player with saved data in the default world, online ones included, each with its
+    /// name as the server knows it (empty when unknown).
+    pub fn all() -> Result<Vec<(OfflinePlayer, String)>> {
+        OfflinePlayer::list(|out| raw::players::known(out))
+    }
+
+    /// A player by name as the server knows it (online players, the user cache, operators,
+    /// whitelist and bans), with the name as it spells it; no request to the services.
+    pub fn find(name: &str) -> Result<(OfflinePlayer, String)> {
+        OfflinePlayer::list(|out| raw::players::find_known(name, out))?
+            .into_iter()
+            .next()
+            .ok_or_else(|| crate::Error::new(crate::ErrorCode::NotFound, "no player of that name"))
+    }
+
+    /// Its profile completed (`soulshale.players` `lookup_profile` by UUID): the session
+    /// server's JSON object `{"id", "name", "properties"}`. With
+    /// [`profile_flag::TEXTURES`](abi::players::profile_flag::TEXTURES) it carries the skin.
+    /// Waits for Mojang's services: call it from a background task or an own thread, or pass
+    /// [`profile_flag::CACHED`](abi::players::profile_flag::CACHED).
+    pub fn profile(&self, flags: u32) -> Result<String> {
+        raw::players::lookup_profile("", self.uuid, flags)
+    }
+
+    /// The profile of any name (`lookup_profile` by name), as [`OfflinePlayer::profile`]: in
+    /// online mode the account service resolves a name the server does not know.
+    pub fn lookup(name: &str, flags: u32) -> Result<String> {
+        raw::players::lookup_profile(name, Uuid::from_u128(0), flags)
     }
 }

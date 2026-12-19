@@ -559,7 +559,8 @@ pub fn teleport(
     let count = i32::try_from(targets.len()).unwrap_or(i32::MAX);
     match &destination {
         Destination::Entity(to) => {
-            let message = match targets.as_slice() {
+            // Like Vanilla's feedback supplier: a silent source never builds the message.
+            let message = (!source.silent).then(|| match targets.as_slice() {
                 [one] => Component::translatable(
                     "commands.teleport.success.entity.single",
                     vec![one.display(global), to.display(global)],
@@ -568,42 +569,10 @@ pub fn teleport(
                     "commands.teleport.success.entity.multiple",
                     vec![Arg::Int(count), Arg::from(to.display(global))],
                 ),
-            };
+            });
             let Some((pos, y_rot, x_rot)) = to.place else {
                 // The destination is in another world: its place is read there.
-                let (uuid, world, source) = (to.uuid, to.world, source.clone());
-                super::entities_cmd::on_level(env, world, move |level, global, frame, _| {
-                    let Some(place) = super::select::find_uuid(&level.entities, uuid)
-                        .and_then(|id| level.entities.store.get(id))
-                        .map(|e| (e.pos(), e.rot()))
-                    else {
-                        source.send_failure(
-                            global,
-                            Component::translatable("commands.teleport.invalidPosition", vec![]),
-                        );
-                        return;
-                    };
-                    let (pos, rot) = place;
-                    if !in_spawnable_bounds(pos) {
-                        source.send_failure(
-                            global,
-                            Component::translatable("commands.teleport.invalidPosition", vec![]),
-                        );
-                        return;
-                    }
-                    for target in &targets {
-                        move_to_world(
-                            global,
-                            frame,
-                            target,
-                            world,
-                            pos,
-                            Some((rot.y_rot, rot.x_rot)),
-                            Some(soulshale_abi::events::teleport_cause::COMMAND),
-                        );
-                    }
-                    source.send_success(global, message, true);
-                });
+                teleport_to_remote(env, source, targets, to, message);
                 return Ok(count);
             };
             for target in &targets {
@@ -640,7 +609,9 @@ pub fn teleport(
                     }
                 }
             }
-            source.send_success(global, message, true);
+            if let Some(message) = message {
+                source.send_success(global, message, true);
+            }
         }
         Destination::Position {
             coordinates,
@@ -692,6 +663,9 @@ pub fn teleport(
                     soulshale_abi::events::teleport_cause::COMMAND,
                 )?;
             }
+            if source.silent {
+                return Ok(count);
+            }
             let coords = [pos.x, pos.y, pos.z].map(|v| Arg::String(format_double(v)));
             let message = if let [one] = targets.as_slice() {
                 let mut args = vec![Arg::from(one.display(global))];
@@ -706,6 +680,52 @@ pub fn teleport(
         }
     }
     Ok(count)
+}
+
+/// `tp` to an entity of another world: its place is looked up on that world's thread, the
+/// targets move there and the feedback (`message`) follows from there.
+fn teleport_to_remote(
+    env: &mut super::Env<'_>,
+    source: &CommandSource,
+    targets: Vec<Target>,
+    to: &Target,
+    message: Option<Component>,
+) {
+    let (uuid, world, source) = (to.uuid, to.world, source.clone());
+    super::entities_cmd::on_level(env, world, move |level, global, frame, _| {
+        let Some(place) = super::select::find_uuid(&level.entities, uuid)
+            .and_then(|id| level.entities.store.get(id))
+            .map(|e| (e.pos(), e.rot()))
+        else {
+            source.send_failure(
+                global,
+                Component::translatable("commands.teleport.invalidPosition", vec![]),
+            );
+            return;
+        };
+        let (pos, rot) = place;
+        if !in_spawnable_bounds(pos) {
+            source.send_failure(
+                global,
+                Component::translatable("commands.teleport.invalidPosition", vec![]),
+            );
+            return;
+        }
+        for target in &targets {
+            move_to_world(
+                global,
+                frame,
+                target,
+                world,
+                pos,
+                Some((rot.y_rot, rot.x_rot)),
+                Some(soulshale_abi::events::teleport_cause::COMMAND),
+            );
+        }
+        if let Some(message) = message {
+            source.send_success(global, message, true);
+        }
+    });
 }
 
 /// Moves a target of another world than the command's to `world` at once

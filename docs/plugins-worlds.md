@@ -43,6 +43,11 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
 `set_force_loaded`. Whole chunk sections are read and written in bulk with
 `raw::chunks::read` and `write`, on the owner or queued from the plugin's own threads.
 
+`World::request_chunk(x, z, generate, f)` loads a chunk without waiting, from any thread: the
+world's parallel chunk pipeline loads it (with `generate` also generates and later saves one that
+never was, as Vanilla does) after the chunks its players need, and `f` runs once on the chunk's
+owner while the chunk is held loaded (`chunk_state` tells whether it could be loaded).
+
 ### Reading chunks on other threads
 
 Work that reads many chunks (rendering, indexing, exports) belongs on the plugin's own threads,
@@ -71,9 +76,19 @@ up to date. Without a handler the world does not track them.
 ## Entities
 
 `ctx.entity(uuid)` on the entity's owner: `location`, `kind`, `teleport`, `set_velocity`,
-`remove`, properties (`get(prop::HEALTH)`, `set(prop::GLOWING, &Value::Bool(true))`), names,
-passengers, attributes and modifiers, effects, persistent data, equipment slots, and SNBT for
-import and export. `ctx.world(world).spawn(kind, pos, yaw, pitch, nbt)` spawns one;
+`remove`, properties, names, passengers, attributes and modifiers, effects, persistent data,
+equipment slots, and SNBT for import and export.
+
+Every property of `entities::prop` has a named, typed method (`health()`, `set_glowing(true)`,
+`set_fire_ticks(100)`): `bool` for flags, `i64` for counts and ticks, `f64` for other numbers,
+`Option<Uuid>` and `Option<Vec3>` for entities and positions. The `PLAYER_*` properties are on
+`ctx.player(uuid)` without the prefix (`food()`, `set_may_fly(true)`, `set_walk_speed(0.2)`),
+which has every entity method too. The world properties of `worlds::world_prop` are on
+`ctx.world(world)` (`set_void_damage(false)`, `difficulty()`). The methods are generated from
+the ABI's definition, so each new property gets one; `get(prop::X)` and `set(prop::X, &value)`
+stay for codes the SDK does not know yet. Entity actions take an `Action` named after the
+action, with what it takes: `ctx.entity(goat).act(&Action::goat_ram().target(victim))`.
+`damage(amount, &Damage::of(kind).by(attacker))` hurts an entity as any damage does. `ctx.world(world).spawn(kind, pos, yaw, pitch, nbt)` spawns one;
 `entities_near` and `entities_in` find them.
 
 Since `soulshale.entities` 1.17 `get_many` reads several properties in one call, and

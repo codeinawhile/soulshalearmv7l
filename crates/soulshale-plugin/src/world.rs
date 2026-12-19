@@ -12,7 +12,9 @@ use soulshale_abi::{self as abi, Aabb, BlockBox, BlockPos, Location, Uuid, Vec3,
 use crate::ctx::Ctx;
 use crate::error::Result;
 use crate::key::Key;
+use crate::props::Props;
 use crate::raw;
+use crate::value::Value;
 
 /// A loaded world, usable from any thread. A handle of an unloaded world answers `NotFound`.
 #[derive(Clone, Copy, Debug)]
@@ -151,6 +153,16 @@ impl BlockState {
 pub struct WorldMut<'c> {
     ctx: &'c Ctx<'c>,
     world: WorldHandle,
+}
+
+impl Props for WorldMut<'_> {
+    fn prop(&self, prop: u32) -> Result<Value> {
+        raw::worlds::prop(self.ctx, self.world, prop).map(|v| Value::from_raw(&v))
+    }
+
+    fn set_prop(&self, prop: u32, value: &Value) -> Result<()> {
+        raw::worlds::set_prop(self.ctx, self.world, prop, &value.to_raw())
+    }
 }
 
 impl<'c> WorldMut<'c> {
@@ -391,6 +403,27 @@ impl World {
         let mut handles = vec![0u64; packed.len()];
         raw::chunks::capture_queued(self.0, &packed, &mut handles)?;
         Ok(handles.into_iter().map(ChunkCapture).collect())
+    }
+
+    /// Loads a chunk without waiting, from any thread (also the plugin's own): the world loads
+    /// it in its parallel chunk pipeline after the chunks its players need, and with `generate`
+    /// generates (and later saves) it when it never was, as Vanilla does. `f` runs once on the
+    /// chunk's owner when the request ended, while the chunk is held loaded; it is not loaded
+    /// then when it was never generated (without `generate`) or could not be read. Dropped
+    /// unrun with the plugin.
+    pub fn request_chunk(
+        &self,
+        x: i32,
+        z: i32,
+        generate: bool,
+        f: impl FnOnce(&Ctx<'_>) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let flags = if generate {
+            abi::chunks::chunk_request_flag::GENERATE
+        } else {
+            0
+        };
+        crate::scheduler::request_chunk(self.0, (x, z), flags, f)
     }
 }
 
