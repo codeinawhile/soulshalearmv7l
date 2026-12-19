@@ -885,21 +885,20 @@ pub enum KillCredit {
 }
 
 /// `getKillCredit`: `lastHurtByPlayer` where it is found, else `lastHurtByMob` (`true` for
-/// `lastHurtByPlayer`).
+/// `lastHurtByPlayer`). A remembered player that is not found (dead and removed, or gone)
+/// gives no credit: the mob is only asked while no player is remembered.
 fn credit_of(s: &Survival) -> Option<(KillCredit, bool)> {
     let resolve = |by: Option<soulshale_world::entity::EntityId>, uuid, world: Option<u16>| {
         by.map(KillCredit::Here)
             .or_else(|| world.map(|w| KillCredit::Elsewhere(uuid, w)))
     };
     let (mob_world, player_world) = s.last_hurt_by_elsewhere;
-    s.last_hurt_by_player
-        .and_then(|(by, _)| resolve(by, s.last_hurt_by_player_uuid, player_world))
-        .map(|c| (c, true))
-        .or_else(|| {
-            s.last_hurt_by_mob
-                .and_then(|(by, _)| resolve(by, s.last_hurt_by_mob_uuid, mob_world))
-                .map(|c| (c, false))
-        })
+    if let Some((by, _)) = s.last_hurt_by_player {
+        return resolve(by, s.last_hurt_by_player_uuid, player_world).map(|c| (c, true));
+    }
+    s.last_hurt_by_mob
+        .and_then(|(by, _)| resolve(by, s.last_hurt_by_mob_uuid, mob_world))
+        .map(|c| (c, false))
 }
 
 /// The display name of `getKillCredit` for the death message, as it was when it hurt the

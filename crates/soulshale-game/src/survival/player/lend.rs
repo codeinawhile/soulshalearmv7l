@@ -437,7 +437,17 @@ pub fn forget_last_hurt_by_mob(entities: &mut crate::state::Entities, id: Entity
     };
     let store = &entities.store;
     let mut mob = mob.map(|(by, at)| (find_attacker(store, by, mob_uuid), at));
-    let player = player.map(|(by, at)| (find_attacker(store, by, player_uuid), at));
+    // `EntityReference.getEntity`: a dead player that `tickDeath` removed is not found until
+    // it respawns, then by its UUID.
+    let player_uuid = match player {
+        Some((Some(by), _)) if player_uuid == 0 => store.get(by).map_or(0, |e| e.uuid()),
+        _ => player_uuid,
+    };
+    let removed = |by| entities.player(by).is_some_and(|p| p.survival.removed);
+    let player = player.map(|(by, at)| {
+        let by = find_attacker(store, by, player_uuid).filter(|&by| !removed(by));
+        (by, at)
+    });
     let elsewhere = &entities.elsewhere;
     let player_world = player
         .and_then(|(by, _)| find_elsewhere(elsewhere, by, player_uuid, player_life))
@@ -459,6 +469,7 @@ pub fn forget_last_hurt_by_mob(entities: &mut crate::state::Entities, id: Entity
         let s = &mut p.survival;
         s.last_hurt_by_mob = mob;
         s.last_hurt_by_player = player;
+        s.last_hurt_by_player_uuid = player_uuid;
         s.last_hurt_by_lives.0 = mob_life;
         s.last_hurt_by_elsewhere = (mob_world, player_world);
     }
