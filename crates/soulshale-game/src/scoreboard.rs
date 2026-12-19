@@ -948,16 +948,15 @@ impl Scoreboard {
     /// Creates the score if missing (unsynced like Vanilla's `getOrCreate`) and returns it.
     #[allow(clippy::expect_used, reason = "inserted just above when missing")]
     fn score_entry(&mut self, holder: &str, objective: &str) -> (&mut Score, bool) {
-        let i = match self.holder_index.get(holder) {
-            Some(&i) => i,
-            None => {
-                self.holder_order.insert(holder);
-                let i = self.holder_scores.len();
-                self.holder_scores
-                    .push((holder.to_owned(), HolderScores::default()));
-                self.holder_index.insert(holder.to_owned(), i);
-                i
-            }
+        let i = if let Some(&i) = self.holder_index.get(holder) {
+            i
+        } else {
+            self.holder_order.insert(holder);
+            let i = self.holder_scores.len();
+            self.holder_scores
+                .push((holder.to_owned(), HolderScores::default()));
+            self.holder_index.insert(holder.to_owned(), i);
+            i
         };
         let (_, scores) = self
             .holder_scores

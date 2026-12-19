@@ -139,8 +139,10 @@ impl Uuid {
         const AT: [usize; 16] = [0, 2, 4, 6, 9, 11, 14, 16, 19, 21, 24, 26, 28, 30, 32, 34];
         let mut out = [b'-'; 36];
         for (b, at) in self.0.to_be_bytes().into_iter().zip(AT) {
-            if let Some(pair) = out.get_mut(at..at + 2) {
-                pair.copy_from_slice(&[HEX[usize::from(b >> 4)], HEX[usize::from(b & 0xf)]]);
+            let digit = |n: u8| HEX.get(usize::from(n)).copied().unwrap_or(b'0');
+            if let Some([hi, lo]) = out.get_mut(at..).and_then(|s| s.first_chunk_mut::<2>()) {
+                *hi = digit(b >> 4);
+                *lo = digit(b & 0xf);
             }
         }
         UuidText(out)
