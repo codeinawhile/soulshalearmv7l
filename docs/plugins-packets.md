@@ -93,8 +93,8 @@ Bedrock frontend maps the same calls to its own protocol.
 
 | Area | Functions | Kept by the host |
 |---|---|---|
-| Boss bars | `bar_create`, `bar_set`, `bar_show`, `bar_release` | yes |
-| Scoreboards per player (Bukkit's `getNewScoreboard`) | `board_create`, `board_objective`, `board_display`, `board_score`, `board_team`, `board_team_members`, `board_show`, `board_release` | yes |
+| Boss bars (typed: `bossbar::BossBar`) | `bar_create`, `bar_set`, `bar_show`, `bar_release` | yes |
+| Scoreboards per player (Bukkit's `getNewScoreboard`; typed: `scoreboard::Board`) | `board_create`, `board_objective`, `board_display`, `board_score`, `board_team`, `board_team_members`, `board_show`, `board_release` | yes |
 | A player's own world border | `set_border` | yes, over world changes and respawns |
 | Fake entities (holograms, packet NPCs) | `fake_spawn` (type, place, `/summon`-style NBT), `fake_move`, `fake_data`, `fake_equipment`, `fake_show`, `fake_remove` | yes, spawned while a viewer is in range |
 | Tab list entries and listing | `tab_entry`, `tab_remove`, `tab_listed` | yes |
