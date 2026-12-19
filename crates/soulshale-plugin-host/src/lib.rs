@@ -19,7 +19,9 @@
 //! and a contained panic disables the plugin.
 
 pub mod api;
+mod blocks;
 mod children;
+mod click;
 mod commands;
 mod console;
 mod context;
@@ -60,12 +62,14 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use soulshale_abi::{self as abi, Status, status};
 
+pub use blocks::{BlockBox, SetMode};
+pub use click::CLICK_CALLBACK_PREFIX;
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
 pub use density::PluginDensity;
 pub use entity_views::EntityView;
 pub use events::{
-    EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts,
-    PlayerDeath, TextDecision,
+    ChatLine, ChatRenderer, EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText,
+    PingStatus, PlaceFacts, PlayerDeath, TextDecision,
 };
 pub use generator::{
     GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,
@@ -240,46 +244,6 @@ impl GlobalWorlds for NoWorlds {
 
     fn entity_world(&mut self, _entity: u128) -> Option<u32> {
         None
-    }
-}
-
-/// How plugin block changes update the world ([`soulshale_abi::blocks::set_mode`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetMode {
-    /// Vanilla's `setBlock` with neighbour and shape updates.
-    Update,
-    /// No neighbour and shape updates and no `onPlace` of the new block; clients still see
-    /// the change.
-    NoPhysics,
-}
-
-impl SetMode {
-    /// From [`soulshale_abi::blocks::set_mode`]; `None` for unknown values.
-    pub fn from_abi(mode: u32) -> Option<SetMode> {
-        match mode {
-            soulshale_abi::blocks::set_mode::UPDATE => Some(SetMode::Update),
-            soulshale_abi::blocks::set_mode::NO_PHYSICS => Some(SetMode::NoPhysics),
-            _ => None,
-        }
-    }
-}
-
-/// A box of block positions, both corners inclusive; its blocks are ordered by Y, then Z,
-/// then X (X fastest), as [`soulshale_abi::BlockBox`] arrays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockBox {
-    /// The lowest corner.
-    pub min: [i32; 3],
-    /// The highest corner.
-    pub max: [i32; 3],
-}
-
-impl BlockBox {
-    /// The positions in array order.
-    pub fn positions(self) -> impl Iterator<Item = [i32; 3]> {
-        let [x0, y0, z0] = self.min;
-        let [x1, y1, z1] = self.max;
-        (y0..=y1).flat_map(move |y| (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| [x, y, z])))
     }
 }
 
@@ -566,6 +530,8 @@ pub(crate) struct Inner {
     pub(crate) events: events::Events,
     pub(crate) packets: packets::Packets,
     pub(crate) commands: commands::Commands,
+    /// Click callbacks in texts.
+    pub(crate) clicks: click::ClickCallbacks,
     pub(crate) permission: CheckedRwLock<Option<PermissionProvider>>,
     /// Registered permission nodes with their [`abi::commands::permission_default`].
     pub(crate) permission_defaults: CheckedRwLock<HashMap<String, u32>>,
@@ -733,6 +699,7 @@ impl PluginHost {
             events: events::Events::default(),
             packets,
             commands: commands::Commands::default(),
+            clicks: click::ClickCallbacks::default(),
             permission: CheckedRwLock::new("host.permission", None),
             permission_defaults: CheckedRwLock::new("host.permission_defaults", HashMap::new()),
             grants: permissions::Grants::default(),
@@ -1467,6 +1434,7 @@ impl Inner {
         self.packets.remove(local, None);
         self.packets.remove_transactions(local, None);
         self.tasks.drop_plugin(self, local);
+        self.clicks.drop_plugin(local);
         self.services
             .write()
             .unwrap_or_else(PoisonError::into_inner)

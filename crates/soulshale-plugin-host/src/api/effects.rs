@@ -384,6 +384,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "item_use_hand",
             "find_known",
             "lookup_profile",
+            "click_callback",
         ],
     ),
     ("Recipes", &["list", "info"]),

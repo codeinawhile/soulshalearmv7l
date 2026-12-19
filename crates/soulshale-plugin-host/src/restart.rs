@@ -98,6 +98,7 @@ impl Inner {
         self.packets.remove(local, None);
         self.packets.remove_transactions(local, None);
         self.tasks.drop_plugin(self, local);
+        self.clicks.drop_plugin(local);
         self.services
             .write()
             .unwrap_or_else(PoisonError::into_inner)

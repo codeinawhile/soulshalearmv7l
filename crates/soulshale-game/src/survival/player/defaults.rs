@@ -45,6 +45,7 @@ impl Default for Survival {
             water_touched_while_moving: false,
             portal: crate::state::portal::PortalState::default(),
             last_box: None,
+            velocity_fired: false,
             attack_ticker: 0,
             take_xp_delay: 0,
             last_level_up_time: 0,

@@ -8,7 +8,17 @@
 use super::prelude::*;
 
 decl! {
-    types {}
+    types {
+        /// Since 1.22. Runs when a player clicks a text with the action of a click callback
+        /// ([`Players::click_callback`]); `payload` is the click's payload as SNBT, empty
+        /// without one.
+        pub type ClickCallbackFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            ctx: Ctx,
+            player: Uuid,
+            payload: Str,
+        ) -> Status;
+    }
     consts {
         /// Sound categories ([`SoundSpec::source`], `stop_sound`), as `/playsound`'s sources.
         pub mod sound_source: u32 {
@@ -369,6 +379,24 @@ decl! {
             /// Bits of [`position_flag`].
             pub flags: u32,
         }
+        /// Since 1.22. A click callback ([`Players::click_callback`]).
+        pub struct ClickCallbackSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Runs on a click.
+            pub run: ClickCallbackFn,
+            /// Frees `user` when the callback has ended (used up, expired, or the plugin is
+            /// restarted).
+            pub drop: Option<DropFn>,
+            /// Passed to `run` and `drop`.
+            pub user: *mut c_void,
+            /// How often it runs before it ends; 0 = any number of times.
+            pub uses: u32,
+            /// Seconds after which it ends; 0 = never.
+            pub ttl_seconds: u32,
+            /// The only player whose clicks run it; nil = any player who got the text.
+            pub player: Uuid,
+        }
         /// Since 1.15. A player the server has data of (`known`).
         pub struct KnownPlayer {
             /// Size of this record in bytes.
@@ -391,7 +419,7 @@ output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "soulshale.players" (1, 21), export soulshale_players {
+    pub interface Players = "soulshale.players" (1, 22), export soulshale_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -629,6 +657,13 @@ interface! {
         /// do not answer, [`status::INVALID_ARGUMENT`] without name and UUID, for an invalid
         /// player name or unknown flags.
         fn lookup_profile(plugin: PluginId, name: Str, id: Uuid, flags: u32) -> Str [global];
+        /// Since 1.22. Registers a click callback (Paper's `ClickEvent.callback`) and writes
+        /// its id: a text whose click event is `{"action":"custom","id":"soulshale:callback/<id>"}`
+        /// (the id in decimal) runs `run` when a player clicks it, on the player's owner with a
+        /// read-only view of its world, like a `PLAYER_CUSTOM_CLICK` handler; such clicks fire
+        /// no `PLAYER_CUSTOM_CLICK`. Ids are not guessable. At most 100000 callbacks per plugin
+        /// at once ([`status::ERROR`] beyond).
+        fn click_callback(plugin: PluginId, spec: In<ClickCallbackSpec>) -> u64 [host];
     }
 }
 

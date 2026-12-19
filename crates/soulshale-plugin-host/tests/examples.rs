@@ -247,7 +247,7 @@ fn examples_and_conformance_load_through_the_abi() {
     );
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
-    host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi");
+    host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", &[1]);
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {

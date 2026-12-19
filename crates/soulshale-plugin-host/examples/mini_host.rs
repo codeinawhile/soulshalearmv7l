@@ -203,7 +203,13 @@ fn main() {
         server.take_writes().into_iter().for_each(apply);
         server.publish(snapshot(tick));
     }
-    let chat = host.player_chat(EventWorlds::Own(Some(&mut world)), PLAYER, NAME, "hello");
+    let chat = host.player_chat(
+        EventWorlds::Own(Some(&mut world)),
+        PLAYER,
+        NAME,
+        "hello",
+        &[PLAYER],
+    );
     println!("chat: {chat:?}");
     host.disable_all(&mut Worlds(&mut world));
     server.take_writes().into_iter().for_each(apply);

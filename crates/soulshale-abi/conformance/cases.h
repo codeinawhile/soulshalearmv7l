@@ -3,6 +3,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* Callbacks the plugin hands to the host. */
+static SoulStatus conf_cb_ClickCallbackFn(void *user, SoulContext *ctx, SoulUuid player, SoulStr payload) {
+    (void)ctx;
+    (void)player;
+    (void)payload;
+    conf_callback(user, "ClickCallbackFn");
+    return SOUL_STATUS_OK;
+}
 static SoulStatus conf_cb_CommandFn(void *user, SoulContext *ctx, const SoulCommandInvocation *invocation, int32_t *result) {
     (void)ctx;
     (void)invocation;
@@ -357,6 +364,7 @@ static void conf_fill_ChatSpec(ConfCall *c, SoulChatSpec *r);
 static void conf_fill_ChildPlugin(ConfCall *c, SoulChildPlugin *r);
 static void conf_fill_ChunkData(ConfCall *c, SoulChunkData *r);
 static void conf_fill_ChunkRequestSpec(ConfCall *c, SoulChunkRequestSpec *r);
+static void conf_fill_ClickCallbackSpec(ConfCall *c, SoulClickCallbackSpec *r);
 static void conf_fill_ClientBorder(ConfCall *c, SoulClientBorder *r);
 static void conf_fill_ClockInfo(ConfCall *c, SoulClockInfo *r);
 static void conf_fill_CommandNode(ConfCall *c, SoulCommandNode *r);
@@ -588,6 +596,16 @@ static void conf_fill_ChunkRequestSpec(ConfCall *c, SoulChunkRequestSpec *r) {
     r->run = conf_cb_TaskFn;
     r->drop = conf_drop;
     r->user = conf_user(c);
+}
+static void conf_fill_ClickCallbackSpec(ConfCall *c, SoulClickCallbackSpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->run = conf_cb_ClickCallbackFn;
+    r->drop = conf_drop;
+    r->user = conf_user(c);
+    r->uses = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->ttl_seconds = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->player = conf_uuid(c);
 }
 static void conf_fill_ClientBorder(ConfCall *c, SoulClientBorder *r) {
     memset(r, 0, sizeof *r);
@@ -2310,6 +2328,18 @@ static SoulStatus conf_call_Players_lookup_profile(ConfCall *c, const void *tabl
     a3 = (uint32_t)conf_uint(c, sizeof(uint32_t));
     SoulStrBuf *out = conf_strbuf(c);
     return conf_done(c, t->lookup_profile(c->plugin, a1, a2, a3, out));
+}
+
+static SoulStatus conf_call_Players_click_callback(ConfCall *c, const void *table) {
+    const SoulPlayers *t = (const SoulPlayers *)table;
+    const SoulClickCallbackSpec *a1;
+    { SoulClickCallbackSpec *p1 = (SoulClickCallbackSpec *)conf_alloc(c, sizeof *p1);
+    conf_fill_ClickCallbackSpec(c, &(*p1));
+    a1 = p1; }
+    struct { uint64_t v; uint8_t canary[CONF_CANARY]; } o;
+    uint64_t *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->click_callback(c->plugin, a1, out));
 }
 
 static SoulStatus conf_call_Scoreboard_objective_add(ConfCall *c, const void *table) {
@@ -7600,7 +7630,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 593
+#define CONF_FUNCTIONS 594
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -7711,6 +7741,7 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {4, "item_use_hand", offsetof(SoulPlayers, item_use_hand), CONF_TIER_CORE, CONF_OWNER_GLOBAL, 0, conf_call_Players_item_use_hand},
     {4, "find_known", offsetof(SoulPlayers, find_known), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_IN | CONF_F_LIST_OUT, conf_call_Players_find_known},
     {4, "lookup_profile", offsetof(SoulPlayers, lookup_profile), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_IN | CONF_F_STR_OUT, conf_call_Players_lookup_profile},
+    {4, "click_callback", offsetof(SoulPlayers, click_callback), CONF_TIER_CORE, CONF_OWNER_HOST, 0, conf_call_Players_click_callback},
     {5, "objective_add", offsetof(SoulScoreboard, objective_add), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_add},
     {5, "objective_remove", offsetof(SoulScoreboard, objective_remove), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_remove},
     {5, "objective_display", offsetof(SoulScoreboard, objective_display), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_display},

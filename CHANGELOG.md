@@ -93,6 +93,10 @@ version shows its section.
   trees or ores, per world.
 - World generators written with the Rust plugin SDK can choose where the spawn of a new world
   is searched, for example to keep it out of the ocean.
+- Native plugins can choose who sees a chat message and render it differently for each
+  player, while the message stays signed.
+- Native plugins can run their own code when a player clicks a text, limited by uses, time
+  and player.
 
 ### Fixes
 

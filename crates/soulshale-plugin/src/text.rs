@@ -121,6 +121,66 @@ impl Text {
     }
 }
 
+type ClickFn = Box<dyn Fn(&crate::Ctx<'_>, abi::Uuid, &str) -> crate::Result<()> + Send + Sync>;
+
+/// Registers a click callback (Paper's `ClickEvent.callback`, needs players 1.22) and returns
+/// the id of its custom click action: a text whose click event is
+/// `{"action":"custom","id":<the id>}` runs `f` with the player and the click's payload (SNBT,
+/// empty without one) on the player's owner, with a read-only view of its world. It runs at
+/// most `uses` times (0: any number), ends after `ttl_seconds` (0: never), and only for
+/// `player` when one is given.
+///
+/// ```no_run
+/// # use soulshale_plugin::prelude::*;
+/// # fn f(player: Uuid) -> Result<()> {
+/// let id = soulshale_plugin::click_callback(1, 300, Some(player), |_ctx, _who, _payload| {
+///     // the player confirmed
+///     Ok(())
+/// })?;
+/// let text = Text::json(format!(
+///     r#"{{"text":"[Confirm]","click_event":{{"action":"custom","id":"{id}"}}}}"#
+/// ));
+/// # Ok(()) }
+/// ```
+pub fn click_callback(
+    uses: u32,
+    ttl_seconds: u32,
+    player: Option<abi::Uuid>,
+    f: impl Fn(&crate::Ctx<'_>, abi::Uuid, &str) -> crate::Result<()> + Send + Sync + 'static,
+) -> crate::Result<String> {
+    let f: ClickFn = Box::new(f);
+    let user = crate::entry::Handover::new(f);
+    let spec = abi::players::ClickCallbackSpec {
+        size: abi::size_of::<abi::players::ClickCallbackSpec>(),
+        run: run_click,
+        drop: Some(crate::entry::drop_box::<ClickFn>),
+        user: user.user(),
+        uses,
+        ttl_seconds,
+        player: player.unwrap_or(abi::Uuid::from_u128(0)),
+    };
+    let id = user.settle(crate::raw::players::click_callback(&spec))?;
+    Ok(format!("soulshale:callback/{id}"))
+}
+
+unsafe extern "C" fn run_click(
+    user: *mut std::ffi::c_void,
+    ctx: abi::Ctx,
+    player: abi::Uuid,
+    payload: abi::Str,
+) -> abi::Status {
+    crate::entry::guard(|| {
+        // SAFETY: `user` is the callback's box, alive until the host drops it; the payload is
+        // valid for the call.
+        let (Some(f), payload) = (unsafe { (user.cast::<ClickFn>().as_ref(), str(payload)) })
+        else {
+            return abi::status::INVALID_ARGUMENT;
+        };
+        let ctx = crate::Ctx::new(ctx);
+        crate::entry::report("a click callback", Some(f(&ctx, player, payload)))
+    })
+}
+
 impl From<&str> for Text {
     fn from(text: &str) -> Text {
         Text::plain(text)

@@ -14,8 +14,10 @@
 # 64: + `GeneratorFeaturesFn` of slots 1.9's feature rules.
 # 74: + the ten function pointer types of the standard contracts (`services`: placeholders,
 # economy, groups, protection), C ABI callbacks the host calls.
-# 75: + the function pointer type of slots 1.10's generator spawn origin (`GeneratorSpawnFn`).
-"crates/soulshale-abi" = 75
+# 77: + the click callback (`players` 1.22), the chat renderer callback and its setter
+# (`events` 1.36).
+# 78: + the function pointer type of slots 1.10's generator spawn origin (`GeneratorSpawnFn`).
+"crates/soulshale-abi" = 78
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -56,9 +58,11 @@
 # and protection providers and the groups listener, the reads of the host's arguments and
 # sinks in them, and the boxes they free when the host lets go.
 # 190: - `raw::slice`: lent lists are read through soulshale-abi's `Items::as_slice`.
-# 192: + the generator's spawn origin (`Generator::spawn`): its C callback and the write of
+# 196: + the click callback's trampoline and the read of its box and payload; the chat
+# renderer's trampoline, the read of its request and the call of the host's setter and text out.
+# 198: + the generator's spawn origin (`Generator::spawn`): its C callback and the write of
 # the host's position.
-"crates/soulshale-plugin" = 192
+"crates/soulshale-plugin" = 198
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
@@ -70,8 +74,10 @@
 # the reads of their strings (`generator.rs`).
 # 186: + the calls into the providers and listeners of the standard contracts and the push
 # of a provider's group names (`api/services.rs`).
-# 187: + the call of a generator's spawn origin (`GeneratorInstance::spawn`).
-"crates/soulshale-plugin-host" = 187
+# 191: + the chat renderer slot, the handler's context it reads and the renderer call; the
+# click callback call.
+# 192: + the call of a generator's spawn origin (`GeneratorInstance::spawn`).
+"crates/soulshale-plugin-host" = 192
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
