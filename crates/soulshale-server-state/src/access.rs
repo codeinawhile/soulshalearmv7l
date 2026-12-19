@@ -80,11 +80,14 @@ impl Ban {
             .is_some_and(|t| t < unix_now())
     }
 
-    /// The expiry in `PlayerList.BAN_DATE_FORMAT` (`yyyy-MM-dd 'at' HH:mm:ss z`), if any.
+    /// The expiry in `PlayerList.BAN_DATE_FORMAT` (`yyyy-MM-dd 'at' HH:mm:ss z`, local time), if
+    /// any.
     pub fn expiry_text(&self) -> Option<String> {
-        let (y, mo, d, h, mi, s) = utc(self.expires.as_deref().and_then(parse_date)?);
+        let at = self.expires.as_deref().and_then(parse_date)?;
+        let (y, mo, d, h, mi, s) = soulshale_base::date::local(at);
+        let zone = soulshale_platform::time::local_zone_name(i64::try_from(at).unwrap_or(0));
         Some(format!(
-            "{y:04}-{mo:02}-{d:02} at {h:02}:{mi:02}:{s:02} UTC"
+            "{y:04}-{mo:02}-{d:02} at {h:02}:{mi:02}:{s:02} {zone}"
         ))
     }
 

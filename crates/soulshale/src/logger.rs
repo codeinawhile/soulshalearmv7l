@@ -85,9 +85,12 @@ impl ConsoleLogger {
     }
 
     fn write(&self, record: &Record<'_>) {
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        // The lines show the local time of day, as Vanilla's.
+        let secs = soulshale_base::date::local_secs(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        );
         let tap = TAP.get();
         if HIDE_IPS.load(std::sync::atomic::Ordering::Relaxed) {
             return self.write_hidden(secs, record, tap);

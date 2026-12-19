@@ -423,12 +423,10 @@ pub fn install_map_explorer(global: &Parts<'_>) {
 }
 
 /// The local time zone's offset from UTC at the Unix time `secs` (the system's time zone, as
-/// `localtime_r` sees it), for the command block output stamps; 0 outside jiff's range.
+/// read once), for the command block output stamps; 0 outside the supported range.
 #[cfg(unix)]
 pub fn local_offset(secs: i64) -> i64 {
-    jiff::Timestamp::from_second(secs).map_or(0, |time| {
-        i64::from(jiff::tz::TimeZone::system().to_offset(time).seconds())
-    })
+    i64::from(soulshale_platform::time::local_offset(secs))
 }
 
 /// Installs the local time zone of the command block output stamps.

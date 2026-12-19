@@ -68,13 +68,18 @@ pub(super) fn report(dir: &Path, version: &str, description: &str, payload: &(dy
 
 /// Writes `crash-reports/crash-<time>-server.txt` and logs where.
 pub(crate) fn write_report(dir: &Path, version: &str, description: &str, details: &str) {
-    let time = soulshale_platform::time::wall();
-    let name = crate::session_recording::utc_name(time);
+    let secs = soulshale_platform::time::wall()
+        .duration_since(soulshale_platform::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // Local time, as Vanilla's reports.
+    let (y, mo, d, h, mi, s) = soulshale_base::date::local(secs);
     let folder = dir.join("crash-reports");
-    let path: PathBuf = folder.join(format!("crash-{name}-server.txt"));
+    let path: PathBuf = folder.join(format!(
+        "crash-{y:04}-{mo:02}-{d:02}_{h:02}.{mi:02}.{s:02}-server.txt"
+    ));
     let thread = std::thread::current();
     let mut text = String::from("---- Minecraft Crash Report ----\n\n");
-    let _ = writeln!(text, "Time: {name} UTC");
+    let _ = writeln!(text, "Time: {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}");
     let _ = writeln!(text, "Description: {description}\n");
     let _ = writeln!(text, "{details}\n");
     let _ = writeln!(text, "-- System Details --\nDetails:");
