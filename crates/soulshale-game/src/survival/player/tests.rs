@@ -208,6 +208,46 @@ fn swimming_up_lifts_the_player_off_the_bottom_before_the_next_dig_tick() {
     assert_eq!(velocity, Some(0.006_514_253_227_029_041));
 }
 
+/// `travelFallFlying` runs on the server for a player its client moves too: a glide into a
+/// wall at 1.5 blocks per tick stops it and hurts by `10 * lost - 3` (`fly_into_wall`).
+#[test]
+fn a_client_moved_glide_into_a_wall_hurts() {
+    let mut level = crate::level::tests::flat_level();
+    let at = Vec3::new(0.5, -55.0, 0.5);
+    let id = crate::block::spawner_tests::add_player(&mut level, at, GameMode::Survival);
+    let stone = soulshale_data::block::ids::STONE.default_state();
+    for y in [-55, -54] {
+        let wall = soulshale_base::BlockPos::new(1, y, 0);
+        assert!(level.set_block(wall, stone, crate::level::update::KNOWN_SHAPE));
+    }
+    let hurt = crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, _| {
+        lend::lend_player(
+            Some(level),
+            ents,
+            env,
+            &mut None,
+            id,
+            |entity, data, env| {
+                data.survival.simulate_movement = false;
+                data.connection.movement.mark_client_loaded();
+                let elytra = crate::item::ItemStack::new(soulshale_data::item::ids::ELYTRA.0, 1);
+                data.inventory.set(38, elytra);
+                entity.set_flags(EntityFlags::ON_GROUND, false);
+                entity.set_flags(EntityFlags::FALL_FLYING, true);
+                let mut rot = entity.as_ref().rot();
+                rot.y_rot = -90.0;
+                entity.set_rot(rot);
+                entity.set_velocity(Vec3::new(1.5, 0.0, 0.0));
+                let before = data.survival.health;
+                do_tick_ai(entity, data, env, TickResult::Alive, &[]);
+                before - data.survival.health
+            },
+        )
+    });
+    let lost = hurt.unwrap();
+    assert!((lost - 12.0).abs() < 0.1, "lost {lost}");
+}
+
 /// CraftBukkit's `getPlayerTime`: a fixed time counts from the start of the day with Java's
 /// remainder, so a negative clock rounds toward zero.
 #[test]

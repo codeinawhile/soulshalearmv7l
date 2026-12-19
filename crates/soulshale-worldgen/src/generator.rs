@@ -332,7 +332,7 @@ impl TerrainGenerator {
             .map(|b| carvers.ids(&b.carvers))
             .collect::<Result<Vec<_>, Error>>()?;
 
-        let mut compiler = DensityCompiler::new(&random_state);
+        let mut compiler = DensityCompiler::new(&random_state).replacing(&settings.replaced);
         let router = &settings.router;
         let climate = ClimateSampler {
             temperature: compiler.compile(&router.temperature),

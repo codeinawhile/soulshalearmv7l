@@ -796,6 +796,11 @@ decl! {
             /// each entry in order to all its stages (an entry's `cancelled` is its outcome),
             /// as it would the single events.
             BATCH = 8,
+            /// Since 1.36. With [`BATCH`], on the plugin's first `BLOCK_PHYSICS`
+            /// handler (by priority): the host hands a [`PhysicsBatchEvent`] to that handler
+            /// only, which delivers each entry to all the plugin's stages; its later handlers get
+            /// no batch, as if the first had taken the rest (`events.take_stages`).
+            BATCH_ONCE = 16,
         }
     }
     structs {
