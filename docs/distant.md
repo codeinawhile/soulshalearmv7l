@@ -24,10 +24,10 @@ Players need nothing beyond the mod's defaults: its LOD render distance (Distant
 settings, "LOD Render Distance Radius") is 256 chunks, as far as the plugin's default `radius`;
 the nearer of the two counts. Its distant generator must not be off (generator plan `DISABLED`).
 
-To build it yourself: `cargo build --release -p soulshale-distant`, then put
-`plugins/soulshale-distant/plugin.toml` and the library (`libsoulshale_distant.so`,
-`soulshale_distant.dll` or `libsoulshale_distant.dylib`) into `plugins/soulshale-distant/` of the
-server folder.
+To build it yourself, run `cargo build --locked --release` in the
+[plugin repository](https://github.com/hthoene/soulshale-distant), then put `plugin.toml` and the
+library (`libsoulshale_distant.so`, `soulshale_distant.dll` or `libsoulshale_distant.dylib`) into
+`plugins/soulshale-distant/` of the server folder.
 
 ## What players get
 

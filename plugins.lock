@@ -10,5 +10,9 @@
   "tablist": {
     "repo": "https://github.com/hthoene/soulshale-tablist",
     "rev": "ee82470736fbfa2735afa470d87c8ebe9bc5c778"
+  },
+  "distant": {
+    "repo": "https://github.com/hthoene/soulshale-distant",
+    "rev": "191f23b6de4f1b1492b40d01df39c1267f5e10a6"
   }
 }
