@@ -1,4 +1,4 @@
-abi 1.35
+abi 1.36
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 const event::PLAYER_JOIN: u32 = 257
 const event::PLAYER_LEAVE: u32 = 258
@@ -259,6 +259,7 @@ const subscribe_flag::IGNORE_CANCELLED: u32 = 1
 const subscribe_flag::NESTED: u32 = 2
 const subscribe_flag::CONCURRENT: u32 = 4
 const subscribe_flag::BATCH: u32 = 8
+const subscribe_flag::BATCH_ONCE: u32 = 16
 const item_frame_action::PLACE: u32 = 0
 const item_frame_action::REMOVE: u32 = 1
 const item_frame_action::ROTATE: u32 = 2
