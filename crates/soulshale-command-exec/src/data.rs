@@ -101,22 +101,11 @@ pub fn target(
     }
 }
 
-/// The block position of block coordinates for a source.
+/// The block position of block coordinates for a source (`BlockPos.containing`).
 pub fn block_pos(source: &CommandSource, c: &Coordinates) -> BlockPos {
+    use soulshale_base::math::floor;
     let p = super::exec::resolve_position(source, c);
     BlockPos::new(floor(p.x), floor(p.y), floor(p.z))
-}
-
-fn floor(v: f64) -> i32 {
-    let f = v.floor();
-    if f >= f64::from(i32::MAX) {
-        i32::MAX
-    } else if f <= f64::from(i32::MIN) {
-        i32::MIN
-    } else {
-        // In range after the checks above.
-        format!("{f:.0}").parse().unwrap_or(0)
-    }
 }
 
 /// `DataAccessor.getData`.

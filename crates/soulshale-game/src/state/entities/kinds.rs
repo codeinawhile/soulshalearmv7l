@@ -44,7 +44,8 @@ pub struct KindData {
     /// displays (see [`crate::decoration`]).
     pub decor: Dense<crate::state::decoration::Decor>,
     /// Entity tags (`Entity.tags`) of the entities that have any.
-    pub(crate) tags: crate::state::cut::TrackedMap<EntityId, Vec<String>>,
+    pub(crate) tags:
+        crate::state::cut::TrackedMap<EntityId, Vec<String>, soulshale_base::hash::FxBuildHasher>,
     /// Plugins' persistent data (`BukkitValues`, as Paper saves it) of the entities that have
     /// any.
     pub(crate) persistent: crate::state::cut::TrackedMap<EntityId, soulshale_nbt::Compound>,
@@ -72,7 +73,8 @@ pub struct KindData {
     /// survival state; `recheckStatus` runs when one is recorded to or read).
     pub combat: FxHashMap<EntityId, crate::state::survival::combat::CombatTracker>,
     /// Rare `Entity` and `Mob` NBT state of the entities that have any.
-    pub(crate) extras: crate::state::cut::TrackedMap<EntityId, EntityExtra>,
+    pub(crate) extras:
+        crate::state::cut::TrackedMap<EntityId, EntityExtra, soulshale_base::hash::FxBuildHasher>,
     /// `LeashData.angularMomentum` of the leashed entities.
     pub leash_momentum: FxHashMap<EntityId, f64>,
     /// The portal state (`portalProcess`, `portalCooldown`) of the entities besides players

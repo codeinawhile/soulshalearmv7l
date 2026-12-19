@@ -513,6 +513,9 @@ pub fn run_tag(
         TagOp::Add | TagOp::Remove => {
             let name = args.string("name").ok_or_else(|| missing("name"))?.clone();
             let add = op == TagOp::Add;
+            // The names are made for the feedback only.
+            let mut tracker = Tracker::<&select::Target>::default();
+            let global = env.global;
             for target in &targets {
                 let changed = match target.entity {
                     Some(id) if add => env.level.entities.add_tag(id, &name),
@@ -532,7 +535,7 @@ pub fn run_tag(
                         true
                     }
                 };
-                tracker.track(&target.display(env.global), i32::from(changed));
+                tracker.track(&target, i32::from(changed));
             }
             let key = if add { "add" } else { "remove" };
             tracker.feedback(
@@ -549,9 +552,9 @@ pub fn run_tag(
                     vec![],
                 )),
                 |one, n, _| match one {
-                    Some(display) => Component::translatable_args(
+                    Some(target) => Component::translatable_args(
                         format!("commands.tag.{key}.success.single"),
-                        vec![Arg::from(name.as_str()), Arg::from(display.clone())],
+                        vec![Arg::from(name.as_str()), Arg::from(target.display(global))],
                     ),
                     None => Component::translatable_args(
                         format!("commands.tag.{key}.success.multiple"),
