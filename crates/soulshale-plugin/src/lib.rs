@@ -64,6 +64,7 @@ pub mod server;
 pub mod slots;
 mod text;
 mod value;
+pub mod view;
 mod world;
 
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
@@ -91,13 +92,14 @@ pub use soulshale_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHan
 pub use soulshale_keys as keys;
 pub use text::Text;
 pub use value::Value;
+pub use view::{FakeEntity, PlayerView, TabEntry};
 pub use world::{BlockState, ChunkCapture, World, WorldMut};
 
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
         ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, Error, ItemStack, Key, Load, Location,
-        Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
+        Menu, Owner, PermissionDefault, Player, PlayerView, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
         World, WorldHandle, event, event::Event as _, prop, scheduler, text,
     };
 }
