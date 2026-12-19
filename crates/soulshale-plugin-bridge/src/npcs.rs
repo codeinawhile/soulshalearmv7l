@@ -150,7 +150,7 @@ pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u
         nbt.insert("profile", profile_tag(profile));
         nbt.insert("hide_description", Tag::Byte(1));
     }
-    let uuid = spawn_entity(w, kind.name(), npc.pos, &nbt)?;
+    let uuid = spawn_entity(w, kind.name(), npc.pos, &nbt, true)?;
     let entities = w.0.entities_mut();
     let id = any_entity(entities, uuid)?;
     entities.npcs.insert(

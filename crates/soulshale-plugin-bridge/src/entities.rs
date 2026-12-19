@@ -615,6 +615,14 @@ entities_read!(PluginWorld<'_>);
 entities_read!(LevelView<'_>);
 
 /// The yaw and pitch of a spawn as the `Rotation` of its data, unless the data has one.
+/// Whether a spawn brings entity data beyond its UUID and rotation (a copy, a snapshot, summon
+/// data): Vanilla's `/summon` finalizes only a mob summoned without data, and Paper spawns a
+/// copy or snapshot without `finalizeSpawn`.
+fn carries_data(nbt: &Compound) -> bool {
+    nbt.iter()
+        .any(|(key, _)| key != "UUID" && key != "Rotation")
+}
+
 fn with_rotation(mut nbt: Compound, yaw: f32, pitch: f32) -> Result<Compound> {
     if !yaw.is_finite() || !pitch.is_finite() {
         return Err(Error::invalid("the rotation is not finite"));
@@ -745,7 +753,7 @@ impl EntitiesWrite for PluginWorld<'_> {
 
     fn spawn(&mut self, _world: WorldHandle, spec: &SpawnSpec) -> Result<Uuid> {
         let (kind, pos, nbt) = spawn_data(spec)?;
-        entity_ops::spawn_entity(self, kind, pos, &nbt)
+        entity_ops::spawn_entity(self, kind, pos, &nbt, !carries_data(&nbt))
             .map(Uuid::from_u128)
             .map_err(err)
     }
@@ -1370,4 +1378,18 @@ fn plugin_teleports_a_player_to_an_unloaded_chunk() {
         &mut level, id, to, 0.0, 0.0
     ));
     assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
+}
+
+/// A copy's data keeps `finalizeSpawn` away (no second, random chicken of a jockey); a plain
+/// spawn with only the UUID and rotation the layer adds is finalized as `/summon` is.
+#[test]
+fn only_a_spawn_without_data_is_finalized() {
+    let parse = |s: &str| soulshale_nbt::snbt::parse_compound(s).expect("snbt");
+    assert!(!carries_data(&Compound::new()));
+    assert!(!carries_data(&parse(
+        "{UUID:[I;1,2,3,4],Rotation:[90.0f,0.0f]}"
+    )));
+    assert!(carries_data(&parse(
+        "{UUID:[I;1,2,3,4],IsBaby:0b,Health:20.0f}"
+    )));
 }
