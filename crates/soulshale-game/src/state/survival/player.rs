@@ -123,6 +123,9 @@ pub struct Survival {
     pub portal: crate::state::portal::PortalState,
     /// The player's box at the end of the last tick, for portals touched on the way.
     pub(crate) last_box: Option<soulshale_base::Aabb>,
+    /// A player's attack fired this hit player's `PlayerVelocityEvent` already
+    /// (`velocity::hurt_marked`): the tracker's does not fire again.
+    pub(crate) velocity_fired: bool,
     /// `attackStrengthTicker`.
     pub attack_ticker: i32,
     /// `takeXpDelay`: ticks until the next experience orb can be taken.

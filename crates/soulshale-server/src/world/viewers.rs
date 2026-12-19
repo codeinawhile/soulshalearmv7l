@@ -147,6 +147,7 @@ impl ServerWorld {
         self.players
             .update_player_attributes(&mut self.level.entities);
         self.players.sprint_attributes(&mut self.level.entities);
+        soulshale_game::survival::velocity_events(&mut self.level);
         self.entity_updates.clear();
         let entities = &self.level.entities;
         let input = TrackerInput {
