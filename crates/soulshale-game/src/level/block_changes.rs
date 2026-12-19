@@ -289,7 +289,18 @@ impl Level {
     ) {
         for direction in shared::UPDATE_SHAPE_ORDER {
             let neighbour = pos.relative(direction);
-            self.neighbor_shape_changed(direction.opposite(), neighbour, pos, state, flags, limit);
+            // `neighbor_shape_changed` without building the update for a neighbour whose
+            // shape never changes.
+            if !self.shape_idle(direction.opposite(), neighbour, pos) {
+                self.queue_and_run(neighbors::Update::Shape {
+                    direction: direction.opposite(),
+                    neighbour_state: state,
+                    pos: neighbour,
+                    neighbour_pos: pos,
+                    flags,
+                    limit,
+                });
+            }
         }
     }
 
