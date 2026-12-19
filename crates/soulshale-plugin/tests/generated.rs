@@ -11,6 +11,8 @@ use soulshale_abi::events::LAYOUT;
 
 #[path = "generated/actions.rs"]
 mod actions;
+#[path = "generated/props.rs"]
+mod props;
 use soulshale_abi::layout::{FieldLayout, StructLayout};
 
 const COPY: [&str; 16] = [
@@ -456,4 +458,23 @@ fn action_kinds_are_current() {
         "{} is out of date: SOULSHALE_BLESS=1 cargo test -p soulshale-plugin --test generated",
         path.display()
     );
+}
+
+#[test]
+fn prop_views_are_current() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/props");
+    let bless = std::env::var_os("SOULSHALE_BLESS").is_some();
+    for (path, text) in props::render() {
+        let path = dir.join(path);
+        if bless {
+            std::fs::write(&path, text).unwrap();
+            continue;
+        }
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            current == text,
+            "{} is out of date: SOULSHALE_BLESS=1 cargo test -p soulshale-plugin --test generated",
+            path.display()
+        );
+    }
 }
