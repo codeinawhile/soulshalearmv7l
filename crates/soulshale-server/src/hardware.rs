@@ -90,6 +90,12 @@ impl Hardware {
         if hardware.slow_core() {
             budget.keep_rebuildable();
         }
+        if !hardware.plan.is_normal() && soulshale_platform::limits::limited_memory().is_some() {
+            // Little memory in a cgroup that counts the program's pages: a fault in its code
+            // reads a few pages instead of the device's read-ahead, so the code the server runs
+            // fits next to its own memory.
+            soulshale_platform::limits::small_program_reads();
+        }
         if !crate::embedded() {
             budget
                 .huge_pages()

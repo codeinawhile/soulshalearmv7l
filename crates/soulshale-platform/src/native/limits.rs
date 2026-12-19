@@ -174,6 +174,14 @@ impl Limits for Native {
         proc::page_out_program();
     }
 
+    /// Linux reads executable code from the faulting page up to the device's read-ahead, but
+    /// not past the end of the mapping: splitting the code into small mappings bounds the read.
+    #[inline]
+    fn small_program_reads() {
+        #[cfg(target_os = "linux")]
+        proc::small_program_reads();
+    }
+
     #[inline]
     fn huge_pages_always() -> bool {
         #[cfg(target_os = "linux")]

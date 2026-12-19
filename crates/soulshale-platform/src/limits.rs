@@ -57,6 +57,10 @@ pub trait Limits {
     /// Asks the system to drop the read-only file pages of the program and its libraries from
     /// memory; they are read from the files again on the next access.
     fn page_out_program();
+    /// Keeps each read of the program's code from its file small: a page fault in it reads at
+    /// most a few pages ahead instead of the device's whole read-ahead (up to megabytes), so a
+    /// small memory limit holds the code the program runs instead of what lies around it.
+    fn small_program_reads();
     /// Whether the system backs all anonymous memory with transparent huge pages.
     fn huge_pages_always() -> bool;
     /// Turns transparent huge pages off (`true`) or back on for the whole process.
@@ -126,6 +130,11 @@ pub fn raise_open_files() -> Option<u64> {
 /// See [`Limits::page_out_program`].
 pub fn page_out_program() {
     <Current as Limits>::page_out_program();
+}
+
+/// See [`Limits::small_program_reads`].
+pub fn small_program_reads() {
+    <Current as Limits>::small_program_reads();
 }
 
 /// See [`Limits::huge_pages_always`].

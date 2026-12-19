@@ -69,17 +69,22 @@ fn limiting_dir() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// The memory the limiting cgroup holds itself in bytes (`anon` + `shmem` of its
-/// `memory.stat`, v1 `total_rss` + `total_shmem`): what counts against the limit besides
-/// the file pages the system can drop.
+/// The memory the limiting cgroup holds itself in bytes (`anon` + `shmem` + `file_mapped` of
+/// its `memory.stat`, v1 `total_rss` + `total_shmem` + `total_mapped_file`): what counts against
+/// the limit besides the file pages the system can drop. Mapped file pages count only where the
+/// process read them into its own cgroup (the program's code, when nothing else had it in
+/// memory): dropping those that are in use makes it read them again at once.
 pub(super) fn held_memory() -> Option<u64> {
     let (stat, keys) = if let Some(dir) = limiting_dir() {
-        (read(&dir.join("memory.stat"))?, ["anon", "shmem"])
+        (
+            read(&dir.join("memory.stat"))?,
+            ["anon", "shmem", "file_mapped"],
+        )
     } else {
         v1_limit()?;
         (
             read(Path::new("/sys/fs/cgroup/memory/memory.stat"))?,
-            ["total_rss", "total_shmem"],
+            ["total_rss", "total_shmem", "total_mapped_file"],
         )
     };
     let value = |key: &str| {
@@ -87,7 +92,7 @@ pub(super) fn held_memory() -> Option<u64> {
             .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
             .and_then(|v| v.trim().parse::<u64>().ok())
     };
-    Some(value(keys[0])? + value(keys[1]).unwrap_or(0))
+    Some(value(keys[0])? + value(keys[1]).unwrap_or(0) + value(keys[2]).unwrap_or(0))
 }
 
 /// The smallest memory limit in bytes along the cgroup path (`memory.max`, or
