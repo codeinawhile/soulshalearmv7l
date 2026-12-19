@@ -639,13 +639,15 @@ pub fn prevents_drop(data: Option<&soulshale_gamedata::GameData>, stack: &ItemSt
 }
 
 /// `Mob.dropCustomDeathLoot`'s equipment part: each slot drops with its chance when a player
-/// killed the mob (preserved slots always), damaged unless preserved.
+/// killed the mob (preserved slots always), damaged unless preserved. The emptied slots go to
+/// `emptied` (their `setItemSlot(slot, EMPTY)` is the caller's).
 pub fn death_drops(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     killed_by_player: bool,
     modified: &[f32; 8],
     out: &mut Vec<ItemStack>,
+    emptied: &mut Vec<EquipmentSlot>,
 ) {
     for slot in SLOTS {
         let i = usize::from(slot.ordinal());
@@ -673,6 +675,7 @@ pub fn death_drops(
             item::set_damage(&mut s, d);
         }
         out.push(s);
+        emptied.push(slot);
     }
 }
 

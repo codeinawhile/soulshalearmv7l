@@ -410,27 +410,29 @@ fn scan_slabs(
     each: &mut impl FnMut(BlockPos, Aabb, Option<GridAt>),
 ) {
     let cells = |lo: i32, hi: i32| i64::from(hi) - i64::from(lo) + 1;
-    let (ly, lz) = (cells(read_min.y, read_max.y), cells(read_min.z, read_max.z));
-    if cells(read_min.x, read_max.x) <= 0 || ly <= 0 || lz <= 0 {
+    let (lx, ly) = (cells(read_min.x, read_max.x), cells(read_min.y, read_max.y));
+    if lx <= 0 || ly <= 0 || cells(read_min.z, read_max.z) <= 0 {
         return;
     }
     let cap = i64::try_from(BOX_READ_SLAB).unwrap_or(i64::MAX);
-    let (step_x, step_z, step_y) = if ly.saturating_mul(lz) <= cap {
-        ((cap / (ly * lz)).max(1), lz, ly)
-    } else if ly <= cap {
-        (1, (cap / ly).max(1), ly)
+    // Slabs of whole Y rows of X, whole Z planes or several of them: in `Cursor3D`'s order
+    // one after the other (Z, then Y, then X).
+    let (step_z, step_y, step_x) = if lx.saturating_mul(ly) <= cap {
+        ((cap / (lx * ly)).max(1), ly, lx)
+    } else if lx <= cap {
+        (1, (cap / lx).max(1), lx)
     } else {
         (1, 1, cap)
     };
-    let mut x0 = i64::from(read_min.x);
-    while x0 <= i64::from(read_max.x) {
-        let x1 = (x0 + step_x - 1).min(i64::from(read_max.x));
-        let mut z0 = i64::from(read_min.z);
-        while z0 <= i64::from(read_max.z) {
-            let z1 = (z0 + step_z - 1).min(i64::from(read_max.z));
-            let mut y0 = i64::from(read_min.y);
-            while y0 <= i64::from(read_max.y) {
-                let y1 = (y0 + step_y - 1).min(i64::from(read_max.y));
+    let mut z0 = i64::from(read_min.z);
+    while z0 <= i64::from(read_max.z) {
+        let z1 = (z0 + step_z - 1).min(i64::from(read_max.z));
+        let mut y0 = i64::from(read_min.y);
+        while y0 <= i64::from(read_max.y) {
+            let y1 = (y0 + step_y - 1).min(i64::from(read_max.y));
+            let mut x0 = i64::from(read_min.x);
+            while x0 <= i64::from(read_max.x) {
+                let x1 = (x0 + step_x - 1).min(i64::from(read_max.x));
                 let (Ok(ax), Ok(bx), Ok(ay), Ok(by), Ok(az), Ok(bz)) = (
                     i32::try_from(x0),
                     i32::try_from(x1),
@@ -445,11 +447,11 @@ fn scan_slabs(
                     usize::try_from((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1)).unwrap_or(0);
                 let (min, max) = (BlockPos::new(ax, ay, az), BlockPos::new(bx, by, bz));
                 scan_box(blocks, scan, min, max, volume, each);
-                y0 = y1 + 1;
+                x0 = x1 + 1;
             }
-            z0 = z1 + 1;
+            y0 = y1 + 1;
         }
-        x0 = x1 + 1;
+        z0 = z1 + 1;
     }
 }
 
@@ -476,7 +478,7 @@ fn scan_box(
         min: [min_x, min_y, min_z],
         max: [max_x, max_y, max_z],
     } = *scan;
-    // The box's states in one read, in the loops' order.
+    // The box's states in one read.
     let mut inline = [BlockState::AIR; BOX_READ_INLINE];
     let mut spilled = Vec::new();
     let states: &mut [BlockState] = if volume <= BOX_READ_INLINE {
@@ -486,11 +488,18 @@ fn scan_box(
         &mut spilled
     };
     blocks.states_in(read_min, read_max, states);
-    let mut states = states.iter().copied();
-    for x in read_min.x..=read_max.x {
-        for z in read_min.z..=read_max.z {
-            for y in read_min.y..=read_max.y {
-                let Some(state) = states.next() else {
+    // `states_in` reads in X, Z, Y order; `BlockCollisions` (`Cursor3D`) visits Z, then Y,
+    // then X (X fastest). The order matters: `Shapes.collide` stops at a distance below its
+    // epsilon before the next shape.
+    let len = |lo: i32, hi: i32| usize::try_from(hi - lo + 1).unwrap_or(0);
+    let (ny, nz) = (len(read_min.y, read_max.y), len(read_min.z, read_max.z));
+    let offset = |lo: i32, v: i32| usize::try_from(v - lo).unwrap_or(0);
+    for z in read_min.z..=read_max.z {
+        for y in read_min.y..=read_max.y {
+            for x in read_min.x..=read_max.x {
+                let at = (offset(read_min.x, x) * nz + offset(read_min.z, z)) * ny
+                    + offset(read_min.y, y);
+                let Some(&state) = states.get(at) else {
                     return;
                 };
                 let edges = i32::from(x == min_x || x == max_x)
@@ -936,10 +945,11 @@ pub fn collide_with_entities(
         scratch.clear();
         scratch.extend(solid.iter().map(|&b| Collider::from(b)));
         let area = aabb.expand_towards(movement.x, movement.y, movement.z);
-        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
+        // `collectColliders`: the entities, the world border, then the blocks.
         if let Some(border) = blocks.border() {
             border_boxes(border, &aabb, &area, scratch);
         }
+        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
         collide_with_shapes(movement, aabb, scratch)
     };
     let x_collision = movement.x != step.x;
@@ -958,10 +968,10 @@ pub fn collide_with_entities(
         }
         scratch.clear();
         scratch.extend(solid.iter().map(|&b| Collider::from(b)));
-        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
         if let Some(border) = blocks.border() {
             border_boxes(border, &aabb, &area, scratch);
         }
+        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
         // `(float)movementStep.y`.
         let skip = step.y as f32;
         let mut candidates: Vec<f32> = Vec::with_capacity(4);
@@ -1072,17 +1082,11 @@ pub fn no_collision_in_context(
     blocks: &dyn Blocks,
     aabb: &Aabb,
     bottom: f64,
+    snow: SnowCollision,
     scratch: &mut Vec<Aabb>,
 ) -> bool {
     scratch.clear();
-    block_boxes_for(
-        blocks,
-        aabb,
-        scratch,
-        None,
-        SnowCollision::None,
-        Some(bottom),
-    );
+    block_boxes_for(blocks, aabb, scratch, None, snow, Some(bottom));
     no_box_overlaps(aabb, scratch)
 }
 
@@ -1098,17 +1102,14 @@ fn no_box_overlaps(aabb: &Aabb, scratch: &[Aabb]) -> bool {
     })
 }
 
-/// `containsAnyLiquid(box)`.
+/// `containsAnyLiquid(box)`: `findBlocksIn(box)`, the blocks from the minimum to the maximum
+/// corner, both included (a box ending exactly on a block face reaches into that block).
 pub fn contains_any_liquid(blocks: &dyn Blocks, aabb: &Aabb) -> bool {
     let (x0, y0, z0) = (floor(aabb.min_x), floor(aabb.min_y), floor(aabb.min_z));
-    let (x1, y1, z1) = (
-        soulshale_base::math::ceil(aabb.max_x),
-        soulshale_base::math::ceil(aabb.max_y),
-        soulshale_base::math::ceil(aabb.max_z),
-    );
-    for x in x0..x1 {
-        for y in y0..y1 {
-            for z in z0..z1 {
+    let (x1, y1, z1) = (floor(aabb.max_x), floor(aabb.max_y), floor(aabb.max_z));
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            for z in z0..=z1 {
                 if !blocks
                     .state(BlockPos::new(x, y, z))
                     .fluid_state()

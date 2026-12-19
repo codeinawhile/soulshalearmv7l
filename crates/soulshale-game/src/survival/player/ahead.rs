@@ -133,9 +133,10 @@ impl PlayerAhead {
             &super::MoveBlocks(blocks, border),
             &pose_box,
             stepped.y,
+            super::travel::snow_collision(player.survival.fall_distance),
             &mut Vec::new(),
         );
-        self.fits = Some((box_bits(&pose_box), fits));
+        self.fits = Some((box_bits(&pose_box), fast_fall, fits));
     }
 
     /// Whether the answers hold for `blocks`.
@@ -170,8 +171,9 @@ impl PlayerAhead {
     }
 
     /// `noCollision` of the pose box `aabb` ([`pose_box`]), if worked out for it.
-    pub fn fits(&self, blocks: &dyn BlockAccess, aabb: &Aabb) -> Option<bool> {
-        let (b, fits) = self.fits.as_ref()?;
-        (*b == box_bits(aabb) && self.holds(blocks)).then_some(*fits)
+    /// `fast_fall`: after a fall of more than 2.5 (powder snow collides).
+    pub fn fits(&self, blocks: &dyn BlockAccess, aabb: &Aabb, fast_fall: bool) -> Option<bool> {
+        let (b, fast, fits) = self.fits.as_ref()?;
+        (*b == box_bits(aabb) && *fast == fast_fall && self.holds(blocks)).then_some(*fits)
     }
 }

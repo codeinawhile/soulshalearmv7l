@@ -237,9 +237,14 @@ pub fn finalize_spawn(
 
 /// A due `reassessWeaponGoal` (after loading or a new weapon).
 pub fn reassess_if_due(t: &mut Tick<'_, '_>) {
-    if ss(t.mob_ref()).is_some_and(|s| s.reassess) {
-        let difficulty = t.env.difficulty;
-        let m = t.mob();
+    let difficulty = t.env.difficulty;
+    reassess_due_now(t.mob(), difficulty);
+}
+
+/// A due `reassessWeaponGoal` at once, for an `onEquipItem` whose effect shows before the
+/// mob's next tick (the equipment a dying skeleton drops).
+pub fn reassess_due_now(m: &mut MobData, difficulty: Difficulty) {
+    if ss(m).is_some_and(|s| s.reassess) {
         reassess_weapon_goal(m, difficulty);
         ss_mut(m).reassess = false;
     }

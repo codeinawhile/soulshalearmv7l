@@ -486,6 +486,9 @@ pub fn do_tick_end(
         // `Player.tick` fits the pose where the server's own step took the player;
         // `tickPlayer` puts it back to its client's position only afterwards.
         let step = player.survival.server_step;
+        // `noCollision(player, box)` in the player's context: powder snow after a fall.
+        let fast_fall = player.survival.fall_distance > 2.5;
+        let snow = super::travel::snow_collision(player.survival.fall_distance);
         Game::update_player_pose(
             entity,
             player.survival.spin_attack.is_some(),
@@ -496,10 +499,12 @@ pub fn do_tick_end(
                 let pos = pos + step;
                 let aabb = super::ahead::pose_box(pos, dims);
                 ahead
-                    .and_then(|a| a.fits(env.blocks, &aabb))
+                    .and_then(|a| a.fits(env.blocks, &aabb, fast_fall))
                     .unwrap_or_else(|| {
-                        // `noCollision(player, box)`: scaffolding at the feet lets it stand.
-                        crate::physics::no_collision_in_context(&blocks, &aabb, pos.y, scratch)
+                        // Scaffolding at the feet lets it stand.
+                        crate::physics::no_collision_in_context(
+                            &blocks, &aabb, pos.y, snow, scratch,
+                        )
                     })
             },
         );

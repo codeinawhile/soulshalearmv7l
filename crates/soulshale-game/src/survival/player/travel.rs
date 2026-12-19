@@ -271,7 +271,8 @@ fn travel_in_fluid(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
                 .offset(v.x, v.y + f64::from(0.6_f32) - pos.y + old_y, v.z);
         let blocks = MoveBlocks(env.blocks, env.border);
         let mut scratch = Vec::new();
-        if crate::physics::no_collision_in_context(&blocks, &probe, pos.y, &mut scratch)
+        let snow = snow_collision(player.survival.fall_distance);
+        if crate::physics::no_collision_in_context(&blocks, &probe, pos.y, snow, &mut scratch)
             && !crate::physics::contains_any_liquid(&blocks, &probe)
         {
             entity.set_velocity(Vec3::new(v.x, f64::from(0.3_f32), v.z));
