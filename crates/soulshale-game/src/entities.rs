@@ -86,6 +86,27 @@ impl Entities {
         std::mem::take(&mut self.destroyed)
     }
 
+    /// Hands the network ids of the entities gone since the last call to `gone` (also when
+    /// there are none) and forgets them.
+    pub fn drain_gone_network_ids(&mut self, gone: impl FnOnce(&[i32])) {
+        gone(&self.gone_network_ids);
+        self.gone_network_ids.clear();
+    }
+
+    /// Notes the network ids of `id` (and an ender dragon's parts) for
+    /// [`Entities::drain_gone_network_ids`].
+    fn note_gone(&mut self, id: EntityId) {
+        let Some(e) = self.store.get(id) else {
+            return;
+        };
+        let (network_id, kind) = (e.network_id().0, e.kind());
+        self.gone_network_ids.push(network_id);
+        if kind == ids::ENDER_DRAGON {
+            self.gone_network_ids
+                .extend((1..=8).map(|i| network_id.wrapping_add(i)));
+        }
+    }
+
     /// Installs the plugin hooks of the world ([`crate::state::Level::set_hooks`]).
     pub(crate) fn set_hooks(&mut self, hooks: std::sync::Arc<dyn crate::hooks::GameHooks + Send>) {
         self.hooks = EntityHooks(Some(hooks));
@@ -907,6 +928,7 @@ impl Entities {
     }
 
     fn record_removal(&mut self, id: EntityId, cause: u32) {
+        self.note_gone(id);
         if let Some(e) = self.store.get(id)
             && e.kind() != ids::PLAYER
         {
@@ -985,6 +1007,7 @@ impl Entities {
     /// [`Entities::despawn`] of an entity that lives on elsewhere (unloaded into its chunk,
     /// moved to another world): it keeps its scores.
     pub fn despawn_kept(&mut self, id: EntityId) -> Option<Removed> {
+        self.note_gone(id);
         crate::gameplay_actions::removed_from_world(
             self,
             id,
@@ -1209,6 +1232,44 @@ mod tests {
         let (_, moved) = ents.despawn_player(owner).expect("owner");
         assert!(moved.survival.fishing.is_none());
         assert!(ents.missile(hook).expect("own hook").removed);
+    }
+
+    /// Entities that leave for good hand their network ids on (plugins' views of them go); a
+    /// player moving to another world keeps its id and its views.
+    #[test]
+    fn gone_entities_name_their_network_ids() {
+        use crate::mob::{MissileData, MissileKind};
+
+        let mut ents = Entities::new();
+        let mut player = |n| {
+            ents.spawn_player_as(
+                NetworkId(n),
+                u128::try_from(n).expect("positive id"),
+                Vec3::ZERO,
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        };
+        let (traveller, quitter) = (player(1), player(2));
+        let mut missile = |n| {
+            let data = MissileData::new(MissileKind::Snowball);
+            let new = NewEntity::new(
+                data.kind.type_id(),
+                NetworkId(n),
+                u128::try_from(n).expect("positive id"),
+                Vec3::ZERO,
+            );
+            ents.spawn_missile(new, data)
+        };
+        let (killed, unloaded) = (missile(3), missile(4));
+        assert!(ents.despawn_player(traveller).is_some());
+        assert!(ents.despawn(killed).is_some());
+        assert!(ents.despawn_kept(unloaded).is_some());
+        assert!(ents.despawn(quitter).is_some());
+        let mut seen = Vec::new();
+        ents.drain_gone_network_ids(|gone| seen.extend_from_slice(gone));
+        assert_eq!(seen, vec![3, 4, 2]);
+        ents.drain_gone_network_ids(|gone| assert_eq!(gone, &[] as &[i32]));
     }
 
     #[test]

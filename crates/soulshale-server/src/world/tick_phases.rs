@@ -397,6 +397,10 @@ impl ServerWorld {
     pub(super) fn tick_entity_phase(&mut self, ctx: &mut TickContext<'_>) {
         // `ServerChunkCache.tick` → `ChunkMap.tick`: the tracker pairs before the block events
         // and the entities tick.
+        let plugins = &ctx.global.plugin.plugins;
+        self.level
+            .entities
+            .drain_gone_network_ids(|gone| plugins.forget_viewed_entities(gone));
         self.track_entities(ctx.compute, ctx.global, ctx.frame);
         lap!(self, Tracking);
         if ctx.runs_normally {
