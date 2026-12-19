@@ -56,6 +56,7 @@ mod item;
 mod key;
 mod load;
 pub mod network;
+mod offline;
 mod owner_local;
 mod player;
 pub mod raw;
@@ -80,6 +81,7 @@ pub use event::{Event, EventKind, ItemRef};
 pub use item::ItemStack;
 pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
+pub use offline::{OfflinePlayer, PlayTimes};
 pub use owner_local::OwnerLocal;
 pub use player::{Menu, Player, PlayerMut};
 pub use soulshale_abi as abi;
@@ -97,8 +99,8 @@ pub use world::{BlockState, ChunkCapture, World, WorldMut};
 pub mod prelude {
     pub use crate::{
         ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, Error, ItemStack, Key, Load, Location,
-        Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
-        World, WorldHandle, event, event::Event as _, prop, scheduler, text,
+        Menu, OfflinePlayer, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text,
+        Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _, prop, scheduler, text,
     };
 }
 
