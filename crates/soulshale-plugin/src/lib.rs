@@ -46,6 +46,7 @@
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
 mod command;
+mod container;
 mod ctx;
 mod data;
 mod entity;
@@ -55,6 +56,7 @@ pub mod event;
 mod item;
 mod key;
 mod load;
+mod menu;
 pub mod network;
 mod owner_local;
 mod player;
@@ -67,6 +69,7 @@ mod value;
 mod world;
 
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
+pub use container::Container;
 pub use ctx::{Ctx, Owner};
 pub use data::{
     Config, block_type, data_dir, find_service, in_tag, item_type, keep_awake, plugins,
@@ -80,8 +83,11 @@ pub use event::{Event, EventKind, ItemRef};
 pub use item::ItemStack;
 pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
+pub use menu::{
+    LockedSlots, Menu, MenuTarget, Offer, OpenMenu, merchant_offers, set_merchant_offers,
+};
 pub use owner_local::OwnerLocal;
-pub use player::{Menu, Player, PlayerMut};
+pub use player::{Player, PlayerMut};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;
@@ -96,9 +102,10 @@ pub use world::{BlockState, ChunkCapture, World, WorldMut};
 /// The usual imports of a plugin.
 pub mod prelude {
     pub use crate::{
-        ArgType, BlockPos, Command, ConcurrentPlugin, Ctx, Error, ItemStack, Key, Load, Location,
-        Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result, Text, Uuid, Value, Vec3,
-        World, WorldHandle, event, event::Event as _, prop, scheduler, text,
+        ArgType, BlockPos, Command, ConcurrentPlugin, Container, Ctx, Error, ItemStack, Key, Load,
+        Location, LockedSlots, Menu, Owner, PermissionDefault, Player, Plugin, Priority, Result,
+        Text, Uuid, Value, Vec3, World, WorldHandle, event, event::Event as _, prop, scheduler,
+        text,
     };
 }
 
