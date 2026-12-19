@@ -270,4 +270,17 @@ mod tests {
             Tag::Compound(ticket(vec![3, -4].into(), FORCED_TYPE, 31))
         );
     }
+
+    /// `setChunkForced` loads a newly forced chunk right away: a `fill` after
+    /// `/forceload add` in the same tick reaches it (it did not wait for the ticket).
+    #[test]
+    fn forcing_a_chunk_loads_it_at_once() {
+        let mut level = crate::level::tests::flat_level();
+        let far = ChunkPos::new(40, 40);
+        let pos = soulshale_base::BlockPos::new(far.min_block_x(), -60, far.min_block_z());
+        assert!(!level.is_loaded(pos));
+        assert!(level.set_chunk_forced(far, true));
+        assert!(level.is_loaded(pos));
+        assert!(!level.set_chunk_forced(far, true));
+    }
 }

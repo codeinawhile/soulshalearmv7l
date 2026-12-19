@@ -841,6 +841,17 @@ impl Level {
         }
     }
 
+    /// `ServerLevel.setChunkForced`: adds or removes the forced ticket; a newly forced chunk
+    /// is loaded right away (`getChunk`), so the commands after `/forceload add` reach it in
+    /// the same tick. Whether anything changed.
+    pub fn set_chunk_forced(&mut self, chunk: ChunkPos, forced: bool) -> bool {
+        let changed = self.forced.set(&mut self.chunks, chunk, forced);
+        if forced && changed {
+            self.load_chunk(chunk);
+        }
+        changed
+    }
+
     /// `getFluidState(pos)`.
     #[inline]
     pub fn fluid(&self, pos: BlockPos) -> FluidState {
