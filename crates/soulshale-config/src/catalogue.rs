@@ -80,7 +80,8 @@ rules! {
         }
         /// Weak hardware: a startup calibration of one core (cached in `cache/hardware.toml`),
         /// the cores, CPU quota, steal time and memory give the class. On weak hardware unset
-        /// defaults change without capping anything: `network.compression-level` 2 and the
+        /// defaults change without capping anything: `network.compression-level` `"auto"`
+        /// starts from level 2 instead of 4 (slow links still get the slower levels) and the
         /// overload regulator on (`tick-millis` 45, `memory-percent` 85, `min-view-distance` 4,
         /// 2 below 192 MiB of memory), below 384 MiB of memory also
         /// `performance.chunks.packet-recompression` 0; without a memory limit the free
@@ -600,7 +601,8 @@ rules! {
             /// what is sent (a slow upload), its chunk packets get the smallest of the levels 6,
             /// 9 and 10 that still compresses at least four times as fast as the connection
             /// carries the data, measured per connection: 4 to 10 % fewer bytes, and the CPU
-            /// never holds the connection up. With a single network thread always level 4. A
+            /// never holds the connection up. On weak hardware (`performance.hardware`) level 2
+            /// instead of 4. With a single network thread always that level. A
             /// chunk packet compressed at a slower level is kept and serves every player.
             compression_level: AutoOr<u8> = "compression-level", Performance, range = [1, 12],
                 restart = true, vanilla = AutoOr::Auto;

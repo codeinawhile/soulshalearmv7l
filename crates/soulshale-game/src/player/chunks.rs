@@ -178,6 +178,7 @@ impl PlayerChunks {
             still_ticks: 0,
             fast_fill: false,
             min_rate: 0.0,
+            floor: crate::state::player::chunk_floor::ChunkFloor::default(),
             max_moving_rate: 0.0,
             sent_light: Vec::new(),
             reported: Vec::new(),
@@ -191,8 +192,11 @@ impl PlayerChunks {
     /// batch-size estimate settles sooner. `min-chunks-per-tick`:
     /// each tick the player gets at least that many chunks (as far as ready), even when its
     /// client asks for fewer: the Vanilla client takes the time its chunks spend on a slow link
-    /// for its own work and asks for a fraction of what the link carries. A congested
-    /// connection still gets nothing until it drained. `player-max-send-rate` (chunks per
+    /// for its own work and asks for a fraction of what the link carries. The floor holds only
+    /// while the client confirmed every earlier batch, and only as much of it as the connection
+    /// carries without a queue
+    /// ([`ChunkFloor`](crate::state::player::chunk_floor::ChunkFloor)); a congested
+    /// connection gets nothing until it drained. `player-max-send-rate` (chunks per
     /// second): the most chunks a view that moves gets (Paper's per-player send rate).
     pub fn set_pacing(&mut self, rules: &soulshale_config::ChunkRules) {
         self.fast_fill = rules.fast_view_fill;
@@ -484,7 +488,14 @@ impl PlayerChunks {
         if self.unacknowledged_batches >= self.max_unacknowledged_batches || sink.is_congested() {
             return;
         }
-        let mut rate = self.desired_chunks_per_tick.max(self.min_rate);
+        // The floor adds a batch only once the client confirmed every earlier one, so at most
+        // one of its batches is on the way and queues ahead of other packets.
+        let floor = if self.unacknowledged_batches == 0 {
+            self.floor.rate(self.min_rate)
+        } else {
+            0.0
+        };
+        let mut rate = self.desired_chunks_per_tick.max(floor);
         if self.max_moving_rate > 0.0 && self.focus().is_some() {
             rate = rate.min(self.max_moving_rate);
         }
@@ -624,8 +635,10 @@ impl PlayerChunks {
             1
         };
         let size = packets.len().div_ceil(batches);
+        let now = soulshale_platform::time::now();
         for batch in packets.chunks(size) {
             self.unacknowledged_batches = self.unacknowledged_batches.saturating_add(1);
+            self.floor.sent(now);
             sink.send(&ChunkBatchStart);
             for packet in batch {
                 sink.send_shared(packet);
@@ -669,6 +682,8 @@ impl PlayerChunks {
 
     /// `onChunkBatchReceivedByClient`.
     pub fn batch_received(&mut self, desired_chunks_per_tick: f32) {
+        self.floor
+            .confirmed(soulshale_platform::time::now(), self.min_rate);
         self.unacknowledged_batches = self.unacknowledged_batches.saturating_sub(1).max(0);
         self.desired_chunks_per_tick = if desired_chunks_per_tick.is_nan() {
             MIN_CHUNKS_PER_TICK
