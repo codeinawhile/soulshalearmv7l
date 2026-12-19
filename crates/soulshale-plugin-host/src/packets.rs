@@ -31,6 +31,7 @@ use soulshale_abi::network as net;
 use soulshale_abi::{self as abi, Status, status};
 
 use crate::context::CallCtx;
+use crate::entity_views::{EntityView, EntityViews, ViewIds};
 use crate::user::UserData;
 use crate::{Inner, PluginHost};
 
@@ -130,7 +131,7 @@ enum Direction {
 }
 
 /// A `VarInt` at the start of `body` and its length.
-fn varint(body: &[u8]) -> Option<(i32, usize)> {
+pub(crate) fn varint(body: &[u8]) -> Option<(i32, usize)> {
     let mut value = 0u32;
     for (i, byte) in body.iter().take(5).enumerate() {
         value |= u32::from(byte & 0x7f) << (7 * i);
@@ -376,6 +377,10 @@ pub(crate) struct Packets {
     ping: Option<(i32, i32)>,
     /// The transaction handlers and the transactions on their way.
     pub(crate) transactions: Transactions,
+    /// The ids of `add_entity` and `set_entity_data`; `None` without them.
+    view_ids: Option<ViewIds>,
+    /// How single viewers see real entities.
+    pub(crate) entity_views: EntityViews,
 }
 
 impl Packets {
@@ -387,12 +392,20 @@ impl Packets {
         };
         let ping = id(net::packet_direction::CLIENTBOUND, "ping")
             .zip(id(net::packet_direction::SERVERBOUND, "pong"));
+        let view_ids = id(net::packet_direction::CLIENTBOUND, "add_entity")
+            .zip(id(net::packet_direction::CLIENTBOUND, "set_entity_data"))
+            .map(|(add_entity, set_entity_data)| ViewIds {
+                add_entity,
+                set_entity_data,
+            });
         Self {
             tables: CheckedRwLock::new("packets.tables", std::array::from_fn(|_| Arc::from([]))),
             next: AtomicU64::new(0),
             protocol,
             ping,
             transactions: Transactions::default(),
+            view_ids,
+            entity_views: EntityViews::default(),
         }
     }
 
@@ -571,7 +584,27 @@ impl Packets {
                 });
             }
         }
+        // Entity views: the packets that spawn an entity or carry its data, per receiver.
+        if self.entity_views.active.load(Ordering::Acquire)
+            && let Some(ids) = self.view_ids
+        {
+            for id in [ids.add_entity, ids.set_entity_data] {
+                let interest = PacketInterest {
+                    stage: PacketStage::Receiver,
+                    state: net::packet_state::PLAY,
+                    id: Some(id),
+                };
+                if !wanted.contains(&interest) {
+                    wanted.push(interest);
+                }
+            }
+        }
         protocol.interest(&wanted);
+    }
+
+    /// Publishes again after the host's own interest changed.
+    fn republish(&self) {
+        self.publish(&self.tables.read().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// Adds a transaction handler.
@@ -1010,10 +1043,29 @@ impl Inner {
                 }
             }
         }
-        match (cancelled != 0, replaced) {
-            (true, _) => Verdict::Drop,
-            (false, Some(body)) => Verdict::Replace(body),
-            (false, None) => Verdict::Pass,
+        if cancelled != 0 {
+            return Verdict::Drop;
+        }
+        if state == State::Play
+            && !broadcast
+            && self.packets.entity_views.active.load(Ordering::Acquire)
+            && let Some(ids) = self.packets.view_ids
+            && let Some(around) = &out_state.around
+        {
+            let current = replaced.as_deref().unwrap_or(body);
+            let viewed = self.packets.entity_views.apply(
+                ids,
+                peer.player,
+                current,
+                &mut around.borrow_mut().after,
+            );
+            if viewed.is_some() {
+                replaced = viewed;
+            }
+        }
+        match replaced {
+            Some(body) => Verdict::Replace(body),
+            None => Verdict::Pass,
         }
     }
 }
@@ -1067,5 +1119,44 @@ impl PluginHost {
     /// A player left: its transactions will not be answered. One load without a handler.
     pub fn player_gone(&self, player: u128) {
         self.inner.packets.transactions.forget_player(player);
+    }
+
+    /// Sets (`Some`) or removes (`None`) how `viewer` sees the entity with network id `entity`
+    /// for `plugin` (`client.entity_view`). The caller sends the entity's data to the viewer
+    /// again afterwards: the host applies the view to it.
+    pub fn set_entity_view(
+        &self,
+        plugin: &str,
+        viewer: u128,
+        entity: i32,
+        view: Option<EntityView>,
+    ) -> Result<(), Status> {
+        let packets = &self.inner.packets;
+        if packets.view_ids.is_none() {
+            return Err(status::UNSUPPORTED);
+        }
+        if packets.entity_views.set(plugin, viewer, entity, view)? {
+            packets.republish();
+        }
+        Ok(())
+    }
+
+    /// A viewer left for good (not to reconfigure): its entity views go. One load without any.
+    pub fn forget_entity_views(&self, viewer: u128) {
+        let packets = &self.inner.packets;
+        if packets.entity_views.forget_viewer(viewer) {
+            packets.republish();
+        }
+    }
+
+    /// A plugin was disabled: its entity views go; returns the viewers and entities that had
+    /// one, whose data the caller sends again. One load without any.
+    pub fn drop_entity_views(&self, plugin: &str) -> Vec<(u128, i32)> {
+        let packets = &self.inner.packets;
+        let (gone, changed) = packets.entity_views.forget_plugin(plugin);
+        if changed {
+            packets.republish();
+        }
+        gone
     }
 }

@@ -25,6 +25,7 @@ mod console;
 mod context;
 pub use context::{PlayerWorlds, with_player_worlds};
 pub mod crash;
+mod entity_views;
 mod entry;
 mod events;
 mod generator;
@@ -68,6 +69,7 @@ pub use generator::{
 };
 pub use goals::PluginGoal;
 pub use loader::{Manifest, Threading};
+pub use entity_views::EntityView;
 pub use packets::{
     Around, PacketInterest, PacketProtocol, PacketStage, Peer, Protocol, Verdict, packet_id,
 };

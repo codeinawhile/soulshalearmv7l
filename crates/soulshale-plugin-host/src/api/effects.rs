@@ -172,6 +172,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "request_cookie",
             "server_links",
             "chat_completions",
+            "entity_view",
         ],
     ),
     (

@@ -49,6 +49,7 @@ mod command;
 mod ctx;
 mod data;
 mod entity;
+mod entity_view;
 mod entry;
 mod error;
 pub mod event;
@@ -74,6 +75,7 @@ pub use data::{
     withdraw_service,
 };
 pub use entity::{EntityMut, Goal};
+pub use entity_view::EntityView;
 pub use entry::{Concurrent, Mode, Serialized};
 pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, EventKind, ItemRef};
