@@ -345,12 +345,17 @@ fn vec_item(w: &mut DataWriter<'_>, id: u8, v: &[f32], default: &[f32]) {
     });
 }
 
+/// The synched data item of the transformation interpolation's start
+/// (`DATA_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS_ID`): a load sets it dirty whatever
+/// its value (`setTransformationInterpolationDelay` forces it), the clients start the
+/// interpolation.
+pub(crate) const START_INTERPOLATION_ITEM: u8 = 8;
+
 /// The synched data of a display (ids 8–22, then the kind's from 23).
 pub fn entity_data(w: &mut DataWriter<'_>, d: &Display) {
     let t = &d.transformation;
     let id = Transformation::IDENTITY;
-    // `setTransformationInterpolationDelay(ticks, true)`: every data update sends it.
-    w.int(8, d.start_interpolation, 0);
+    w.int(START_INTERPOLATION_ITEM, d.start_interpolation, 0);
     w.int(9, d.interpolation_duration, 0);
     w.int(10, d.teleport_duration, 0);
     vec_item(w, 11, &t.translation, &id.translation);

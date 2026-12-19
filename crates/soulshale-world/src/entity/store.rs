@@ -60,6 +60,10 @@ pub struct EntityStore {
     pub(super) tick_order: TickOrder,
     /// Grows with every entity added or removed ([`EntityStore::members_seq`]).
     members_seq: u64,
+    /// Synched data items set since the last [`EntityStore::clear_forced_data`] by entity, as a
+    /// bit per item index: sent with the next update also when their value is back to the one
+    /// sent last (Vanilla's dirty items: `set` with a change or `forceDirty`).
+    pub(super) forced_data: FxHashMap<EntityId, u64>,
 }
 
 impl EntityStore {
@@ -78,6 +82,22 @@ impl EntityStore {
         self.changes.shrink_to_fit();
         self.ticking_chunks.shrink_to_fit();
         self.by_uuid.shrink_to_fit();
+        self.forced_data.shrink_to_fit();
+    }
+
+    /// The synched data items of `id` set since the data was last sent, as a bit per item
+    /// index ([`EntityMut::force_data_item`]).
+    #[inline]
+    pub fn forced_data(&self, id: EntityId) -> u64 {
+        if self.forced_data.is_empty() {
+            return 0;
+        }
+        self.forced_data.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Forgets the forced items; called after the data updates were encoded.
+    pub fn clear_forced_data(&mut self) {
+        self.forced_data.clear();
     }
 
     /// Number of entities.
@@ -330,6 +350,9 @@ impl EntityStore {
             self.rows.update(moved, |l| l.row = loc.row);
         }
         self.order_remove(slot);
+        if !self.forced_data.is_empty() {
+            self.forced_data.remove(&id);
+        }
         self.changes.push(LevelChange::Left(removed));
         self.members_seq += 1;
         Some(removed)
