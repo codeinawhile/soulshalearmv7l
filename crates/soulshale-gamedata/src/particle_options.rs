@@ -265,12 +265,30 @@ fn vibration(options: &Options<'_>, out: &mut Vec<u8>) -> Result<(), OptionsErro
     Ok(())
 }
 
+/// The particle type `id` names; the type looked up last answers again without a search, as
+/// plugins send one particle many times in a row.
+fn particle_type(id: &str) -> Option<u16> {
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(&'static str, u16)>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some((name, kind)) = LAST.get()
+        && name == id
+    {
+        return Some(kind);
+    }
+    let kind = soulshale_data::registry::PARTICLE_TYPE.id(id)?;
+    if let Some(name) = soulshale_data::registry::PARTICLE_TYPE.name(kind)
+        && name == id
+    {
+        LAST.set(Some((name, kind)));
+    }
+    Some(kind)
+}
+
 /// `ParticleArgument.readParticle`: the type's map codec over the options (an empty compound
 /// when none are given), written by its stream codec.
 pub fn from_options(id: &str, given: Option<&Compound>) -> Result<Particle, OptionsError> {
-    let kind = soulshale_data::registry::PARTICLE_TYPE
-        .id(id)
-        .ok_or(OptionsError::NotFound)?;
+    let kind = particle_type(id).ok_or(OptionsError::NotFound)?;
     let empty = Compound::new();
     let o = Options {
         map: given.unwrap_or(&empty),
