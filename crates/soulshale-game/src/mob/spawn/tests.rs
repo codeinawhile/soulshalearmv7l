@@ -448,11 +448,28 @@ fn chunk_generation_packs_stay_on_a_failed_start() {
             &table,
             &Environment::default(),
             chunk,
-            seed,
+            (seed, &super::region_random_factory(seed, false)),
             Difficulty::Normal,
         );
         level.entities.all_mobs().count()
     };
     assert!(run(None) > 0, "the pack spawns on grass");
     assert_eq!(run(Some(start)), 0, "the pack stays on its start");
+}
+
+/// Chunk generation spawns draw from Vanilla's `WorldGenRegion.getRandom()`, in the nether its
+/// legacy positional random as it is: a strider's jockey roll matches Vanilla's (values of
+/// Vanilla 26.4.1 for seed 462, chunk (3, 1)).
+#[test]
+fn chunk_generation_draws_from_the_legacy_region_random() {
+    use soulshale_base::random::RandomSource;
+    let mut r = super::region_random(&super::region_random_factory(462, true), 48, 16);
+    assert_eq!(
+        (
+            r.next_int_bounded(30),
+            r.next_int_bounded(10),
+            r.next_long()
+        ),
+        (5, 1, 5_581_171_794_195_259_300)
+    );
 }

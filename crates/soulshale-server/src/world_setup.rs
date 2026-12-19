@@ -408,6 +408,31 @@ impl WorldGen {
     /// The sea level of a dimension's generator (`ChunkGenerator.getSeaLevel`): its noise
     /// settings', Vanilla's -63 for flat and other generators.
     pub(crate) fn sea_level_of(&self, packs: Option<&LoadedPacks>, dimension: &str) -> i32 {
+        self.noise_settings_of(packs, dimension)
+            .and_then(|json| json.get("sea_level")?.as_i64())
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(-63)
+    }
+
+    /// `legacy_random_source` of a dimension's noise settings (the nether and the end): the
+    /// algorithm of its `RandomState`, also of `WorldGenRegion.getRandom()`. Flat and other
+    /// generators use `NoiseGeneratorSettings.dummy()`'s Xoroshiro.
+    pub(crate) fn legacy_random_source_of(
+        &self,
+        packs: Option<&LoadedPacks>,
+        dimension: &str,
+    ) -> bool {
+        self.noise_settings_of(packs, dimension)
+            .and_then(|json| json.get("legacy_random_source")?.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// The noise settings of a dimension's generator, by id or inline.
+    fn noise_settings_of(
+        &self,
+        packs: Option<&LoadedPacks>,
+        dimension: &str,
+    ) -> Option<serde_json::Value> {
         self.generator(dimension)
             .and_then(|g| match g.get("settings")? {
                 serde_json::Value::String(id) => packs?
@@ -416,9 +441,6 @@ impl WorldGen {
                     .and_then(|entry| serde_json::from_str(entry.json.get()).ok()),
                 inline => Some(inline.clone()),
             })
-            .and_then(|json: serde_json::Value| json.get("sea_level")?.as_i64())
-            .and_then(|v| i32::try_from(v).ok())
-            .unwrap_or(-63)
     }
 
     /// Whether the overworld uses the flat generator (`is_flat` of the login packet).

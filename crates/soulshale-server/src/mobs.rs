@@ -76,6 +76,8 @@ pub(crate) struct WorldMobs {
     spawner: Spawner,
     table: Option<Arc<SpawnTable>>,
     seed: i64,
+    /// The factory of `WorldGenRegion.getRandom()` for chunk generation spawns.
+    region_random: soulshale_worldgen::random::AnyPositional,
     settings: MobSettings,
     /// [`Self::settings`] and [`Self::spawn_intervals`] of the rules, before the overload
     /// regulator's relief.
@@ -149,8 +151,14 @@ impl WorldMobs {
         }
     }
 
-    pub(crate) fn new(table: Option<Arc<SpawnTable>>, seed: i64, rules: &WorldRules) -> WorldMobs {
+    /// `legacy_random`: the noise settings' `legacy_random_source` of the world's generator.
+    pub(crate) fn new(
+        table: Option<Arc<SpawnTable>>,
+        (seed, legacy_random): (i64, bool),
+        rules: &WorldRules,
+    ) -> WorldMobs {
         WorldMobs {
+            region_random: mob::region_random_factory(seed, legacy_random),
             fight: None,
             fight_data: None,
             item_scratch: crate::blocks::ItemScratch::default(),
@@ -497,7 +505,12 @@ impl WorldMobs {
                 }
                 if rules.bool(Rule::SPAWN_MOBS) {
                     mob::spawn_for_chunk_generation(
-                        level, &table, &env, chunk, self.seed, difficulty,
+                        level,
+                        &table,
+                        &env,
+                        chunk,
+                        (self.seed, &self.region_random),
+                        difficulty,
                     );
                 }
             }
