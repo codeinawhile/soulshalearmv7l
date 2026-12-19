@@ -190,6 +190,9 @@ impl Limits for Wasi {
     fn page_out_program() {}
 
     #[inline]
+    fn small_program_reads() {}
+
+    #[inline]
     fn huge_pages_always() -> bool {
         false
     }

@@ -751,9 +751,10 @@ rules! {
                 range = [2, 32], vanilla = DisabledOr::Disabled, spigot = DisabledOr::Value(5);
             /// Share of the memory limit (`performance.budget.memory`, or the container's) in
             /// percent above which the memory the server holds (its resident memory without
-            /// the pages of program files) lowers the view distance by one chunk once it stays
-            /// above for 3 seconds, at most one chunk a minute (every `step-seconds` while the
-            /// memory is above the middle between this share and the limit), down to
+            /// the pages of program files, unless the container counts them) lowers the view
+            /// distance by one chunk once it stays above for 3 seconds, at most one chunk a
+            /// minute (every `step-seconds` while the memory is above the middle between this
+            /// share and the limit), down to
             /// `min-view-distance`. A chunk comes back only after the memory stayed below this
             /// share minus 10 (minus 5 below 192 MiB) for 5 minutes without interruption (1
             /// minute before the first
