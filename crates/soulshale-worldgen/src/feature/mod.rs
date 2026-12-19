@@ -23,7 +23,7 @@ use soulshale_base::BlockPos;
 use soulshale_base::jcast;
 use soulshale_base::random::{DecorationRandom, RandomSource, XoroshiroRandom};
 use soulshale_chunk::BiomeId;
-use soulshale_chunk::slots::FeatureRule;
+use soulshale_chunk::slots::{FeatureFactors, FeatureRule};
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
@@ -703,11 +703,43 @@ pub struct FeatureSet {
     pub feature_seed: std::sync::atomic::AtomicI64,
     /// How often the decoration steps place a placed feature compared to Vanilla, where not 1
     /// ([`Self::apply_rules`]).
-    scales: FxHashMap<PlacedFeatureId, f32>,
+    scales: FxHashMap<PlacedFeatureId, Scale>,
+    /// The per-chunk factors of the scales that have one.
+    factors: Option<std::sync::Arc<dyn FeatureFactors>>,
+    /// The number of per-chunk factors: one more than the greatest index a scale names.
+    factor_count: usize,
 }
 
 /// The greatest [`FeatureRule::scale`]: each unit is a full run of the placement.
 pub const MAX_FEATURE_SCALE: f32 = 64.0;
+
+/// The number of per-chunk factors feature rules can name ([`FeatureRule::factor`]).
+pub const MAX_FEATURE_FACTORS: u32 = 64;
+
+/// How often the decoration steps place one placed feature ([`FeatureRule`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Scale {
+    scale: f32,
+    factor: Option<u32>,
+}
+
+impl Scale {
+    /// The scale in a chunk with the per-chunk `factors`.
+    fn at(self, factors: &[f32]) -> f32 {
+        let factor = self
+            .factor
+            .and_then(|i| factors.get(i as usize))
+            .copied()
+            .unwrap_or(1.0);
+        let scale = self.scale * factor;
+        // A factor that is not a number skips the feature.
+        if scale.is_nan() {
+            0.0
+        } else {
+            scale.clamp(0.0, MAX_FEATURE_SCALE)
+        }
+    }
+}
 
 /// `FlatLevelGeneratorSettings.adjustGenerationSettings` for the biome of a flat generator: the
 /// features its biome gets instead of its own.
@@ -876,18 +908,34 @@ impl FeatureSet {
             possible_biomes: possible_biomes.iter().copied().collect(),
             feature_seed: std::sync::atomic::AtomicI64::new(0),
             scales: FxHashMap::default(),
+            factors: None,
+            factor_count: 0,
         })
     }
 
     /// Makes the decoration steps place the placed features `rules` name as often as their
-    /// scale says, a later rule overriding an earlier one. An error for an unknown placed
-    /// feature or tag or a scale that is not finite or outside 0 to [`MAX_FEATURE_SCALE`].
-    pub fn apply_rules(&mut self, packs: &LoadedPacks, rules: &[FeatureRule]) -> Result<(), Error> {
+    /// scale says, times the per-chunk factor of `factors` a rule names, a later rule
+    /// overriding an earlier one. An error for an unknown placed feature or tag, a scale that
+    /// is not finite or outside 0 to [`MAX_FEATURE_SCALE`] or a factor index of
+    /// [`MAX_FEATURE_FACTORS`] or more.
+    pub fn apply_rules(
+        &mut self,
+        packs: &LoadedPacks,
+        rules: &[FeatureRule],
+        factors: Option<std::sync::Arc<dyn FeatureFactors>>,
+    ) -> Result<(), Error> {
         for rule in rules {
             let err = |what: &str| Error::new(format!("feature rule for {}: {what}", rule.feature));
             if !(0.0..=MAX_FEATURE_SCALE).contains(&rule.scale) {
                 return Err(err("the scale must be 0 to 64"));
             }
+            if rule.factor.is_some_and(|i| i >= MAX_FEATURE_FACTORS) {
+                return Err(err("the factor index must be below 64"));
+            }
+            let scale = Scale {
+                scale: rule.scale,
+                factor: rule.factor,
+            };
             let keys = match HolderSetRef::parse(&rule.feature) {
                 HolderSetRef::Tag(tag) => packs
                     .tags(names::registry::WORLDGEN_PLACED_FEATURE)
@@ -902,10 +950,18 @@ impl FeatureSet {
                     .registry
                     .placed_id(&key)
                     .ok_or_else(|| err(&format!("no placed feature {key}")))?;
-                self.scales.insert(id, rule.scale);
+                self.scales.insert(id, scale);
             }
         }
-        self.scales.retain(|_, &mut scale| scale != 1.0);
+        self.scales
+            .retain(|_, scale| scale.scale != 1.0 || scale.factor.is_some());
+        self.factor_count = self
+            .scales
+            .values()
+            .filter_map(|scale| scale.factor)
+            .max()
+            .map_or(0, |i| i as usize + 1);
+        self.factors = factors.filter(|_| self.factor_count > 0);
         Ok(())
     }
 
@@ -976,6 +1032,9 @@ impl FeatureSet {
             }
         }
 
+        // The per-chunk factors of the feature rules, asked once the first feature needs them.
+        let mut factors = [1.0; MAX_FEATURE_FACTORS as usize];
+        let mut factors_known = self.factors.is_none();
         let mut indices: Vec<i32> = Vec::new();
         let generation_steps = DECORATION_STEPS.max(self.steps.len());
         for step in 0..generation_steps {
@@ -1016,7 +1075,16 @@ impl FeatureSet {
                 };
                 // Vanilla stops the server when a feature fails (a data pack feature reaching
                 // outside the region, #607); here the chunk goes on without that feature.
-                let scale = self.scales.get(&id).copied().unwrap_or(1.0);
+                let scale = match self.scales.get(&id) {
+                    None => 1.0,
+                    Some(scale) => {
+                        if !factors_known && let Some(source) = &self.factors {
+                            source.factors(center, &mut factors[..self.factor_count]);
+                            factors_known = true;
+                        }
+                        scale.at(&factors)
+                    }
+                };
                 let placed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if scale == 1.0 {
                         place_placed(&mut ctx, id, origin, Some(id));

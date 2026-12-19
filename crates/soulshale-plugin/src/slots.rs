@@ -270,6 +270,22 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn spawn(&self) -> Option<BlockPos> {
         None
     }
+    /// Feature rules whose scale changes from chunk to chunk, applied after
+    /// [`Self::feature_rules`] in order: (feature, scale, factor) with the scale multiplied in
+    /// each decorated chunk by the factor at that index (below 64) of
+    /// [`Self::feature_factors`]. Asked once after [`Self::steps`]; needs
+    /// [`Generator::feature_rules`] and built-in `DECORATIONS`.
+    fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
+        Vec::new()
+    }
+    /// Writes the factors of [`Self::regional_feature_rules`] for decorating the chunk at
+    /// (`chunk_x`, `chunk_z`) to `out` (one per factor index, prefilled with 1). Each factor must
+    /// be a pure function of the chunk. Called from many world generation threads at once; an
+    /// error stops the world's generation.
+    fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
+        let _ = (chunk_x, chunk_z, out);
+        Ok(())
+    }
 }
 
 type Create = dyn Fn(&GenWorldView<'_>) -> Result<Box<dyn ChunkGenerator>> + Send + Sync;
@@ -375,7 +391,8 @@ impl<'a> Generator<'a> {
         self
     }
 
-    /// The built-in features step places features by [`ChunkGenerator::feature_rules`].
+    /// The built-in features step places features by [`ChunkGenerator::feature_rules`] and
+    /// [`ChunkGenerator::regional_feature_rules`].
     pub fn feature_rules(mut self) -> Self {
         self.feature_rules = true;
         self
@@ -427,6 +444,9 @@ impl<'a> Generator<'a> {
             spawn: self
                 .spawn
                 .then_some(spawn_origin as abi::slots::GeneratorSpawnFn),
+            feature_factors: self
+                .feature_rules
+                .then_some(feature_factors as abi::slots::GeneratorFeatureFactorsFn),
         }
     }
 }
@@ -560,11 +580,17 @@ unsafe extern "C" fn feature_rules(
         let Some(out) = out else {
             return status::INVALID_ARGUMENT;
         };
-        for (feature, scale) in i.generator.feature_rules() {
+        let fixed = i.generator.feature_rules().into_iter();
+        let regional = i.generator.regional_feature_rules().into_iter();
+        let rules = fixed
+            .map(|(feature, scale)| (feature, scale, 0))
+            .chain(regional.map(|(feature, scale, i)| (feature, scale, i.saturating_add(1))));
+        for (feature, scale, factor) in rules {
             let record = GenFeatureRule {
                 size: abi::size_of::<GenFeatureRule>(),
                 feature: abi::Str::new(&feature),
                 scale,
+                factor,
             };
             // SAFETY: the host's sink is valid for the call and copies the record.
             unsafe { (out.push)(out.state, &raw const record) };
@@ -586,6 +612,22 @@ unsafe extern "C" fn spawn_origin(instance: *mut c_void, out: *mut BlockPos) -> 
                 status::OK
             }
             None => status::NOT_FOUND,
+        }
+    })
+}
+
+unsafe extern "C" fn feature_factors(
+    instance: *mut c_void,
+    chunk_x: i32,
+    chunk_z: i32,
+    out: abi::ItemsMut<f32>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the array is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_mut_slice()) };
+        match i.generator.feature_factors(chunk_x, chunk_z, out) {
+            Ok(()) => status::OK,
+            Err(e) => e.status(),
         }
     })
 }

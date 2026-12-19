@@ -409,14 +409,14 @@ impl GeneratorInstance {
     }
 
     /// The rules for the placed features of the built-in features step
-    /// ([`slots::GenFeatureRule`]) as (placed feature key or `#tag`, scale) pairs, in order;
-    /// empty when the plugin has none. An error when the plugin fails or reports an invalid
-    /// record.
-    pub fn feature_rules(&self) -> Result<Vec<(String, f32)>, String> {
+    /// ([`slots::GenFeatureRule`]) as (placed feature key or `#tag`, scale, per-chunk factor
+    /// index) triples, in order; empty when the plugin has none. An error when the plugin fails
+    /// or reports an invalid record.
+    pub fn feature_rules(&self) -> Result<Vec<(String, f32, Option<u32>)>, String> {
         let Some(features) = self.spec.features else {
             return Ok(Vec::new());
         };
-        let mut rules: Vec<Option<(String, f32)>> = Vec::new();
+        let mut rules: Vec<Option<(String, f32, Option<u32>)>> = Vec::new();
         let sink = abi::ListSink::<slots::GenFeatureRule> {
             size: abi::size_of::<abi::ListSink<slots::GenFeatureRule>>(),
             state: std::ptr::from_mut(&mut rules).cast(),
@@ -444,6 +444,42 @@ impl GeneratorInstance {
                 })
             })
             .collect()
+    }
+
+    /// Whether the plugin computes per-chunk factors of feature rules.
+    pub fn has_feature_factors(&self) -> bool {
+        self.spec.feature_factors.is_some()
+    }
+
+    /// Writes the per-chunk factors of the feature rules for decorating chunk (`x`, `z`) to
+    /// `out` ([`slots::GeneratorFeatureFactorsFn`]); false (and the generator failed) when the
+    /// plugin fails or has failed before.
+    pub fn feature_factors(&self, x: i32, z: i32, out: &mut [f32]) -> bool {
+        let Some(factors) = self.spec.feature_factors else {
+            return true;
+        };
+        if self.broken.load(Ordering::Acquire) {
+            return false;
+        }
+        let s = self.plugin.call_provider(|| {
+            // SAFETY: the instance comes from `create`; the array is valid for the call.
+            unsafe {
+                factors(
+                    self.instance.0,
+                    x,
+                    z,
+                    ItemsMut {
+                        ptr: out.as_mut_ptr(),
+                        len: out.len(),
+                    },
+                )
+            }
+        });
+        if s != status::OK {
+            self.fail("feature factors", s);
+            return false;
+        }
+        true
     }
 
     /// The plugin density functions that replace named density functions of the built-in
@@ -745,16 +781,26 @@ unsafe extern "C" fn push_feature_rule(
 ) {
     let _ = std::panic::catch_unwind(|| {
         // SAFETY: the host passes its own `Vec` as state for the call.
-        let Some(out) = (unsafe { state.cast::<Vec<Option<(String, f32)>>>().as_mut() }) else {
+        let Some(out) = (unsafe {
+            state
+                .cast::<Vec<Option<(String, f32, Option<u32>)>>>()
+                .as_mut()
+        }) else {
             return;
         };
+        // Records of plugins built before `factor` end before it.
         // SAFETY: the plugin passes a record valid for the call, or null.
         let rule = unsafe { item.as_ref() }
-            .filter(|r| r.size as usize >= size_of::<slots::GenFeatureRule>())
+            .filter(|r| r.size as usize >= std::mem::offset_of!(slots::GenFeatureRule, factor))
             .and_then(|r| {
                 // SAFETY: the record's string is valid for the call.
                 let feature = unsafe { r.feature.to_str()? };
-                Some((feature.to_owned(), r.scale))
+                let factor = if r.size as usize >= size_of::<slots::GenFeatureRule>() {
+                    r.factor.checked_sub(1)
+                } else {
+                    None
+                };
+                Some((feature.to_owned(), r.scale, factor))
             });
         out.push(rule);
     });
