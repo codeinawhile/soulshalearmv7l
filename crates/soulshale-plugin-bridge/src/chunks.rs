@@ -10,7 +10,7 @@ use soulshale_plugin_host::api::{
 use super::{LevelView, PluginWorld, ReadWorld, Services, chunk_batch, chunk_state};
 
 /// Whether chunk coordinates are inside the world's coordinate limits.
-fn valid_chunk(x: i32, z: i32) -> Result<()> {
+pub(super) fn valid_chunk(x: i32, z: i32) -> Result<()> {
     if x.unsigned_abs() < 1_875_000 && z.unsigned_abs() < 1_875_000 {
         Ok(())
     } else {
