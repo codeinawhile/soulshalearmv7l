@@ -244,6 +244,13 @@ pub trait ChunkGenerator: Send + Sync + 'static {
         let _ = population;
         self.step(abi::slots::gen_step::POPULATE, chunks)
     }
+    /// The column a new world's spawn search starts at (only `x` and `z` count): the server
+    /// searches its chunk first, then the chunks around it, for a column a player can spawn
+    /// on. `None` (the default) searches from chunk 0, 0. Asked once, before the spawn of a
+    /// new world is searched. Needs [`Generator::spawn`].
+    fn spawn(&self) -> Option<BlockPos> {
+        None
+    }
 }
 
 type Create = dyn Fn(&GenWorldView<'_>) -> Result<Box<dyn ChunkGenerator>> + Send + Sync;
@@ -291,6 +298,7 @@ pub struct Generator<'a> {
     biomes: bool,
     population: bool,
     existing: bool,
+    spawn: bool,
 }
 
 impl<'a> Generator<'a> {
@@ -302,6 +310,7 @@ impl<'a> Generator<'a> {
             biomes: false,
             population: false,
             existing: false,
+            spawn: false,
         }
     }
 
@@ -337,6 +346,12 @@ impl<'a> Generator<'a> {
         self.population()
     }
 
+    /// The spawn search of a new world starts where [`ChunkGenerator::spawn`] says.
+    pub fn spawn(mut self) -> Self {
+        self.spawn = true;
+        self
+    }
+
     /// Registers it (`load` only); `create` makes one instance per world.
     pub fn register(
         self,
@@ -368,6 +383,9 @@ impl<'a> Generator<'a> {
             populate_with_data: self
                 .existing
                 .then_some(populate_with_data as abi::slots::GeneratorPopulateDataFn),
+            spawn: self
+                .spawn
+                .then_some(spawn_origin as abi::slots::GeneratorSpawnFn),
         }
     }
 }
@@ -464,6 +482,23 @@ unsafe extern "C" fn biomes(
         match i.generator.biomes_at(&positions[..len], &mut out[..len]) {
             Ok(()) => status::OK,
             Err(e) => e.status(),
+        }
+    })
+}
+
+unsafe extern "C" fn spawn_origin(instance: *mut c_void, out: *mut BlockPos) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; `out` is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_mut()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        match i.generator.spawn() {
+            Some(pos) => {
+                *out = pos;
+                status::OK
+            }
+            None => status::NOT_FOUND,
         }
     })
 }
@@ -811,6 +846,14 @@ mod tests {
             population.entity("{id:\"minecraft:cow\"}")?;
             population.block_entity(chunks[0].x(), chunks[0].z(), "{id:\"minecraft:chest\"}")
         }
+
+        fn spawn(&self) -> Option<BlockPos> {
+            Some(BlockPos {
+                x: 900,
+                y: 70,
+                z: -40,
+            })
+        }
     }
 
     /// The optional calls are offered only when chosen, and reach the trait's methods.
@@ -818,7 +861,7 @@ mod tests {
     fn options_offer_the_biome_lookup_and_population() {
         let plain = Generator::named("lands").spec(std::ptr::null_mut());
         assert!(plain.biomes.is_none() && plain.populate.is_none());
-        assert!(plain.populate_with_data.is_none() && plain.flags == 0);
+        assert!(plain.populate_with_data.is_none() && plain.spawn.is_none() && plain.flags == 0);
         let entities = Generator::named("lands")
             .population()
             .spec(std::ptr::null_mut());
@@ -836,6 +879,7 @@ mod tests {
             .biomes_at()
             .block_entities()
             .existing_block_entities()
+            .spawn()
             .spec(factory.cast());
         assert_eq!(
             spec.flags,
@@ -870,6 +914,10 @@ mod tests {
             };
             let s = spec.biomes.unwrap()(instance, Items::new(&cells), out_view);
             assert_eq!((s, out), (status::OK, [1, 0]));
+
+            let mut origin = BlockPos { x: 0, y: 0, z: 0 };
+            let s = spec.spawn.unwrap()(instance, &raw mut origin);
+            assert_eq!((s, origin.x, origin.z), (status::OK, 900, -40));
 
             let (mut blocks, mut biomes) = (vec![0_u32; 16 * 16], vec![2_u32; 16]);
             let chunk = GenChunk {

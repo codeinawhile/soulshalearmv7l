@@ -77,6 +77,8 @@ version shows its section.
 - Native plugins can use all of Paper's command argument types, such as worlds, registry
   entries, colours, ranges, item and block predicates, signed messages and player profiles.
   A removed plugin command can be registered again with a new syntax.
+- World generators written with the Rust plugin SDK can choose where the spawn of a new world
+  is searched, for example to keep it out of the ocean.
 
 ### Fixes
 

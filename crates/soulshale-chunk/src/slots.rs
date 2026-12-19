@@ -667,6 +667,13 @@ pub trait ChunkGenerator: Send + Sync {
         true
     }
 
+    /// The column a new world's spawn search starts at, when the generator chooses it
+    /// (`ChunkGenerator.getOrigin`): its chunk is searched first, then the chunks around it.
+    /// `None` leaves the origin to the server. Asked once, before the search.
+    fn spawn_origin(&self) -> Option<BlockPos> {
+        None
+    }
+
     /// Whether [`Self::generate`] takes a group of targets that lie within each other's
     /// requirement and write radius (the chunks of one area that wait for the same step, one
     /// job instead of one each). The targets are then generated in the given order, each one

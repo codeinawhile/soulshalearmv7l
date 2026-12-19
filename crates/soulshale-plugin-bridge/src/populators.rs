@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use soulshale_abi::slots::gen_stage;
-use soulshale_base::ChunkPos;
+use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::slots::{
     ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, Neighbours, ProtoChunk, WorldInfo,
 };
@@ -98,6 +98,10 @@ impl ChunkGenerator for Populating {
 
     fn spawns_original_mobs(&self) -> bool {
         self.inner.spawns_original_mobs()
+    }
+
+    fn spawn_origin(&self) -> Option<BlockPos> {
+        self.inner.spawn_origin()
     }
 
     /// The inner generator's: populators are filled in for every world (Vanilla's too), whose

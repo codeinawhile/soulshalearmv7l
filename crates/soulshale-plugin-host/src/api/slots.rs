@@ -234,8 +234,13 @@ impl SlotsHost for HostCall<'_> {
             } else {
                 None
             },
-            populate_with_data: if size >= size_of::<GeneratorSpec>() {
+            populate_with_data: if size >= std::mem::offset_of!(GeneratorSpec, spawn) {
                 spec.populate_with_data
+            } else {
+                None
+            },
+            spawn: if size >= size_of::<GeneratorSpec>() {
+                spec.spawn
             } else {
                 None
             },
