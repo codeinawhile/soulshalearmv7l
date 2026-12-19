@@ -8,10 +8,25 @@ An `ItemStack` is a handle to a stack the server keeps for the plugin; dropping 
 releases it. Changes go to that stack only: put it into an inventory or menu to show it.
 
 ```rust
-let coin = ItemStack::of("minecraft:gold_nugget", 5)?
-    .with_name(&text!("<yellow>Coin"))?;
-coin.set_component("minecraft:enchantment_glint_override", "true")?;
+let sword = ItemStack::of("minecraft:diamond_sword", 1)?.with(
+    &ItemMeta::new()
+        .name(text!("<gold>Excalibur"))
+        .lore([Text::plain("Pulled from a stone")])
+        .enchant("minecraft:sharpness", 5)
+        .unbreakable()
+        .hide("minecraft:enchantments"),
+)?;
 ```
+
+`ItemMeta` sets data components the way Paper's `ItemMeta` does, in the form Vanilla saves them:
+name, item name and lore (`Text`), enchantments and stored enchantments, glint,
+`CustomModelData` (floats, flags, strings, colours), unbreakable, `AttributeModifier`s (slot
+group, hidden or replaced tooltip line), a head's `Profile` (name, id or `textures` value),
+`Potion` contents with `Effect`s, dye `Color`, tooltip (hide all or single components, style),
+model, rarity, stack size, durability and damage, repair cost, `Food`, `Consumable` (with
+`ConsumeEffect`s) and `Equippable`. `component(name, snbt)` and `remove(name)` cover any other
+component. `stack.with(&meta)` or `stack.apply(&meta)` puts them on a stack; the server checks
+each value as Vanilla's codec reads it.
 
 - `kind`, `count`, `set_count`, `same` (same item and components, counts aside).
 - Data components by name as SNBT: `component("minecraft:custom_name")`, `set_component`.
@@ -108,6 +123,9 @@ see the new offers at once.
 Since `soulshale.players` 1.4 a plugin can show a single player something else than the world
 holds, as Paper's `Player.send…Change` methods do. Nothing of it changes the world: the next
 real change, or the chunk sent again, shows the world's state again.
+In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packets.md#client-views)):
+`block`/`blocks`, `sign` (`view::Sign`), `equipment` (`view::Equipment`), and
+`Player::set_list_name`/`set_list_order`.
 
 - `send_block_changes` shows other block states (up to 4096 per call, grouped per section);
   `send_sign` shows a sign's text, front and back, colour and glow, also on a sign that only
