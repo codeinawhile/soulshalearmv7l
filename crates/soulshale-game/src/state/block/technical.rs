@@ -83,6 +83,20 @@ pub(crate) mod command_block {
             None
         }
 
+        /// [`resolve`](Self::resolve) twice in a row, as a sign line and its filtered copy.
+        fn resolve_twice(
+            &self,
+            level: &mut C::Level,
+            component: &soulshale_protocol::text::Component,
+            pos: Vec3,
+        ) -> (
+            Option<soulshale_protocol::text::Component>,
+            Option<soulshale_protocol::text::Component>,
+        ) {
+            let first = self.resolve(level, component, pos);
+            (first, self.resolve(level, component, pos))
+        }
+
         /// `ServerFunctionManager.execute` of the function `id` as the enchantment effect
         /// `run_function` runs it: the server at game master level with suppressed output, as
         /// `entity` at `pos` with the rotation `rot` (yaw, pitch). Returns `false` for an unknown

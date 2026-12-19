@@ -227,10 +227,12 @@ struct Frame {
 }
 
 /// `BuildContexts`: runs the redirect modifiers from `stage` on, then queues the command.
+/// The sources of queue entries are boxed: entries move several times on their way through
+/// the queue.
 struct Build {
     line: Line,
     stage: usize,
-    original: CommandSource,
+    original: Box<CommandSource>,
     sources: Vec<CommandSource>,
     /// Sources known only when the entry runs (`execute if function`).
     later: Option<Arc<Mutex<Vec<CommandSource>>>>,
@@ -250,13 +252,13 @@ enum Action {
         function: Arc<Instantiated>,
         callback: Callback,
         return_parent: bool,
-        source: CommandSource,
+        source: Box<CommandSource>,
     },
     /// The lines of a function from `index` on.
     Lines {
         function: Arc<Instantiated>,
         index: usize,
-        source: CommandSource,
+        source: Box<CommandSource>,
     },
     /// `FallthroughTask`.
     Fallthrough,
@@ -268,13 +270,13 @@ enum Action {
     /// `IsolatedCall` of `execute if function`.
     Isolated {
         functions: Arc<[Arc<Instantiated>]>,
-        source: CommandSource,
+        source: Box<CommandSource>,
         output: Callback,
     },
     /// Feedback once the entries before it ran (`debug function`).
     Message {
-        source: CommandSource,
-        message: Component,
+        source: Box<CommandSource>,
+        message: Box<Component>,
     },
 }
 
@@ -333,7 +335,7 @@ impl Engine {
             action: Action::Build(Build {
                 line,
                 stage: 0,
-                original: source.clone(),
+                original: Box::new(source.clone()),
                 sources: vec![source],
                 later: None,
                 mods: Mods::default(),
@@ -356,7 +358,7 @@ impl Engine {
                 function,
                 callback,
                 return_parent: false,
-                source,
+                source: Box::new(source),
             },
         });
     }
@@ -487,7 +489,7 @@ impl Engine {
                         line,
                         0,
                         &source,
-                        vec![source.clone()],
+                        vec![CommandSource::clone(&source)],
                         Mods::default(),
                         &frame,
                         env,
@@ -509,7 +511,7 @@ impl Engine {
                         line,
                         stage: 0,
                         original: source.clone(),
-                        sources: vec![source.clone()],
+                        sources: vec![CommandSource::clone(&source)],
                         later: None,
                         mods: Mods::default(),
                     }),
@@ -536,7 +538,7 @@ impl Engine {
                 }
             }
             Action::Message { source, message } => {
-                source.send_success(env.global, message, true);
+                source.send_success(env.global, *message, true);
             }
             Action::Isolated {
                 functions,
@@ -750,7 +752,7 @@ impl Engine {
                 Action::Build(Build {
                     line: line.clone(),
                     stage: next_stage,
-                    original,
+                    original: Box::new(original),
                     sources,
                     later: None,
                     mods: Mods {
@@ -808,7 +810,7 @@ impl Engine {
                     frame,
                     Action::Isolated {
                         functions: Arc::clone(&instantiated),
-                        source: context,
+                        source: Box::new(context),
                         output,
                     },
                 );
@@ -820,7 +822,7 @@ impl Engine {
                 Action::Build(Build {
                     line: line.clone(),
                     stage: next_stage,
-                    original,
+                    original: Box::new(original),
                     sources: Vec::new(),
                     later: Some(passed),
                     mods,
@@ -966,7 +968,7 @@ impl Engine {
                             function: instantiated,
                             callback: Callback::Empty,
                             return_parent: false,
-                            source: function_source.clone(),
+                            source: Box::new(function_source.clone()),
                         },
                     );
                     tracker.track(
@@ -1005,8 +1007,8 @@ impl Engine {
         self.queue(
             frame,
             Action::Message {
-                source: source.clone(),
-                message,
+                source: Box::new(source.clone()),
+                message: Box::new(message),
             },
         );
         Ok(())
@@ -1054,7 +1056,7 @@ impl Engine {
                     function,
                     callback: decorate(&only.id, original.callback.clone()),
                     return_parent: false,
-                    source: no_callback,
+                    source: Box::new(no_callback),
                 },
             );
             return Ok(());
@@ -1073,7 +1075,7 @@ impl Engine {
                         function,
                         callback: decorate(id, output.clone()),
                         return_parent: true,
-                        source: no_callback.clone(),
+                        source: Box::new(no_callback.clone()),
                     },
                 );
             }
@@ -1089,7 +1091,7 @@ impl Engine {
                         function,
                         callback: decorate(id, original_callback.clone()),
                         return_parent: false,
-                        source: no_callback.clone(),
+                        source: Box::new(no_callback.clone()),
                     },
                 );
             }
@@ -1103,7 +1105,7 @@ impl Engine {
                     function,
                     callback: decorate(id, Callback::Accumulate(Arc::clone(&acc))),
                     return_parent: false,
-                    source: no_callback.clone(),
+                    source: Box::new(no_callback.clone()),
                 },
             );
         }
@@ -1147,7 +1149,7 @@ fn forward_remote(
                 action: Action::Build(Build {
                     line,
                     stage,
-                    original: source.clone(),
+                    original: Box::new(source.clone()),
                     sources: vec![source],
                     later: None,
                     mods,

@@ -33,6 +33,51 @@ impl BlockCommands {
     }
 }
 
+impl BlockCommands {
+    /// Runs `f` with a sign's command source at `pos` (`createCommandSourceStack(null, level,
+    /// pos)`: "Sign", game master permissions, no entity); `None` once the server is gone.
+    fn as_sign<R>(
+        &self,
+        level: &mut soulshale_game::level::Level,
+        pos: soulshale_base::Vec3,
+        f: impl FnOnce(&Env<'_>, &CommandSource) -> R,
+    ) -> Option<R> {
+        let frame = self.frame.upgrade()?;
+        let global = frame.parts();
+        let name = soulshale_protocol::text::Component::text("Sign");
+        let source = CommandSource::new(
+            Arc::clone(&frame),
+            SourceKind::CommandBlock(Arc::new(source::BlockOutput::new(false, name))),
+            crate::syntax::level::GAMEMASTERS,
+            self.world,
+            pos,
+            (0.0, 0.0),
+            None,
+        );
+        let lent = self.lent.hold();
+        let env = Env {
+            frame: &*frame,
+            level,
+            global: &global,
+            world: self.world,
+            others: lent
+                .iter()
+                .flat_map(|slot| slot.iter())
+                .map(|l| {
+                    // SAFETY: as in `run`: the slot holds a level only inside
+                    // `LentLevels::with`, which has the exclusive borrow of it and empties the
+                    // slot under the lock before it returns; `env` is dropped before `lent`.
+                    l.as_ref().map(|l| unsafe { &mut *l.0.as_ptr() })
+                })
+                .collect(),
+        };
+        let result = f(&env, &source);
+        drop(env);
+        drop(lent);
+        Some(result)
+    }
+}
+
 impl soulshale_game::block::CommandRunner for BlockCommands {
     fn run(
         &self,
@@ -107,39 +152,36 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
         component: &soulshale_protocol::text::Component,
         pos: soulshale_base::Vec3,
     ) -> Option<soulshale_protocol::text::Component> {
-        let frame = self.frame.upgrade()?;
-        let global = frame.parts();
-        let name = soulshale_protocol::text::Component::text("Sign");
-        let source = CommandSource::new(
-            Arc::clone(&frame),
-            SourceKind::CommandBlock(Arc::new(source::BlockOutput::new(false, name))),
-            crate::syntax::level::GAMEMASTERS,
-            self.world,
-            pos,
-            (0.0, 0.0),
-            None,
-        );
-        let lent = self.lent.hold();
-        let env = Env {
-            frame: &*frame,
-            level,
-            global: &global,
-            world: self.world,
-            others: lent
-                .iter()
-                .flat_map(|slot| slot.iter())
-                .map(|l| {
-                    // SAFETY: as in `run`: the slot holds a level only inside
-                    // `LentLevels::with`, which has the exclusive borrow of it and empties the
-                    // slot under the lock before it returns; `env` is dropped before `lent`.
-                    l.as_ref().map(|l| unsafe { &mut *l.0.as_ptr() })
-                })
-                .collect(),
-        };
-        let resolved = text::resolve(&env, &source, component, None).ok();
-        drop(env);
-        drop(lent);
-        resolved
+        self.as_sign(level, pos, |env, source| {
+            text::resolve(env, source, component, None).ok()
+        })
+        .flatten()
+    }
+
+    fn resolve_twice(
+        &self,
+        level: &mut soulshale_game::level::Level,
+        component: &soulshale_protocol::text::Component,
+        pos: soulshale_base::Vec3,
+    ) -> (
+        Option<soulshale_protocol::text::Component>,
+        Option<soulshale_protocol::text::Component>,
+    ) {
+        if text::is_static(component) {
+            // Resolving gives it back as it is.
+            return (Some(component.clone()), Some(component.clone()));
+        }
+        self.as_sign(level, pos, |env, source| {
+            let (first, varies) = text::resolve_once(env, source, component, None);
+            let first = first.ok();
+            // Nothing changes between the two: the same pure resolution gives the same.
+            let second = match &first {
+                Some(c) if !varies => Some(c.clone()),
+                _ => text::resolve(env, source, component, None).ok(),
+            };
+            (first, second)
+        })
+        .unwrap_or((None, None))
     }
 
     fn run_function(
