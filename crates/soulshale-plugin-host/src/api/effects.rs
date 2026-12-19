@@ -63,7 +63,7 @@ pub(crate) const CHANGES: &[(&str, &[&str])] = &[
             "request_sprint",
         ],
     ),
-    ("Slots", &["generator", "populator"]),
+    ("Slots", &["generator", "populator", "mark_post_processing"]),
     ("Structures", &["store", "forget"]),
     ("Trim", &["remove", "restore"]),
     ("Worldgen", &["transform"]),

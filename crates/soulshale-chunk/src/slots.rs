@@ -564,6 +564,8 @@ pub trait TerrainChunk {
     fn write_blocks(&mut self, blocks: &[u32]);
     /// Copies the noise biome ids out (`4 * 4 * height / 4` entries).
     fn read_biomes(&self, out: &mut [u32]);
+    /// Marks a block of the chunk for post-processing (`ProtoChunk.markPosForPostProcessing`).
+    fn mark_post_processing(&mut self, pos: BlockPos);
 }
 
 /// What [`ChunkGenerator::generate_terrain_steps`] calls after each part of the terrain step.
@@ -608,6 +610,10 @@ impl TerrainChunk for ProtoChunk {
                 }
             }
         }
+    }
+
+    fn mark_post_processing(&mut self, pos: BlockPos) {
+        self.post_processing.push(pos);
     }
 }
 

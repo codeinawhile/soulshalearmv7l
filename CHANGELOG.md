@@ -78,6 +78,11 @@ version shows its section.
   files grow with the generated land; `generate = false` keeps the previous behaviour.
 - Rust plugins can request chunks without waiting, optionally generating them
   (`World::request_chunk`).
+- World generators written with the Rust plugin SDK can read the id a world passes to them
+  (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
+- Native plugins can use all of Paper's command argument types, such as worlds, registry
+  entries, colours, ranges, item and block predicates, signed messages and player profiles.
+  A removed plugin command can be registered again with a new syntax.
 
 ### Fixes
 

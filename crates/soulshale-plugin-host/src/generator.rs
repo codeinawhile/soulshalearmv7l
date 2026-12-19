@@ -8,6 +8,7 @@
 //! generates no new chunks while the server keeps running, and it is listed in
 //! [`PluginHost::generator_failures`].
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
@@ -17,6 +18,10 @@ use soulshale_abi::{self as abi, Items, ItemsMut, status};
 use crate::{Inner, Plugin, PluginHost, Shared};
 
 type Population<'a> = (&'a [slots::GenBlockEntity], &'a mut dyn FnMut(&[u8]));
+
+/// Receives the positions a call marks for post-processing ([`GenChunk::marks`]): the index of
+/// the record and an absolute position inside its area.
+pub type Marks<'a> = &'a mut dyn FnMut(usize, abi::BlockPos);
 
 /// The world a generator or populator works for.
 #[derive(Clone, Copy, Debug)]
@@ -296,22 +301,29 @@ impl GeneratorInstance {
         self.plugin.manifest.name.clone()
     }
 
-    /// Calls the plugin's `run_step` on `records`; `false` when it fails or failed before (the
-    /// world then generates nothing more).
-    pub fn run(&self, step: u32, records: &[GenChunk]) -> bool {
-        self.step(step, records, None)
+    /// Calls the plugin's `run_step` on `records`, with post-processing sinks that go to
+    /// `marks` when given; `false` when it fails or failed before (the world then generates
+    /// nothing more).
+    pub fn run(&self, step: u32, records: &[GenChunk], marks: Option<Marks<'_>>) -> bool {
+        self.step(step, records, marks, None)
     }
 
-    fn step(&self, step: u32, records: &[GenChunk], population: Option<Population<'_>>) -> bool {
+    fn step(
+        &self,
+        step: u32,
+        records: &[GenChunk],
+        marks: Option<Marks<'_>>,
+        population: Option<Population<'_>>,
+    ) -> bool {
         if self.failed() {
             return false;
         }
         // What it generates is not Vanilla's: a change for session recordings.
         self.plugin.writes.fetch_add(1, Ordering::Relaxed);
-        let s = self.plugin.call_provider(|| {
+        let call = |records: &[GenChunk]| {
             let records = Items::new(records);
             // SAFETY: the instance comes from `create`, the arrays and the optional
-            // synchronous sink stay valid until the callback returns.
+            // synchronous sinks stay valid until the callback returns.
             unsafe {
                 match (population, self.spec.populate_with_data, self.spec.populate) {
                     (Some((tiles, add)), Some(populate), _) => {
@@ -327,6 +339,18 @@ impl GeneratorInstance {
                     _ => (self.spec.run_step)(self.instance.0, step, records),
                 }
             }
+        };
+        let s = self.plugin.call_provider(|| match marks {
+            Some(marks) => {
+                let (s, marked) = marking(records, || call(records));
+                if s == status::OK {
+                    for (index, pos) in marked {
+                        marks(index, pos);
+                    }
+                }
+                s
+            }
+            None => call(records),
         });
         if s != status::OK {
             let what = match step {
@@ -350,21 +374,24 @@ impl GeneratorInstance {
         self.spec.populate_with_data.is_some()
     }
 
-    /// Runs population once, forwarding generated entities to the batch's owner. An
-    /// invalid entity fails generation just like a failed block callback.
+    /// Runs population once, forwarding generated entities to the batch's owner and marked
+    /// positions to `marks`. An invalid entity fails generation just like a failed block
+    /// callback.
     pub fn populate(
         &self,
         records: &[GenChunk],
         tiles: &[slots::GenBlockEntity],
+        marks: Marks<'_>,
         mut add: impl FnMut(&[u8]) -> bool,
     ) -> bool {
         if self.spec.populate.is_none() && !self.reads_population_blocks() {
-            return self.run(gen_step::POPULATE, records);
+            return self.run(gen_step::POPULATE, records, Some(marks));
         }
         let mut valid = true;
         let ok = self.step(
             gen_step::POPULATE,
             records,
+            Some(marks),
             Some((tiles, &mut |bytes| valid &= add(bytes))),
         );
         if ok && !valid {
@@ -589,6 +616,75 @@ impl PluginPopulator {
     }
 }
 
+/// The generator call running on a thread that takes post-processing marks
+/// ([`mark_post_processing`]).
+struct MarkingCall {
+    /// The address of its first record.
+    start: usize,
+    /// Its number of records.
+    len: usize,
+    /// The marked positions with the index of their record.
+    marked: Vec<(usize, abi::BlockPos)>,
+}
+
+thread_local! {
+    /// The call of [`marking`] that runs on this thread.
+    static MARKING: RefCell<Option<MarkingCall>> = const { RefCell::new(None) };
+}
+
+/// Runs the plugin's `call` on `records`, taking the positions it marks for post-processing:
+/// its status and the marked positions with the index of their record.
+fn marking(
+    records: &[GenChunk],
+    call: impl FnOnce() -> abi::Status,
+) -> (abi::Status, Vec<(usize, abi::BlockPos)>) {
+    let outer = MARKING.replace(Some(MarkingCall {
+        start: records.as_ptr().addr(),
+        len: records.len(),
+        marked: Vec::new(),
+    }));
+    let s = call();
+    let marked = MARKING.replace(outer).map(|c| c.marked).unwrap_or_default();
+    (s, marked)
+}
+
+/// `soulshale.slots.mark_post_processing`: adds the `positions` inside the area of `chunk`, a
+/// record of the call running on this thread, to its marks.
+pub(crate) fn mark_post_processing(
+    chunk: &GenChunk,
+    positions: &[abi::BlockPos],
+) -> crate::api::Result<()> {
+    use crate::api::Error;
+    MARKING.with_borrow_mut(|call| {
+        let Some(call) = call else {
+            return Err(Error::new(
+                status::WRONG_PHASE,
+                "no generator call that takes marks runs on this thread",
+            ));
+        };
+        let offset = std::ptr::from_ref(chunk).addr().wrapping_sub(call.start);
+        let index = offset / size_of::<GenChunk>();
+        if index >= call.len || !offset.is_multiple_of(size_of::<GenChunk>()) {
+            return Err(Error::invalid("the record is not one of the running call"));
+        }
+        call.marked.extend(
+            positions
+                .iter()
+                .filter(|&&pos| in_area(chunk, pos))
+                .map(|&pos| (index, pos)),
+        );
+        Ok(())
+    })
+}
+
+/// Whether `pos` lies in the area of `record`: its chunks around the centre and its height.
+fn in_area(record: &GenChunk, pos: abi::BlockPos) -> bool {
+    (pos.x >> 4).abs_diff(record.x) <= record.radius
+        && (pos.z >> 4).abs_diff(record.z) <= record.radius
+        && pos.y >= record.min_y
+        && pos.y.abs_diff(record.min_y) < record.height
+}
+
 /// Whether `name` can name a generator: 1 to 64 letters, digits, `_`, `-` and `.`.
 pub(crate) fn valid_generator_name(name: &str) -> bool {
     !name.is_empty()
@@ -596,4 +692,44 @@ pub(crate) fn valid_generator_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_reach_their_record_only_inside_its_area_during_the_call() {
+        let record = |x, radius| GenChunk {
+            size: abi::size_of::<GenChunk>(),
+            x,
+            z: 0,
+            radius,
+            min_y: -64,
+            height: 384,
+            blocks: ItemsMut {
+                ptr: std::ptr::null_mut(),
+                len: 0,
+            },
+            biomes: ItemsMut {
+                ptr: std::ptr::null_mut(),
+                len: 0,
+            },
+        };
+        let records = [record(0, 0), record(3, 1)];
+        let at = |x, y, z| abi::BlockPos { x, y, z };
+        assert!(mark_post_processing(&records[0], &[at(0, 0, 0)]).is_err());
+        let (s, marked) = marking(&records, || {
+            let first = [at(0, -64, 0), at(15, 319, 15), at(16, 0, 0), at(0, 320, 0)];
+            let second = [at(32, 0, 0), at(79, 0, -16), at(80, 0, 0), at(40, -65, 0)];
+            let ok = mark_post_processing(&records[0], &first).is_ok()
+                && mark_post_processing(&records[1], &second).is_ok()
+                && mark_post_processing(&record(0, 0), &first).is_err();
+            if ok { status::OK } else { status::ERROR }
+        });
+        assert_eq!(s, status::OK);
+        let marked: Vec<_> = marked.iter().map(|(i, p)| (*i, p.x, p.y)).collect();
+        assert_eq!(marked, [(0, 0, -64), (0, 15, 319), (1, 32, 0), (1, 79, 0)]);
+        assert!(mark_post_processing(&records[0], &[at(0, 0, 0)]).is_err());
+    }
 }

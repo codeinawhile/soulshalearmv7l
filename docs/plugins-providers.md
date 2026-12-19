@@ -6,7 +6,8 @@
 
 `slots::generator(name, replace, create)` registers a generator; worlds choose it with
 `generator = "plugin:<name>[:<id>]"` ([Worlds](worlds.md#world-generators)), and `replace`
-makes it the generator of worlds that name none. `create` makes one `ChunkGenerator` per world;
+makes it the generator of worlds that name none. `create` makes one `ChunkGenerator` per world
+from its `GenWorldView` (name, seed, height, biomes, and the `<id>` as `generator_id()`);
 its `steps` say which of the server's own steps still run (biomes, caves, decorations,
 structures, mobs) and which the plugin does. Generators run on many threads at once and get
 whole chunks as arrays of numeric block state ids (`BlockState::parse(..).0`).
@@ -45,6 +46,13 @@ stops the world's generation.
 
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
+
+Blocks a generator writes are stored as they are. Water or lava it places next to air would
+stay still, and fences, walls or vines would keep the shape they were written with, so
+`GenChunkView::mark_post_processing(&positions)` marks them, as Vanilla's generation does: when
+the chunk becomes full, a marked fluid flows and a marked block takes its shape from its
+neighbours. It accepts absolute positions in the view's area, in its terrain steps and in
+population, not in the biome step (`soulshale.slots` 1.7).
 
 ## Permission provider
 

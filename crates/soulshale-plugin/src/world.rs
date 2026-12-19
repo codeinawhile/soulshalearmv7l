@@ -12,7 +12,9 @@ use soulshale_abi::{self as abi, Aabb, BlockBox, BlockPos, Location, Uuid, Vec3,
 use crate::ctx::Ctx;
 use crate::error::Result;
 use crate::key::Key;
+use crate::props::Props;
 use crate::raw;
+use crate::value::Value;
 
 /// A loaded world, usable from any thread. A handle of an unloaded world answers `NotFound`.
 #[derive(Clone, Copy, Debug)]
@@ -151,6 +153,16 @@ impl BlockState {
 pub struct WorldMut<'c> {
     ctx: &'c Ctx<'c>,
     world: WorldHandle,
+}
+
+impl Props for WorldMut<'_> {
+    fn prop(&self, prop: u32) -> Result<Value> {
+        raw::worlds::prop(self.ctx, self.world, prop).map(|v| Value::from_raw(&v))
+    }
+
+    fn set_prop(&self, prop: u32, value: &Value) -> Result<()> {
+        raw::worlds::set_prop(self.ctx, self.world, prop, &value.to_raw())
+    }
 }
 
 impl<'c> WorldMut<'c> {

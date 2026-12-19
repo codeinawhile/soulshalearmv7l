@@ -33,6 +33,13 @@ impl<'a> GenWorldView<'a> {
         unsafe { str(self.raw.name) }
     }
 
+    /// The id the world passes to the generator (`plugin:<name>:<id>`), e.g. a preset name;
+    /// empty without one.
+    pub fn generator_id(&self) -> &'a str {
+        // SAFETY: as above.
+        unsafe { str(self.raw.generator_id) }
+    }
+
     /// The world seed.
     pub fn seed(&self) -> i64 {
         self.raw.seed
@@ -111,6 +118,14 @@ impl GenChunkView<'_> {
     /// The width of the arrays in blocks.
     pub fn width(&self) -> usize {
         16 * (2 * self.raw.radius as usize + 1)
+    }
+
+    /// Marks blocks for post-processing when their chunk becomes full, as Vanilla's
+    /// generation marks fluids and connecting blocks: a marked water or lava source flows, a
+    /// marked fence, wall or vine takes its shape from its neighbours. `positions` are absolute;
+    /// those outside the area and marks of a failed call are dropped. Not in the biome step.
+    pub fn mark_post_processing(&self, positions: &[abi::BlockPos]) -> Result<()> {
+        raw::slots::mark_post_processing(self.raw, positions)
     }
 
     /// Sets a block (coordinates relative to the area's lowest corner, `y` absolute).
@@ -810,7 +825,10 @@ mod tests {
         assert!(entities.populate.is_some() && entities.populate_with_data.is_none());
 
         let factory = Box::into_raw(Box::new(Factory {
-            create: Box::new(|_| Ok(Box::new(Lands) as Box<dyn ChunkGenerator>)),
+            create: Box::new(|world| {
+                assert_eq!((world.name(), world.generator_id()), ("world", "calm"));
+                Ok(Box::new(Lands) as Box<dyn ChunkGenerator>)
+            }),
             block_entities: true,
         }));
         let spec = Generator::named("lands")
@@ -831,7 +849,7 @@ mod tests {
             height: 384,
             seed: 1,
             name: Str::new("world"),
-            generator_id: Str::new(""),
+            generator_id: Str::new("calm"),
             biomes: Items::EMPTY,
         };
         let mut instance = std::ptr::null_mut();

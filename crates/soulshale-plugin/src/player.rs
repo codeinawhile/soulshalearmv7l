@@ -9,6 +9,7 @@ use crate::ctx::Ctx;
 use crate::entity::EntityMut;
 use crate::error::Result;
 use crate::item::ItemStack;
+use crate::props::Props;
 use crate::raw;
 use crate::text::Text;
 
@@ -216,16 +217,40 @@ impl Player {
 }
 
 /// A player on the owner of the context: its movement state, statistics, advancements,
-/// inventory and menus; as an entity through [`PlayerMut::entity`].
+/// inventory and menus; as an entity through [`PlayerMut::entity`], whose methods it has too
+/// (`ctx.player(p).health()`).
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerMut<'c> {
     ctx: &'c Ctx<'c>,
     uuid: Uuid,
+    entity: EntityMut<'c>,
+}
+
+impl<'c> std::ops::Deref for PlayerMut<'c> {
+    type Target = EntityMut<'c>;
+
+    fn deref(&self) -> &EntityMut<'c> {
+        &self.entity
+    }
+}
+
+impl Props for PlayerMut<'_> {
+    fn prop(&self, prop: u32) -> Result<crate::Value> {
+        self.entity.get(prop)
+    }
+
+    fn set_prop(&self, prop: u32, value: &crate::Value) -> Result<()> {
+        self.entity.set(prop, value)
+    }
 }
 
 impl<'c> PlayerMut<'c> {
     pub(crate) fn new(ctx: &'c Ctx<'c>, uuid: Uuid) -> Self {
-        PlayerMut { ctx, uuid }
+        PlayerMut {
+            ctx,
+            uuid,
+            entity: EntityMut::new(ctx, uuid),
+        }
     }
 
     /// The player for calls from any thread.
@@ -235,7 +260,7 @@ impl<'c> PlayerMut<'c> {
 
     /// The player as an entity.
     pub fn entity(&self) -> EntityMut<'c> {
-        EntityMut::new(self.ctx, self.uuid)
+        self.entity
     }
 
     /// Its movement state as the server sees it.
