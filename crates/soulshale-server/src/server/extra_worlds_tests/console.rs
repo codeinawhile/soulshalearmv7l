@@ -40,3 +40,75 @@ fn console_input_from_the_start_runs_in_the_first_tick() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A console hit comes after the tracker: as on Paper, the player's `PlayerVelocityEvent` fires
+/// where the next tick's tracker sends the motion (`ServerEntity.sendChanges`), not with the hit.
+#[test]
+fn console_hit_fires_player_velocity_at_the_next_tracker() {
+    use soulshale_game::gameplay_actions::{action, kind_of};
+    use soulshale_game::hooks::{DamageWorld, Event, EventKind, GameHooks, HookWorld};
+
+    #[derive(Default)]
+    struct Listener(Mutex<(Vec<i64>, Vec<i64>)>);
+
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityDamage || kind == kind_of(action::PLAYER_VELOCITY)
+        }
+
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            if event.kind == kind_of(action::PLAYER_VELOCITY)
+                && event.flags >> 24 == action::PLAYER_VELOCITY
+            {
+                let time = world
+                    .level
+                    .map_or(-1, soulshale_game::level::Level::game_time);
+                self.0.lock().unwrap().1.push(time);
+            }
+        }
+
+        fn entity_damage(
+            &self,
+            world: DamageWorld<'_>,
+            _: u128,
+            _: &str,
+            _: &str,
+            amount: f32,
+            _: f32,
+            _: Option<u128>,
+            _: Option<u128>,
+        ) -> Option<f32> {
+            let time = world
+                .read()
+                .level
+                .map_or(-1, soulshale_game::level::Level::game_time);
+            self.0.lock().unwrap().0.push(time);
+            Some(amount)
+        }
+    }
+
+    let (dir, mut server) = start("console-velocity", "");
+    let uuid = 0x1234;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let listener = Arc::new(Listener::default());
+    {
+        let Worlds::Sequential(worlds) = &mut server.worlds else {
+            unreachable!("sequential test server")
+        };
+        let level = worlds[0].as_mut().unwrap().level_mut();
+        level.set_hooks(listener.clone());
+        let id = level.entities.player_by_uuid(uuid).unwrap();
+        let player = level.entities.player_mut(id).unwrap();
+        player.connection.movement.mark_client_loaded();
+    }
+    server.handle().console("damage Traveller 2".to_owned());
+    server.step_once();
+    server.step_once();
+    let (hurts, velocities) = std::mem::take(&mut *listener.0.lock().unwrap());
+    assert!(!hurts.is_empty(), "the console hit hurt the player");
+    let next: Vec<i64> = hurts.iter().map(|t| t + 1).collect();
+    assert_eq!(velocities, next, "hit ticks {hurts:?}");
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

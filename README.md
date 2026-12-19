@@ -72,6 +72,11 @@ Or get your own free Soulshale test server at [megapanel.cloud](https://megapane
   `vanilla` for the most exact Vanilla behaviour.
 - **Runs anywhere.** Windows, Linux, macOS, Docker and Pterodactyl. No Java needed.
 
+**Publish a plugin:** put your native or WASM plugin in a public GitHub repository with the topic
+`soulshale-plugin` and a short description. Nothing else is needed: after review it appears on
+[soulshale.org/plugins](https://soulshale.org/plugins) within 48 hours
+([details](docs/plugins.md#publishing-your-plugin)).
+
 ## How light is it?
 
 | | Soulshale | Paper 26.3 |

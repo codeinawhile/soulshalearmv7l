@@ -154,6 +154,8 @@ fn damage_path(kind: Option<crate::hooks::EventKind>) -> Vec<(crate::hooks::Even
         crate::lightning::thunder_hit(level, ents, env, cx, id, zombie);
         crate::mob::combat::hurt(level, ents, env, cx, id, hit, 1000.0);
     });
+    // The hits' velocity event, where the tracker sends the motion.
+    crate::survival::velocity_events(&mut level);
     std::mem::take(&mut *hooks.seen.lock().unwrap())
 }
 
