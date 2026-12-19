@@ -1428,7 +1428,12 @@ fn named_table_loot(
         .direct
         .and_then(|c| super::attack::facts(env.data, ents, c));
     let m = ents.mob(target)?;
-    let last_player = match death::last_hurt_by_player(ents, m) {
+    let last_hurt_by_player = death::last_hurt_by_player(ents, m);
+    let attacking_player = match last_hurt_by_player {
+        Some(death::LastPlayer::Here(p)) => Some(p),
+        _ => None,
+    };
+    let last_player = match last_hurt_by_player {
         Some(death::LastPlayer::Here(p)) => super::attack::facts(env.data, ents, p),
         Some(death::LastPlayer::Elsewhere(_)) => Some(remote_player),
         None => None,
@@ -1456,9 +1461,7 @@ fn named_table_loot(
         ids: crate::loot::LootEntities {
             attacker: source.cause,
             direct_attacker: source.direct,
-            attacking_player: m
-                .last_hurt_by_player
-                .filter(|_| m.last_hurt_by_player_time > 0),
+            attacking_player,
         },
     };
     let origin = ents.store.get(target).map(|e| e.pos());
