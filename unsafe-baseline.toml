@@ -37,7 +37,8 @@
 # reads of the host's records and sinks in them.
 # 134: + the generator's optional biome lookup and population (`slots::Generator`): their
 # three C callbacks, the reads of the host's block entity records and the population sink.
-"crates/soulshale-plugin" = 134
+# 135: + the read of the generator id a world passes (`GenWorldView::generator_id`).
+"crates/soulshale-plugin" = 135
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
