@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use soulshale_abi::slots::{GenBlockEntity, GenChunk, gen_step};
+use soulshale_abi::slots::{GenChunk, gen_step};
 use soulshale_abi::{self as abi, ItemsMut};
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
@@ -29,9 +29,16 @@ use soulshale_chunk::slots::{
 };
 use soulshale_chunk::{Biomes, PalettedContainer, SectionBlocks};
 use soulshale_data::block::BlockState;
-use soulshale_nbt::{Compound, List, Tag};
+use soulshale_nbt::Tag;
 use soulshale_plugin_host::{
     GeneratorInstance, GeneratorProvider, GeneratorWorld, MissingGeneratorGuard, PluginHost,
+};
+
+mod population;
+
+use population::{
+    TileChanges, append_entities, block_kind, block_pos, existing_tiles, population_block,
+    population_entity, prepare_tiles, prune_tiles,
 };
 
 /// The record of a world for a plugin generator.
@@ -469,20 +476,55 @@ impl PluginGenerator {
     fn populate(&self, targets: &mut [ProtoChunk], neighbours: &mut Neighbours<'_>) {
         let order: Vec<ChunkPos> = targets.iter().map(|t| t.pos).collect();
         let sizes = arrange_apart(targets, |t| t.pos);
-        self.populate_groups(targets, &sizes, neighbours);
+        let structures: Vec<Vec<abi::BlockBox>> = targets
+            .iter()
+            .map(|t| self.structure_boxes(t.pos, targets, neighbours))
+            .collect();
+        self.populate_groups(targets, &sizes, &structures, neighbours);
         targets.sort_by_key(|t| order.iter().position(|&p| p == t.pos));
     }
 
-    /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each.
+    /// The boxes of the structure pieces that reach the populate area of `center`, when the
+    /// built-in features step places structures.
+    fn structure_boxes(
+        &self,
+        center: ChunkPos,
+        targets: &[ProtoChunk],
+        neighbours: &Neighbours<'_>,
+    ) -> Vec<abi::BlockBox> {
+        let mut pieces = Vec::new();
+        if feature_steps(self.built_in_steps()).is_some_and(|s| s.structures)
+            && let Some(built_in) = &self.built_in
+        {
+            built_in.structure_pieces(center, 1, targets, neighbours, &mut pieces);
+        }
+        let corner = |p: BlockPos| abi::BlockPos {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        };
+        pieces
+            .into_iter()
+            .map(|(min, max)| abi::BlockBox {
+                min: corner(min),
+                max: corner(max),
+            })
+            .collect()
+    }
+
+    /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each;
+    /// `structures` holds the structure boxes of each target.
     fn populate_groups(
         &self,
         targets: &mut [ProtoChunk],
         sizes: &[usize],
+        structures: &[Vec<abi::BlockBox>],
         neighbours: &mut Neighbours<'_>,
     ) {
         let area = Area::new(1, &self.world);
         let air = u32::from(self.world.air);
         let count = self.world.biomes.len();
+        let mut structures = structures.iter();
         for group in runs_mut(targets, sizes) {
             let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
@@ -509,7 +551,11 @@ impl PluginGenerator {
             let records: Vec<GenChunk> = group
                 .iter()
                 .zip(blocks.iter_mut().zip(biomes.iter_mut()))
-                .map(|(t, (b, q))| area.record(t.pos, Some(b), q))
+                .zip(structures.by_ref())
+                .map(|((t, (b, q)), boxes)| GenChunk {
+                    structures: abi::Items::new(boxes),
+                    ..area.record(t.pos, Some(b), q)
+                })
                 .collect();
             let mut entities = std::collections::BTreeMap::<ChunkPos, Vec<Tag>>::new();
             let mut tiles = std::collections::BTreeMap::<ChunkPos, TileChanges>::new();
@@ -654,211 +700,6 @@ impl PluginGenerator {
     }
 }
 
-/// The server's form of a position the host checked.
-fn block_pos(pos: abi::BlockPos) -> BlockPos {
-    BlockPos::new(pos.x, pos.y, pos.z)
-}
-
-/// Only positions in the batch's writable area can receive generation entities.
-fn population_entity(entity: Compound, records: &[GenChunk]) -> Option<(ChunkPos, Compound)> {
-    entity.get("id")?.as_str()?;
-    let at = soulshale_game::mob::nbt_vec3(entity.get("Pos"))?;
-    if !at.x.is_finite() || !at.y.is_finite() || !at.z.is_finite() {
-        return None;
-    }
-    let pos = soulshale_base::BlockPos::containing(at.x, at.y, at.z).chunk();
-    records
-        .iter()
-        .any(|r| {
-            pos.x.abs_diff(r.x) <= r.radius
-                && pos.z.abs_diff(r.z) <= r.radius
-                && (f64::from(r.min_y)..f64::from(r.min_y) + f64::from(r.height)).contains(&at.y)
-        })
-        .then_some((pos, entity))
-}
-
-fn population_block(
-    record: &mut Compound,
-    records: &[GenChunk],
-) -> Option<(BlockPos, u16, Compound)> {
-    let int = |c: &Compound, k: &str| match c.get(k) {
-        Some(Tag::Int(n)) => Some(*n),
-        _ => None,
-    };
-    let (cx, cz) = (int(record, "cx")?, int(record, "cz")?);
-    let r = records.iter().find(|r| r.x == cx && r.z == cz)?;
-    let Tag::Compound(data) = record.remove("block_entity")? else {
-        return None;
-    };
-    let pos = BlockPos::new(int(&data, "x")?, int(&data, "y")?, int(&data, "z")?);
-    let chunk = pos.chunk();
-    if chunk.x.abs_diff(cx) > r.radius
-        || chunk.z.abs_diff(cz) > r.radius
-        || pos.y < r.min_y
-        || pos.y.abs_diff(r.min_y) >= r.height
-    {
-        return None;
-    }
-    let kind = soulshale_data::registry::BLOCK_ENTITY_TYPE.id(data.get("id")?.as_str()?)?;
-    Some((pos, kind, data))
-}
-
-fn block_kind(chunk: &Chunk, at: BlockPos) -> Option<u16> {
-    chunk
-        .block(
-            (at.x & 15).cast_unsigned(),
-            at.y,
-            (at.z & 15).cast_unsigned(),
-        )
-        .map(|state| BlockState(state).block().info().block_entity)
-        .filter(|&kind| kind != u16::MAX)
-}
-
-/// Borrow only from the same proto chunks that supplied the block array. No chunk
-/// is mutated or cloned until the synchronous callback has consumed the records.
-fn existing_tiles(chunk: &ProtoChunk, area: u32, out: &mut Vec<GenBlockEntity>) {
-    for tile in &chunk.block_entities {
-        let pos = tile.pos;
-        if pos.chunk() != chunk.pos || block_kind(&chunk.chunk, pos) != tile.kind {
-            continue;
-        }
-        let Some(kind) = tile
-            .kind
-            .and_then(|k| soulshale_data::registry::BLOCK_ENTITY_TYPE.name(k))
-        else {
-            continue;
-        };
-        out.push(GenBlockEntity {
-            size: abi::size_of::<GenBlockEntity>(),
-            area,
-            pos: abi::BlockPos {
-                x: pos.x,
-                y: pos.y,
-                z: pos.z,
-            },
-            kind: abi::Str::new(kind),
-            nbt: abi::Bytes::new(&tile.nbt),
-        });
-    }
-}
-
-fn prune_tiles(chunk: &mut ProtoChunk) {
-    chunk
-        .block_entities
-        .retain(|tile| tile.kind.is_none() || block_kind(&chunk.chunk, tile.pos) == tile.kind);
-}
-
-type TileChanges = std::collections::BTreeMap<BlockPos, (u16, Compound)>;
-type StoredTiles = std::collections::BTreeMap<BlockPos, soulshale_chunk::slots::BlockEntityData>;
-
-/// A populator sees the block array, not the contents of containers made by features.
-/// Keep unmentioned fields on the current block entity. Loot and explicit items are exclusive.
-fn prepare_tiles(
-    group: &[ProtoChunk],
-    neighbours: &Neighbours<'_>,
-    tiles: std::collections::BTreeMap<ChunkPos, TileChanges>,
-    area: &Area,
-    blocks: &[Vec<u32>],
-) -> Option<Vec<(ChunkPos, StoredTiles)>> {
-    let mut changes = Vec::new();
-    for (pos, mut added) in tiles {
-        let chunk = group
-            .iter()
-            .find(|c| c.pos == pos)
-            .or_else(|| neighbours.get(pos))?;
-        // Check the returned array before altering any chunk, including its stored entities.
-        let (ox, oz, states) = group.iter().zip(blocks).find_map(|(center, states)| {
-            area.chunks(center.pos)
-                .find(|&(_, _, p)| p == pos)
-                .map(|(x, z, _)| (x, z, states))
-        })?;
-        for (at, (kind, data)) in &added {
-            let y = at.y.abs_diff(area.min_y) as usize;
-            let index = area.block_index(
-                ox,
-                oz,
-                y / 16,
-                (at.x & 15).cast_unsigned() as usize,
-                y % 16,
-                (at.z & 15).cast_unsigned() as usize,
-            );
-            let block = BlockState(valid_state(*states.get(index)?)?).block();
-            if block.info().block_entity != *kind
-                || (data.get("Items").is_some()
-                    && data.get("LootTable").and_then(Tag::as_str).is_some())
-            {
-                return None;
-            }
-        }
-        for old in &chunk.block_entities {
-            let Some((kind, patch)) = added.get_mut(&old.pos) else {
-                continue;
-            };
-            if *kind != old.kind? || old.kind != block_kind(&chunk.chunk, old.pos) {
-                continue;
-            }
-            let mut input = &*old.nbt;
-            let mut budget = soulshale_nbt::Budget::network();
-            let Tag::Compound(mut data) =
-                soulshale_nbt::read::read_network(&mut input, &mut budget).ok()??
-            else {
-                return None;
-            };
-            if patch.get("Items").is_some() {
-                data.remove("LootTable");
-                data.remove("LootTableSeed");
-            } else if patch.get("LootTable").and_then(Tag::as_str).is_some() {
-                data.remove("Items");
-            }
-            data.merge(patch);
-            *patch = data;
-        }
-        let mut stored = StoredTiles::new();
-        for (at, (kind, data)) in added {
-            let mut bytes = Vec::new();
-            soulshale_nbt::write::write_network_compound(&data, &mut bytes).ok()?;
-            stored.insert(
-                at,
-                soulshale_chunk::slots::BlockEntityData {
-                    pos: at,
-                    kind: Some(kind),
-                    nbt: bytes.into(),
-                },
-            );
-        }
-        changes.push((pos, stored));
-    }
-    Some(changes)
-}
-
-/// Use the same stored list as terrain features. The world consumes it once on
-/// promotion to a full chunk, including when a partial chunk was saved and reloaded.
-fn append_entities(chunk: &mut ProtoChunk, added: Vec<Tag>) -> Option<()> {
-    let mut tags = match &chunk.extra {
-        Some(bytes) => {
-            let Tag::Compound(tags) = soulshale_nbt::read::read_network(
-                &mut &bytes[..],
-                &mut soulshale_nbt::read::Budget::record(bytes.len()),
-            )
-            .ok()??
-            else {
-                return None;
-            };
-            tags
-        }
-        None => Compound::new(),
-    };
-    match tags.get_mut("entities") {
-        Some(Tag::List(list)) => list.0.extend(added),
-        None => tags.insert("entities", List(added)),
-        Some(_) => return None,
-    }
-    let mut bytes = Vec::new();
-    soulshale_nbt::write::write_network_compound(&tags, &mut bytes).ok()?;
-    chunk.extra = Some(bytes.into());
-    Some(())
-}
-
 impl ChunkGenerator for PluginGenerator {
     fn new_chunk(&self, pos: ChunkPos) -> ProtoChunk {
         match &self.built_in {
@@ -951,6 +792,19 @@ impl ChunkGenerator for PluginGenerator {
     fn set_structure_hook(&self, hook: Arc<dyn soulshale_chunk::slots::StructureHook>) {
         if let Some(built_in) = &self.built_in {
             built_in.set_structure_hook(hook);
+        }
+    }
+
+    fn structure_pieces(
+        &self,
+        center: ChunkPos,
+        radius: u32,
+        targets: &[ProtoChunk],
+        neighbours: &Neighbours<'_>,
+        out: &mut Vec<(BlockPos, BlockPos)>,
+    ) {
+        if let Some(built_in) = &self.built_in {
+            built_in.structure_pieces(center, radius, targets, neighbours, out);
         }
     }
 }
@@ -1103,6 +957,7 @@ impl Area {
                 ptr: biomes.as_mut_ptr(),
                 len: biomes.len(),
             },
+            structures: abi::Items::EMPTY,
         }
     }
 
@@ -1331,6 +1186,7 @@ fn valid_biome(biome: u32, count: usize) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soulshale_nbt::Compound;
 
     #[test]
     fn populate_calls_take_targets_whose_areas_do_not_overlap() {

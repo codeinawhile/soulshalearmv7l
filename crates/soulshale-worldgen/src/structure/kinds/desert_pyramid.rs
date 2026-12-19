@@ -749,6 +749,10 @@ impl StructurePiece for DesertPyramidPiece {
         &mut self.scattered.base
     }
 
+    fn height_settled(&self) -> bool {
+        self.scattered.height_position >= 0
+    }
+
     /// `addAdditionalSaveData`.
     fn additional_save_data(&self) -> Option<Compound> {
         let mut tag = self.scattered.save_data();

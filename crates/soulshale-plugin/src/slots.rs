@@ -69,7 +69,7 @@ pub struct GenChunkView<'a> {
     raw: &'a GenChunk,
 }
 
-impl GenChunkView<'_> {
+impl<'a> GenChunkView<'a> {
     /// Chunk X (the centre of an area).
     pub fn x(&self) -> i32 {
         self.raw.x
@@ -119,6 +119,18 @@ impl GenChunkView<'_> {
     /// The width of the arrays in blocks.
     pub fn width(&self) -> usize {
         16 * (2 * self.raw.radius as usize + 1)
+    }
+
+    /// The boxes of the structure pieces that reach the area in the populate step, also in
+    /// chunks whose structures are placed later: blocks written there end up inside or under
+    /// a structure. Empty in other steps, without built-in structures and on hosts before
+    /// `soulshale.slots` 1.12.
+    pub fn structures(&self) -> &'a [abi::BlockBox] {
+        if (self.raw.size as usize) < size_of::<GenChunk>() {
+            return &[];
+        }
+        // SAFETY: the host's array is valid during the call.
+        unsafe { self.raw.structures.as_slice() }
     }
 
     /// Marks blocks for post-processing when their chunk becomes full, as Vanilla's
@@ -1266,6 +1278,7 @@ mod tests {
                     ptr: biomes.as_mut_ptr(),
                     len: biomes.len(),
                 },
+                structures: Items::EMPTY,
             };
             let furnace = GenBlockEntity {
                 size: soulshale_abi::size_of::<GenBlockEntity>(),

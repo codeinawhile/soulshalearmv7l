@@ -76,6 +76,11 @@ impl StructurePiece for BuriedTreasurePiece {
         &mut self.base
     }
 
+    /// Placing the piece moves it from its placeholder height to the chest it buries.
+    fn height_settled(&self) -> bool {
+        false
+    }
+
     /// `addAdditionalSaveData`.
     fn additional_save_data(&self) -> Option<Compound> {
         Some(Compound::new())

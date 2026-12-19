@@ -761,6 +761,7 @@ impl PluginPopulator {
                     ptr: std::ptr::null_mut(),
                     len: 0,
                 },
+                structures: Items::EMPTY,
             })
             .collect();
         let spec = &self.spec;
@@ -905,6 +906,7 @@ mod tests {
                 ptr: std::ptr::null_mut(),
                 len: 0,
             },
+            structures: Items::EMPTY,
         };
         let records = [record(0, 0), record(3, 1)];
         let at = |x, y, z| abi::BlockPos { x, y, z };

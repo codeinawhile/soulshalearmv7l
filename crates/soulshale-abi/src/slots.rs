@@ -281,6 +281,14 @@ decl! {
             /// without a built-in terrain part and in the populate step. Empty when the call
             /// has none.
             pub biomes: ItemsMut<u32>,
+            /// Since 1.12. The boxes of the structure pieces that reach the area in the
+            /// populate step: what the built-in features step places there, also in chunks of
+            /// the area it has not decorated yet (pieces of starts more than 8 chunks from the
+            /// centre are left out). A piece that settles on the ground only when it is placed
+            /// (a temple, an igloo, a shipwreck) reaches over the world's whole height until
+            /// then. Empty in other steps and without built-in `STRUCTURES`. Records that end
+            /// before this field have none.
+            pub structures: Items<BlockBox>,
         }
         /// Since 1.5. An existing block entity belonging to one population area.
         pub struct GenBlockEntity {
@@ -473,7 +481,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 11), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 12), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

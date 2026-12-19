@@ -40,6 +40,13 @@ answers through default methods; each is made only when chosen:
   column a player can spawn on. Without it, or when `spawn` returns `None`, the search starts
   at chunk 0, 0.
 
+In the populate step, `GenChunkView::structures()` lists the boxes (lowest and highest block) of
+the structure pieces that reach the area, also in its chunks whose structures the server
+places later, so a generator can keep its trees and rocks out of villages and outposts
+(`soulshale.slots` 1.12). A piece that settles on the ground only when it is placed (a temple,
+an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. It
+is empty in other steps and without the built-in structures.
+
 ```rust
 slots::Generator::named("lands").biomes_at().population().register(|world| {
     Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)

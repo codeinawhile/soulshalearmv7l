@@ -99,6 +99,8 @@ version shows its section.
   and player.
 - World generators can vary how often single features of the server's own decoration are
   placed from region to region, for example ores richer in some landscapes than in others.
+- World generators see where the server's structures stand when they add their own trees and
+  rocks, so they can keep them out of villages, outposts and other buildings.
 
 ### Fixes
 
