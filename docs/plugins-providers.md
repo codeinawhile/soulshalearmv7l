@@ -6,7 +6,8 @@
 
 `slots::generator(name, replace, create)` registers a generator; worlds choose it with
 `generator = "plugin:<name>[:<id>]"` ([Worlds](worlds.md#world-generators)), and `replace`
-makes it the generator of worlds that name none. `create` makes one `ChunkGenerator` per world;
+makes it the generator of worlds that name none. `create` makes one `ChunkGenerator` per world
+from its `GenWorldView` (name, seed, height, biomes, and the `<id>` as `generator_id()`);
 its `steps` say which of the server's own steps still run (biomes, caves, decorations,
 structures, mobs) and which the plugin does. Generators run on many threads at once and get
 whole chunks as arrays of numeric block state ids (`BlockState::parse(..).0`).

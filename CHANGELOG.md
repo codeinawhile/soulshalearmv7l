@@ -72,6 +72,8 @@ version shows its section.
 - World generators written with the Rust plugin SDK can have villages, monuments and other
   structures follow their own biomes, and can add entities and block entities while
   populating chunks.
+- World generators written with the Rust plugin SDK can read the id a world passes to them
+  (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
 
 ### Fixes
 
