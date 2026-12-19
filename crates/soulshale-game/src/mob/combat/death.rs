@@ -318,9 +318,8 @@ fn tame_death_message(ents: &Entities, env: &mut Env<'_>, target: EntityId, sour
     {
         let name = attacker_name(ents, env, target).map_or_else(|| mob_name(m), |a| a.name);
         // `getKillCredit`.
-        let credit = m
-            .last_hurt_by_player
-            .or(m.last_hurt_by_mob)
+        let credit = kill_credit(ents, target)
+            .0
             .and_then(|c| attacker_name(ents, env, c))
             .map(|a| a.name);
         if let Some(owner) =
@@ -535,6 +534,9 @@ fn kill_credit(
     match last_hurt_by_player(ents, m) {
         Some(LastPlayer::Here(p)) => (Some(p), None),
         Some(LastPlayer::Elsewhere(r)) => (None, Some(r)),
+        // A remembered player that is not found (dead and removed) gives no credit: the mob
+        // is only asked while no player is remembered.
+        None if m.last_hurt_by_player_time > 0 && m.last_hurt_by_player.is_some() => (None, None),
         None => (m.last_hurt_by_mob, None),
     }
 }
@@ -557,15 +559,20 @@ pub(crate) fn last_hurt_by_player(
     if m.last_hurt_by_player_time <= 0 {
         return None;
     }
+    // `EntityReference.getEntity`: a dead player that `tickDeath` removed from the level is
+    // not found (until it respawns), so its kill drops no `killed_by_player` loot.
+    let removed = |id| ents.player(id).is_some_and(|p| p.survival.removed);
     if let Some(p) = m.last_hurt_by_player {
-        return Some(LastPlayer::Here(p));
+        return (!removed(p)).then_some(LastPlayer::Here(p));
     }
     let r = *m.last_hurt_by_remote.as_deref()?;
     let here = ents.store.by_uuid(r.uuid).filter(|&id| {
         let (Some(e), Some(p)) = (ents.store.get(id), ents.player(id)) else {
             return false;
         };
-        crate::state::presence::life(e.network_id().0, p.connection.presence.lives()) == r.life
+        !p.survival.removed
+            && crate::state::presence::life(e.network_id().0, p.connection.presence.lives())
+                == r.life
     });
     if let Some(id) = here {
         return Some(LastPlayer::Here(id));
