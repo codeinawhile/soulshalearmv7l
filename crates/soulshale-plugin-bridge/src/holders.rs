@@ -445,7 +445,7 @@ pub(super) fn set_max_stack(w: &mut impl super::LevelWrite, h: &Holder, max: u32
 fn slot_contents_carry_plain_stacks_without_handles() {
     let stacks = Stacks::default();
     let stone = soulshale_data::registry::ITEM
-        .id("minecraft:stone")
+        .id(soulshale_data::names::item::STONE)
         .expect("stone");
     let mut named = ItemStack::new(stone, 2);
     named.patch_mut().set(0, vec![1].into_boxed_slice());
