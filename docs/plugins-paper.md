@@ -21,6 +21,7 @@ of Paper's API:
 | `Player.teleport` across worlds | `Player::move_to` |
 | `OfflinePlayer`, `getOfflinePlayers`, `isOp`, `isWhitelisted`, `BanList` of players | `OfflinePlayer` (`known`, `find`, `name`, `play_times`, `saved_data`, `set_op`, `ban`) |
 | `Entity` and its subtypes | `ctx.entity(uuid)` with properties, attributes, effects, data |
+| `Metadatable` (`setMetadata`, `getMetadata`) | `EntityMeta<T>`, `BlockMeta<T>`: values while the server runs, cleared when an entity is gone for good or a world unloads |
 | `PersistentDataContainer` | Persistent data of entities, players and item stacks |
 | `MobGoals`, `Pathfinder` | `Goal`, `navigate`, `move_to`, `set_target` |
 | `Block`, `BlockData` | `ctx.world(w).block(pos)`, `BlockState` |
