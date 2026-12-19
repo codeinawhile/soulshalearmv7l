@@ -68,42 +68,62 @@ impl Target {
     /// `getDisplayName`: the name in its team's format, showing the entity on hover, its
     /// UUID as insertion (players: their name, with a click that suggests `/tell`).
     pub fn display(&self, global: &Parts<'_>) -> Component {
-        if self.is_player() {
-            return crate::scoreboard::display_name(global, &self.name, self.uuid);
-        }
-        let name = self.custom.as_deref().cloned().unwrap_or_else(|| {
-            let key = self.type_key.as_deref().map_or_else(
-                || format!("entity.{}", self.kind.name().replace(':', ".")),
-                str::to_owned,
-            );
-            Component::translatable(key, vec![])
-        });
-        let uuid = soulshale_protocol::types::Uuid(self.uuid).to_string();
-        let board = global.systems.game.scoreboard();
-        match board.team_of(&uuid) {
-            Some(team) => team.format_name(name.clone()),
-            None => name.clone(),
-        }
-        .hover(soulshale_protocol::text::HoverEvent::ShowEntity {
-            id: self.kind.name().to_owned(),
-            uuid: self.uuid,
-            name: Some(name),
-        })
-        .insertion(uuid)
+        entity_display(
+            global,
+            self.kind,
+            &self.name,
+            self.uuid,
+            self.custom.as_deref(),
+            self.type_key.as_deref(),
+        )
     }
 
     /// The entity as a command source entity.
-    pub fn source_entity(&self, global: &Parts<'_>) -> SourceEntity {
+    pub fn source_entity(&self) -> SourceEntity {
         SourceEntity {
             uuid: self.uuid,
             world: self.world,
             id: self.entity,
             kind: self.kind,
             name: self.name.clone(),
-            display: self.display(global),
+            custom: self.custom.clone(),
+            type_key: self.type_key.clone(),
             eye_height: f64::from(self.kind.info().eye_height),
         }
     }
+}
+
+/// `Entity.getDisplayName` of an entity's names, with its team's format as it is now.
+pub(crate) fn entity_display(
+    global: &Parts<'_>,
+    kind: EntityTypeId,
+    name: &str,
+    uuid: u128,
+    custom: Option<&Component>,
+    type_key: Option<&str>,
+) -> Component {
+    if kind == ids::PLAYER {
+        return crate::scoreboard::display_name(global, name, uuid);
+    }
+    let shown = custom.cloned().unwrap_or_else(|| {
+        let key = type_key.map_or_else(
+            || format!("entity.{}", kind.name().replace(':', ".")),
+            str::to_owned,
+        );
+        Component::translatable(key, vec![])
+    });
+    let text = soulshale_protocol::types::Uuid(uuid).to_string();
+    let board = global.systems.game.scoreboard();
+    match board.team_of(&text) {
+        Some(team) => team.format_name(shown.clone()),
+        None => shown.clone(),
+    }
+    .hover(soulshale_protocol::text::HoverEvent::ShowEntity {
+        id: kind.name().to_owned(),
+        uuid,
+        name: Some(shown),
+    })
+    .insertion(text)
 }
 
 /// The English name of a type without a custom name (`EntityType.getDescription`): the words
@@ -114,15 +134,20 @@ pub fn type_name(kind: EntityTypeId) -> String {
 
 /// The words of a path (`oak_log`), capitalised (`Oak Log`).
 fn title_words(path: &str) -> String {
-    path.split('_')
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_uppercase().chain(c).collect::<String>())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::with_capacity(path.len());
+    let mut first = true;
+    for c in path.chars() {
+        if c == '_' {
+            out.push(' ');
+            first = true;
+        } else if first {
+            out.extend(c.to_uppercase());
+            first = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The target of an entity of this world.
@@ -193,38 +218,80 @@ pub fn online_players(entities: &Entities, global: &Parts<'_>, world: WorldId) -
             Some((e.uuid(), id, e.pos(), e.rot().y_rot, e.rot().x_rot))
         })
         .collect();
+    let by_uuid: soulshale_base::hash::FxHashMap<u128, usize> =
+        local.iter().enumerate().map(|(i, l)| (l.0, i)).collect();
     let mut all: Vec<Target> = global
         .roster
         .players
         .snapshot()
         .into_iter()
-        .map(|p| {
-            let here = local
-                .iter()
-                .find(|l| l.0 == p.uuid.0)
-                .filter(|_| p.world == world);
-            Target {
-                uuid: p.uuid.0,
-                name: p.name,
-                world: p.world,
-                entity: here.map(|l| l.1),
-                place: here.map(|l| (l.2, l.3, l.4)),
-                game_mode: p.info.game_mode,
-                kind: ids::PLAYER,
-                custom: None,
-                type_key: None,
-            }
-        })
+        .map(|p| listed_target(p, &local, &by_uuid, world))
         .collect();
     // Players of this world without a player list entry (the parity harness's players).
+    let listed: soulshale_base::hash::FxHashSet<u128> = all.iter().map(|t| t.uuid).collect();
     for &(uuid, id, ..) in &local {
-        if !all.iter().any(|t| t.uuid == uuid)
+        if !listed.contains(&uuid)
             && let Some(t) = self::local(entities, world, id)
         {
             all.push(t);
         }
     }
     all
+}
+
+/// The first of [`online_players`] whose name equals `name` ignoring ASCII case
+/// (`PlayerList.getPlayerByName`).
+pub fn online_player_named(
+    entities: &Entities,
+    global: &Parts<'_>,
+    world: WorldId,
+    name: &str,
+) -> Option<Target> {
+    let local_of = |uuid: u128| {
+        let id = find_uuid(entities, uuid)?;
+        entities.player(id)?;
+        let e = entities.store.get(id)?;
+        Some((e.uuid(), id, e.pos(), e.rot().y_rot, e.rot().x_rot))
+    };
+    if let Some(p) = global.roster.players.named(name) {
+        let local: Vec<_> = local_of(p.uuid.0).into_iter().collect();
+        let by_uuid = local.iter().enumerate().map(|(i, l)| (l.0, i)).collect();
+        return Some(listed_target(p, &local, &by_uuid, world));
+    }
+    entities
+        .all_players()
+        .filter_map(|(id, _)| self::local(entities, world, id))
+        .find(|t| {
+            t.name.eq_ignore_ascii_case(name)
+                && !global
+                    .roster
+                    .players
+                    .contains(crate::player_list::Uuid(t.uuid))
+        })
+}
+
+/// The target of a player list entry, with its entity when it is in this world.
+fn listed_target(
+    p: crate::player_list::PlayerEntry,
+    local: &[(u128, EntityId, Vec3, f32, f32)],
+    by_uuid: &soulshale_base::hash::FxHashMap<u128, usize>,
+    world: WorldId,
+) -> Target {
+    let here = by_uuid
+        .get(&p.uuid.0)
+        .and_then(|&i| local.get(i))
+        .filter(|_| p.world == world);
+    Target {
+        uuid: p.uuid.0,
+        name: p.name,
+        world: p.world,
+        entity: here.map(|l| l.1),
+        place: here.map(|l| (l.2, l.3, l.4)),
+        game_mode: p.info.game_mode,
+        kind: ids::PLAYER,
+        custom: None,
+        type_key: None,
+    }
 }
 
 /// `Mth.wrapDegrees`.

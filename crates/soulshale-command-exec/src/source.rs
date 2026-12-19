@@ -173,8 +173,10 @@ pub struct SourceEntity {
     pub kind: EntityTypeId,
     /// `getScoreboardName`/`getName`: the player name, else the custom name or the type name.
     pub name: String,
-    /// Its display name.
-    pub display: Component,
+    /// `getCustomName` (no players).
+    pub custom: Option<Box<Component>>,
+    /// The translation key of `getTypeName` when it is not the type's.
+    pub type_key: Option<Box<str>>,
     /// Eye height above the feet.
     pub eye_height: f64,
 }
@@ -183,6 +185,18 @@ impl SourceEntity {
     /// Whether it is a player.
     pub fn is_player(&self) -> bool {
         self.kind == soulshale_data::entity::ids::PLAYER
+    }
+
+    /// `getDisplayName`, made when asked for.
+    pub fn display(&self, global: &crate::Parts<'_>) -> Component {
+        crate::select::entity_display(
+            global,
+            self.kind,
+            &self.name,
+            self.uuid,
+            self.custom.as_deref(),
+            self.type_key.as_deref(),
+        )
     }
 }
 
@@ -718,9 +732,9 @@ impl CommandSource {
     }
 
     /// `getDisplayName`: the entity's display name, the player's, or `Server`.
-    pub fn display_name(&self) -> Component {
+    pub fn display_name(&self, global: &crate::Parts<'_>) -> Component {
         if let Some(e) = &self.entity {
-            return e.display.clone();
+            return e.display(global);
         }
         match &self.kind {
             SourceKind::Player { uuid, name, .. } => display_name(name, *uuid),
@@ -746,7 +760,7 @@ impl CommandSource {
                     .players
                     .chat_name(crate::player_list::Uuid(uuid))
             })
-            .unwrap_or_else(|| self.display_name())
+            .unwrap_or_else(|| self.display_name(global))
     }
 
     /// `getTextName`.
@@ -857,7 +871,7 @@ impl CommandSource {
             return;
         }
         let broadcast =
-            Component::translatable("chat.type.admin", vec![self.display_name(), message])
+            Component::translatable("chat.type.admin", vec![self.display_name(global), message])
                 .color(Color::Named(NamedColor::Gray))
                 .italic(true);
         let (feedback, log_admin) = {
@@ -955,7 +969,8 @@ mod tests {
             id: None,
             kind,
             name: String::new(),
-            display: Component::text(""),
+            custom: None,
+            type_key: None,
             eye_height: 1.62,
         }
     }

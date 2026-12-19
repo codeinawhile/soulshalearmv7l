@@ -92,11 +92,17 @@ pub struct Uuid(pub u128);
 impl Uuid {
     /// Parses the hyphenated or the plain 32-digit hex form (the session server uses the latter).
     pub fn parse(s: &str) -> Option<Self> {
-        let hex: String = s.chars().filter(|c| *c != '-').collect();
-        if hex.len() != 32 {
+        let mut hex = [0u8; 32];
+        let mut len = 0usize;
+        for b in s.bytes().filter(|b| *b != b'-') {
+            *hex.get_mut(len)? = b;
+            len = len.saturating_add(1);
+        }
+        if len != 32 {
             return None;
         }
-        u128::from_str_radix(&hex, 16).ok().map(Self)
+        let hex = std::str::from_utf8(&hex).ok()?;
+        u128::from_str_radix(hex, 16).ok().map(Self)
     }
 
     /// Vanilla's offline-mode UUID: version 3 (MD5) of `OfflinePlayer:<name>`.
@@ -123,17 +129,19 @@ impl Uuid {
 
 impl fmt::Display for Uuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let h = self.simple();
-        let part = |a: usize, b: usize| h.get(a..b).unwrap_or("");
-        write!(
-            f,
-            "{}-{}-{}-{}-{}",
-            part(0, 8),
-            part(8, 12),
-            part(12, 16),
-            part(16, 20),
-            part(20, 32)
-        )
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut out = [b'-'; 36];
+        let mut rest = self.0;
+        for (i, slot) in out.iter_mut().enumerate().rev() {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                continue;
+            }
+            let digit = usize::try_from(rest & 0xf).unwrap_or(0);
+            *slot = DIGITS.get(digit).copied().unwrap_or(b'0');
+            rest >>= 4;
+        }
+        // ASCII digits and hyphens only.
+        f.write_str(std::str::from_utf8(&out).unwrap_or_default())
     }
 }
 
@@ -641,5 +649,40 @@ impl Decode for GlobalPos {
             dimension: Identifier::decode(r)?,
             pos: BlockPos::decode(r)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod uuid_tests {
+    use super::Uuid;
+
+    /// The hyphenated form and its parse match Java's `UUID.toString`/`fromString` shapes.
+    #[test]
+    fn uuid_text_round_trips() {
+        for v in [
+            0u128,
+            1,
+            u128::MAX,
+            0x0123_4567_89ab_cdef_fedc_ba98_7654_3210,
+        ] {
+            let hex = format!("{v:032x}");
+            let expected = format!(
+                "{}-{}-{}-{}-{}",
+                &hex[0..8],
+                &hex[8..12],
+                &hex[12..16],
+                &hex[16..20],
+                &hex[20..32]
+            );
+            assert_eq!(Uuid(v).to_string(), expected);
+            assert_eq!(Uuid::parse(&expected), Some(Uuid(v)));
+            assert_eq!(Uuid::parse(&hex), Some(Uuid(v)));
+        }
+        assert_eq!(Uuid::parse("0123"), None);
+        assert_eq!(Uuid::parse(&"a".repeat(33)), None);
+        assert_eq!(
+            Uuid::parse(&format!("+{}", "f".repeat(31))),
+            Some(Uuid(u128::MAX >> 4))
+        );
     }
 }

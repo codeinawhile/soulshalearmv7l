@@ -601,7 +601,7 @@ pub fn player_source(
         world,
         entity.pos(),
         (entity.rot().y_rot, entity.rot().x_rot),
-        Some(target.source_entity(global)),
+        Some(target.source_entity()),
     ))
 }
 

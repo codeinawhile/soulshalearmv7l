@@ -29,8 +29,8 @@ enum Shown {
     Name,
     /// An entity: its names as they are when asked for.
     Entity(select::Target),
-    /// An entity's name taken earlier.
-    Fixed(Component),
+    /// The entity a command runs as.
+    Source(std::sync::Arc<crate::source::SourceEntity>),
 }
 
 impl Holder {
@@ -48,11 +48,11 @@ impl Holder {
         }
     }
 
-    /// An entity holder with its display name taken already.
-    pub fn fixed(name: String, display: Component) -> Holder {
+    /// The entity a command runs as.
+    pub fn of_source(name: String, entity: std::sync::Arc<crate::source::SourceEntity>) -> Holder {
         Holder {
             name,
-            shown: Shown::Fixed(display),
+            shown: Shown::Source(entity),
         }
     }
 
@@ -62,7 +62,7 @@ impl Holder {
         match &self.shown {
             Shown::Name => Component::text(self.name.as_str()),
             Shown::Entity(t) => t.display(global).hover(hover()),
-            Shown::Fixed(c) => c.clone().hover(hover()),
+            Shown::Source(e) => e.display(global).hover(hover()),
         }
     }
 
@@ -71,7 +71,7 @@ impl Holder {
         match &self.shown {
             Shown::Name => None,
             Shown::Entity(t) => Some(t.display(global)),
-            Shown::Fixed(c) => Some(c.clone()),
+            Shown::Source(e) => Some(e.display(global)),
         }
     }
 }
@@ -154,9 +154,7 @@ fn named(env: &Env<'_>, source: &CommandSource, text: &str) -> Option<select::Ta
         return select::find_uuid(&env.level.entities, uuid.0)
             .and_then(|id| select::local(&env.level.entities, env.world, id));
     }
-    select::online_players(&env.level.entities, env.global, source.world)
-        .into_iter()
-        .find(|p| p.name.eq_ignore_ascii_case(text))
+    select::online_player_named(&env.level.entities, env.global, source.world, text)
 }
 
 /// Reads do not need the holder's formatted name until feedback is sent.

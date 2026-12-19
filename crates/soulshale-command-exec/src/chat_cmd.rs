@@ -254,6 +254,8 @@ fn trigger(
         .ok_or_else(|| CommandError::new("permissions.requires.player", vec![]))?;
     let objective = super::scores::objective(env, &parsed.args, "objective")?;
     let global = env.global;
+    // Made before the scoreboard is locked: the team format reads it.
+    let shown = player.display(global);
     let (value, formatted) = {
         let mut board = global.systems.game.scoreboard();
         let Some(o) = board.objective(&objective) else {
@@ -281,7 +283,7 @@ fn trigger(
             }
             TriggerOp::Set => *parsed.args.int("value").ok_or_else(|| missing("value"))?,
         };
-        board.set_score(&player.name, &objective, value, Some(&player.display));
+        board.set_score(&player.name, &objective, value, Some(&shown));
         (value, formatted)
     };
     let message = match op {
