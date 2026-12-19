@@ -385,10 +385,12 @@ fn matching_local(
     world: WorldId,
     id: EntityId,
 ) -> Option<Target> {
+    let mut tags = None;
     for filter in &selector.filters {
         match filter {
             Filter::Tag { tag, inverted }
-                if has_tag(ctx.entities.tags_of(id), tag) == *inverted =>
+                if has_tag(tags.get_or_insert_with(|| ctx.entities.tags_of(id)), tag)
+                    == *inverted =>
             {
                 return None;
             }

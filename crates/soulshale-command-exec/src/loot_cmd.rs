@@ -204,16 +204,12 @@ pub fn score_of(
     id: EntityId,
     objective: &str,
 ) -> Option<i32> {
-    let holder = match entities.player(id) {
-        Some(p) => p.profile.name.clone(),
-        None => soulshale_protocol::types::Uuid(entities.store.get(id)?.uuid()).to_string(),
-    };
-    global
-        .systems
-        .game
-        .scoreboard()
-        .score(&holder, objective)
-        .map(|s| s.value)
+    let board = global.systems.game.scoreboard();
+    if let Some(p) = entities.player(id) {
+        return board.score(&p.profile.name, objective).map(|s| s.value);
+    }
+    let uuid = soulshale_protocol::types::Uuid(entities.store.get(id)?.uuid()).text();
+    board.score(uuid.as_str(), objective).map(|s| s.value)
 }
 
 /// The score of a holder name in an objective (`score` providers with a `fixed` name).

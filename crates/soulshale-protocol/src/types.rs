@@ -127,21 +127,47 @@ impl Uuid {
     }
 }
 
+impl Uuid {
+    /// The text form (`8-4-4-4-12` lowercase hex digits) without an allocation.
+    pub fn text(self) -> UuidText {
+        let hex = |d: u8| {
+            if d < 10 {
+                b'0'.wrapping_add(d)
+            } else {
+                b'W'.wrapping_add(d)
+            }
+        };
+        let mut out = [b'-'; 36];
+        let mut digits = self
+            .0
+            .to_be_bytes()
+            .into_iter()
+            .flat_map(|b| [hex(b >> 4), hex(b & 0xf)]);
+        for (i, slot) in out.iter_mut().enumerate() {
+            if !matches!(i, 8 | 13 | 18 | 23)
+                && let Some(d) = digits.next()
+            {
+                *slot = d;
+            }
+        }
+        UuidText(out)
+    }
+}
+
+/// The text of a [`Uuid`] on the stack ([`Uuid::text`]).
+#[derive(Clone, Copy, Debug)]
+pub struct UuidText([u8; 36]);
+
+impl UuidText {
+    pub fn as_str(&self) -> &str {
+        // ASCII digits and hyphens only.
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+}
+
 impl fmt::Display for Uuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut out = [b'-'; 36];
-        let mut rest = self.0;
-        for (i, slot) in out.iter_mut().enumerate().rev() {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                continue;
-            }
-            let digit = usize::try_from(rest & 0xf).unwrap_or(0);
-            *slot = DIGITS.get(digit).copied().unwrap_or(b'0');
-            rest >>= 4;
-        }
-        // ASCII digits and hyphens only.
-        f.write_str(std::str::from_utf8(&out).unwrap_or_default())
+        f.write_str(self.text().as_str())
     }
 }
 
