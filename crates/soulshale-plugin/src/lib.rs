@@ -45,6 +45,7 @@
 //!   disables the plugin.
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
+mod block_entity;
 mod command;
 mod ctx;
 mod data;
@@ -69,6 +70,7 @@ mod text;
 mod value;
 mod world;
 
+pub use block_entity::{BannerPattern, ProfileProperty, SignSide, SkullProfile, SpawnerSettings};
 pub use command::{ArgType, Command, Invocation, Sender, SuggestRequest, run_console, update};
 pub use ctx::{Ctx, Owner};
 pub use data::{
@@ -86,7 +88,7 @@ pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
 pub use owner_local::OwnerLocal;
 pub use player::{Menu, Player, PlayerMut};
-pub use props::{Action, PropValue};
+pub use props::{Action, BlockAction, PropValue};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;

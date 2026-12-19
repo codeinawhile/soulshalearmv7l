@@ -207,9 +207,9 @@ impl DataHolder for ItemStack {
 /// ([`WorldMut::block_entity_at`](crate::WorldMut::block_entity_at)).
 #[derive(Clone, Copy, Debug)]
 pub struct BlockEntityMut<'c> {
-    ctx: &'c Ctx<'c>,
-    world: WorldHandle,
-    pos: BlockPos,
+    pub(crate) ctx: &'c Ctx<'c>,
+    pub(crate) world: WorldHandle,
+    pub(crate) pos: BlockPos,
 }
 
 impl<'c> BlockEntityMut<'c> {
