@@ -71,6 +71,7 @@ impl Accessor {
                 ("entity", vec![Arg::from(display)])
             }
             DataTarget::Block(pos) => ("block", vec![pos.x.into(), pos.y.into(), pos.z.into()]),
+            DataTarget::Storage(_) if !named => ("storage", Vec::new()),
             DataTarget::Storage(id) => ("storage", vec![Arg::from(Component::text(id.as_str()))]),
         };
         Ok(Accessor { target, kind, name })
@@ -92,7 +93,7 @@ impl Accessor {
     /// Puts back what [`Self::take`] took when nothing is written (a storage's data).
     fn restore(&self, env: &Env<'_>, data: Compound) {
         if let DataTarget::Storage(id) = &self.target {
-            env.global.systems.game.storage().set(id.clone(), data);
+            env.global.systems.game.storage().set(id, data);
         }
     }
 

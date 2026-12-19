@@ -65,6 +65,7 @@ pub use eval_num::*;
 mod parse;
 mod parse_func;
 mod scores_only;
+pub use scores_only::ScoreChecks;
 mod tables;
 mod validate;
 

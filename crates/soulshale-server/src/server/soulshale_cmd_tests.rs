@@ -416,7 +416,7 @@ fn prepared_score_lines_run_like_the_interpreter() {
     // Each line runs once through the general path on objectives `i…` and once through its
     // prepared steps on objectives `p…`: same successes, results and scores afterwards. The
     // lines cover the fallbacks too (missing and read-only objectives, auto display names,
-    // missing scores, division by zero, UUID names).
+    // missing scores, division by zero, UUID names, `@s` without an entity).
     let (dir, mut server) = start("prepared", "profile = \"vanilla\"\n");
     let global = Arc::clone(&server.global);
     let world = match &mut server.worlds {
@@ -430,6 +430,12 @@ fn prepared_score_lines_run_like_the_interpreter() {
         "scoreboard objectives add {a} dummy",
         "scoreboard objectives modify {a} displayautoupdate true",
     ];
+    for line in [
+        "forceload add 0 0",
+        "summon marker 1 70 1 {UUID:[I;0,0,0,10]}",
+    ] {
+        run_silent(world, &global, line, false);
+    }
     let lines = [
         "scoreboard players set #a {o} 7",
         "scoreboard players set $b.c {o} -3",
@@ -470,6 +476,20 @@ fn prepared_score_lines_run_like_the_interpreter() {
         "execute store result score #s {missing} run scoreboard players get #a {o}",
         "execute store result score #s {a} store success score #t {q} run scoreboard players get #a {o}",
         "execute if score #a {o} matches 0.. store result score #u {q} run scoreboard players add #u {q} 3",
+        "execute as 00000000-0000-0000-0000-00000000000a run scoreboard players set @s {o} 5",
+        "execute as 00000000-0000-0000-0000-00000000000a run scoreboard players add @s {o} 2",
+        "execute as @e[type=marker] run scoreboard players operation @s {q} = @s {o}",
+        "execute as 00000000-0000-0000-0000-00000000000a run scoreboard players operation #a {o} += @s {q}",
+        "execute as 00000000-0000-0000-0000-00000000000a run scoreboard players get @s {o}",
+        "execute as 00000000-0000-0000-0000-00000000000a if score @s {o} matches 7 run scoreboard players add #hits {q} 1",
+        "execute as 00000000-0000-0000-0000-00000000000a if score @s {o} > #a {o} run scoreboard players add #hits {q} 1",
+        "execute as 00000000-0000-0000-0000-00000000000a if score #a {o} <= @s {q} run scoreboard players add #hits {q} 1",
+        "execute as 00000000-0000-0000-0000-00000000000a store result score @s {q} run scoreboard players get #a {o}",
+        "execute as 00000000-0000-0000-0000-00000000000a store result score @s {a} run scoreboard players get #a {o}",
+        "execute as 00000000-0000-0000-0000-00000000000a run scoreboard players set @s {a} 3",
+        "scoreboard players add @s {o} 1",
+        "execute store result score @s {q} run scoreboard players get #a {o}",
+        "execute if score @s {o} matches 7 run scoreboard players add #hits {q} 1",
     ];
     let mut results = [Vec::new(), Vec::new()];
     for (k, prefix) in ["i", "p"].into_iter().enumerate() {
@@ -505,6 +525,13 @@ fn prepared_score_lines_run_like_the_interpreter() {
         s.sort();
     }
     assert_ne!(scores[0].len(), 0);
+    assert!(
+        scores[1]
+            .iter()
+            .any(|(h, o, _)| h == "00000000-0000-0000-0000-00000000000a" && o == "q"),
+        "the marker's scores: {:?}",
+        scores[1]
+    );
     assert_eq!(scores[0], scores[1]);
     drop(board);
     let _ = fs::remove_dir_all(&dir);

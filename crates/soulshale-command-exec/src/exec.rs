@@ -559,7 +559,8 @@ pub fn teleport(
     let count = i32::try_from(targets.len()).unwrap_or(i32::MAX);
     match &destination {
         Destination::Entity(to) => {
-            let message = match targets.as_slice() {
+            // Like Vanilla's feedback supplier: a silent source never builds the message.
+            let message = (!source.silent).then(|| match targets.as_slice() {
                 [one] => Component::translatable(
                     "commands.teleport.success.entity.single",
                     vec![one.display(global), to.display(global)],
@@ -568,7 +569,7 @@ pub fn teleport(
                     "commands.teleport.success.entity.multiple",
                     vec![Arg::Int(count), Arg::from(to.display(global))],
                 ),
-            };
+            });
             let Some((pos, y_rot, x_rot)) = to.place else {
                 // The destination is in another world: its place is read there.
                 let (uuid, world, source) = (to.uuid, to.world, source.clone());
@@ -602,7 +603,9 @@ pub fn teleport(
                             Some(soulshale_abi::events::teleport_cause::COMMAND),
                         );
                     }
-                    source.send_success(global, message, true);
+                    if let Some(message) = message {
+                        source.send_success(global, message, true);
+                    }
                 });
                 return Ok(count);
             };
@@ -640,7 +643,9 @@ pub fn teleport(
                     }
                 }
             }
-            source.send_success(global, message, true);
+            if let Some(message) = message {
+                source.send_success(global, message, true);
+            }
         }
         Destination::Position {
             coordinates,
@@ -691,6 +696,9 @@ pub fn teleport(
                     x_rot,
                     soulshale_abi::events::teleport_cause::COMMAND,
                 )?;
+            }
+            if source.silent {
+                return Ok(count);
             }
             let coords = [pos.x, pos.y, pos.z].map(|v| Arg::String(format_double(v)));
             let message = if let [one] = targets.as_slice() {

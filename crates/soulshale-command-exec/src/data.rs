@@ -235,7 +235,7 @@ pub fn write(target: &DataTarget, env: &mut Env<'_>, data: Compound) -> Result<(
     let level_data = env.level.game_data_arc().cloned();
     match target {
         DataTarget::Storage(id) => {
-            env.global.systems.game.storage().set(id.clone(), data);
+            env.global.systems.game.storage().set(id, data);
             Ok(())
         }
         DataTarget::Entity { uuid, id, world } => {
