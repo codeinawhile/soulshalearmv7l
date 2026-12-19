@@ -13833,7 +13833,7 @@ struct SoulScheduler {
 /* Tier: common. */
 #define SOUL_NETWORK_NAME "soulshale.network"
 #define SOUL_NETWORK_MAJOR 1
-#define SOUL_NETWORK_MINOR 3
+#define SOUL_NETWORK_MINOR 4
 struct SoulNetwork {
     uint32_t size;
     uint16_t major;
@@ -13947,6 +13947,25 @@ struct SoulNetwork {
      * for a closed connection.
      */
     SoulStatus (*set_login_profile)(SoulPluginId plugin, uint64_t connection, SoulUuid uuid, SoulStr name, SoulStr properties);
+    /**
+     * Since 1.4. A packet body (`id` + fields, the server's protocol version) of a state
+     * (`packet_state`) and direction (`packet_direction`) as its value: a compound
+     * with one entry per field, named as in the server's protocol definition (see
+     * `docs/plugins-packets.md`). The names stay the same across Minecraft versions;
+     * registry ids are entry names, block states `name[property=value]`, items and texts
+     * as Vanilla saves them. Binary NBT (a compound with an empty name, as Vanilla saves
+     * stacks) or SNBT with `packet_value::SNBT`. Runs on the calling thread without
+     * world access, also in packet listeners. `status::UNSUPPORTED` for a packet
+     * without a value form, `status::INVALID_ARGUMENT` for a body that does not decode.
+     */
+    SoulStatus (*decode)(SoulPluginId plugin, uint32_t state, uint32_t direction, SoulBytes body, uint32_t flags, const SoulByteSink *out);
+    /**
+     * Since 1.4. The body (`id` + fields) of packet `id` of a state and direction from its
+     * value (the form of `decode`; fields a packet may leave out can be left out),
+     * checked with the server's own decoder. `status::UNSUPPORTED` for a packet without
+     * a value form, `status::INVALID_ARGUMENT` for a value that does not fit it.
+     */
+    SoulStatus (*encode)(SoulPluginId plugin, uint32_t state, uint32_t direction, int32_t id, SoulBytes value, uint32_t flags, const SoulByteSink *out);
 };
 
 /**
@@ -16615,6 +16634,11 @@ struct SoulTrim {
  * Flags of `send` and `receive`.
  */
 #define SOUL_PACKET_SEND_SKIP_LISTENERS 1u
+
+/**
+ * Since 1.4. Flags of `decode` and `encode`.
+ */
+#define SOUL_PACKET_VALUE_SNBT 1u
 
 /**
  * Where `PacketOut::insert` and `PacketOut::transaction` put a packet.
