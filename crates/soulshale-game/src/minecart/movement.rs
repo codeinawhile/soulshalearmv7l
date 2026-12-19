@@ -1103,7 +1103,7 @@ pub(super) fn apply_effects_along(c: &mut Cart<'_, '_>, movements: &[Movement]) 
     // rain (`isInRain`); the extinguish sound when it went out.
     let previous = c.data().fire_ticks;
     if previous != 0 || !hazards.is_empty() {
-        use crate::vehicle::fire;
+        use super::fire;
         let lava = c.env.types.lava;
         let (pos, top) = c
             .ents
