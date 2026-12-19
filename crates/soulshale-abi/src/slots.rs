@@ -141,7 +141,7 @@ decl! {
             instance: *mut c_void,
             out: *const ListSink<GenFeatureRule>,
         ) -> Status;
-        /// Since 1.10. Writes the per-chunk factors of the feature rules of a generator instance
+        /// Since 1.11. Writes the per-chunk factors of the feature rules of a generator instance
         /// ([`GenFeatureRule::factor`]) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
         /// (one per factor index, prefilled with 1). Each factor is a pure function of the
         /// chunk. Called from many world generation threads at once; `out` is valid only during
@@ -335,7 +335,7 @@ decl! {
             /// Since 1.10. Where the spawn search of a new world starts; null: at chunk 0, 0.
             /// Records that end before this field have none.
             pub spawn: Option<GeneratorSpawnFn>,
-            /// Since 1.10. The per-chunk factors of the feature rules that name one; null: they
+            /// Since 1.11. The per-chunk factors of the feature rules that name one; null: they
             /// are 1.
             pub feature_factors: Option<GeneratorFeatureFactorsFn>,
         }
@@ -353,7 +353,7 @@ decl! {
             /// placements with probability one half, 2.5 runs the placement twice and a third
             /// time with probability one half.
             pub scale: f32,
-            /// Since 1.10. 0: the scale holds everywhere; `n`: in each decorated chunk the scale
+            /// Since 1.11. 0: the scale holds everywhere; `n`: in each decorated chunk the scale
             /// is multiplied by the factor at index `n - 1` of the generator's `feature_factors`
             /// (`n` at most 64). Records that end before this field have none.
             pub factor: u32,

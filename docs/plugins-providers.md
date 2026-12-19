@@ -110,7 +110,7 @@ A rule can also change from chunk to chunk, for regions richer in some features 
 the others, whose scale is multiplied in each decorated chunk by the factor at that index (below
 64) that `ChunkGenerator::feature_factors` writes for the chunk. Factors must be a pure function
 of the chunk; the call comes once per decorated chunk from many threads at once, and an error
-stops the world's generation like a failed step (`soulshale.slots` 1.10).
+stops the world's generation like a failed step (`soulshale.slots` 1.11).
 
 ```rust
 // In Lands: richer in coal where the ground is low, poorer elsewhere.

@@ -987,7 +987,7 @@ typedef SoulStatus (*SoulGeneratorDensitiesFn)(void *instance, const SoulListSin
 typedef SoulStatus (*SoulGeneratorFeaturesFn)(void *instance, const SoulListSink_GenFeatureRule *out);
 
 /**
- * Since 1.10. Writes the per-chunk factors of the feature rules of a generator instance
+ * Since 1.11. Writes the per-chunk factors of the feature rules of a generator instance
  * (`GenFeatureRule::factor`) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
  * (one per factor index, prefilled with 1). Each factor is a pure function of the
  * chunk. Called from many world generation threads at once; `out` is valid only during
@@ -10451,7 +10451,7 @@ struct SoulGeneratorSpec {
      */
     SoulGeneratorSpawnFn spawn;
     /**
-     * Since 1.10. The per-chunk factors of the feature rules that name one; null: they
+     * Since 1.11. The per-chunk factors of the feature rules that name one; null: they
      * are 1.
      */
     SoulGeneratorFeatureFactorsFn feature_factors;
@@ -10480,7 +10480,7 @@ struct SoulGenFeatureRule {
      */
     float scale;
     /**
-     * Since 1.10. 0: the scale holds everywhere; `n`: in each decorated chunk the scale
+     * Since 1.11. 0: the scale holds everywhere; `n`: in each decorated chunk the scale
      * is multiplied by the factor at index `n - 1` of the generator's `feature_factors`
      * (`n` at most 64). Records that end before this field have none.
      */
