@@ -58,6 +58,7 @@ mod load;
 pub mod network;
 mod owner_local;
 mod player;
+mod props;
 pub mod raw;
 pub mod scheduler;
 pub mod server;
@@ -73,7 +74,7 @@ pub use data::{
     provide_service, registry_entries, registry_entry, registry_tags, server_rule, tag_entries,
     withdraw_service,
 };
-pub use entity::{EntityMut, Goal};
+pub use entity::{Damage, EntityMut, Goal};
 pub use entry::{Concurrent, Mode, Serialized};
 pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, EventKind, ItemRef};
@@ -82,6 +83,7 @@ pub use key::Key;
 pub use load::{Load, On, PermissionDefault, Priority, Subscription};
 pub use owner_local::OwnerLocal;
 pub use player::{Menu, OfflinePlayer, Player, PlayerMut};
+pub use props::{Action, PropValue};
 pub use soulshale_abi as abi;
 pub use soulshale_abi::entities::prop;
 pub use soulshale_abi::size_of as record_size;

@@ -7079,6 +7079,12 @@ struct SoulCommandSpec {
      * Since 1.4. Bits of `command_flag` (a smaller record has none).
      */
     uint32_t flags;
+    /**
+     * Since 1.8. The registries of `arg::RESOURCE` and `arg::RESOURCE_KEY` nodes by
+     * node index, e.g. `minecraft:enchantment` (a smaller record or a shorter array has
+     * none; the entries of other nodes are ignored).
+     */
+    SoulItems_Str registries;
 };
 
 /**
@@ -11448,7 +11454,7 @@ struct SoulEvents {
 /* Tier: core. */
 #define SOUL_COMMANDS_NAME "soulshale.commands"
 #define SOUL_COMMANDS_MAJOR 1
-#define SOUL_COMMANDS_MINOR 7
+#define SOUL_COMMANDS_MINOR 8
 struct SoulCommands {
     uint32_t size;
     uint16_t major;
@@ -11457,8 +11463,8 @@ struct SoulCommands {
      * Adds a command tree, also after `load`: the server adds the trees registered during
      * a tick at its next tick and sends every player its command tree again. A top-level
      * name of a server command replaces it (the server's stays as `minecraft:<name>`), one
-     * of an earlier plugin is skipped; trees cannot be removed (hide them with a node
-     * permission the permission provider denies).
+     * of an earlier plugin is skipped. `Commands::remove` removes a tree; adding one of
+     * the name again afterwards replaces it.
      */
     SoulStatus (*add)(SoulPluginId plugin, const SoulCommandSpec *spec);
     /**
@@ -15659,6 +15665,29 @@ struct SoulTrim {
 #define SOUL_ARG_GAME_MODE 20u
 #define SOUL_ARG_TIME 21u
 #define SOUL_ARG_UUID 22u
+#define SOUL_ARG_WORLD 23u
+#define SOUL_ARG_FINE_POSITION 24u
+#define SOUL_ARG_RESOURCE 25u
+#define SOUL_ARG_RESOURCE_KEY 26u
+#define SOUL_ARG_NAMED_COLOR 27u
+#define SOUL_ARG_HEX_COLOR 28u
+#define SOUL_ARG_ITEM_PREDICATE 29u
+#define SOUL_ARG_BLOCK_PREDICATE 30u
+#define SOUL_ARG_INTEGER_RANGE 31u
+#define SOUL_ARG_DOUBLE_RANGE 32u
+#define SOUL_ARG_SIGNED_MESSAGE 33u
+#define SOUL_ARG_SCOREBOARD_DISPLAY_SLOT 34u
+#define SOUL_ARG_OBJECTIVE_CRITERIA 35u
+#define SOUL_ARG_ANGLE 36u
+#define SOUL_ARG_AXES 37u
+#define SOUL_ARG_COLUMN_BLOCK_POS 38u
+#define SOUL_ARG_COLUMN_FINE_POSITION 39u
+#define SOUL_ARG_PLAYER_PROFILES 40u
+#define SOUL_ARG_TEMPLATE_MIRROR 41u
+#define SOUL_ARG_TEMPLATE_ROTATION 42u
+#define SOUL_ARG_HEIGHTMAP 43u
+#define SOUL_ARG_ENTITY_ANCHOR 44u
+#define SOUL_ARG_STYLE 45u
 
 /**
  * Command senders (`Sender::kind`).
