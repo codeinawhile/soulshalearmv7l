@@ -72,6 +72,19 @@ fn explicit_world_saves_preserve_player_reloads_with_auto_save_off() {
         set(world, 3);
         assert!(world.save_player_data(&global, uuid).unwrap());
         assert_eq!(on_disk(), 3);
+        // Reading back the same stacks changes no equipment (no EntityEquipmentChangedEvent).
+        let player = |world: &mut ServerWorld| {
+            let entities = &mut world.level_mut().entities;
+            let id = entities.player_by_uuid(uuid).unwrap();
+            entities
+                .player_mut(id)
+                .unwrap()
+                .equipment_changes(None)
+                .len()
+        };
+        assert_eq!(player(world), 1);
+        assert!(world.reload_player(&global, &frame, uuid).unwrap());
+        assert_eq!(player(world), 0);
     }
     assert_eq!(
         server.player_store.load_for_reload(uuid).unwrap(),
