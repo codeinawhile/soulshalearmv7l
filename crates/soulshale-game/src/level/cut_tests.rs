@@ -508,3 +508,61 @@ fn player_changes_mark_no_chunk() {
     level.save_cut(&inline_fork);
     assert_eq!(marked(&level).len(), 0);
 }
+
+/// A chunk's last chest goes and drops its items: the cut writes the chunk's now empty block
+/// entity list with the dropped items, so no stored chest keeps a copy of them.
+#[test]
+fn the_last_removed_block_entity_goes_into_the_cut() {
+    use crate::level::block_entity::BlockEntity;
+    let mut level = flat_level();
+    let pos = BlockPos::new(3, -60, 3);
+    let chest = soulshale_data::block::ids::CHEST.default_state();
+    assert!(level.set_block(pos, chest, crate::update::ALL));
+    if let Some(BlockEntity::Container(c)) = level.block_entities.get_mut(pos) {
+        c.items[0] = crate::item::ItemStack::new(soulshale_data::item::ids::DIAMOND.0, 5);
+    }
+    level.save_cut(&inline_fork);
+    assert_eq!(stored_diamonds(&level), 5);
+    let air = soulshale_data::block::ids::AIR.default_state();
+    assert!(level.set_block(pos, air, crate::update::ALL));
+    assert!(level.block_entities.get(pos).is_none());
+    assert_eq!(
+        live_diamonds(&level, &[pos]),
+        5,
+        "the chest dropped its items"
+    );
+    level.save_cut(&inline_fork);
+    assert_eq!(stored_diamonds(&level), 5);
+    assert_eq!(
+        level
+            .chunks
+            .stored_block_entities(ChunkPos::new(0, 0))
+            .map(<[_]>::len),
+        Some(0)
+    );
+}
+
+/// `storage.journal-cut = "full"` writes every record at every cut, moves inside a chunk too,
+/// and leaves no mark behind.
+#[test]
+fn full_mode_writes_every_record() {
+    let mut level = flat_level();
+    level.set_journal_cut(soulshale_config::JournalCut::Full, false);
+    let pig = spawn(
+        &mut level,
+        "{id:\"minecraft:pig\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;1,2,3,4]}",
+    );
+    level.save_cut(&inline_fork);
+    let stored = level.chunks.stored_entities(ChunkPos::new(0, 0)).to_vec();
+    if let Some(mut e) = level.entities.store.get_mut(pig) {
+        e.set_pos(Vec3::new(6.5, -60.0, 6.5));
+    }
+    level.save_cut(&inline_fork);
+    assert_ne!(
+        level.chunks.stored_entities(ChunkPos::new(0, 0)),
+        &stored[..]
+    );
+    assert_eq!(marked(&level).len(), 0);
+    level.start_record_round();
+    assert_eq!(level.record_cut.round.len(), 0);
+}
