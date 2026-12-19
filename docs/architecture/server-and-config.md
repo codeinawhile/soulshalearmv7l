@@ -5,7 +5,7 @@ Crates: `soulshale-server`, `soulshale-config`, binary `soulshale`.
 ## Configuration (`soulshale-config`)
 
 - `server.properties` holds Vanilla's keys with Vanilla's meaning and defaults
-  (except `motd`: `A Soulshale Server`; a value in the file is kept). Like Vanilla,
+  (a value in the file is kept). Like Vanilla,
   the file is written back on start with every known key; unknown keys are kept.
 - `soulshale.toml` holds everything Soulshale-specific: `profile`, rule overrides and
   per-world sections `[worlds."minecraft:the_nether"]`. It is created on first start with every

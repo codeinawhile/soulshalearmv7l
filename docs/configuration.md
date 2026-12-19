@@ -4,7 +4,7 @@
 
 Soulshale reads two files from the server directory, both created with every key on the first start:
 
-- [`server.properties`](#serverproperties): Vanilla's keys with Vanilla's meaning and defaults, except `motd` (`A Soulshale Server`). Unknown keys are kept.
+- [`server.properties`](#serverproperties): Vanilla's keys with Vanilla's meaning and defaults. Unknown keys are kept.
 - [`soulshale.toml`](#soulshaletoml): everything Soulshale-specific: the `profile` and the rules below. Every rule is written commented out with its documentation; uncomment a key to override the profile. Started in the folder of a Paper, Spigot or Bukkit server, the first start writes that server's settings into it instead (see [Moving from Paper or Spigot](migration.md)).
 
 Every key of `soulshale.toml` can also be viewed and changed while the server runs with [`/soulshale config`](commands.md) (`get`, `set`, `reset`, `search`, with tab completion): it writes the file with its comments kept and applies the change at once, or after a restart for the keys marked in the *Restart* column.
@@ -60,7 +60,7 @@ Every key of both files can also be set with an environment variable for one run
 | `max-players` | `20` | integer | Maximum number of players. |
 | `max-tick-time` | `60000` | integer | Milliseconds a single tick may take before the watchdog stops the server; -1 disables. |
 | `max-world-size` | `29999984` | integer, 1 to 29999984 | Maximum world border radius. |
-| `motd` | `A Soulshale Server` | text | Message of the day in the server list. Soulshale's own default; an existing value in `server.properties` is kept as it is. |
+| `motd` | `A Minecraft Server` | text | Message of the day in the server list. |
 | `network-compression-threshold` | `256` | integer | Packets larger than this many bytes are compressed; -1 disables compression. |
 | `online-mode` | `true` | `true`, `false` | Authenticate players with Mojang. |
 | `op-permission-level` | `4` | integer, 0 to 4 | Permission level of operators. |
