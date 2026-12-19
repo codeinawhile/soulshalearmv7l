@@ -1,4 +1,4 @@
-abi 1.7
+abi 1.8
 type GeneratorCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,instance:*mut*mutc_void,)->Status
 type GeneratorDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type GeneratorStepsFn = unsafeextern"C"fn(instance:*mutc_void,out:*mutGenStepMask)->Status
@@ -14,6 +14,10 @@ type PlayerDataReadFn = unsafeextern"C"fn(user:*mutc_void,player:Uuid,record:u32
 type PlayerDataWriteFn = unsafeextern"C"fn(user:*mutc_void,player:Uuid,record:u32,data:Bytes,)->Status
 type PlayerDataKnownFn = unsafeextern"C"fn(user:*mutc_void,out:*constListSink<Uuid>)->Status
 type PlayerDataCloseFn = unsafeextern"C"fn(user:*mutc_void)
+type DensityCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,out:*mutDensityInstance,)->Status
+type DensityDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
+type DensitySampleFn = unsafeextern"C"fn(instance:*mutc_void,grid:*constDensityGrid,out:ItemsMut<f32>,)->Status
+type GeneratorDensitiesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenDensity>)->Status
 const gen_stage::AFTER_SURFACE: u32 = 1
 const gen_stage::AFTER_FEATURES: u32 = 2
 const gen_step::NOISE: u32 = 1
@@ -30,6 +34,9 @@ const player_record::STATS: u32 = 2
 const player_record::ADVANCEMENTS: u32 = 3
 const generator_flag::REPLACE: u32 = 1
 const generator_flag::BLOCK_ENTITIES: u32 = 2
+const density_axis::X: u32 = 1
+const density_axis::Y: u32 = 2
+const density_axis::Z: u32 = 4
 struct GenWorld size=88 align=8
   size: u32 @0
   dimension: Str @8
@@ -58,7 +65,7 @@ struct GenBlockEntity size=56 align=8
   pos: BlockPos @8
   kind: Str @24
   nbt: Bytes @40
-struct GeneratorSpec size=96 align=8
+struct GeneratorSpec size=104 align=8
   size: u32 @0
   name: Str @8
   flags: u32 @24
@@ -70,6 +77,35 @@ struct GeneratorSpec size=96 align=8
   biomes: Option<GeneratorBiomesFn> @72
   populate: Option<GeneratorPopulateFn> @80
   populate_with_data: Option<GeneratorPopulateDataFn> @88
+  densities: Option<GeneratorDensitiesFn> @96
+struct DensityFunctionSpec size=56 align=8
+  size: u32 @0
+  name: Str @8
+  user: *mutc_void @24
+  create: DensityCreateFn @32
+  destroy: DensityDestroyFn @40
+  sample: DensitySampleFn @48
+struct DensityInstance size=32 align=8
+  size: u32 @0
+  instance: *mutc_void @8
+  min: f32 @16
+  max: f32 @20
+  axes: u32 @24
+struct DensityGrid size=40 align=4
+  size: u32 @0
+  min_x: i32 @4
+  min_y: i32 @8
+  min_z: i32 @12
+  step_x: i32 @16
+  step_y: i32 @20
+  step_z: i32 @24
+  count_x: u32 @28
+  count_y: u32 @32
+  count_z: u32 @36
+struct GenDensity size=40 align=8
+  size: u32 @0
+  target: Str @8
+  function: Str @24
 struct PopulatorSpec size=24 align=8
   size: u32 @0
   stage: u32 @4
@@ -87,10 +123,11 @@ struct PlayerDataSpec size=56 align=8
   write: PlayerDataWriteFn @32
   known: PlayerDataKnownFn @40
   close: Option<PlayerDataCloseFn> @48
-struct Slots size=56 align=8
+struct Slots size=64 align=8
   generator(plugin:PluginId,spec:In<GeneratorSpec>) [host] @8
   populator(plugin:PluginId,spec:In<PopulatorSpec>) [host] @16
   permissions(plugin:PluginId,provider:PermissionFn,user:Ptr) [host] @24
   player_data(plugin:PluginId,spec:In<PlayerDataSpec>) [host] @32
   permissions_with_location(plugin:PluginId,provider:PermissionWithLocationFn,user:Ptr) [host] @40
   mark_post_processing(plugin:PluginId,chunk:In<GenChunk>,positions:Items<BlockPos>) [host] @48
+  density_function(plugin:PluginId,spec:In<DensityFunctionSpec>) [host] @56

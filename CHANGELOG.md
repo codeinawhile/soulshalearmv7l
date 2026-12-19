@@ -74,6 +74,9 @@ version shows its section.
   populating chunks.
 - World generators written with the Rust plugin SDK can read the id a world passes to them
   (`generator = "plugin:<name>:<id>"`), for example to choose a preset.
+- World generators can shape the server's own terrain and climate with density functions
+  computed by the plugin, so caves, aquifers, ore veins, surface rules and structures follow
+  the plugin's terrain.
 
 ### Fixes
 
