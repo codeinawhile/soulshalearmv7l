@@ -89,6 +89,8 @@ version shows its section.
 - World generators can shape the server's own terrain and climate with density functions
   computed by the plugin, so caves, aquifers, ore veins, surface rules and structures follow
   the plugin's terrain.
+- World generators can skip or scale single features of the server's own decoration, such as
+  trees or ores, per world.
 
 ### Fixes
 

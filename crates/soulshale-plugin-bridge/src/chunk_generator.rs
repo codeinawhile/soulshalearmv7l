@@ -23,8 +23,9 @@ use soulshale_abi::{self as abi, ItemsMut};
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
 use soulshale_chunk::slots::{
-    ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource, FeatureSteps, Neighbours,
-    PluginDensity, ProtoChunk, TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
+    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
+    FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk, TerrainStep,
+    TerrainSteps, WorldInfo,
 };
 use soulshale_chunk::{Biomes, PalettedContainer, Section};
 use soulshale_data::block::BlockState;
@@ -226,7 +227,20 @@ impl PluginGenerator {
                     }
                 })
                 .collect();
-            generator.built_in = Some(built_in.create_with_densities(world, &densities)?);
+            let features: Vec<FeatureRule> = generator
+                .inner
+                .feature_rules()?
+                .into_iter()
+                .map(|(feature, scale)| {
+                    log::info!("{}: features {feature} placed {scale}×", world.dimension);
+                    FeatureRule { feature, scale }
+                })
+                .collect();
+            let changes = BuiltInChanges {
+                densities,
+                features,
+            };
+            generator.built_in = Some(built_in.create_with(world, &changes)?);
         }
         let generator = Arc::new(generator);
         generator.share_biomes();

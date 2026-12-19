@@ -21,8 +21,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use soulshale_base::BlockPos;
 use soulshale_base::jcast;
-use soulshale_base::random::DecorationRandom;
+use soulshale_base::random::{DecorationRandom, RandomSource, XoroshiroRandom};
 use soulshale_chunk::BiomeId;
+use soulshale_chunk::slots::FeatureRule;
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
@@ -607,11 +608,23 @@ pub fn place_placed(
     origin: BlockPos,
     top_feature: Option<PlacedFeatureId>,
 ) -> bool {
+    place_filtered(ctx, id, origin, top_feature, &mut || true)
+}
+
+/// [`place_placed`], placing the feature only at the resulting positions `keep` accepts (asked
+/// once per position, in order).
+fn place_filtered(
+    ctx: &mut FeatureContext<'_, '_>,
+    id: PlacedFeatureId,
+    origin: BlockPos,
+    top_feature: Option<PlacedFeatureId>,
+    keep: &mut dyn FnMut() -> bool,
+) -> bool {
     let env = ctx.env;
     let placed = env.registry.placed(id);
     let feature = env.registry.feature(placed.feature);
     if placed.placement.is_empty() {
-        return feature.place(ctx, origin);
+        return keep() && feature.place(ctx, origin);
     }
     let mut placed_any = false;
     let mut stack: Vec<(BlockPos, usize)> = vec![(origin, 0)];
@@ -631,7 +644,9 @@ pub fn place_placed(
             stack.extend(modified.iter().rev().map(|&p| (p, next)));
         } else {
             for &p in &modified {
-                placed_any |= feature.place(ctx, p);
+                if keep() {
+                    placed_any |= feature.place(ctx, p);
+                }
             }
         }
     }
@@ -686,7 +701,13 @@ pub struct FeatureSet {
     /// `generation.feature-seed`: the seed the features are placed with instead of the world
     /// seed; 0 is the world seed (Vanilla).
     pub feature_seed: std::sync::atomic::AtomicI64,
+    /// How often the decoration steps place a placed feature compared to Vanilla, where not 1
+    /// ([`Self::apply_rules`]).
+    scales: FxHashMap<PlacedFeatureId, f32>,
 }
+
+/// The greatest [`FeatureRule::scale`]: each unit is a full run of the placement.
+pub const MAX_FEATURE_SCALE: f32 = 64.0;
 
 /// `FlatLevelGeneratorSettings.adjustGenerationSettings` for the biome of a flat generator: the
 /// features its biome gets instead of its own.
@@ -854,7 +875,38 @@ impl FeatureSet {
             biome_steps,
             possible_biomes: possible_biomes.iter().copied().collect(),
             feature_seed: std::sync::atomic::AtomicI64::new(0),
+            scales: FxHashMap::default(),
         })
+    }
+
+    /// Makes the decoration steps place the placed features `rules` name as often as their
+    /// scale says, a later rule overriding an earlier one. An error for an unknown placed
+    /// feature or tag or a scale that is not finite or outside 0 to [`MAX_FEATURE_SCALE`].
+    pub fn apply_rules(&mut self, packs: &LoadedPacks, rules: &[FeatureRule]) -> Result<(), Error> {
+        for rule in rules {
+            let err = |what: &str| Error::new(format!("feature rule for {}: {what}", rule.feature));
+            if !(0.0..=MAX_FEATURE_SCALE).contains(&rule.scale) {
+                return Err(err("the scale must be 0 to 64"));
+            }
+            let keys = match HolderSetRef::parse(&rule.feature) {
+                HolderSetRef::Tag(tag) => packs
+                    .tags(names::registry::WORLDGEN_PLACED_FEATURE)
+                    .and_then(|t| t.get(&*tag))
+                    .ok_or_else(|| err("no such placed feature tag"))?
+                    .clone(),
+                HolderSetRef::Id(id) => vec![id.into_owned()],
+            };
+            for key in keys {
+                let id = self
+                    .env
+                    .registry
+                    .placed_id(&key)
+                    .ok_or_else(|| err(&format!("no placed feature {key}")))?;
+                self.scales.insert(id, rule.scale);
+            }
+        }
+        self.scales.retain(|_, &mut scale| scale != 1.0);
+        Ok(())
     }
 
     /// `FeaturePlacer.placeWithBiomeCheck` (`biome_check`) or `FeaturePlacer.place`: one placed
@@ -964,8 +1016,13 @@ impl FeatureSet {
                 };
                 // Vanilla stops the server when a feature fails (a data pack feature reaching
                 // outside the region, #607); here the chunk goes on without that feature.
+                let scale = self.scales.get(&id).copied().unwrap_or(1.0);
                 let placed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    place_placed(&mut ctx, id, origin, Some(id));
+                    if scale == 1.0 {
+                        place_placed(&mut ctx, id, origin, Some(id));
+                    } else {
+                        place_scaled(&mut ctx, id, origin, scale, feature_seed, index, step);
+                    }
                 }));
                 if let Err(payload) = placed {
                     log::error!(
@@ -983,6 +1040,35 @@ impl FeatureSet {
                 }
             }
         }
+    }
+}
+
+/// [`place_placed`] of a decoration step `scale` times as often as Vanilla
+/// ([`FeatureSet::apply_rules`]): a full run per whole unit, then one run that places at each
+/// resulting position with the probability of the fraction, drawn from its own random so the
+/// placement's random goes on as in a full run.
+fn place_scaled(
+    ctx: &mut FeatureContext<'_, '_>,
+    id: PlacedFeatureId,
+    origin: BlockPos,
+    scale: f32,
+    feature_seed: i64,
+    index: i32,
+    step: usize,
+) {
+    let runs = scale.trunc();
+    for _ in 0..jcast::f2i(runs) {
+        place_placed(ctx, id, origin, Some(id));
+    }
+    let rest = scale - runs;
+    if rest > 0.0 {
+        // Salted so the draws do not repeat the placement's own random.
+        let seed = feature_seed
+            .wrapping_add(i64::from(index))
+            .wrapping_add(10_000 * i64::from(jcast::len(step)))
+            ^ 0x5EED_F0E5_7A11_0C47;
+        let mut draws = XoroshiroRandom::new(seed);
+        place_filtered(ctx, id, origin, Some(id), &mut || draws.next_float() < rest);
     }
 }
 
