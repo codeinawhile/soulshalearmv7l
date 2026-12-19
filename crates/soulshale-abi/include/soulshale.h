@@ -7712,6 +7712,13 @@ struct SoulKnownPlayer {
      * empty when none does.
      */
     SoulStr name;
+    /**
+     * Since 1.21. When the server last saw it, in milliseconds since the Unix epoch:
+     * now for an online player, else its last login as the user cache keeps it (for a
+     * month, Vanilla's `expiresOn`); 0 when unknown. `play_times` reads the exact
+     * times from its saved data. Present when `size` covers it.
+     */
+    int64_t last_seen;
 };
 
 /**
@@ -11579,7 +11586,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 20
+#define SOUL_PLAYERS_MINOR 21
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -11911,6 +11918,31 @@ struct SoulPlayers {
      * idle). Available in packet callbacks without borrowing the player's world.
      */
     SoulStatus (*item_use_hand)(SoulPluginId plugin, SoulUuid player, int32_t *out);
+    /**
+     * Since 1.21. A player by name as the server knows it, without a request to the
+     * services (Bukkit's `getOfflinePlayerIfCached`): an online player first, else the
+     * user cache, operator, whitelist and ban lists (an exact spelling wins); one element,
+     * also for a player without saved data. `status::NOT_FOUND` when none knows it.
+     */
+    SoulStatus (*find_known)(SoulPluginId plugin, SoulStr name, const SoulListSink_KnownPlayer *out);
+    /**
+     * Since 1.21. Completes a profile by name, UUID or both (an empty name or the zero
+     * UUID for none; Paper's `PlayerProfile.complete`): online players and the user cache
+     * first; in online mode the account service resolves an unknown name and the session
+     * server an unknown UUID and, with `profile_flag::TEXTURES`, the skin. Found names
+     * enter the user cache. In offline mode a name gets its offline UUID and nothing is
+     * requested. Answers are cached (six hours, ten minutes for unknown accounts) and
+     * requests rate-limited for the whole server. The profile is the session server's
+     * JSON object: `{"id", "name", "properties"}` with the hyphenated UUID and
+     * `properties` as `profile_properties` gives them, the format `set_profile` takes.
+     * Waits for the services: call it from a background task or the plugin's own threads;
+     * `status::WRONG_OWNER` from another callback unless `profile_flag::CACHED`.
+     * `status::NOT_FOUND` for an unknown account (or, cached only, one the server does
+     * not know), `status::LIMIT` when rate-limited, `status::ERROR` when the services
+     * do not answer, `status::INVALID_ARGUMENT` without name and UUID, for an invalid
+     * player name or unknown flags.
+     */
+    SoulStatus (*lookup_profile)(SoulPluginId plugin, SoulStr name, SoulUuid id, uint32_t flags, SoulStrBuf *out);
 };
 
 /**
@@ -15813,6 +15845,12 @@ struct SoulTrim {
 #define SOUL_EQUIPMENT_SLOT_HEAD 5u
 #define SOUL_EQUIPMENT_SLOT_BODY 6u
 #define SOUL_EQUIPMENT_SLOT_SADDLE 7u
+
+/**
+ * Since 1.21. Bits of the `flags` of `Players::lookup_profile`.
+ */
+#define SOUL_PROFILE_FLAG_TEXTURES 1u
+#define SOUL_PROFILE_FLAG_CACHED 2u
 
 /**
  * Scoreboard display slots, Vanilla's `DisplaySlot` ids; the team sidebars follow as
