@@ -404,3 +404,45 @@ fn performance_flush_farms_collect_every_item() {
         assert_eq!(collected, 6, "{kind}: items left at {lying:?}");
     }
 }
+
+/// `/damage ... by <player>` from the overworld's console on a dragon in the End keeps the
+/// player as the cause (`DamageCommand` hurts with the causing entity of any dimension): the
+/// dragon, which takes no damage without a causing player or an explosion, is hurt.
+#[test]
+fn damage_from_another_dimension_keeps_the_attacker() {
+    use crate::world::ScenarioWorld;
+
+    let json = serde_json::json!({
+        "region": [[0, -61, 0], [3, -58, 3]], "ticks": 1, "dimensions": true,
+        "views": [{"dimension": super::END, "region": [[0, 60, 0], [3, 63, 3]]}],
+        "entities": [{"name": "slayer", "type": "minecraft:player", "dimension": super::END,
+                      "pos": [0.5, 70.0, 0.5]}]
+    });
+    let scenario = Scenario::parse("damage_elsewhere", &json.to_string()).unwrap();
+    let mut world = ServerWorld::new(&scenario.world).unwrap();
+    world
+        .add_entities(&scenario.entities, scenario.entity_seed)
+        .unwrap();
+    world.step();
+    world.server.command(
+        "execute in minecraft:the_end run summon minecraft:ender_dragon 0.5 70 0.5 {NoAI:1b}",
+    );
+    world.server.command(
+        "damage @e[type=minecraft:ender_dragon,limit=1] 10 minecraft:player_attack by slayer",
+    );
+    world.step();
+    world.select_dimension(super::END).unwrap();
+    let entities = &world.level().entities;
+    // The End's own fight may have a dragon too: one of them took the hit.
+    let health: Vec<f32> = entities
+        .store
+        .ids()
+        .filter_map(|id| entities.mob(id))
+        .filter(|m| m.kind == soulshale_game::mob::Kind::EnderDragon)
+        .map(|m| m.health)
+        .collect();
+    assert!(
+        health.iter().any(|&h| h < 200.0),
+        "the dragon ignored the player's damage: {health:?}"
+    );
+}

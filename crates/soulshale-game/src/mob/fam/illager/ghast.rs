@@ -206,7 +206,8 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
         h.ents
             .missile(d)
             .is_some_and(|m| m.kind == MissileKind::Fireball)
-    }) && h.source.cause.is_some_and(|c| h.ents.player(c).is_some());
+    }) && (h.source.remote.is_some()
+        || h.source.cause.is_some_and(|c| h.ents.player(c).is_some()));
     if reflected {
         return Some(1000.0);
     }
