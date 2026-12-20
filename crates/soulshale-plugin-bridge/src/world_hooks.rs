@@ -23,6 +23,8 @@ pub struct WorldHooks {
     generation: u32,
     stacks: Arc<Stacks>,
     spawn: SpawnReader,
+    /// The world's own spawn, shared with its level.
+    own_spawn: soulshale_game::level::OwnSpawn,
     weather: Arc<std::sync::Mutex<soulshale_game::survival::WeatherData>>,
     /// The world's slot: the world owns it through its hooks.
     slot: Arc<world_slots::WorldSlot>,
@@ -30,6 +32,14 @@ pub struct WorldHooks {
 }
 
 impl WorldHooks {
+    /// With the level's own spawn ([`soulshale_game::level::Level::own_spawn`]): the views of
+    /// events without the level read it.
+    #[must_use]
+    pub fn with_own_spawn(mut self, own_spawn: soulshale_game::level::OwnSpawn) -> Self {
+        self.own_spawn = own_spawn;
+        self
+    }
+
     /// The hooks of the world `world`.
     pub fn new(plugin: &PluginParts, state: &WorldState, world: WorldId) -> Self {
         let generation = state.dimensions.generation(world).unwrap_or(0);
@@ -39,6 +49,7 @@ impl WorldHooks {
             generation,
             stacks: Arc::clone(&plugin.item_stacks),
             spawn: state.level.spawn_reader().clone(),
+            own_spawn: soulshale_game::level::OwnSpawn::default(),
             weather: Arc::clone(state.level.weather_cell()),
             slot: plugin.worlds.open(
                 world,
@@ -57,6 +68,7 @@ impl WorldHooks {
             generation: self.generation,
             stacks: &self.stacks,
             spawn: &self.spawn,
+            own_spawn: Some(&self.own_spawn),
             weather: &self.weather,
             slot: world_slots::SlotRef::Borrowed(&self.slot),
             tags: &self.tags,

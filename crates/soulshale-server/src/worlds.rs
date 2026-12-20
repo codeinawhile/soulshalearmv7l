@@ -482,10 +482,11 @@ impl WorldFactory {
             Arc::clone(frame),
         );
         if dimension != OVERWORLD && global.world.dimensions.folder(id).is_none() {
-            world.level_mut().own_spawn =
+            world.level().own_spawn.set(
                 crate::plugins::block_spawn::own_spawn(&world.data, global.world.extra_data)
                     .as_ref()
-                    .map(soulshale_server_state::level::spawn_place);
+                    .map(soulshale_server_state::level::spawn_place),
+            );
         }
         world.set_lent_levels(lent_levels);
         world.set_memory_limit(self.memory_limit, &self.memory_plan);
@@ -611,7 +612,9 @@ impl WorldFactory {
         level.set_command_runner(Arc::new(block_commands));
         level.set_loot_access(Arc::new(crate::progress::ServerLootAccess::new(global)));
         if !global.plugin.plugins.plugins().is_empty() {
-            level.set_hooks(Arc::new(crate::plugins::world_hooks(global, id)));
+            level.set_hooks(Arc::new(
+                crate::plugins::world_hooks(global, id).with_own_spawn(level.own_spawn.clone()),
+            ));
         }
         level.set_structure_templates(Arc::clone(&global.world.templates));
         if let Some(packs) = &self.packs {

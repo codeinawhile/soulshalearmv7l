@@ -586,6 +586,8 @@ pub struct LevelView<'a> {
     /// What plugins may change through `level_mut`.
     writes: LentWrites,
     spawn: Option<&'a SpawnReader>,
+    /// The world's own spawn, for a view without the level.
+    own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
     /// The server's weather, when the hook site has it.
     weather: Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>>,
     /// The registry tags, when the hook site has them.
@@ -613,6 +615,7 @@ impl<'a> LevelView<'a> {
             level_mut: None,
             writes: LentWrites::World,
             spawn: None,
+            own_spawn: None,
             weather: None,
             tags: None,
             behind: None,
@@ -743,6 +746,8 @@ pub struct Hooks<'a> {
     /// The item stacks plugins hold.
     pub stacks: &'a Stacks,
     spawn: &'a SpawnReader,
+    /// The world's own spawn, for views without the level; `None` outside its world's hooks.
+    own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
     /// The server's weather.
     pub weather: &'a std::sync::Mutex<soulshale_game::survival::WeatherData>,
     /// The world's slot (its queued plugin writes); `None` for no loaded world.
@@ -756,6 +761,7 @@ impl<'a> Hooks<'a> {
     pub fn view<'v>(&'v self, world: HookWorld<'v>) -> LevelView<'v> {
         let mut view = LevelView::new(world, self.world, self.generation, self.stacks);
         view.spawn = Some(self.spawn);
+        view.own_spawn = self.own_spawn;
         view.weather = Some(self.weather);
         view.tags = Some(self.tags);
         view.behind = self.slot.get().map(|s| &s.writes);

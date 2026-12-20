@@ -123,7 +123,7 @@ pub(super) fn spawn(
     level: &soulshale_game::level::Level,
     server: Option<&SpawnReader>,
 ) -> Option<Place> {
-    level.own_spawn.or_else(|| server?.read())
+    level.own_spawn.get().or_else(|| server?.read())
 }
 
 /// Sets the world's spawn: an extra world's own; the Nether's or End's own, kept in its
@@ -153,7 +153,7 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
             yaw,
             pitch,
         };
-        w.0.level_mut().own_spawn = Some(spawn_place(&spawn));
+        w.0.level().own_spawn.set(Some(spawn_place(&spawn)));
         if dimensions.folder(id).is_none() {
             store_own_spawn(w.0.saved_data(), w.1.parts().world.extra_data, &spawn);
             return;
