@@ -177,9 +177,23 @@ pub(super) fn enter_portals(
     let (uuid, at) = (entity.as_ref().uuid(), entity.as_ref().pos());
     // The world lent with the events ([`event_world`]).
     let inside = crate::gameplay_actions::kind_of(crate::gameplay_actions::action::INSIDE_BLOCK);
-    if env.hooks.wants(inside) || env.hooks.wants(crate::hooks::EventKind::EntityPortalEnter) {
+    let enter = crate::hooks::EventKind::EntityPortalEnter;
+    if env.hooks.wants(inside) || env.hooks.wants(enter) {
+        // Every portal block of a kind gets its `EntityPortalEnterEvent`.
+        let each = |first: Option<BlockPos>, kind| {
+            if first.is_some() && env.hooks.wants(enter) {
+                blocks::portal_blocks(env.blocks, swept, kind)
+            } else {
+                Vec::new()
+            }
+        };
+        let each = [
+            each(portals.nether, PortalKind::Nether),
+            each(portals.end, PortalKind::End),
+            each(portals.gateway, PortalKind::Gateway),
+        ];
         event_world(env, entity, player, |hooks, world| {
-            Game::entered(hooks, world, uuid, at, &mut portals);
+            Game::entered(hooks, world, uuid, at, &mut portals, &each);
         });
     }
     let portal = &mut player.survival.portal;
