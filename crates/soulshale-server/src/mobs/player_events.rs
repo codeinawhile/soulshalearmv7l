@@ -9,10 +9,13 @@ use soulshale_world::entity::EntityId;
 
 /// Bukkit's `PlayerInteractEntityEvent` (with the hand and the packet's offset from the
 /// target; the event gets the point clicked in the world) or, without, the attack of `target`
-/// (`PLAYER_ATTACK_ENTITY`); `true` when a plugin cancelled it.
+/// (`PLAYER_ATTACK_ENTITY`); `true` when a plugin cancelled it or removed the target. The
+/// handlers get the world's entities writable, as on Paper (moving, removing or tagging the
+/// target, changing the player's inventory).
 pub(super) fn player_entity_event(
     hooks: &dyn soulshale_game::hooks::GameHooks,
-    ents: &Entities,
+    level: &soulshale_game::level::Level,
+    ents: &mut Entities,
     player: EntityId,
     target: EntityId,
     interact: Option<(Hand, Vec3)>,
@@ -46,8 +49,9 @@ pub(super) fn player_entity_event(
         };
         ev.to = soulshale_game::hooks::Place::at(te.pos() + at);
     }
-    hooks.event(soulshale_game::hooks::HookWorld::entities(ents), &mut ev);
-    ev.cancelled
+    hooks.event_entities(Some(level), ents, &mut ev);
+    // A target a handler removed (e.g. picked up into an item) is not used or attacked.
+    ev.cancelled || ents.store.get(target).is_none()
 }
 
 /// Paper's `PlayerUseUnknownEntityEvent`: the player attacked or used an entity id no entity
