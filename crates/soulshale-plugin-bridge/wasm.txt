@@ -1,0 +1,5 @@
+# The WebAssembly plugin layer release that `plugins.wasm.auto-setup` installs for this Soulshale
+# version: a line `version <x.y.z>`, then the lines of the release's SHA256SUMS
+# (`<sha256>  wasm-<version>-<target>.tar.gz`). Without them (no release pinned yet) or for a
+# target without a line, the log says how to build and install the layer by hand.
+# Written by scripts/release/pin-layer.sh wasm <version> (checks the release's attestation).

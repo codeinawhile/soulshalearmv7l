@@ -280,6 +280,24 @@ pub fn bukkit_jars(dir: &Path) -> Vec<PathBuf> {
     jars
 }
 
+/// The WebAssembly plugins in `dir`: `wasm/*.wasm` files, sorted. The WebAssembly plugin layer (a
+/// package in `wasm/`) loads them.
+pub fn wasm_plugins(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir.join("wasm")) else {
+        return Vec::new();
+    };
+    let mut plugins: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|path| {
+            // As the layer finds them.
+            path.extension().is_some_and(|e| e == "wasm") && path.is_file()
+        })
+        .collect();
+    plugins.sort();
+    plugins
+}
+
 fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut bytes = Vec::new();
