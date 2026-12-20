@@ -400,8 +400,8 @@ pub fn offers_in_level(level: &mut Level, id: EntityId) -> Option<&MerchantOffer
 
 /// The offers of a villager or wandering trader as it holds them (none before its first
 /// trade); `None` for another entity.
-pub fn offers_of(level: &Level, id: EntityId) -> Option<Option<&MerchantOffers>> {
-    let m = level.entities.mob(id)?;
+pub fn offers_of(entities: &Entities, id: EntityId) -> Option<Option<&MerchantOffers>> {
+    let m = entities.mob(id)?;
     matches!(m.kind, Kind::Villager | Kind::WanderingTrader)
         .then(|| state(m).merchant.offers.as_ref())
 }

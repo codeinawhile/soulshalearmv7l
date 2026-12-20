@@ -407,7 +407,7 @@ impl InventoriesRead for PluginWorld<'_> {
     }
 
     fn offers(&self, holder: &Holder, out: &mut dyn FnMut(&MerchantOffer)) -> Result<()> {
-        let offers = holders::offers(self.0.level(), holders::checked(holder)?)?;
+        let offers = holders::offers(self, holders::checked(holder)?)?;
         holders::deliver_offers(&self.1.plugin().item_stacks, &offers, out)
     }
 
@@ -763,7 +763,7 @@ impl InventoriesRead for LevelView<'_> {
         if let Some(Lent::Menu(lent)) = self.lent_holder(holder) {
             return holders::deliver_offers(self.stacks, menu_extras::lent_offers(lent)?, out);
         }
-        let offers = holders::offers(self.level()?, holder)?;
+        let offers = holders::offers(self, holder)?;
         holders::deliver_offers(self.stacks, &offers, out)
     }
 
