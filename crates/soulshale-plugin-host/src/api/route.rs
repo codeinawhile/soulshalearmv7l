@@ -10,7 +10,10 @@
 //!   player of a ticking world answers from its last tick, everything else is handed over by
 //!   the owner (H, [`crate::Handover`]).
 
+use std::sync::atomic::Ordering;
+
 use soulshale_abi::status;
+use soulshale_platform::time::{Duration, Instant, now};
 
 use super::write_behind::{self, keep::CallArgs};
 use super::{Error, Result, Subject, World};
@@ -99,16 +102,43 @@ pub(crate) fn read_on_owner(
         if result.is_none() && !ctx.handed {
             world.last_tick(subject, &mut |other| result = Some(f(other)));
         }
-        return match result {
-            Some(Err(e)) if e.code == status::UNSUPPORTED => handover(ctx, subject, false, f),
-            Some(result) => result,
-            None => handover(ctx, subject, false, f),
-        };
+        match result {
+            Some(Err(e)) if e.code == status::UNSUPPORTED => {}
+            Some(result) => return result,
+            None => {}
+        }
     }
-    if ctx.worlds.is_some() {
-        return lent(ctx, subject, f);
+    let since = now();
+    let result = if ctx.world.is_none() && ctx.worlds.is_some() {
+        lent(ctx, subject, f)
+    } else {
+        handover(ctx, subject, false, f)
+    };
+    waited(ctx, subject, since);
+    result
+}
+
+/// How long a read of a callback may wait for another thread before it is reported.
+pub(crate) const SLOW_READ: Duration = Duration::from_millis(1);
+
+/// Reports a read of a callback that waited [`SLOW_READ`] or longer for another world's owner.
+/// A plugin may make reads that never call back as calls the JVM's safepoints do not wait for
+/// (FFM `critical` downcalls): such a read must not wait for a thread that may itself wait for
+/// a safepoint (a Java provider, or a world owner waiting for one), or both stop. Calls through
+/// a thread's context are not reported: no callback is running there.
+fn waited(ctx: &CallCtx<'_, '_>, subject: &Subject, since: Instant) {
+    let waited = now().saturating_duration_since(since);
+    if ctx.thread || waited < SLOW_READ {
+        return;
     }
-    handover(ctx, subject, false, f)
+    let count = ctx.plugin.waited_reads.fetch_add(1, Ordering::Relaxed) + 1;
+    if count.is_power_of_two() {
+        log::warn!(
+            "plugin {}: a read of a callback waited {waited:?} for the owner of {subject:?} \
+             ({count} such reads so far); a read made as a critical call must not wait",
+            ctx.plugin.id()
+        );
+    }
 }
 
 /// Runs `f` on a world lent to the input phase that owns `subject`; `f` back when none does.

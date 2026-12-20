@@ -3,11 +3,12 @@
 //! call a step's view cannot make runs once more on the whole world.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use soulshale_abi::{self as abi, BlockPos, WorldHandle, status};
+use soulshale_platform::time::Duration;
 
-use super::{Subject, on_owner, read_on_owner};
+use super::{SLOW_READ, Subject, on_owner, read_on_owner};
 use crate::api::{self, Caller, Error, Owned, Result, World};
 use crate::context::CallCtx;
 use crate::lockcheck::CheckedMutex;
@@ -76,6 +77,8 @@ impl api::WorldsWrite for Lent {}
 #[derive(Default)]
 struct Server {
     asked: CheckedMutex<Vec<(u32, bool)>>,
+    /// How long each handover takes, in microseconds.
+    micros: AtomicU64,
 }
 
 impl Handover for Server {
@@ -86,6 +89,10 @@ impl Handover for Server {
         f: &mut dyn FnMut(&mut dyn World, bool),
     ) -> std::result::Result<(), abi::Status> {
         self.asked.lock().expect("asked").push((index, whole));
+        let micros = self.micros.load(Ordering::Relaxed);
+        if micros > 0 {
+            soulshale_platform::thread::sleep(Duration::from_micros(micros));
+        }
         if index != WORLD.index {
             return Err(status::NOT_FOUND);
         }
@@ -199,6 +206,7 @@ fn host() -> (PluginHost, Arc<Plugin>, Arc<Server>) {
         child_loading: AtomicBool::new(false),
         removed: AtomicBool::new(false),
         writes: AtomicU64::new(0),
+        waited_reads: AtomicU64::new(0),
         keeps_awake: AtomicBool::new(false),
     });
     inner
@@ -249,4 +257,21 @@ fn a_call_a_step_cannot_make_runs_once_more_on_the_whole_world() {
     let answer = on_owner(&mut ctx, &other, port_write).map_err(|e| e.code);
     assert_eq!(answer, Err(status::NOT_FOUND));
     assert_eq!(*server.asked.lock().expect("asked"), [(2, false)]);
+}
+
+/// A callback's read that waits long for another world's owner is counted (made as a critical
+/// call it could stop the JVM's safepoints); a read through a thread's context is not.
+#[test]
+fn a_callback_read_that_waits_long_for_another_world_is_counted() {
+    let (_host, plugin, server) = host();
+    let block = Subject::Block(WORLD, BlockPos { x: 1, y: 2, z: 3 });
+    let read = |mut ctx: CallCtx<'_, '_>| read_on_owner(&mut ctx, &block, |_| Ok(())).is_ok();
+    assert!(read(CallCtx::new(None, &plugin)));
+    assert_eq!(plugin.waited_reads.load(Ordering::Relaxed), 0);
+    let slow = u64::try_from(SLOW_READ.as_micros() * 2).expect("micros");
+    server.micros.store(slow, Ordering::Relaxed);
+    assert!(read(CallCtx::thread(&plugin)));
+    assert_eq!(plugin.waited_reads.load(Ordering::Relaxed), 0);
+    assert!(read(CallCtx::new(None, &plugin)));
+    assert_eq!(plugin.waited_reads.load(Ordering::Relaxed), 1);
 }
