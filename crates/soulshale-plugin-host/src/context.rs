@@ -2,6 +2,7 @@
 //! plugin passes back belongs to a callback of this thread that still runs.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use soulshale_abi as abi;
 
@@ -15,6 +16,12 @@ pub(crate) struct CallCtx<'w, 'p> {
     pub(crate) worlds: Option<&'w mut dyn GlobalWorlds>,
     exclusive: bool,
     pub(crate) allow_transfer: bool,
+    /// Whether this callback wrote into a world it reached through a handover: its reads of
+    /// other worlds then go to their owners too, so it reads its own writes.
+    pub(crate) handed: bool,
+    /// Whether this is a call through a thread's context outside every callback
+    /// ([`thread_ctx`]).
+    pub(crate) thread: bool,
     /// The plugin called.
     pub(crate) plugin: &'p Plugin,
 }
@@ -26,8 +33,18 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             worlds: None,
             exclusive: false,
             allow_transfer: false,
+            handed: false,
+            thread: false,
             plugin,
         }
+    }
+
+    /// The context of one host call through a thread's context ([`thread_ctx`]): no world, so
+    /// the host gate hands every owner-bound call to the subject's owner.
+    pub(crate) fn thread(plugin: &'p Plugin) -> Self {
+        let mut ctx = CallCtx::new(None, plugin);
+        ctx.thread = true;
+        ctx
     }
 
     /// A context of the global owner, with every loaded world.
@@ -37,6 +54,8 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             worlds: Some(worlds),
             exclusive: true,
             allow_transfer: false,
+            handed: false,
+            thread: false,
             plugin,
         }
     }
@@ -47,13 +66,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
         if plugin.info.exclusive_lifecycle() {
             CallCtx::global(worlds, plugin)
         } else {
-            CallCtx {
-                world: None,
-                worlds: None,
-                exclusive: false,
-                allow_transfer: false,
-                plugin,
-            }
+            CallCtx::new(None, plugin)
         }
     }
 
@@ -92,12 +105,47 @@ impl Drop for CallCtx<'_, '_> {
     }
 }
 
+/// A thread's context for plugin code outside every callback ([`thread_ctx`]): only the
+/// plugin it names. Each host call through it runs with a [`CallCtx::thread`] of its own.
+struct ThreadCtx {
+    plugin: Arc<Plugin>,
+}
+
+/// The context of plugin code that runs on this thread outside every callback
+/// ([`abi::scheduler::Scheduler::thread_ctx`]); it lives until the thread ends.
+pub(crate) fn thread_ctx(plugin: &Arc<Plugin>) -> *mut abi::Context {
+    THREAD_CTXS.with_borrow_mut(|ctxs| {
+        if !ctxs.iter().any(|c| c.plugin.abi_id == plugin.abi_id) {
+            ctxs.push(Box::new(ThreadCtx {
+                plugin: Arc::clone(plugin),
+            }));
+        }
+        let found = ctxs
+            .iter()
+            .find(|c| c.plugin.abi_id == plugin.abi_id)
+            .map_or(std::ptr::null(), |c| std::ptr::from_ref::<ThreadCtx>(c));
+        found.cast::<abi::Context>().cast_mut()
+    })
+}
+
+/// The plugin of a context [`thread_ctx`] gave this thread; `None` for any other pointer.
+pub(crate) fn thread_plugin(raw: *mut abi::Context) -> Option<Arc<Plugin>> {
+    THREAD_CTXS.with_borrow(|ctxs| {
+        ctxs.iter()
+            .find(|c| std::ptr::from_ref::<ThreadCtx>(c).addr() == raw.addr())
+            .map(|c| Arc::clone(&c.plugin))
+    })
+}
+
 thread_local! {
     /// The contexts handed to callbacks of this thread that are still running ([`ctx`]).
     static LIVE: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The contexts host functions of this thread hold right now ([`ctx`]), with the plugin
     /// each belongs to.
     static IN_USE: RefCell<Vec<(usize, abi::PluginId)>> = const { RefCell::new(Vec::new()) };
+    /// The contexts of this thread outside every callback ([`thread_ctx`]), one per plugin.
+    #[allow(clippy::vec_box, reason = "plugins hold their addresses, which must not move")]
+    static THREAD_CTXS: RefCell<Vec<Box<ThreadCtx>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The plugin whose context the innermost host function of this thread holds: the caller of

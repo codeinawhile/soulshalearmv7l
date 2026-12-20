@@ -388,7 +388,10 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
         ],
     ),
     ("Recipes", &["list", "info"]),
-    ("Scheduler", &["of_entity", "schedule", "cancel", "current"]),
+    (
+        "Scheduler",
+        &["of_entity", "schedule", "cancel", "current", "thread_ctx"],
+    ),
     (
         "Scoreboard",
         &[

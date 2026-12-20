@@ -857,7 +857,7 @@ pub(crate) fn current(ctx: &mut CallCtx<'_, '_>) -> abi::Owner {
     }
     let kind = if ctx.worlds.is_some() {
         abi::owner::EXCLUSIVE
-    } else if IN_BACKGROUND.get() {
+    } else if IN_BACKGROUND.get() || ctx.thread {
         abi::owner::BACKGROUND
     } else {
         abi::owner::GLOBAL

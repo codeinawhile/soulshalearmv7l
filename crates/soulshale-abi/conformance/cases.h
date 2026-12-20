@@ -6128,6 +6128,14 @@ static SoulStatus conf_call_Scheduler_of_entity(ConfCall *c, const void *table) 
     return conf_done(c, t->of_entity(c->plugin, a1, out));
 }
 
+static SoulStatus conf_call_Scheduler_thread_ctx(ConfCall *c, const void *table) {
+    const SoulScheduler *t = (const SoulScheduler *)table;
+    struct { SoulContext *v; uint8_t canary[CONF_CANARY]; } o;
+    SoulContext * *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->thread_ctx(c->plugin, out));
+}
+
 static SoulStatus conf_call_Network_subscribe(ConfCall *c, const void *table) {
     const SoulNetwork *t = (const SoulNetwork *)table;
     const SoulPacketSpec *a1;
@@ -7674,7 +7682,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 596
+#define CONF_FUNCTIONS 597
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8131,6 +8139,7 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {19, "cancel", offsetof(SoulScheduler, cancel), CONF_TIER_CORE, CONF_OWNER_HOST, 0, conf_call_Scheduler_cancel},
     {19, "current", offsetof(SoulScheduler, current), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_CTX, conf_call_Scheduler_current},
     {19, "of_entity", offsetof(SoulScheduler, of_entity), CONF_TIER_CORE, CONF_OWNER_GLOBAL, 0, conf_call_Scheduler_of_entity},
+    {19, "thread_ctx", offsetof(SoulScheduler, thread_ctx), CONF_TIER_CORE, CONF_OWNER_HOST, 0, conf_call_Scheduler_thread_ctx},
     {20, "subscribe", offsetof(SoulNetwork, subscribe), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Network_subscribe},
     {20, "unsubscribe", offsetof(SoulNetwork, unsubscribe), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Network_unsubscribe},
     {20, "packet_id", offsetof(SoulNetwork, packet_id), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Network_packet_id},

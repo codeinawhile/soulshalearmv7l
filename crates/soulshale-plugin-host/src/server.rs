@@ -28,6 +28,29 @@ pub trait ServerHost: api::Server {
     ) -> Result<(), soulshale_abi::Status> {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
+    /// How a thread reaches a world it does not own (way H); `None` while the server offers
+    /// none (such calls answer `WRONG_OWNER`).
+    fn handover(&self) -> Option<&dyn Handover> {
+        None
+    }
+}
+
+/// Hands a world to a thread that does not own it: way H of
+/// [plugin world access](../../../docs/architecture/plugin-world-access.md). The calling
+/// thread waits; the world's current owner serves it at its next safe point, or at once while
+/// it waits itself, so no wait can close a cycle.
+pub trait Handover: Send + Sync {
+    /// Runs `f` once on world `index`, handed to this thread by its owner: the whole world at
+    /// the owner's next safe point, or, while the owner waits inside a step, the view it has
+    /// lent there (whose writes go to the end of that step). Runs `f` at once when this thread
+    /// owns the world. `NOT_FOUND` when no such world is loaded.
+    fn with_world(
+        &self,
+        index: u32,
+        f: &mut dyn FnMut(&mut dyn api::World),
+    ) -> Result<(), soulshale_abi::Status>;
+    /// The index of the loaded world that holds `entity` now.
+    fn entity_world(&self, entity: u128) -> Option<u32>;
 }
 
 impl dyn ServerHost {

@@ -1,0 +1,268 @@
+# Plugin world access
+
+Crates: `soulshale-plugin-host` (`api::route`, `api::write_behind`, `context`), `soulshale-plugin-bridge`
+(`world_slots`, the views), `soulshale-handover`, `soulshale-server` (safe points, waits).
+
+## 1. The problem it solves
+
+Plugin code reaches worlds, entities and players on many paths. Today the host answers a call
+only when the calling context owns the subject *and* the hook site lent it writable. Everything
+else fails: `WRONG_OWNER` ("not allowed from this thread or task") or `WRONG_PHASE` (status 7,
+"not possible in this phase"). Paper allows almost all of these calls, so plugins break one by
+one (#1829, #1832, #1833, #1836, Emotecraft `getTrackedBy`).
+
+The hook sites before this design:
+
+| How the site lends the world | Sites (about) | Writes today |
+|---|---|---|
+| Read-only `HookWorld` (block updates, redstone, scheduled ticks, explosions, pistons, entity tick events, many player actions, portals) | 180 | `WRONG_OWNER` |
+| No world at all (`HookWorld::NONE`, detached events: furnaces, brewing, beds, world load/save, pre-login, pings) | 35 | `WRONG_OWNER` |
+| Plugin data of chunks only (`LentWrites::PluginData`: grow, spread, fade, fluid flow) | 58 | blocks and entities `WRONG_OWNER` |
+| Writable (`LentPlay`, `LentMenu`, `LentLevel::World` for hoppers, `DamageWorld::Level`/`Split`, `EventWorlds::All` in joint input) | 45 | OK at once (entities only partly) |
+
+Three causes were behind every failure:
+
+1. **Own world, read-only site.** The world thread owns the world, but the site holds borrows
+   (`&Level`, an entity taken out, locals copied from the world), so it lends `&` only.
+2. **Another world.** A callback of world A touches world B, which ticks on its own thread.
+3. **No owner at all.** Network threads (Netty taps, plugin decoders, packet listeners), async
+   events, plugin threads and executors, world generation threads, and phases without worlds
+   (`onLoad`, start, stop).
+
+## 2. Paper's model (the yardstick)
+
+Paper runs every world one after another on one main thread. A synchronous listener, task or
+command may read and write anything at once; game code after the event sees the change. Other
+threads (Netty, async events, async tasks, world generation workers) read racy live state and
+may write too. The only refusals are Paper's `AsyncCatcher` checks off the main thread (among
+them adding and removing entities, chunk loads, world creation and unloading, firing a
+synchronous event) and `IllegalStateException`s of specific calls. Before worlds exist
+(`onLoad`, `STARTUP` plugins) world lookups answer `null` or empty lists; they do not throw.
+
+Goal: **an error only where Paper throws.** Conditions: worlds keep ticking in parallel, no
+global lock, no region threading, no slowdown or extra RAM in the normal case, no dupes, plugin
+ABI v1 grows only backward-compatibly.
+
+## 3. Design
+
+### 3.1 One rule, three ways
+
+> Every owner-bound plugin call is answered by the owner of its subject. The host picks the
+> first way that applies; a call fails only where Paper's call fails.
+
+| Way | When | Effect | Exactness vs Paper |
+|---|---|---|---|
+| **L: Lend** (exists) | The site lent the subject writable (`LentPlay`, `LentMenu`, `LentLevel`, `DamageWorld::Level`, `EventWorlds::All`, #1836) | Applied at once | Exact (the site re-validates afterwards) |
+| **W: Write-behind** (new) | Own world, subject not lent writable | Queued on the world; applied at the end of the current step, before any other game code of that world runs; the caller reads its own writes | Exact unless the site's own rest of the step reads the changed state (then the site moves to L) |
+| **H: Handover** (new) | The calling thread does not own the subject's world (other world, global phase, network, async, plugin threads, generation) | The world's current owner hands it to the caller at its next safe point; the caller runs the call itself, then hands it back | Exact in the `vanilla` profile; with parallel dimensions the call lands at a step boundary of the other world (§3.4) |
+| **R: Refuse as Paper** | The Open Bukkit Layer, before it calls the host, for a call Paper refuses on that kind of thread (§3.5) | Same exception as Paper | Exact |
+
+The host chooses between L, W and H in **one place**, the host gate (`soulshale-plugin-host`
+`api::route`), and the views of the plugin bridge choose between L and W; the ~300 hook sites
+choose nothing. A new event, function or hook site is covered automatically. The host refuses
+nothing for Paper's reasons: native and WebAssembly plugins get no limits that are only Paper's
+internals.
+
+```mermaid
+flowchart TD
+    call["Owner-bound call on subject X (entity, block, world, player)"] --> exists{"Does X's world exist?"}
+    exists -- no --> empty["Answer as Paper: null, empty list, not found"]
+    exists -- yes --> own{"Does this thread own X's world now?"}
+    own -- yes --> lent{"Did the site lend X writable?"}
+    lent -- yes --> at_once["L: apply at once"]
+    lent -- "no, read" --> read_view["Read from the hook view plus this world's queued writes"]
+    lent -- "no, write" --> queue["W: queue on X's world, answer now, apply at the end of the step"]
+    own -- no --> handover["H: wait until X's owner hands the world over, then do the call (L or W there)"]
+```
+
+### 3.2 W: write-behind for the own world
+
+- **Queue.** Each world has one queue of plugin writes (`PluginWrites`, owned by the world next
+  to Rule 1's `WorldAction` queue). An entry is the bridge's own write function with its
+  arguments copied into owned values (a boxed `FnOnce(&mut PluginWorld)`). Its order is the call
+  order across all callbacks of the step.
+- **Apply point = Rule 1, generalised.** The queue is applied where the world thread holds the
+  whole world again and no locals of the step are alive: after each entity's tick (exactly where
+  `apply_actions` runs), after each packet, after each scheduled block or fluid tick with its
+  update cascade, after each block event, after each block entity, after each committed tile, at
+  every phase boundary. Events fired by the applied writes (a removal, a nested damage) fire
+  there, on the owner, as their own events.
+- **Why this is safe.** The step that fired the event finishes on the state it started with, as
+  every entity's step does under Rule 1. No hook site needs re-validation code, and a write can
+  never break the invariants of the code that is suspended in the event.
+- **Read your own writes.** Reads on the owner consult the queue first, keyed by subject and
+  aspect (entity property, persistent data, name, velocity, location, removed/valid, block
+  state, block entity data, inventory slot). The check is skipped while the queue is empty.
+- **Calls that answer.** Pure setters answer `OK`. Calls with a result compute it from the view
+  plus the queue (`addItem` leftovers, `teleport` success, `spawnEntity` handle). A spawn returns
+  the entity at once as a draft (UUID fixed, reads and writes go to the draft, the Layer already
+  knows drafts); it joins the world at the apply point and its spawn event fires there.
+- **Transfer guard (no dupes).** A taking write (remove an entity, take items, break a block
+  with drops) records the subject's identity and generation when it is called. If the rest of
+  the step consumed that subject before the apply point, the take fails, and the remaining
+  writes of the same callback are dropped with one error line naming the plugin. Without this
+  guard a plugin could hand out a reward for a mob the game had already used up. Sites where the
+  rest of the step consumes subjects that plugins commonly take (item pickup, dispensing, death
+  drops, entity interaction) move to L with re-validation. That keeps the guard a safety net that
+  should rarely fire.
+
+### 3.3 H: handover between owners
+
+- **Request.** A thread that needs world B but does not own it posts a request into B's request
+  slot (one atomic flag plus a small queue) and parks.
+- **Safe points.** Whoever owns B at the moment (its world thread, the server thread in
+  sequential mode or joint input) checks the flag at every apply point of §3.2 (one relaxed
+  atomic load) and between ticks. When it is set, the owner lends B to the waiting caller: the
+  caller's thread runs its call against `&mut` B, including nested events, which keep the
+  plugin's lock on the caller's thread. Then it hands B back. The owner parks meanwhile, so
+  only one thread touches B at a time. This is the mid-tick form of today's `lent::lend`.
+- **Lease.** The lend lasts while the caller keeps calling into B, until its callback returns
+  or it has been idle for a few microseconds. A callback that touches B a thousand times pays the
+  wait once. A lent world also serves every other waiting caller in turn.
+- **Waiting always serves (deadlock freedom).** An owner never blocks without serving: every
+  blocking wait of a world owner goes through one helper, `owner_wait`. That covers the
+  serialized plugin lock, compute-pool joins, synchronous chunk loads, the phase barrier, H
+  itself and channel receives. While it waits, the helper serves requests for its world. It
+  lends what it can share at that moment: the read view plus its W queue (writes queue and apply
+  at its next apply point). Every waiting owner keeps answering, so no cycle can hold:
+  - A waits for B while B waits for A: each serves the other.
+  - A chain A → B → C → A: every link is waiting and therefore serving.
+  - A holds the Layer's serialized lock and waits for B while B waits for that lock: B's lock
+    wait serves A.
+  - An owner waits for a generation job, and the job's plugin generator reads that world: the
+    join serves the job.
+- **Order of a cross-world write.** In the `vanilla` profile the dimensions tick one after
+  another on the server thread. The other worlds are not ticking then, so H lends them at once
+  and the result is exactly Paper's. With `parallel-dimensions` (balanced, performance), the
+  write lands at B's next step boundary, inside B's tick. Paper lands it before or after B's
+  whole tick. This extends the documented rule D2 (cross-dimension effects) and changes nothing
+  for redstone or farms, because every step of B stays atomic.
+- **What stays as it is.** A teleport into another world keeps finishing at the end of the
+  world phase (D2), and the caller sees the target location at once. Reads of another world's
+  players keep using the published end-of-tick values (fast and Paper-plausible). Once a
+  callback has written into B, its later reads of B use H so that it reads its own writes.
+
+```mermaid
+sequenceDiagram
+    participant A as World A thread (listener running)
+    participant B as World B thread (ticking)
+    A->>B: request(B) and park
+    Note over B: next apply point (after an entity's tick)
+    B-->>A: lend B (B parks)
+    A->>A: entity.remove() in B, nested events of B on A's thread
+    A-->>B: hand back (lease ends)
+    Note over B: tick goes on
+    Note over A,B: If B is itself waiting (lock, join, load, H),<br/>it serves A from its wait with its view and W queue
+```
+
+### 3.4 Threads without an owner
+
+Network threads, async event threads, plugin threads and executors, the Layer's async pool and
+world generation workers have no world. Their owner-bound calls use H: they post a request and
+wait. They no longer need a context, so status 7 disappears for them. Waiting there is safe,
+because an owner never waits for such a thread without serving (§3.3). The Layer's per-call
+`Ctx.asyncTask()`/`onWorldAndWait` branches then become unnecessary. Those branches wait up to
+one tick per call through a world task. H waits until the next safe point instead, usually
+microseconds.
+
+### 3.5 Refuse only as Paper, and phases
+
+- Refusals (`R`) belong to the Open Bukkit Layer: one table of every check Paper makes off its
+  main thread (`AsyncCatcher.catchOp`, `TickThread.ensureTickThread` and the
+  `isPrimaryThread` checks), each with Paper's message, checked at exactly Paper's places and only
+  on threads Paper treats as asynchronous. The Layer's quick check scans its pinned Paper jar and
+  fails when the table no longer matches it. One host function serves several Bukkit methods
+  that Paper treats differently (`getChunkAt` and `loadChunk` both load a chunk), so a table by
+  host function could not be exact.
+- Before worlds exist (`onLoad`, `STARTUP` plugins, server start) and after they are unloaded
+  (late threads at stop), owner-bound calls answer `NOT_FOUND` instead of `WRONG_PHASE`, and the
+  Layer turns it into Paper's answer (`null`, empty lists, `false`). `onEnable` and `onDisable`
+  run on the exclusive owner with every world. Shutdown disables plugins before the worlds
+  unload, as Paper does.
+
+## 4. Every path: Paper, today, solution
+
+| Path | Paper | Soulshale today | Solution |
+|---|---|---|---|
+| Event listeners, own world | Main thread, everything at once | L at ~45 sites, `WRONG_OWNER` at ~270 | L where lent, W everywhere else |
+| Event listeners, other world (also teleport) | At once | `WRONG_OWNER` (only player values readable); joint input lends all worlds | H; teleport as today (end of phase) with the target visible at once |
+| Netty threads: plugin decoders, packet listeners (ProtocolLib, PacketEvents), Emotecraft `getTrackedBy` | Racy live reads and writes, `AsyncCatcher` refusals | Status 7 (no context) | H from the network thread; R as Paper |
+| Bukkit plugin messages | Main thread | Joint input (all worlds) or own read view | All worlds: as today. Own view: W plus H |
+| Async events (`AsyncChatEvent`, `AsyncPlayerChatEvent`, `AsyncPlayerPreLoginEvent`, tab complete) | Async thread, racy, `AsyncCatcher` refusals | Chat: joint input or own read view. Pre-login: login thread without a world | H (W on the own view); R as Paper |
+| Scheduler `runTask`, `runTaskTimer`, entity and region tasks | Main thread, everything | Exclusive between ticks (all worlds) or the world's owner | Unchanged (already exact); a cross-world call from a world task uses H |
+| `runTaskAsynchronously`, plugin threads and executors | Racy, `AsyncCatcher` refusals | `onWorldAndWait` for ~30 calls (up to 1 tick each), other calls refused | H for every call, R as Paper |
+| Console, RCON, control socket | Main thread | Global phases; worlds not lent | H. The worlds are between ticks, so they are lent at once |
+| Command blocks, `/execute` | Main thread inside the tick | Inside the world's tick, read-only for plugins | Own world W (or L), others H |
+| World generation (`ChunkGenerator`, `BlockPopulator`, `LimitedRegion`, `ChunkData`) | Worker threads; only the region API is safe, `World` access racy, chunk loads refused | Region API works, `World` calls refused | Region API unchanged; `World` reads and writes through H, served even while the owner waits for the job; chunk loads R as Paper |
+| `createWorld`, `unloadWorld` | Main thread only | Exclusive (#1829) | Unchanged; from other threads R as Paper |
+| `onLoad`, `STARTUP` plugins, start | No worlds yet: `null`/empty | Status 7 in places | Paper's empty answers |
+| `onEnable`, `onDisable`, stop | Worlds loaded | Exclusive with every world | Unchanged; after unload, Paper's empty answers |
+
+## 5. Hook kinds and their way
+
+| Hook kind (sweep rows) | Examples | Way |
+|---|---|---|
+| Block updates, redstone, scheduled ticks, pistons, explosions, game events (1, 2) | BlockRedstone, BlockPhysics, BlockPistonExtend, EntityExplode | W, applied after the scheduled tick or block event with its cascade |
+| Growth, spread, fade, fluid flow (3) | BlockGrow, BlockSpread, BlockFromTo | Chunk plugin data L as today; everything else W |
+| Hopper and container moves, clicks, drags, crafts (4, 14) | InventoryMoveItem, InventoryClick | L as today |
+| Entity tick events (7, 8, 9, 11, 12) | EntityDamage, EntityTarget, ProjectileHit, EntityChangeBlock, EntityDeath, VehicleEnter, EntitySpawn | W after the entity's tick; L where entities are lent (`Split`); death drops and pickup move to L |
+| Player actions in packets (13, 15, 16) | PlayerInteract(Entity), BlockPlace, BlockBreak, PrepareAnvil, InventoryOpen | L where lent (#1836 for interact/attack); W after the packet everywhere else |
+| Furnaces, brewing, beds (6, 18) | FurnaceSmelt, BrewingStand, PlayerBedEnter | W after the block entity or player step |
+| Portals, orbs, save (19) | EntityPortal, PlayerTeleport, WorldSave | W; travel itself as today |
+| Joint input, joins, chat, commands, plugin messages (20, 21, 22) | PlayerJoin, AsyncChatEvent, PlayerCommandPreprocess | L (all worlds) as today; own-view fallback W plus H |
+| Detached and global events (17, 23) | WorldLoad, WeatherChange, ServerListPing, AsyncPlayerPreLogin | H (between ticks: immediate) |
+| Tracking (PlayerTrackEntityEvent, untrack) | #1832 | W after the tracking step, others H |
+| Network-thread plugin code (no event) | Emotecraft decoder, packet listeners | H |
+
+## 6. Costs
+
+| | Normal case (no plugin writes outside lends, no foreign calls) | When used |
+|---|---|---|
+| CPU | One relaxed atomic load per step (entity tick, packet, scheduled tick batch, block entity), plus one empty check of the queue at the existing Rule 1 apply points. About 5–20 µs per tick on a busy world, far below measurement noise | W: one boxed closure per write (~50–100 ns), applied at the same cost as a direct write. H: the caller waits until the owner's next safe point, typically 1–20 µs when the world ticks, 5–50 µs to wake an idle world. Further calls under the lease cost ~1–3 µs each |
+| Latency | None | The other world pauses for the duration of the lent calls (microseconds); the caller's tick or network thread waits as long. Long stretches without a safe point (light, chunk sending, save round) get safe points; any wait over 1 ms is logged at debug level with its world and phase |
+| RAM | One empty, reused queue and one request slot per world (< 1 KB) | The queued writes of one step, then reused |
+| Parallel ticking | Unchanged | Only the worlds a plugin actually touches pause, and only for the call |
+
+The build is judged with `cargo xtask ab` (`loadtest` plus `micro` on the tick loop) against
+`dev`. It must show no loss.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| W changes the order where the step's own rest reads what the plugin changed (Paper: plugin first, game after) | The #1837 probe plugin writes in every event; the parity and behave tests compare the result with Paper. Such a site moves to L; the remaining differences are registered in `scenarios/divergences/` |
+| Dupe through a take the step consumed first | Transfer guard (§3.2); the pickup, dispense, death-drop and interact sites go to L first; a dupe scenario per taking write kind |
+| Deadlock through a blocking wait that does not serve | All owner waits go through `owner_wait`; a `cargo xtask lints` rule forbids raw `Condvar`/`recv`/`join` in world-thread code; the watchdog reports a world that waits for H for more than 1 s, with the chain |
+| Unsafe lending of `&mut` B across threads | One small module with the soundness argument of a scoped borrow (the owner parks until it gets the world back), tested with loom and miri |
+| Reads of own writes incomplete for rare aspects | Overlay per aspect, checked by the probe plugin (write, read back); any missing aspect is a visible test failure, not silent |
+| Network thread blocked while waiting for H | Bounded by the next safe point; logged when over 1 ms; only plugins that make such calls pay |
+| Nondeterministic landing point of cross-world writes with parallel dimensions | Documented under D2; the `vanilla` profile stays exact |
+
+## 8. Alternatives considered
+
+- **Fix every site (status quo, #1836).** Exact, but there are ~300 sites, every new event opens
+  the gap again, and every site needs its own re-validation. L stays for the sites where exact
+  order matters; it is no longer what makes a call work.
+- **One main thread for plugins, or sequential worlds while Bukkit plugins are loaded.** Exact
+  like Paper, but parallel ticking is lost. Rejected (condition).
+- **Global lock or stop-the-world on a cross-world call.** Pauses every world and can deadlock
+  with worlds that are inside a hook. Rejected.
+- **Defer everything to a task or to the end of the tick (`same_tick_world_tasks`, outboxes).**
+  No waiting, but up to one tick late, reads are stale, and a cross-world take has a dupe window
+  (the mob dies in B before the remove arrives). Rejected as the general way; kept for
+  teleports.
+- **Fire listeners after the step.** Breaks cancelling and changing event results. Rejected.
+- **Snapshots for every cross-world read instead of H.** Fast, but a callback does not read its
+  own writes, and a snapshot of every property costs RAM in the normal case. Kept only for the
+  existing player values.
+
+## 9. Plugin ABI
+
+`WRONG_OWNER` and `WRONG_PHASE` keep their meaning, but a host answers them far less often: a
+call that used to fail now succeeds, which is backward-compatible for every v1 plugin, native and
+WebAssembly alike. `soulshale.scheduler` 1.2 appends `thread_ctx(plugin)`: the context of plugin
+code that runs on a thread outside every callback (its own threads and executors, network
+threads, async events). It owns no world, so every owner-bound call through it goes the H way;
+it stays valid on its thread until the thread ends. A null context stays `WRONG_PHASE`: the host
+cannot tell the plugin. The Rust SDK and the plugin docs drop the advice to reschedule after
+`WRONG_OWNER`.

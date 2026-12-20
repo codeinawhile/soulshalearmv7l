@@ -17,6 +17,9 @@ use crate::{Inner, Plugin};
 pub(crate) mod effects;
 pub mod generate;
 pub(crate) mod root;
+mod route;
+
+pub(crate) use route::on_owner;
 
 pub mod advancements;
 pub mod ai;
@@ -392,107 +395,37 @@ pub(crate) fn host_ctx(
 pub(crate) fn read(
     raw: abi::Ctx,
     subject: Subject,
-    f: impl FnOnce(&dyn WorldRead) -> Result<()>,
+    mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
 ) -> Result<()> {
-    on_world(raw, subject, false, |world| f(world))
+    with_context(raw, |ctx| {
+        route::read_on_owner(ctx, &subject, |world| f(world))
+    })
 }
 
-/// Runs a `[write]` function on the world that owns `subject`.
+/// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of
+/// the plugin.
 pub(crate) fn write(
     raw: abi::Ctx,
     subject: Subject,
     f: impl FnOnce(&mut dyn World) -> Result<()>,
 ) -> Result<()> {
-    on_world(raw, subject, true, f)
-}
-
-/// Runs `f` on the world that owns `subject`; `write` counts the call as a `[write]` call of
-/// the plugin.
-fn on_world(
-    raw: abi::Ctx,
-    subject: Subject,
-    write: bool,
-    f: impl FnOnce(&mut dyn World) -> Result<()>,
-) -> Result<()> {
     with_context(raw, |ctx| {
-        if write {
-            ctx.plugin
-                .writes
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-        on_owner(ctx, &subject, write, f)
+        ctx.plugin
+            .writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        on_owner(ctx, &subject, f)
     })
 }
 
+/// Runs `f` with the context `raw` names: a running callback's, or this thread's outside every
+/// callback (`thread_ctx`); `WRONG_PHASE` for any other.
 fn with_context(raw: abi::Ctx, f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()>) -> Result<()> {
     // SAFETY: checked against the contexts of this thread's running callbacks.
-    let mut ctx = unsafe { ctx(raw) }.ok_or_else(Error::wrong_phase)?;
-    f(&mut ctx)
-}
-
-/// Runs `f` on the world of a context that owns `subject`.
-pub(crate) fn on_owner<R>(
-    ctx: &mut CallCtx<'_, '_>,
-    subject: &Subject,
-    write: bool,
-    f: impl FnOnce(&mut dyn World) -> Result<R>,
-) -> Result<R> {
-    if let Some(world) = ctx.world.as_deref_mut() {
-        if world.owns(subject) {
-            return f(world);
-        }
-        if !matches!(subject, Subject::Entity(_))
-            && (write || !matches!(subject, Subject::World(_)))
-        {
-            return Err(Error::wrong_owner());
-        }
-        let mut call = Some(f);
-        let mut result = Err(Error::wrong_owner());
-        crate::context::visit_peer(subject, &mut |other| {
-            if other.owns(subject)
-                && let Some(call) = call.take()
-            {
-                result = call(other);
-            }
-        });
-        if !write && call.is_some() {
-            // The other world ticks: its state as it ended its last tick. What that view
-            // cannot answer belongs to its owner.
-            world.last_tick(subject, &mut |other| {
-                if let Some(call) = call.take() {
-                    result = call(other).map_err(|e| {
-                        if e.code == status::UNSUPPORTED {
-                            Error::wrong_owner()
-                        } else {
-                            e
-                        }
-                    });
-                }
-            });
-        }
-        return result;
+    if let Some(mut ctx) = unsafe { ctx(raw) } {
+        return f(&mut ctx);
     }
-    let worlds = ctx.worlds.as_deref_mut().ok_or_else(Error::wrong_owner)?;
-    let index = match *subject {
-        Subject::World(world) | Subject::Block(world, _) => world.index,
-        Subject::Any => 0,
-        Subject::Entity(entity) => worlds
-            .entity_world(entity.to_u128())
-            .ok_or_else(|| Error::not_found("no loaded world holds the entity"))?,
-    };
-    let mut f = Some(f);
-    let mut result = Err(Error::not_found("the world is not loaded"));
-    worlds.with_world(index, &mut |world| {
-        if let Some(f) = f.take() {
-            result = if world.owns(subject) {
-                f(world)
-            } else {
-                Err(Error::not_found("the world does not hold the subject"))
-            };
-        }
-        status::OK
-    });
-    result
+    let plugin = crate::context::thread_plugin(raw).ok_or_else(Error::wrong_phase)?;
+    f(&mut CallCtx::thread(&plugin))
 }
 
 /// A string field of a record a plugin passed; refused unless UTF-8.

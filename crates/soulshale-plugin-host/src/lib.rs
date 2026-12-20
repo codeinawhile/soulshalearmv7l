@@ -85,7 +85,7 @@ pub use player_data::{PlayerDataProvider, PlayerRecord};
 pub use restart::{MANAGER_SERVICE, ManagerRequest, ManagerTable, RestartDone, manager_op};
 pub use scheduler::{ChunkRequest, ChunkRequestDone};
 use serial_lock::SerialLock;
-pub use server::ServerHost;
+pub use server::{Handover, ServerHost};
 pub use settings::{Game, ServerJar, Settings};
 pub use snapshot::{GlobalSnapshot, GlobalWrite, Snapshot, SnapshotPlayer, SnapshotWorld, TextBuf};
 

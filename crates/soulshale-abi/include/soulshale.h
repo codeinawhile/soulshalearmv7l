@@ -14596,7 +14596,7 @@ struct SoulAdvancements {
 /* Tier: core. */
 #define SOUL_SCHEDULER_NAME "soulshale.scheduler"
 #define SOUL_SCHEDULER_MAJOR 1
-#define SOUL_SCHEDULER_MINOR 1
+#define SOUL_SCHEDULER_MINOR 2
 struct SoulScheduler {
     uint32_t size;
     uint16_t major;
@@ -14619,6 +14619,15 @@ struct SoulScheduler {
      * The owner of an entity now: a task on it may touch the entity.
      */
     SoulStatus (*of_entity)(SoulPluginId plugin, SoulUuid entity, SoulOwner *out);
+    /**
+     * Since 1.2. The context of the calling thread for plugin code that runs outside
+     * every callback (its own threads and executors, network threads, async events).
+     * Owner-bound calls through it reach the subject's world through its owner, which
+     * hands the world over at its next safe point while the thread waits. The context
+     * stays valid on this thread until the thread ends; a second call answers the same
+     * one. Inside a callback, use the callback's context.
+     */
+    SoulStatus (*thread_ctx)(SoulPluginId plugin, SoulContext **out);
 };
 
 /**
