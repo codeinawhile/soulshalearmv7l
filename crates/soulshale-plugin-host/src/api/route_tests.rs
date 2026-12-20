@@ -11,19 +11,24 @@ use soulshale_platform::time::Duration;
 use soulshale_handover::{Slot, Wait, owner_wait_for, thread_token, waker};
 
 use super::{SLOW_READ, Subject, on_owner, on_owner_or_queue, read_on_owner};
-use crate::api::write_behind::{QueuedWrite, WriteBehind};
+use crate::api::write_behind::{self, QueuedWrite, WriteBehind, keep::CallArgs};
 use crate::api::{self, Caller, Error, Owned, Result, World};
 use crate::context::CallCtx;
 use crate::lockcheck::CheckedMutex;
+use crate::serial_lock::SerialLock;
 use crate::{Handover, Plugin, PluginHost, ServerHost, WorldTask, crash, entry, timing};
 
 const WORLD: WorldHandle = WorldHandle {
     index: 1,
     generation: 1,
 };
-/// A world of its own thread ([`Server::slots`]).
+/// Worlds of their own threads ([`Server::slots`]).
 const OTHER: WorldHandle = WorldHandle {
     index: 3,
+    generation: 1,
+};
+const THIRD: WorldHandle = WorldHandle {
+    index: 4,
     generation: 1,
 };
 
@@ -90,16 +95,18 @@ no_functions!(Lent);
 /// The view of the step another world's owner is in while it waits for a plugin's lock: it
 /// keeps that world's writes, and makes no write or read that needs the whole world.
 struct Step<'a> {
+    handle: WorldHandle,
     behind: &'a WriteBehind,
 }
 
 impl Owned for Step<'_> {
     fn handle(&self) -> WorldHandle {
-        OTHER
+        self.handle
     }
 
     fn owns(&self, subject: &Subject) -> bool {
-        matches!(*subject, Subject::World(w) | Subject::Block(w, _) if w.index == OTHER.index)
+        let index = self.handle.index;
+        matches!(*subject, Subject::World(w) | Subject::Block(w, _) if w.index == index)
     }
 
     fn missing_write(&self) -> Error {
@@ -157,8 +164,19 @@ impl Handover for Server {
         None
     }
 
-    fn hold(&self, _world: &mut dyn World, f: &mut dyn FnMut()) {
-        f();
+    fn hold(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
+        match self.slots.iter().find(|(i, _)| *i == world.handle().index) {
+            Some((_, slot)) => slot.hold(world, false, f),
+            None => f(),
+        }
+    }
+}
+
+impl Server {
+    /// The slot of `world`, one of [`Server::slots`].
+    fn slot(&self, world: WorldHandle) -> &Slot<Views> {
+        let found = self.slots.iter().find(|(i, _)| *i == world.index);
+        &found.expect("a world of its own thread").1
     }
 }
 
@@ -351,7 +369,10 @@ fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() 
         let owner = scope.spawn(|| {
             let slot = &server.slots[0].1;
             let _owned = slot.own();
-            let mut step = Step { behind: &behind };
+            let mut step = Step {
+                handle: OTHER,
+                behind: &behind,
+            };
             let world: &mut dyn World = &mut step;
             slot.hold(world, false, || {
                 wakers.send(waker()).expect("send");
@@ -376,4 +397,70 @@ fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() 
         waker.wake();
         owner.join().expect("owner");
     });
+}
+
+/// A write that waits in a world's queue and changes nothing when it applies.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the shape of the function that queues a write"
+)]
+fn queue_nothing(_: &CallArgs, _: &dyn World) -> Result<((), write_behind::Queued)> {
+    let write: QueuedWrite = Box::new(|_| Ok(()));
+    Ok(((), (None, Vec::new(), write)))
+}
+
+/// Two worlds of their own threads fire events in turn at a serialized plugin whose handlers
+/// write into and read from the other world (the listener probe of the behaviour comparison):
+/// whichever world holds the plugin's lock, the other one waits for it holding the view of its
+/// step and serves it, so every write waits in that world's queue, every read is answered, no
+/// call is refused and nothing hangs.
+#[test]
+fn two_worlds_firing_in_turn_at_a_serialized_plugin_reach_each_other() {
+    const ROUNDS: usize = 64;
+    let mut server = Server::default();
+    for world in [OTHER, THIRD] {
+        server.slots.push((world.index, Slot::new("world")));
+    }
+    let (_host, plugin, server) = host_with(server);
+    let lock = SerialLock::default();
+    let done = [AtomicBool::new(false), AtomicBool::new(false)];
+    let behinds = [OTHER, THIRD].map(|_| WriteBehind::new(Arc::new(AtomicBool::new(false))));
+    std::thread::scope(|scope| {
+        for (me, (own, other)) in [(OTHER, THIRD), (THIRD, OTHER)].into_iter().enumerate() {
+            let (server, plugin, lock, done, behind) =
+                (&server, &plugin, &lock, &done, &behinds[me]);
+            scope.spawn(move || {
+                let slot = server.slot(own);
+                let _owned = slot.own();
+                let block = Subject::Block(other, BlockPos { x: 1, y: 2, z: 3 });
+                for _ in 0..ROUNDS {
+                    let mut step = Step {
+                        handle: own,
+                        behind,
+                    };
+                    let mut ctx = CallCtx::new(Some(&mut step), plugin);
+                    #[allow(clippy::mut_mut, reason = "the lock holds the context it gets")]
+                    let guard = lock.lock(&mut &mut ctx);
+                    assert!(guard.is_some());
+                    let write = on_owner_or_queue(&mut ctx, &block, port_write, queue_nothing);
+                    assert!(write.is_ok());
+                    let read = read_on_owner(&mut ctx, &Subject::World(other), |_| Ok(()));
+                    assert!(read.is_ok());
+                    drop(guard);
+                }
+                done[me].store(true, Ordering::Release);
+                // The world ticks on: its safe points serve the other one until it is done.
+                let mut step = Step {
+                    handle: own,
+                    behind,
+                };
+                while !done[1 - me].load(Ordering::Acquire) {
+                    slot.serve(&mut step, false);
+                    std::thread::yield_now();
+                }
+            });
+        }
+    });
+    assert!(behinds.iter().all(WriteBehind::is_pending));
+    assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 0);
 }
