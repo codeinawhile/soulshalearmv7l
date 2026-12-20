@@ -979,8 +979,8 @@ impl ServerWorld {
     }
 
     /// Once a minute: how often the two world access rules applied
-    /// (`docs/architecture/world-access.md`). Synchronous chunk loads block the tick and are
-    /// logged; deferred entity world changes only at debug level.
+    /// (`docs/architecture/world-access.md`), at debug level: Paper reports neither, its
+    /// overload only as "Can't keep up!" (the counts stay in `/soul profile`).
     fn report_rules(&mut self) {
         const EVERY: u64 = 20 * 60;
         if self.ticks == self.reported.at || !self.ticks.is_multiple_of(EVERY) {
@@ -997,7 +997,7 @@ impl ServerWorld {
                 .sync_loads
                 .waited
                 .saturating_sub(self.reported.sync_loads.waited);
-            log::info!(
+            log::debug!(
                 "{}: {loads} synchronous chunk loads blocked the tick for {} ms in the last minute",
                 self.dimension,
                 waited.as_millis()
