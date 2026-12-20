@@ -226,9 +226,10 @@ impl Level {
     }
 
     /// Fires `EventKind::EntitiesLoad` after the entities of a chunk loaded or `EventKind::EntitiesUnload` before
-    /// they unload, with the chunk's entities (players left out). One mask test without a
-    /// listener.
-    fn chunk_entities_event(&self, chunk: ChunkPos, unload: bool) {
+    /// they unload, with the chunk's entities (players left out). The handlers get the live
+    /// entities lent writable, as on Paper; what they change or remove is what the chunk keeps
+    /// or writes afterwards. One mask test without a listener.
+    fn chunk_entities_event(&mut self, chunk: ChunkPos, unload: bool) {
         use crate::hooks::EventKind;
         let kind = if unload {
             EventKind::EntitiesUnload
@@ -251,7 +252,9 @@ impl Level {
             entities,
             ..crate::hooks::Event::new(kind)
         };
-        hooks.event(crate::hooks::HookWorld::of(self), &mut ev);
+        let mut ents = self.lend_entities();
+        hooks.event_entities(Some(self), &mut ents, &mut ev);
+        self.return_entities(ents);
     }
 
     /// Whether the entities of a chunk are in the world (`areEntitiesLoaded`): its stored

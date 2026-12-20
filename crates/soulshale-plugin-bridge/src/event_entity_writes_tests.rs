@@ -62,3 +62,50 @@ fn interact_listeners_move_tag_and_remove_the_clicked_entity() {
     }
     assert!(level.entities.store.get(id).is_none());
 }
+
+/// A dying villager's offers are read from the entities its death event lends next to the
+/// level (a block logger reads them in `EntityDeathEvent`), not from the level they are out of.
+#[test]
+fn merchant_offers_read_from_the_lent_entities() {
+    use soulshale_abi::inventories::{Holder, holder};
+    use soulshale_plugin_host::api::InventoriesRead;
+
+    let mut level = crate::test_level::flat_level();
+    let villager = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d]}}"#,
+        names::entity_type::VILLAGER
+    ))
+    .expect("villager")
+    .with("UUID", Tag::uuid(9));
+    assert!(level.load_entity(villager));
+    let stacks = crate::items::Stacks::default();
+    let merchant = Holder {
+        size: soulshale_abi::size_of::<Holder>(),
+        kind: holder::ENTITY,
+        entity: Uuid::from_u128(9),
+        pos: soulshale_abi::BlockPos { x: 0, y: 0, z: 0 },
+        world: soulshale_abi::WorldHandle {
+            index: 0,
+            generation: 0,
+        },
+        container: 0,
+    };
+    let mut ents = level.lend_entities();
+    {
+        let mut view = LevelView::new(
+            HookWorld {
+                level: Some(&level),
+                ..HookWorld::NONE
+            },
+            0,
+            0,
+            &stacks,
+        );
+        view.lent_entities = Some(&mut ents);
+        let mut offers = 0;
+        view.offers(&merchant, &mut |_| offers += 1)
+            .expect("offers of the lent villager");
+        assert_eq!(offers, 0);
+    }
+    level.return_entities(ents);
+}
