@@ -576,6 +576,76 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The builder app (tools/builder, docs/builder.md): a small window that builds a branch into a
+  # server folder. One archive per platform (soulshale-builder-<version>-<os>-<arch>.zip or
+  # .tar.gz), kept as the workflow artifact builder-<os>-<arch> only: it is never part of the
+  # release (publish takes the soulshale-* artifacts). On a tag, job sign signs its Windows
+  # executable like soulshale.exe. Its own workspace and lock file; Linux through cargo-zigbuild
+  # for glibc 2.28 like soulshale-gnu (the window libraries are loaded at run time).
+  builder:
+    name: Builder ${{ matrix.os }}-${{ matrix.arch }}
+    needs: meta
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", zig: true }
+          - { os: windows, arch: x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos, arch: aarch64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos, arch: x86_64, runner: macos-latest, target: x86_64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.target }}
+      # Dry runs only, as the server builds (a publishing run compiles from source).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.meta.outputs.publish != 'true'
+        with:
+          workspaces: tools/builder
+          key: builder-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: matrix.zig
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: matrix.zig
+        with:
+          tool: cargo-zigbuild
+      - name: Build and pack
+        working-directory: tools/builder
+        run: |
+          build=build
+          [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
+          cargo "$build" --release --locked --target "${{ matrix.target }}${{ matrix.glibc }}"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          name="soulshale-builder-$version-${{ matrix.os }}-${{ matrix.arch }}"
+          exe=soulshale-builder
+          [[ "${{ matrix.os }}" == windows ]] && exe=soulshale-builder.exe
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/$exe" "dist/$name/"
+          cp ../../LICENSE ../../NOTICE "dist/$name/"
+          cp assets/Inter-LICENSE.txt "dist/$name/"
+          cd dist
+          if [[ "${{ matrix.os }}" == windows ]]; then
+            7z a -tzip "$name.zip" "$name" >/dev/null
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          rm -r "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: builder-${{ matrix.os }}-${{ matrix.arch }}
+          path: tools/builder/dist/*
+          if-no-files-found: error
+
   # Signs the Windows archives and their standalone executables with the Certum cloud certificate (SimplySign
   # Desktop, logged in unattended with a TOTP code) and replaces the build's artifact. Only in a
   # publishing run (a pushed v* tag): the release-signing environment admits only v* tags, so pull
@@ -584,8 +654,10 @@ jobs:
   # happens only here: published files are never replaced afterwards.
   sign:
     name: Sign the Windows build
-    needs: [meta, package]
-    if: needs.meta.outputs.publish == 'true'
+    needs: [meta, package, builder]
+    # Also when the builder app failed to build: it is not part of the release and must never
+    # leave soulshale.exe unsigned.
+    if: ${{ !cancelled() && needs.meta.outputs.publish == 'true' && needs.package.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release-signing
@@ -631,6 +703,13 @@ jobs:
         with:
           name: soulshale-windows-i686
           path: dist
+      # The builder app's Windows archive (job builder), signed in a folder of its own: its
+      # artifact stays apart from the release's.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result == 'success'
+        with:
+          name: builder-windows-x86_64
+          path: builder-dist
       - name: Install SimplySign Desktop
         if: steps.secrets.outputs.enabled == 'true'
         run: |
@@ -657,6 +736,25 @@ jobs:
           $select = if ($env:CERT_THUMBPRINT) { @{ Thumbprint = $env:CERT_THUMBPRINT } } else { @{ CertificateSubject = 'Open Source Developer' } }
           scripts/release/sign-windows.ps1 -ArchiveDir dist -Repository $env:GITHUB_REPOSITORY @select
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The builder app is not released: a failure to sign it leaves it unsigned and never stops
+      # the release.
+      - name: Sign and verify the builder app
+        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result == 'success'
+        continue-on-error: true
+        env:
+          CERT_THUMBPRINT: ${{ vars.CERTUM_CERT_THUMBPRINT }}
+        run: |
+          $select = if ($env:CERT_THUMBPRINT) { @{ Thumbprint = $env:CERT_THUMBPRINT } } else { @{ CertificateSubject = 'Open Source Developer' } }
+          scripts/release/sign-windows.ps1 -ArchiveDir builder-dist -Repository $env:GITHUB_REPOSITORY @select
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result == 'success'
+        continue-on-error: true
+        with:
+          name: builder-windows-x86_64
+          path: builder-dist/*
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.secrets.outputs.enabled == 'true'
         with:
