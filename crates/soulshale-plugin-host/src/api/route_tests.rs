@@ -399,6 +399,65 @@ fn a_callback_read_that_waits_long_for_another_world_is_counted() {
     assert_eq!(plugin.gate.waited_reads.load(Ordering::Relaxed), 1);
 }
 
+/// The worlds a global context holds: world [`WORLD`], whole, whose reads take
+/// `2 * SLOW_READ`.
+struct SlowWorlds;
+
+impl crate::GlobalWorlds for SlowWorlds {
+    fn lend(&mut self) {}
+
+    fn with_world(
+        &mut self,
+        world: u32,
+        f: &mut dyn FnMut(&mut dyn World) -> abi::Status,
+    ) -> abi::Status {
+        if world != WORLD.index {
+            return status::NOT_FOUND;
+        }
+        std::thread::sleep(SLOW_READ * 2);
+        f(&mut Lent { whole: true })
+    }
+
+    fn open_world(
+        &mut self,
+        _creator: &crate::WorldCreator<'_>,
+        _create: bool,
+    ) -> std::result::Result<u32, abi::Status> {
+        Err(status::UNSUPPORTED)
+    }
+
+    fn entity_world(&mut self, _entity: u128) -> Option<u32> {
+        None
+    }
+}
+
+/// Peers that count how often a read asked them.
+struct CountedPeers(u32);
+
+impl crate::PlayerWorlds for CountedPeers {
+    fn visit(&mut self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {
+        self.0 += 1;
+    }
+}
+
+/// A read of a context that holds every world (a global task) is lent its world at once: it
+/// neither asks the peers nor is timed, however long the world takes, since nothing can make
+/// it wait (both cost every plugin read from a task otherwise).
+#[test]
+fn a_lent_read_asks_no_peer_and_reads_no_clock() {
+    let (_host, plugin, server) = host();
+    let block = Subject::Block(WORLD, BlockPos { x: 1, y: 2, z: 3 });
+    let mut peers = CountedPeers(0);
+    crate::with_player_worlds(&mut peers, || {
+        let mut worlds = SlowWorlds;
+        let mut ctx = CallCtx::global(&mut worlds, &plugin);
+        assert!(read_on_owner(&mut ctx, &block, |_| Ok(())).is_ok());
+    });
+    assert_eq!(peers.0, 0);
+    assert_eq!(plugin.gate.waited_reads.load(Ordering::Relaxed), 0);
+    assert!(server.asked.lock().expect("asked").is_empty());
+}
+
 /// A callback that holds the plugin's lock writes into and reads from a world whose owner
 /// waits for that lock with the view of its step: the write waits in that world's queue (W),
 /// answered at once; a read the view cannot make would need the whole world, which the owner
