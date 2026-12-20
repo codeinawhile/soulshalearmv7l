@@ -48,4 +48,6 @@ pub use container::{
 };
 pub use container::{remote, shared_click};
 pub use merchant::open_offers;
-pub use mount::request as mount_request;
+pub use mount::{
+    chest_item as mount_chest, chest_item_mut as mount_chest_mut, request as mount_request,
+};

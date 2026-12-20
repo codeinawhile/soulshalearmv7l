@@ -947,6 +947,8 @@ fn entity_menus_bind_live_slots_and_end_with_their_owner() {
         &mut level,
         "{id:\"minecraft:donkey\",UUID:[I;1,2,3,5],Pos:[8.5d,-60.0d,12.5d],ChestedHorse:1b}",
     );
+    let m = level.entities.mob(donkey).expect("donkey");
+    assert!(super::mount_chest(m, 14).is_some() && super::mount_chest(m, 15).is_none());
     let valid = |level: &mut Level| {
         let inv = &level.entities.player(viewer).expect("viewer").inventory;
         super::still_valid(inv, level, Some(viewer), &|_| false, &|_| false)

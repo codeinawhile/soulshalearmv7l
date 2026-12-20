@@ -95,6 +95,20 @@ pub fn menu_of(ents: &Entities, mount: EntityId, player: EntityId) -> Option<Men
     })
 }
 
+/// `AbstractHorse.getSlot(500 + i)`: slot `i` of a mount's chest, if it has one that large.
+pub fn chest_item(m: &MobData, i: usize) -> Option<&ItemStack> {
+    (is_horse(m.kind) && i < companion::horse::inventory_size(m))
+        .then(|| companion::st(m).inventory.get(i))
+        .flatten()
+}
+
+/// [`chest_item`], mutably.
+pub fn chest_item_mut(m: &mut MobData, i: usize) -> Option<&mut ItemStack> {
+    (is_horse(m.kind) && i < companion::horse::inventory_size(m))
+        .then(|| companion::st_mut(m).inventory.get_mut(i))
+        .flatten()
+}
+
 /// `canUseSlot(slot)` of a mount.
 fn can_use_slot(m: &MobData, slot: EquipmentSlot) -> bool {
     let guarded = match m.kind {
