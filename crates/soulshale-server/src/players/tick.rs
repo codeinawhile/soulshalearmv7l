@@ -99,27 +99,15 @@ impl WorldPlayers {
                 uuid,
                 actor,
             };
-            // Paper's `PlayerChunkLoadEvent` and `PlayerChunkUnloadEvent` of the chunks sent
-            // and forgotten since the last tick.
             let chunks = player.connection.chunks.take_reported();
             let hooks = crate::plugins::hooks(global, dimension_name);
-            if !chunks.is_empty() {
-                soulshale_game::gameplay_actions::player_chunks(
-                    &hooks,
-                    soulshale_game::hooks::HookWorld::of(level),
-                    uuid,
-                    &chunks,
-                );
-            }
-            // Bukkit's `PrepareItemCraftEvent` of a 2 × 2 grid a plugin changed.
-            player
-                .inventory
-                .craft_prepare_event(level.game_data(), &hooks, uuid);
-            equipment_updates(level.game_data(), &ctx, player, &me, network_id, &mut lists);
+            let mut gear = player::EquipmentEvents::default();
+            equipment_updates(level.game_data(), &ctx, player, &me, network_id, &mut lists, &mut gear);
             if let Some(update) = soulshale_game::effect::player_speed_instance(network_id, player)
             {
                 lists.attributes.push((id, update));
             }
+            player_events(level, (&mut players, row, id), &hooks, &chunks, &gear);
             touch(
                 level,
                 (&mut players, row),
@@ -1004,10 +992,10 @@ fn equipment_updates(
     me: &Ticking,
     network_id: i32,
     lists: &mut TickLists,
+    events: &mut player::EquipmentEvents,
 ) {
-    let Ticking { id, uuid, .. } = *me;
-    let events = ctx.gear_hooks.map(|h| (h as &dyn GameHooks, uuid));
-    let changed = player.equipment_changes(events);
+    let id = me.id;
+    let changed = player.equipment_changes(ctx.gear_hooks.map(|h| (h as &dyn GameHooks, events)));
     let slots: Vec<u8> = changed.iter().map(|(slot, _)| *slot).collect();
     // `collectEquipmentChanges`: the attribute modifiers of the new equipment (and of
     // Frost Walker / Soul Speed) to the client and its trackers.
@@ -1034,6 +1022,49 @@ fn equipment_updates(
             },
         ));
     }
+}
+
+/// The events of the player `id`'s tick so far, with the players back in `level` for their
+/// handlers: Paper's `PlayerChunkLoadEvent` and `PlayerChunkUnloadEvent` of the chunks sent and
+/// forgotten since the last tick, Bukkit's `PrepareItemCraftEvent` of a 2 × 2 grid a plugin
+/// changed, then the equipment events.
+fn player_events(
+    level: &mut Level,
+    (players, row, id): (&mut Dense<PlayerData>, u32, EntityId),
+    hooks: &soulshale_plugin_bridge::Hooks<'_>,
+    chunks: &[(soulshale_base::ChunkPos, bool)],
+    gear: &player::EquipmentEvents,
+) {
+    use soulshale_game::hooks::{EventKind, HookWorld};
+    let chunks = if hooks.wants(EventKind::PlayerChunkSend) {
+        chunks
+    } else {
+        &[]
+    };
+    let crafted = hooks.wants(EventKind::CraftPrepare)
+        && players
+            .get(row)
+            .is_some_and(|p| p.inventory.craft_prepare_due());
+    if chunks.is_empty() && gear.is_empty() && !crafted {
+        return;
+    }
+    level.entities.restore_players(std::mem::take(players));
+    let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
+        *players = level.entities.lend_players();
+        return;
+    };
+    soulshale_game::gameplay_actions::player_chunks(hooks, HookWorld::of(level), uuid, chunks);
+    let prepared = level.entities.player(id).and_then(|p| {
+        p.inventory
+            .craft_prepared(level.game_data(), hooks, HookWorld::of(level), uuid)
+    });
+    if let Some(new) = prepared
+        && let Some(p) = level.entities.player_mut(id)
+    {
+        p.inventory.set_craft_prepared(new);
+    }
+    gear.fire(hooks, HookWorld::of(level), uuid);
+    *players = level.entities.lend_players();
 }
 
 /// `Player.aiStep` touches items, projectiles and one random orb after travel.
@@ -1118,11 +1149,8 @@ fn pick_up_items(
         else {
             continue;
         };
-        if let Some(pickup) = item.pick_up(
-            player,
-            level.settings.report_partial_pickups,
-            slot_hooks.map(|h| (h, uuid)),
-        ) {
+        let count = item.stack.count;
+        if let Some(pickup) = item.pick_up(player, level.settings.report_partial_pickups, None) {
             lists.taken.push(TakenItem {
                 item: item_id,
                 picker: id,
@@ -1132,6 +1160,14 @@ fn pick_up_items(
             if let Some((thrower, stack)) = pickup.thrown {
                 lists.thrown.push((id, thrower, stack));
             }
+        }
+        let added = item.stack.count != count;
+        // The inventory listener notices the stack at once (Paper's
+        // `PlayerInventorySlotChangeEvent`, its handlers reading the players in the level).
+        if added && slot_hooks.is_some() {
+            level.entities.restore_players(std::mem::take(players));
+            soulshale_game::player::check_inventory_in(level, id);
+            *players = level.entities.lend_players();
         }
     }
 }

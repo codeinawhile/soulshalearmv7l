@@ -66,6 +66,8 @@ impl ItemData {
 
     /// Transfer an eligible stack after the pickup event. Vanilla only reports a pickup
     /// when `Inventory.add` consumed the stack, even if it filled some slots on the way.
+    /// Without `slot_hooks` the caller checks the changed inventory itself (where plugins
+    /// listen to its slot changes, after the pickup).
     pub fn pick_up(
         &mut self,
         player: &mut crate::state::PlayerData,

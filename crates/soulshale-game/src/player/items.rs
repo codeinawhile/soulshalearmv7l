@@ -273,23 +273,22 @@ fn use_knowledge_book(
         }
     }
     let i = hand_index(ents, player, hand);
-    let kinds = [crate::hooks::EventKind::RecipeDiscover];
-    super::with_player_hooks(ents, player, &kinds, |p, events| {
-        // `consume(1, player)`.
-        if !creative && let Some(s) = p.inventory.get_mut(i) {
-            s.shrink(1);
-        }
-        if recipes.is_empty() {
-            return;
-        }
-        let Some(data) = game_data else {
-            return;
-        };
-        if let Some(missing) = recipes.iter().find(|r| !data.recipes.book.contains(r)) {
-            log::error!("Invalid recipe: {missing}");
-            return;
-        }
-        let refs: Vec<&str> = recipes.iter().map(String::as_str).collect();
+    // `consume(1, player)`.
+    if !creative && let Some(s) = ents.player_mut(player).and_then(|p| p.inventory.get_mut(i)) {
+        s.shrink(1);
+    }
+    if recipes.is_empty() {
+        return;
+    }
+    let Some(data) = game_data else {
+        return;
+    };
+    if let Some(missing) = recipes.iter().find(|r| !data.recipes.book.contains(r)) {
+        log::error!("Invalid recipe: {missing}");
+        return;
+    }
+    let refs: Vec<&str> = recipes.iter().map(String::as_str).collect();
+    super::with_recipe_events(ents, player, game_data, &refs, |p, events| {
         p.unlock_recipes(game_data, events, &refs);
         p.stats.award(Stat::of(StatType::Used, stack.item), 1);
     });

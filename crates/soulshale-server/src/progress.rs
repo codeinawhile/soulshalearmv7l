@@ -21,11 +21,10 @@ use soulshale_game::advancements::{
 };
 use soulshale_game::hooks::GameHooks as _;
 use soulshale_game::inventory::PlayerInventory;
-use soulshale_game::inventory_events::PlayerHooks;
 use soulshale_game::item::ItemStack;
 use soulshale_game::level::Level;
 use soulshale_game::mob::StructureIndex;
-use soulshale_game::player::{PlayerData, display_name, with_player_hooks};
+use soulshale_game::player::{PlayerData, display_name, with_recipe_events};
 use soulshale_game::scoreboard::CriteriaKind;
 use soulshale_game::stats::{ScoreChange, Stat, StatEvents, StatType, StatsCounter};
 use soulshale_game::survival::{Rule, Survival};
@@ -283,14 +282,12 @@ pub(crate) fn tick(
         .unwrap_or(&no_biomes);
     // Statistics, triggers and recipes block code awarded during the tick.
     for (id, award) in level.take_player_awards() {
-        with_player_hooks(
-            &mut level.entities,
-            id,
-            &[soulshale_game::hooks::EventKind::RecipeDiscover],
-            |player, events| {
-                award.apply(level_data.as_deref(), player, events);
-            },
-        );
+        let names = award.recipes();
+        let recipes: Vec<&str> = names.iter().map(String::as_str).collect();
+        let data = level_data.as_deref();
+        with_recipe_events(level, id, data, &recipes, |player, found| {
+            award.apply(data, player, found);
+        });
     }
     // `ServerPlayer.tick`'s distance triggers, and the damage and deaths of the tick whose
     // triggers need the entities.
@@ -331,9 +328,7 @@ pub(crate) fn tick(
         let data = level.game_data_arc().cloned();
         for id in ids {
             if level.entities.store.get(id).is_some() {
-                with_player_hooks(&mut level.entities, id, &kinds, |p, ev| {
-                    inventory_checks(data.as_deref(), p, ev);
-                });
+                inventory_checks_in(level, id, data.as_deref());
             }
         }
     }
@@ -424,12 +419,9 @@ pub(crate) fn inventory_listeners(
     dimension: &str,
     ids: &[EntityId],
 ) {
-    let kinds = [soulshale_game::hooks::EventKind::InventorySlotChange];
     for &id in ids {
         if env.level.entities.store.get(id).is_some() {
-            with_player_hooks(&mut env.level.entities, id, &kinds, |p, events| {
-                p.advancements.check_inventory(&p.inventory, events);
-            });
+            soulshale_game::player::check_inventory_in(&mut *env.level, id);
         }
     }
     settle(global, env, dimension);
@@ -654,7 +646,7 @@ fn check_player(
     if ctx.level.entities.store.get(id).is_none() {
         return;
     }
-    inventory_checks(ctx.level.game_data(), player, None);
+    inventory_checks(ctx.level.game_data(), player);
     let a = &player.advancements;
     let mut extra = Vec::new();
     if a.listens(TriggerKind::TICK) {
@@ -663,33 +655,60 @@ fn check_player(
     process_events(ctx, structures, id, player, extra);
 }
 
-/// The first checks of [`check_player`]: the awards and crafts of the tick and the inventory
-/// (`events`: for Bukkit's events of recipe unlocks and inventory slot changes).
-fn inventory_checks(
-    data: Option<&soulshale_gamedata::GameData>,
-    player: &mut PlayerData,
-    events: Option<PlayerHooks<'_>>,
-) {
+/// The first checks of [`check_player`]: the awards and crafts of the tick and the inventory.
+fn inventory_checks(data: Option<&soulshale_gamedata::GameData>, player: &mut PlayerData) {
     for award in std::mem::take(&mut player.inventory.awards) {
-        award.apply(data, player, events);
+        award.apply(data, player, None);
     }
     // `ResultSlot.checkTakeAchievements`.
     for crafted in std::mem::take(&mut player.inventory.crafted) {
-        if !crafted.stack.is_empty() {
-            let stat = Stat::of(StatType::Crafted, crafted.stack.item);
-            player.stats.award(stat, crafted.stack.count);
-        }
-        // `awardUsedRecipes`: `recipe_crafted`, then the recipe unlocked (special ones stay
-        // out of the book).
-        if let Some(recipe) = crafted.recipe {
-            let event = Event::RecipeCrafted(recipe.clone(), crafted.ingredients);
-            player.advancements.trigger(event);
-            player.unlock_recipes(data, events, &[recipe.as_str()]);
-        }
+        crafted_checks(data, player, crafted, None);
     }
-    player
-        .advancements
-        .check_inventory(&player.inventory, events);
+    player.advancements.check_inventory(&player.inventory, None);
+}
+
+/// [`inventory_checks`] of the player `id` of `level` where plugins listen: Bukkit's events of
+/// recipe unlocks and inventory slot changes fire with the player in the level.
+fn inventory_checks_in(level: &mut Level, id: EntityId, data: Option<&soulshale_gamedata::GameData>) {
+    let Some(player) = level.entities.player_mut(id) else {
+        return;
+    };
+    let awards = std::mem::take(&mut player.inventory.awards);
+    let crafts = std::mem::take(&mut player.inventory.crafted);
+    for award in awards {
+        let names = award.recipes();
+        let recipes: Vec<&str> = names.iter().map(String::as_str).collect();
+        with_recipe_events(level, id, data, &recipes, |p, found| award.apply(data, p, found));
+    }
+    // `ResultSlot.checkTakeAchievements`.
+    for crafted in crafts {
+        let recipe = crafted.recipe.clone();
+        let recipes: Vec<&str> = recipe.as_deref().into_iter().collect();
+        with_recipe_events(level, id, data, &recipes, |p, found| {
+            crafted_checks(data, p, crafted, found);
+        });
+    }
+    soulshale_game::player::check_inventory_in(level, id);
+}
+
+/// One craft of [`inventory_checks`]: its statistic, `recipe_crafted`, then the recipe unlocked
+/// (special ones stay out of the book), `found`: what its discover event decided.
+fn crafted_checks(
+    data: Option<&soulshale_gamedata::GameData>,
+    player: &mut PlayerData,
+    crafted: soulshale_game::inventory::Crafted,
+    found: Option<&soulshale_game::player::Discoveries>,
+) {
+    if !crafted.stack.is_empty() {
+        let stat = Stat::of(StatType::Crafted, crafted.stack.item);
+        player.stats.award(stat, crafted.stack.count);
+    }
+    // `awardUsedRecipes`.
+    if let Some(recipe) = crafted.recipe {
+        let event = Event::RecipeCrafted(recipe.clone(), crafted.ingredients);
+        player.advancements.trigger(event);
+        player.unlock_recipes(data, found, &[recipe.as_str()]);
+    }
 }
 
 /// Fires the player's queued triggers and `extra`.
@@ -961,14 +980,10 @@ fn award_recipes(level: &mut Level, id: EntityId, recipes: &[String]) {
         return;
     }
     let ids: Vec<&str> = recipes.iter().map(String::as_str).collect();
-    with_player_hooks(
-        &mut level.entities,
-        id,
-        &[soulshale_game::hooks::EventKind::RecipeDiscover],
-        |player, events| {
-            player.unlock_recipes(level_data.as_deref(), events, &ids);
-        },
-    );
+    let data = level_data.as_deref();
+    with_recipe_events(level, id, data, &ids, |player, found| {
+        player.unlock_recipes(data, found, &ids);
+    });
 }
 
 /// `AdvancementRewards.grant` and the chat announcement of the advancements a player of this

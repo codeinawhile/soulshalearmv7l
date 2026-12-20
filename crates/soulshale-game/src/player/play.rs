@@ -373,10 +373,22 @@ impl<'a> PlayContext<'a> {
     /// container listener of a menu closed by the client).
     pub fn slot_changes(&mut self) {
         let kind = crate::hooks::EventKind::InventorySlotChange;
-        if let Some(advancements) = self.advancements.as_deref_mut()
-            && self.hooks.wants(kind)
-        {
-            advancements.check_inventory(self.inventory, Some((self.hooks, self.actor.uuid)));
+        if self.advancements.is_some() && self.hooks.wants(kind) {
+            let mut changes = match self.advancements.as_deref_mut() {
+                Some(advancements) => advancements.inventory_changes(self.inventory),
+                None => return,
+            };
+            let world = self.hook_world();
+            crate::advancements::fire_slot_changes(
+                self.hooks,
+                world,
+                self.actor.uuid,
+                self.inventory,
+                &mut changes,
+            );
+            if let Some(advancements) = self.advancements.as_deref_mut() {
+                advancements.inventory_changed(self.inventory, &changes);
+            }
         }
     }
 

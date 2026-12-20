@@ -558,14 +558,16 @@ pub fn villager_trade(
     (!ev.cancelled).then(|| ev.text_out.map(|t| t.as_str().to_owned()))
 }
 
-/// The hooks and the UUID of the player a hook point fires for.
-pub type PlayerHooks<'a> = (&'a dyn GameHooks, u128);
+/// The hooks and the UUID of the player a hook point fires for, and the world its handlers read
+/// (the player's own inventory comes with the event).
+pub type PlayerHooks<'a> = (&'a dyn GameHooks, u128, HookWorld<'a>);
 
 /// Paper's `PlayerInventorySlotChangeEvent` or `PlayerArmorChangeEvent` (`kind`): `slot` of
 /// `player`'s inventory menu changed from `old` to `new`. Whether the change triggers
 /// advancements.
 pub fn slot_change(
     hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
     kind: crate::hooks::EventKind,
     player: u128,
     slot: i32,
@@ -583,7 +585,7 @@ pub fn slot_change(
         flags: 1,
         ..Event::new(kind)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event(world, &mut ev);
     ev.flags & 1 != 0
 }
 
@@ -594,6 +596,7 @@ pub type EquipmentChange = (u8, ItemStack, ItemStack);
 /// type `kind`) changed in `changes`, in `EquipmentSlot` order.
 pub fn equipment_changed(
     hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
     entity: u128,
     kind: &str,
     changes: &[EquipmentChange],
@@ -614,13 +617,14 @@ pub fn equipment_changed(
         item: list(|c| &c.2),
         ..Event::new(EventKind::EquipmentChange)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event(world, &mut ev);
 }
 
 /// `PlayerRecipeDiscoverEvent`: `player` is about to unlock `recipe`. Whether the client shows
 /// a toast, `None` when cancelled (it stays locked).
 pub fn recipe_discover(
     hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
     player: u128,
     recipe: &str,
     notify: bool,
@@ -634,7 +638,7 @@ pub fn recipe_discover(
         flags: u32::from(notify),
         ..Event::new(EventKind::RecipeDiscover)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event(world, &mut ev);
     (!ev.cancelled).then_some(ev.flags & 1 != 0)
 }
 
