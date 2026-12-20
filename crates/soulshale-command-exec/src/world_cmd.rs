@@ -334,7 +334,14 @@ pub fn set_world_spawn(
     let dimension = dimension_name(env.global, source.world);
     let global = env.global;
     let level = env.level_ref(source.world);
-    set_respawn(global, (env.frame, level), dimension, pos, yaw, pitch);
+    set_respawn(
+        global,
+        (env.frame, level.as_deref()),
+        dimension,
+        pos,
+        yaw,
+        pitch,
+    );
     source.send_success(
         global,
         Component::translatable_args(

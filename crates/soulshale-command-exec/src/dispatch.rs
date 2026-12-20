@@ -351,7 +351,11 @@ pub fn execute(
         | CommandId::TimeAdd
         | CommandId::TimePause
         | CommandId::TimeResume
-        | CommandId::TimeRate => time(source, (global, env.level_ref(source.world)), parsed),
+        | CommandId::TimeRate => time(
+            source,
+            (global, env.level_ref(source.world).as_deref()),
+            parsed,
+        ),
         CommandId::GameRuleQuery(index) => Ok(survival::game_rule_query(
             source,
             global,
@@ -365,7 +369,7 @@ pub fn execute(
                 (None, None) => return Err(missing("value")),
             };
             let level = env.level_ref(source.world);
-            survival::game_rule_set(source, (global, level), env.frame, rule, value)
+            survival::game_rule_set(source, (global, level.as_deref()), env.frame, rule, value)
         }
         CommandId::KillSelf | CommandId::KillTargets => {
             let victims = if parsed.command == CommandId::KillSelf {
@@ -522,7 +526,7 @@ fn execute_other(
         CommandId::DifficultyQuery => Ok(super::world_cmd::difficulty_query(source, global)),
         CommandId::DifficultySet(id) => {
             let level = env.level_ref(source.world);
-            super::world_cmd::difficulty_set(source, (global, level), id)
+            super::world_cmd::difficulty_set(source, (global, level.as_deref()), id)
         }
         CommandId::DefaultGameMode => {
             super::world_cmd::default_game_mode(&parsed.args, source, env)

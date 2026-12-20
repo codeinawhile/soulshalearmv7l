@@ -370,7 +370,11 @@ pub fn weather(
         duration.or_else(|| (source.world == env.world).then(|| sample(range, env.level.random())));
     let before = global.world.level.weather().clone();
     set_weather(global, kind, ticks);
-    weather_command_event(source, (global, env.level_ref(source.world)), &before);
+    weather_command_event(
+        source,
+        (global, env.level_ref(source.world).as_deref()),
+        &before,
+    );
     source.send_success(global, Component::translatable(key, vec![]), true);
     duration.unwrap_or(-1)
 }
