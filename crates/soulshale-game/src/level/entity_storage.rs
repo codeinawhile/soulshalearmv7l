@@ -364,6 +364,27 @@ impl Level {
         self.spare_entities = Some(std::mem::replace(&mut self.entities, entities));
     }
 
+    /// Lends the level's [`EntitySession`](crate::state::level::EntitySession) for entity work
+    /// outside the tick; give it back with [`Level::return_session`]. A session asked for while
+    /// it is out is a new one.
+    pub fn lend_session(&mut self) -> Box<crate::state::level::EntitySession> {
+        self.session
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_default()
+    }
+
+    /// Takes back a session of [`Level::lend_session`], emptied: its effects were delivered or
+    /// are dropped, as a context of its own would be.
+    pub fn return_session(&mut self, mut session: Box<crate::state::level::EntitySession>) {
+        session.reset();
+        *self
+            .session
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
+    }
+
     /// Runs `f` with this level's entities and their network ids. While a plugin listens to
     /// spawn or launch events the entities are taken out and `f` gets the level for the
     /// plugins' reads ([`crate::state::Entities::spawned`]); else `None`, at no cost.

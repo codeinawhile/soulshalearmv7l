@@ -110,6 +110,18 @@ pub struct Interact<'a, 'e> {
     pub stack: &'a ItemStack,
 }
 
+/// The most entries a reused list keeps its capacity for ([`MobContext::clear`]): a larger one
+/// (a command over many entities) is given back to the allocator.
+pub(crate) const KEPT_CAPACITY: usize = 64;
+
+/// Empties `v`, keeping its capacity unless it is beyond [`KEPT_CAPACITY`].
+fn emptied<T>(v: &mut Vec<T>) {
+    v.clear();
+    if v.capacity() > KEPT_CAPACITY {
+        *v = Vec::new();
+    }
+}
+
 /// The mob state of a world besides the entities: search buffers, queued world changes and
 /// this tick's environment.
 #[derive(Debug, Default)]
@@ -167,6 +179,74 @@ pub struct MobContext {
     /// brain tests visibility with that mob's range until its own sensors tick. Kept per
     /// world: Vanilla also carries it from one dimension's tick into the next. `None` = 16.
     pub sensor_range: Option<f64>,
+}
+
+impl MobContext {
+    /// Back to [`MobContext::default`] in place, keeping the capacity of small lists and the
+    /// spare places of a player's hurt (an [`EntitySession`](crate::state::level::EntitySession)
+    /// between uses).
+    pub fn clear(&mut self) {
+        // Every field by name: a new one must say how it is cleared.
+        let MobContext {
+            lend_spares: _,
+            team_push,
+            finder,
+            paths,
+            boxes,
+            colliders,
+            movements,
+            actions,
+            speed_instances,
+            env,
+            settings,
+            path_budget,
+            ids,
+            has_players,
+            discarded,
+            discard_causes,
+            boss_bars,
+            dragon_fight,
+            dragon_events,
+            menus,
+            gateways,
+            travel,
+            ai_throttled,
+            sensor_range,
+        } = self;
+        *team_push = None;
+        *finder = path::PathFinder::default();
+        *paths = nav::PathQueue::default();
+        emptied(boxes);
+        emptied(colliders);
+        emptied(movements);
+        emptied(actions);
+        emptied(speed_instances);
+        *env = Environment::default();
+        *settings = MobSettings::default();
+        *path_budget = 0;
+        emptied(ids);
+        *has_players = false;
+        emptied(discarded);
+        discard_causes.clear();
+        discard_causes.shrink_to(KEPT_CAPACITY);
+        boss_bars.clear();
+        boss_bars.shrink_to(KEPT_CAPACITY);
+        *dragon_fight = None;
+        emptied(dragon_events);
+        emptied(menus);
+        emptied(gateways);
+        emptied(travel);
+        *ai_throttled = false;
+        *sensor_range = None;
+    }
+}
+
+impl crate::state::level::EntitySession {
+    /// Back to a fresh session, keeping the capacity of small lists.
+    pub(crate) fn reset(&mut self) {
+        emptied(&mut self.out);
+        self.cx.clear();
+    }
 }
 
 /// What one special entity tick works on (like [`crate::mob::Tick`]).

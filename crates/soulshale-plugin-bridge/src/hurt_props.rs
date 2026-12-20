@@ -244,14 +244,10 @@ pub(super) fn damage(
         cause_name: cause_kind.map(soulshale_game::mob::Kind::translation_key),
         ..soulshale_game::survival::DamageSource::of(kind)
     };
-    let dimension = global
-        .parts()
-        .world
-        .dimensions
-        .name_or_overworld(w.0.id())
-        .to_owned();
+    let world = global.parts().world;
+    let dimension = world.dimensions.name_or_overworld(w.0.id());
     let (w_level, w_frame) = w.0.level_and_frame();
     Ok(soulshale_command_exec::hurt_any(
-        w_level, w_frame, &dimension, target, source, amount,
+        w_level, w_frame, dimension, target, source, amount,
     ))
 }
