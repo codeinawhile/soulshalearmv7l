@@ -23,7 +23,9 @@ use crate::loot::{LootContext, LootRandom};
 use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
 
-/// `tryLoadLootTable`: `LootTable` and `LootTableSeed`.
+/// `tryLoadLootTable`: `LootTable` and `LootTableSeed`. The stacks are read next to a table
+/// too, as Paper does ("table may still remain"): Paper keeps a table on filled containers
+/// (`lootables.auto-replenish`, plugins), and Vanilla never stores stacks next to one.
 pub fn load(nbt: &Compound) -> (Option<String>, i64) {
     match nbt.get("LootTable") {
         Some(Tag::String(table)) => (
@@ -34,7 +36,8 @@ pub fn load(nbt: &Compound) -> (Option<String>, i64) {
     }
 }
 
-/// `trySaveLootTable`: whether there is a table (then the stacks are not saved).
+/// `trySaveLootTable`: whether there is a table (then only stacks that are there are saved,
+/// see [`load`]).
 pub fn save(table: Option<&str>, seed: i64, out: &mut Compound) -> bool {
     let Some(table) = table else {
         return false;

@@ -1203,6 +1203,30 @@ fn section_write_keeps_block_entity_nbt() {
     assert!(level.block_entity_nbt(pos).is_none());
 }
 
+/// A container Paper saved with its loot table still set (`lootables.auto-replenish`, plugins)
+/// keeps its stacks through load and save, as on Paper.
+#[test]
+fn loot_table_container_keeps_its_items() {
+    let mut level = flat_level();
+    let pos = BlockPos::new(5, -60, 5);
+    let index: usize = (4 * 16 + 5) * 16 + 5;
+    let barrel = ids::BARREL.default_state();
+    let placed = level.set_section_blocks(ChunkPos::new(0, 0), -4, |i| {
+        (i == index).then_some(barrel.0)
+    });
+    assert_eq!(placed, Some(1));
+    let nbt = soulshale_nbt::snbt::parse_compound(
+        "{id:\"minecraft:barrel\",x:5,y:-60,z:5,LootTable:\"minecraft:chests/simple_dungeon\",\
+         LootTableSeed:7L,Items:[{id:\"minecraft:diamond\",count:3,Slot:0b}]}",
+    )
+    .expect("snbt");
+    assert!(level.load_block_entity_nbt(pos, &nbt));
+    let saved = level.block_entity_nbt(pos).expect("saved");
+    assert_eq!(saved.get("Items"), nbt.get("Items"));
+    assert_eq!(saved.get("LootTable"), nbt.get("LootTable"));
+    assert_eq!(saved.get("LootTableSeed"), nbt.get("LootTableSeed"));
+}
+
 /// Plugin hooks that read the world they are lent while the level fires its events.
 mod hook_reads;
 
