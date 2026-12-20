@@ -34,6 +34,9 @@ load.on::<event::BlockBreak>()
   arms it again, at any time. While every handler of a kind rests, the server builds no event
   of it, as if nobody had subscribed; a layer that subscribes for listeners of its own rests
   its handlers while it has none.
+- **Watched removals**: `entities.watch_removal` (`soulshale.entities` 1.22) makes the server
+  fire `REMOVE_FROM_WORLD` of one entity also while every `ENTITY_WORLD_CHANGE` handler rests;
+  a layer keeps the last state of the entities it handed out without hearing every removal.
 
 The smaller actions of entities share one record (`ActionEvent`, the kind `GAMEPLAY_ACTION`
 and a few own kinds for frequent ones); `event::action` has one kind per action

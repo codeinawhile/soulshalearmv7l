@@ -104,6 +104,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "prepared_slot",
             "set_prepared_slot",
             "prepared_data",
+            "watch_removal",
         ],
     ),
     ("MenuStorage", &["track", "deposits"]),

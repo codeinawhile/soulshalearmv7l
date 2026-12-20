@@ -287,6 +287,12 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         false
     }
 
+    /// Whether a plugin watches the removal of the entity `uuid`: its `REMOVE_FROM_WORLD`
+    /// action is fired also when no plugin listens to [`EventKind::EntityWorldChange`].
+    fn watches_removal(&self, _uuid: u128) -> bool {
+        false
+    }
+
     /// The flag the level's apply points check ([`crate::level::Level::plugin_safe_point`]):
     /// set while plugin writes wait for the world. Asked once when the hooks are installed.
     fn safe_point_flag(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {

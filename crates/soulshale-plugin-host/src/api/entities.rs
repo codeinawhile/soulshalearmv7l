@@ -23,6 +23,24 @@ soulshale_abi::soulshale_entities!(crate::api::generate::host_interface {
 
 use super::write_behind;
 
+impl EntitiesHost for crate::api::HostCall<'_> {
+    fn watch_removal(&self, entity: Uuid, watch: bool) -> crate::api::Result<()> {
+        if self
+            .inner
+            .events
+            .removal_watch
+            .set(self.plugin.local, entity.to_u128(), watch)
+        {
+            Ok(())
+        } else {
+            Err(crate::api::Error::new(
+                soulshale_abi::status::ERROR,
+                "too many entities have their removal watched",
+            ))
+        }
+    }
+}
+
 pub(crate) fn set_property(raw: Ctx, entity: Uuid, prop: u32, value: &Value) -> super::Result<()> {
     let subject = super::Subject::Entity(entity);
     let queue = |args: &write_behind::keep::CallArgs,

@@ -82,6 +82,10 @@ impl GameHooks for WorldHooks {
         self.hooks().wants(kind)
     }
 
+    fn watches_removal(&self, uuid: u128) -> bool {
+        self.host.removal_watched(uuid)
+    }
+
     fn safe_point_flag(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
         Some(Arc::clone(self.slot.due()))
     }

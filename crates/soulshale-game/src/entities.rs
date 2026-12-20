@@ -125,6 +125,21 @@ impl Entities {
         }
     }
 
+    /// [`Self::hooks_for`] the `REMOVE_FROM_WORLD` action of `id`, about to leave: also when no
+    /// plugin listens to its kind but one watches the removal of this entity.
+    pub fn removal_hooks(
+        &self,
+        id: EntityId,
+    ) -> Option<std::sync::Arc<dyn crate::hooks::GameHooks + Send>> {
+        let h = self.hooks.0.as_ref()?;
+        let fire = h.wants(crate::hooks::EventKind::EntityWorldChange)
+            || self
+                .store
+                .get(id)
+                .is_some_and(|e| h.watches_removal(e.uuid()));
+        fire.then(|| std::sync::Arc::clone(h))
+    }
+
     /// The UUID and type of `id` as the dropper of an item it drops on its own (Bukkit's
     /// `EntityDropItemEvent`, [`crate::output::Effect::DropItem`]).
     pub fn dropper(&self, id: EntityId) -> Option<(u128, soulshale_data::entity::EntityTypeId)> {

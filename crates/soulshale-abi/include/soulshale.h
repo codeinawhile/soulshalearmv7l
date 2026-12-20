@@ -13240,7 +13240,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 21
+#define SOUL_ENTITIES_MINOR 22
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13485,6 +13485,16 @@ struct SoulEntities {
      * `in_box_into` writes them.
      */
     SoulStatus (*all_into)(SoulContext *ctx, SoulWorldHandle world, SoulKey kind, SoulItemsMut_EntityInfo found, uint32_t *out);
+    /**
+     * Since 1.22. Watches the removal of `entity` (`watch` true) or stops watching it:
+     * when it is about to leave its world (removed, dead, unloaded, moved to another
+     * world) the server fires its `ENTITY_WORLD_CHANGE` event `REMOVE_FROM_WORLD` also
+     * while every handler of the kind rests (`events.set_armed`), and
+     * forgets the watch. A layer that keeps the last state of the entities it handed out
+     * reads it then. From any thread; a player's removal is never watched. While no entity
+     * is watched a removal costs one load.
+     */
+    SoulStatus (*watch_removal)(SoulPluginId plugin, SoulUuid entity, SoulBool watch);
 };
 
 /**
