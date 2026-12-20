@@ -33,8 +33,8 @@ pub use view::{
 use std::collections::BTreeMap;
 
 pub use progress::{
-    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements,
-    SlotChange, fire_slot_changes,
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate,
+    PlayerAdvancements, SlotChange, fire_slot_changes,
 };
 use serde_json::Value;
 use soulshale_protocol::packets::play::clientbound::{AdvancementDisplay, AdvancementEntry};

@@ -911,14 +911,10 @@ fn done_announcement(
     let json = message.as_ref().map(Component::to_json_string);
     let json = json.as_deref().unwrap_or("");
     let text = match events {
-        Some(events) => events
-            .advancement_done(uuid, &a.id, json)
-            .map(|t| match t {
-                soulshale_game::hooks::NewText::Plain(s) => {
-                    soulshale_plugin_host::NewText::Plain(s)
-                }
-                soulshale_game::hooks::NewText::Json(s) => soulshale_plugin_host::NewText::Json(s),
-            }),
+        Some(events) => events.advancement_done(uuid, &a.id, json).map(|t| match t {
+            soulshale_game::hooks::NewText::Plain(s) => soulshale_plugin_host::NewText::Plain(s),
+            soulshale_game::hooks::NewText::Json(s) => soulshale_plugin_host::NewText::Json(s),
+        }),
         None => global
             .plugin
             .plugins

@@ -210,6 +210,7 @@ impl crate::state::advancements::progress::AwardWorld for AwardIn<'_> {
         advancement: &str,
         message: &str,
     ) -> Option<crate::event::NewText> {
-        self.0.advancement_done(self.1, player, advancement, message)
+        self.0
+            .advancement_done(self.1, player, advancement, message)
     }
 }

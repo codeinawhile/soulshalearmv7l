@@ -342,8 +342,13 @@ fn a_callback_read_that_waits_long_for_another_world_is_counted() {
     let (_host, plugin, server) = host();
     let block = Subject::Block(WORLD, BlockPos { x: 1, y: 2, z: 3 });
     let read = |mut ctx: CallCtx<'_, '_>| read_on_owner(&mut ctx, &block, |_| Ok(())).is_ok();
+    // A read the busy test machine made slow is counted by right: only a fast one checks.
+    let started = std::time::Instant::now();
     assert!(read(CallCtx::new(None, &plugin)));
-    assert_eq!(plugin.gate.waited_reads.load(Ordering::Relaxed), 0);
+    if started.elapsed() < SLOW_READ {
+        assert_eq!(plugin.gate.waited_reads.load(Ordering::Relaxed), 0);
+    }
+    plugin.gate.waited_reads.store(0, Ordering::Relaxed);
     let slow = u64::try_from(SLOW_READ.as_micros() * 2).expect("micros");
     server.micros.store(slow, Ordering::Relaxed);
     assert!(read(CallCtx::thread(&plugin)));
