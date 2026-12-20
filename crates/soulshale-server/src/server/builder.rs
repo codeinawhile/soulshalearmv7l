@@ -289,7 +289,7 @@ impl ServerBuilder {
         // Plugins load first: they register commands, events and slot providers. The Vanilla
         // data pack (downloaded and unpacked on the first start) is prepared meanwhile, once
         // the Open Bukkit Layer and its Java runtime are installed.
-        let (plugins, packet_tap, vanilla) =
+        let (plugins, net_hooks, vanilla) =
             crate::plugins::load(&dir, &config, self.vanilla_pack.server_jar(), || {
                 crate::net::VanillaRoot::start(&self.vanilla_pack, &dir)
             });
@@ -368,7 +368,7 @@ impl ServerBuilder {
             opened_packs: &selected.opened,
             templates,
             plugins,
-            packet_tap,
+            net_hooks,
             harness: self.harness,
             version: &self.version,
             host: &self.host,
@@ -888,7 +888,7 @@ struct GlobalParts<'a> {
     opened_packs: &'a [soulshale_datapack::OpenedPack],
     templates: Arc<soulshale_worldgen::template::StructureTemplateManager>,
     plugins: soulshale_plugin_host::PluginHost,
-    packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+    net_hooks: crate::plugins::NetHooks,
     harness: bool,
     version: &'a str,
     host: &'a crate::Host,
@@ -1015,7 +1015,7 @@ fn new_global(
         plugin: crate::global::PluginParts::new(
             config.server.proxy.bungeecord || !config.server.proxy.velocity_secret.is_empty(),
             parts.plugins,
-            parts.packet_tap,
+            parts.net_hooks,
             journal,
             tags,
         ),
@@ -1102,7 +1102,10 @@ fn start_net(
         (network, inherited),
         global.roster.chat.enforce_secure,
         Arc::clone(&global.edge.language),
-        Arc::clone(&global.plugin.packet_tap),
+        (
+            Arc::clone(&global.plugin.packet_tap),
+            Arc::clone(&global.plugin.http),
+        ),
         (
             match config.server.threads.network {
                 0 => budget.limits().default_network_threads(),

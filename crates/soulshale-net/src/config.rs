@@ -178,14 +178,22 @@ pub struct NetConfig {
     /// signaling when Bedrock shares the Java port. Default none: every connection is
     /// Minecraft and nothing waits for its first bytes.
     pub http: Option<HttpSender>,
+    /// The plugins' HTTP handlers of the game port: while one is there, connections that
+    /// start with a plain HTTP request go to them first ([`crate::http`]). Default none.
+    pub http_plugins: Option<std::sync::Arc<crate::http::HttpPlugins>>,
 }
 
-/// See [`NetConfig::http`]: an HTTP connection of the game port and its peer address.
-pub type HttpSender =
-    tokio::sync::mpsc::Sender<(soulshale_platform::net::blocking::TcpStream, SocketAddr)>;
+/// See [`NetConfig::http`]: an HTTP connection of the game port, its peer address and what was
+/// read of it already (the head a plugin handler declined; usually nothing).
+pub type HttpHandoff = (
+    soulshale_platform::net::blocking::TcpStream,
+    SocketAddr,
+    Vec<u8>,
+);
+/// See [`NetConfig::http`].
+pub type HttpSender = tokio::sync::mpsc::Sender<HttpHandoff>;
 /// The receiving end of [`HttpSender`].
-pub type HttpReceiver =
-    tokio::sync::mpsc::Receiver<(soulshale_platform::net::blocking::TcpStream, SocketAddr)>;
+pub type HttpReceiver = tokio::sync::mpsc::Receiver<HttpHandoff>;
 
 /// A status request as [`StatusHook::answer`] sees it.
 #[derive(Debug, Clone, Copy)]
@@ -280,6 +288,7 @@ impl Default for NetConfig {
             status_hook: None,
             tick_gate: None,
             http: None,
+            http_plugins: None,
         }
     }
 }

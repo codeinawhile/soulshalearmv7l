@@ -25,6 +25,9 @@ version shows its section.
   (plugin ABI 1.13).
 - World generators can make the server's caves and ravines carvers start more or less often,
   everywhere or per region (plugin ABI 1.13).
+- Plugins can answer HTTP requests on the game port, as Paper plugins do that serve their
+  resource pack there (`soulshale.network` 1.5). Without such a plugin the game port behaves as
+  before and does not wait for a connection's first bytes.
 
 ### Fixes
 

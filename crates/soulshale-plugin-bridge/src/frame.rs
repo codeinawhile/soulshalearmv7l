@@ -30,6 +30,8 @@ pub struct PluginParts {
     /// The packet tap the network layer asks about every packet (the plugins' packet
     /// listeners).
     pub packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+    /// The plugins' HTTP handlers of the game port.
+    pub http: Arc<soulshale_net::http::HttpPlugins>,
     /// The item stacks plugins hold (`soulshale.items`).
     pub item_stacks: Arc<crate::Stacks>,
     /// What only some clients see (`soulshale.client`), per viewer.
@@ -53,7 +55,7 @@ impl PluginParts {
     pub fn new(
         proxy_enabled: bool,
         plugins: soulshale_plugin_host::PluginHost,
-        packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+        hooks: crate::NetHooks,
         journal: Option<Arc<soulshale_storage::journal::Journal>>,
         tags: soulshale_command_exec::systems::SharedTags,
     ) -> Self {
@@ -62,7 +64,8 @@ impl PluginParts {
             proxy_enabled,
             trees: std::sync::OnceLock::new(),
             plugins,
-            packet_tap,
+            packet_tap: hooks.tap,
+            http: hooks.http,
             item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),

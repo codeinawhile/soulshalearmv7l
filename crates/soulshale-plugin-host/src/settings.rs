@@ -26,6 +26,9 @@ pub struct Settings {
     /// The server's packet protocol for packet listeners; `None` refuses them
     /// ([`PacketProtocol`](crate::PacketProtocol)).
     pub packet_protocol: Option<Protocol>,
+    /// The network layer's side of the plugins' HTTP connections on the game port; `None`
+    /// refuses HTTP handlers ([`HttpPort`](crate::http::HttpPort)).
+    pub http_port: Option<crate::http::HttpPortRef>,
     /// The data-driven registries plugins may change in `load` (`data.modify_registry`), e.g.
     /// `minecraft:worldgen/biome`; empty refuses every change.
     pub data_registries: Vec<String>,

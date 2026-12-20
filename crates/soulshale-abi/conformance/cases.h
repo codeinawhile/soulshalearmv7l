@@ -210,6 +210,12 @@ static void conf_cb_HangReportFn(void *user, const SoulByteSink *sink) {
     (void)sink;
     conf_callback(user, "HangReportFn");
 }
+static SoulStatus conf_cb_HttpFn(void *user, SoulContext *ctx, const SoulHttpEvent *event) {
+    (void)ctx;
+    (void)event;
+    conf_callback(user, "HttpFn");
+    return SOUL_STATUS_OK;
+}
 static SoulStatus conf_cb_PacketFn(void *user, SoulContext *ctx, SoulPacketEvent *event) {
     (void)ctx;
     (void)event;
@@ -402,6 +408,7 @@ static void conf_fill_GroupsSpec(ConfCall *c, SoulGroupsSpec *r);
 static void conf_fill_HangReport(ConfCall *c, SoulHangReport *r);
 static void conf_fill_Holder(ConfCall *c, SoulHolder *r);
 static void conf_fill_HostedPlugin(ConfCall *c, SoulHostedPlugin *r);
+static void conf_fill_HttpSpec(ConfCall *c, SoulHttpSpec *r);
 static void conf_fill_LevelEventSpec(ConfCall *c, SoulLevelEventSpec *r);
 static void conf_fill_Location(ConfCall *c, SoulLocation *r);
 static void conf_fill_LookSpec(ConfCall *c, SoulLookSpec *r);
@@ -857,6 +864,13 @@ static void conf_fill_HostedPlugin(ConfCall *c, SoulHostedPlugin *r) {
     r->description = conf_str(c);
     r->authors = conf_str(c);
     r->website = conf_str(c);
+}
+static void conf_fill_HttpSpec(ConfCall *c, SoulHttpSpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->run = conf_cb_HttpFn;
+    r->drop = conf_drop;
+    r->user = conf_user(c);
 }
 static void conf_fill_LevelEventSpec(ConfCall *c, SoulLevelEventSpec *r) {
     memset(r, 0, sizeof *r);
@@ -6360,6 +6374,41 @@ static SoulStatus conf_call_Network_encode(ConfCall *c, const void *table) {
     return conf_done(c, t->encode(c->plugin, a1, a2, a3, a4, a5, out));
 }
 
+static SoulStatus conf_call_Network_subscribe_http(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    const SoulHttpSpec *a1;
+    { SoulHttpSpec *p1 = (SoulHttpSpec *)conf_alloc(c, sizeof *p1);
+    conf_fill_HttpSpec(c, &(*p1));
+    a1 = p1; }
+    struct { uint64_t v; uint8_t canary[CONF_CANARY]; } o;
+    uint64_t *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->subscribe_http(c->plugin, a1, out));
+}
+
+static SoulStatus conf_call_Network_unsubscribe_http(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    return conf_done(c, t->unsubscribe_http(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Network_http_write(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    SoulBytes a2;
+    a2 = conf_bytes(c);
+    return conf_done(c, t->http_write(c->plugin, a1, a2));
+}
+
+static SoulStatus conf_call_Network_http_close(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    return conf_done(c, t->http_close(c->plugin, a1));
+}
+
 static SoulStatus conf_call_Slots_generator(ConfCall *c, const void *table) {
     const SoulSlots *t = (const SoulSlots *)table;
     const SoulGeneratorSpec *a1;
@@ -7698,7 +7747,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 598
+#define CONF_FUNCTIONS 602
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8177,6 +8226,10 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {20, "set_login_profile", offsetof(SoulNetwork, set_login_profile), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Network_set_login_profile},
     {20, "decode", offsetof(SoulNetwork, decode), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_BYTES_OUT, conf_call_Network_decode},
     {20, "encode", offsetof(SoulNetwork, encode), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_BYTES_OUT, conf_call_Network_encode},
+    {20, "subscribe_http", offsetof(SoulNetwork, subscribe_http), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Network_subscribe_http},
+    {20, "unsubscribe_http", offsetof(SoulNetwork, unsubscribe_http), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Network_unsubscribe_http},
+    {20, "http_write", offsetof(SoulNetwork, http_write), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Network_http_write},
+    {20, "http_close", offsetof(SoulNetwork, http_close), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Network_http_close},
     {21, "generator", offsetof(SoulSlots, generator), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_generator},
     {21, "populator", offsetof(SoulSlots, populator), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_populator},
     {21, "permissions", offsetof(SoulSlots, permissions), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_permissions},

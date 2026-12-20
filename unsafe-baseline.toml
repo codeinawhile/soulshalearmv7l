@@ -19,7 +19,8 @@
 # 78: + the function pointer type of slots 1.10's generator spawn origin (`GeneratorSpawnFn`).
 # 79: + `GeneratorFeatureFactorsFn` of slots 1.11's per-chunk feature factors.
 # 80: + `GeneratorCarversFn` of slots 1.13's carver rules.
-"crates/soulshale-abi" = 80
+# 81: + `HttpFn` of network 1.5's HTTP handlers of the game port.
+"crates/soulshale-abi" = 81
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -90,7 +91,8 @@
 # 193: + the call of a generator's `feature_factors` (`generator.rs`).
 # 198: + the call of a generator's `carver_rules` and its sink `push_carver_rule` with the
 # reads of the record and its carver name (`generator.rs`).
-"crates/soulshale-plugin-host" = 198
+# 199: + the call of an HTTP handler of the game port (`http.rs`).
+"crates/soulshale-plugin-host" = 199
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.

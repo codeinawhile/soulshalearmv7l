@@ -407,10 +407,15 @@ pub(crate) struct Packets {
     view_ids: Option<ViewIds>,
     /// How single viewers see real entities.
     pub(crate) entity_views: EntityViews,
+    /// The HTTP handlers of the game port.
+    pub(crate) http: crate::http::HttpHandlers,
 }
 
 impl Packets {
-    pub(crate) fn new(protocol: Option<Arc<dyn PacketProtocol>>) -> Self {
+    pub(crate) fn new(
+        protocol: Option<Arc<dyn PacketProtocol>>,
+        http: Option<Arc<dyn crate::http::HttpPort>>,
+    ) -> Self {
         let id = |direction, name| {
             protocol
                 .as_ref()
@@ -432,7 +437,16 @@ impl Packets {
             transactions: Transactions::default(),
             view_ids,
             entity_views: EntityViews::default(),
+            http: crate::http::HttpHandlers::new(http),
         }
+    }
+
+    /// Removes the packet listeners, transaction and HTTP handlers of an unloaded plugin and
+    /// closes its HTTP connections.
+    pub(crate) fn forget_plugin(&self, plugin: u32) {
+        self.remove(plugin, None);
+        self.remove_transactions(plugin, None);
+        self.http.forget_plugin(plugin);
     }
 
     /// The `ping` body of a transaction; `None` when the protocol has no `ping`.
@@ -804,7 +818,7 @@ thread_local! {
 }
 
 /// The longest address text: an IPv6 address with a scope id and a port.
-const ADDRESS_MAX: usize = 64;
+pub(crate) const ADDRESS_MAX: usize = 64;
 
 thread_local! {
     /// The last address [`address_text`] wrote on this thread, with its text: a network thread
@@ -814,7 +828,10 @@ thread_local! {
 }
 
 /// `address` as `ip:port` in `buf`, without allocating; empty without one.
-fn address_text(address: Option<std::net::SocketAddr>, buf: &mut [u8; ADDRESS_MAX]) -> &str {
+pub(crate) fn address_text(
+    address: Option<std::net::SocketAddr>,
+    buf: &mut [u8; ADDRESS_MAX],
+) -> &str {
     use std::io::Write;
     let Some(address) = address else {
         return "";

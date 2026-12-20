@@ -34,6 +34,7 @@ mod events;
 mod generator;
 mod goals;
 pub mod hang_report;
+pub mod http;
 pub mod loader;
 pub mod lockcheck;
 mod packets;
@@ -714,7 +715,8 @@ impl PluginHost {
             .iter()
             .position(|w| w.strong_count() == 0)
             .unwrap_or(hosts.len());
-        let packets = packets::Packets::new(settings.packet_protocol.clone().map(|p| p.0));
+        let http = settings.http_port.clone().map(|p| p.0);
+        let packets = packets::Packets::new(settings.packet_protocol.clone().map(|p| p.0), http);
         let inner = Arc::new(Inner {
             index: u16::try_from(index).unwrap_or(u16::MAX),
             dir,
@@ -1264,8 +1266,7 @@ impl PluginHost {
         hang_report::remove_plugin(old.abi_id);
         self.inner.events.remove_plugin(&self.inner, old.local);
         self.inner.registry_modifiers.remove_plugin(old.local);
-        self.inner.packets.remove(old.local, None);
-        self.inner.packets.remove_transactions(old.local, None);
+        self.inner.packets.forget_plugin(old.local);
         self.inner
             .services
             .write()
@@ -1462,8 +1463,7 @@ impl Inner {
             .retain(|(p, _)| *p != local);
         self.events.remove_plugin(self, local);
         self.registry_modifiers.remove_plugin(local);
-        self.packets.remove(local, None);
-        self.packets.remove_transactions(local, None);
+        self.packets.forget_plugin(local);
         self.tasks.drop_plugin(self, local);
         self.clicks.drop_plugin(local);
         self.services

@@ -440,7 +440,10 @@ impl NetState {
         (listen, inherited): (bool, Option<soulshale_net::Inherited>),
         enforces_secure_chat: bool,
         language: Arc<soulshale_protocol::text::Language>,
-        tap: Arc<soulshale_protocol::tap::PacketTap>,
+        (tap, http_plugins): (
+            Arc<soulshale_protocol::tap::PacketTap>,
+            Arc<soulshale_net::http::HttpPlugins>,
+        ),
         (io_threads, auto_level): (usize, i32),
         (on_idle, status_hook): (
             Option<soulshale_net::IdleHook>,
@@ -534,6 +537,7 @@ impl NetState {
                 std::collections::BTreeMap::new()
             },
             tap,
+            http_plugins: Some(http_plugins),
             on_idle,
             status_hook,
             tick_gate,
