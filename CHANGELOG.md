@@ -26,6 +26,13 @@ version shows its section.
 - World generators can make the server's caves and ravines carvers start more or less often,
   everywhere or per region (plugin ABI 1.13).
 
+### Fixes
+
+- A paused empty server releases its memory again after a server-list ping (such as the
+  leaving player's client) instead of keeping it for the whole pause, and with
+  `huge-pages = "auto"` turns transparent huge pages off at the release time even while pings
+  hold the release back, so an idle server's memory no longer grows to whole huge pages.
+
 ## 0.1.0-beta.35
 
 ### Minecraft 26.4.1
