@@ -470,6 +470,7 @@ fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() 
     let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
     let holder = thread_token();
     let free = AtomicBool::new(false);
+    let checks = AtomicU64::new(0);
     let (wakers, waker_of_b) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         let owner = scope.spawn(|| {
@@ -483,11 +484,14 @@ fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() 
             slot.hold(world, false, || {
                 wakers.send(waker()).expect("send");
                 owner_wait_for(Wait::PluginLock, Some(holder), || {
+                    checks.fetch_add(1, Ordering::AcqRel);
                     free.load(Ordering::Acquire).then_some(())
                 });
             });
         });
-        let waker = waker_of_b.recv().expect("waker");
+        // A failed assertion below still ends the owner's wait, so the test fails instead of
+        // hanging in the scope's join.
+        let release = Free(&free, waker_of_b.recv().expect("waker"));
         let mut ctx = CallCtx::new(None, &plugin);
         let block = Subject::Block(OTHER, BlockPos { x: 1, y: 2, z: 3 });
         let queued = on_owner_or_queue(&mut ctx, &block, port_write, |_, _| {
@@ -496,13 +500,30 @@ fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() 
         });
         assert!(queued.is_ok());
         assert!(behind.is_pending());
+        // The owner leaves the lend of its view and is back in its wait for the lock: a request
+        // it saw while still lending would be declined as a wait cycle instead.
+        let seen = checks.load(Ordering::Acquire);
+        soulshale_handover::end_leases();
+        release.1.wake();
+        while checks.load(Ordering::Acquire) == seen {
+            std::thread::yield_now();
+        }
         let read = read_on_owner(&mut ctx, &Subject::World(OTHER), |w| Err(w.missing_write()));
         assert_eq!(read.map_err(|e| e.code), Err(status::WRONG_OWNER));
         assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 1);
-        free.store(true, Ordering::Release);
-        waker.wake();
+        drop(release);
         owner.join().expect("owner");
     });
+}
+
+/// Ends an owner's wait for the lock when dropped.
+struct Free<'a>(&'a AtomicBool, soulshale_handover::Waker);
+
+impl Drop for Free<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+        self.1.wake();
+    }
 }
 
 /// A plugin's call from a generation job (a structure event) reads a world whose owner waits
