@@ -203,10 +203,11 @@ impl NoiseGeneratorSettings {
     }
 
     /// Makes the generator sample a plugin's `densities` instead of the named functions they
-    /// replace: a field of the noise router here, a `worldgen/density_function` entry of
-    /// `packs` wherever a function the generator compiles references it. A density that wraps
-    /// ([`PluginDensity::wraps`]) gets the replaced function's values. An error for an unknown
-    /// router field or entry, a target given twice or invalid bounds.
+    /// replace: a field of the noise router or of the aquifers here, a
+    /// `worldgen/density_function` entry of `packs` wherever a function the generator compiles
+    /// references it (the ore veins' too). A density that wraps ([`PluginDensity::wraps`]) gets
+    /// the replaced function's values. An error for an unknown router field or entry, an
+    /// aquifer field of settings without aquifers, a target given twice or invalid bounds.
     pub fn replace_densities(
         &mut self,
         packs: &LoadedPacks,
@@ -248,6 +249,25 @@ impl NoiseGeneratorSettings {
                 "ridges" => &mut router.ridges,
                 "chunk_surface_level" => &mut router.chunk_surface_level,
                 "final_density" => &mut router.final_density,
+                "barrier"
+                | "fluid_level_floodedness"
+                | "fluid_level_spread"
+                | "lava"
+                | "exclusion"
+                | "surface_level" => {
+                    let aquifers = self
+                        .aquifers
+                        .as_mut()
+                        .ok_or_else(|| err("the noise settings have no aquifers"))?;
+                    match density.target.as_str() {
+                        "barrier" => &mut aquifers.barrier,
+                        "fluid_level_floodedness" => &mut aquifers.fluid_level_floodedness,
+                        "fluid_level_spread" => &mut aquifers.fluid_level_spread,
+                        "lava" => &mut aquifers.lava,
+                        "exclusion" => &mut aquifers.exclusion,
+                        _ => &mut aquifers.surface_level,
+                    }
+                }
                 id if id.contains(':') => {
                     packs
                         .registry(names::registry::WORLDGEN_DENSITY_FUNCTION)

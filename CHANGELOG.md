@@ -18,6 +18,8 @@ version shows its section.
 - World generators can wrap the server's own density functions instead of replacing them:
   a plugin density function gets the values of the function it replaces and can carve, fill
   or scale the built-in caves without recomputing them (plugin ABI 1.13).
+- World generators can shape the aquifers with their own density functions: where caves fill
+  with water or lava, how high and behind which barriers (plugin ABI 1.13).
 
 ## 0.1.0-beta.35
 

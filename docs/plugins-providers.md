@@ -63,9 +63,13 @@ A generator that keeps the server's terrain steps can still shape the terrain an
 `<plugin>:<name>`, and a generator registered with `.densities()` names in
 `ChunkGenerator::densities` which density functions of the world's noise settings its types
 replace, as (target, type) pairs. A target is a noise router field (`final_density`, `depth`,
-`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`) or a
-`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`), which is then replaced
-wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
+`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`), a field
+of the aquifers (`barrier`, `fluid_level_floodedness`, `fluid_level_spread`, `lava`,
+`exclusion`, `surface_level`: where caves fill with water or lava and how high;
+`soulshale.slots` 1.13) or a
+`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`, the caves'
+`minecraft:overworld/caves/noodle`, the ore veins' `minecraft:overworld/ore_vein/toggle`), which
+is then replaced wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
 caves, aquifers, ore veins, surface rules, carvers, structure heights and their terrain
 adaptation, `/locate` and the spawn search.
 
