@@ -327,13 +327,13 @@ fn tame_death_message(ents: &Entities, env: &mut Env<'_>, target: EntityId, sour
         {
             let mut tracker = crate::survival::combat::CombatTracker::default();
             tracker.record_damage(
-                crate::survival::combat::CombatEntry {
-                    source,
-                    damage: 0.0,
-                    fall_location: None,
-                    fall_distance: 0.0,
-                    names: source_names(ents, env, &source),
-                },
+                crate::survival::combat::CombatEntry::new(
+                    &source,
+                    0.0,
+                    None,
+                    0.0,
+                    source_names(ents, env, &source),
+                ),
                 0,
                 false,
                 false,

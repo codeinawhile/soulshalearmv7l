@@ -592,7 +592,9 @@ fn follow_away(t: &mut MissileTick<'_, '_>, d: &MissileData, r: &RemotePlayer) -
     if r.fall_flying {
         motion = boosted(r.velocity, view_vector(r.rot.1, r.rot.0));
         if let Some(to) = elsewhere(d, None) {
-            t.env.out.push(crate::output::Effect::RocketElsewhere(to));
+            t.env
+                .out
+                .push(crate::output::Effect::RocketElsewhere(Box::new(to)));
         }
     }
     (r.pos + r.rocket_hand, motion)
@@ -802,7 +804,9 @@ fn deal_explosion_damage(t: &mut MissileTick<'_, '_>, d: &MissileData) {
                     owner: d.owner_uuid,
                 };
                 if let Some(to) = elsewhere(d, Some(hurt)) {
-                    t.env.out.push(crate::output::Effect::RocketElsewhere(to));
+                    t.env
+                        .out
+                        .push(crate::output::Effect::RocketElsewhere(Box::new(to)));
                 }
             }
             Attached::Gone => {}

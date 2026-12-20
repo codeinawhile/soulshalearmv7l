@@ -1,5 +1,6 @@
 use crate::state::block::Behaviours;
 use crate::state::block::weather::Climate;
+use crate::state::callback::{World, WorldTypes};
 use crate::state::level::block_entity::BlockEntities;
 use crate::state::level::generation::Generation;
 use crate::state::level::neighbors::NeighborUpdater;
@@ -152,6 +153,38 @@ pub enum EventKind {
     Block,
 }
 
+/// What entity work outside the world's tick (commands, plugin calls) runs with besides the
+/// entities: a mob context and the effects it produces. Owned by its [`Level`] and lent like
+/// the entities, so that their lists keep their capacity from one use to the next.
+pub struct EntitySession<C: WorldTypes = World> {
+    pub cx: C::MobContext,
+    pub out: Vec<crate::output::Effect>,
+}
+
+impl<C: WorldTypes> Default for EntitySession<C>
+where
+    C::MobContext: Default,
+{
+    fn default() -> Self {
+        EntitySession {
+            cx: C::MobContext::default(),
+            out: Vec::new(),
+        }
+    }
+}
+
+impl<C: WorldTypes> std::fmt::Debug for EntitySession<C>
+where
+    C::MobContext: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntitySession")
+            .field("cx", &self.cx)
+            .field("out", &self.out)
+            .finish()
+    }
+}
+
 /// The game state of one world.
 pub struct Level {
     /// Chunks, tickets, scheduled ticks.
@@ -161,6 +194,11 @@ pub struct Level {
     pub entities: Box<Entities>,
     /// The empty set that stands in for the entities while they are lent out.
     pub(crate) spare_entities: Option<Box<Entities>>,
+    /// The mob context and effect list of entity work outside the tick, kept between uses
+    /// ([`Level::lend_session`]); `None` while lent out. Reached through `&mut` only
+    /// (`get_mut`, never locked): the mutex just lets the level be shared while the context's
+    /// search caches are not.
+    pub(crate) session: std::sync::Mutex<Option<Box<EntitySession>>>,
     /// Rules and budgets.
     pub settings: LevelSettings,
     pub(crate) behaviours: Arc<Behaviours>,
@@ -361,5 +399,49 @@ impl OwnSpawn {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = spawn;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EntitySession;
+    use crate::state::context::{KEPT_CAPACITY, MobContext};
+    use soulshale_base::SlotKey;
+
+    /// A session comes back as a fresh one (its context equal to a new context, no effects),
+    /// keeping the capacity of small lists only.
+    #[test]
+    fn a_returned_session_is_fresh_and_keeps_small_lists() {
+        let mut session: EntitySession = EntitySession::default();
+        for _ in 0..3 {
+            crate::output::game_event(&mut session.out, 1, soulshale_base::Vec3::ZERO, None);
+        }
+        let id = soulshale_world::entity::EntityId::from_raw(
+            soulshale_base::RawKey::from_bits(1 << 32 | 1).expect("live key"),
+        );
+        let cx = &mut session.cx;
+        cx.discarded.push(id);
+        cx.discard_causes.insert(id, 3);
+        cx.ids.push(id);
+        cx.sensor_range = Some(5.0);
+        cx.has_players = true;
+        cx.ai_throttled = true;
+        cx.path_budget = 7;
+        session.reset();
+        assert!(session.out.is_empty() && session.out.capacity() >= 3);
+        assert_eq!(
+            format!("{:?}", session.cx),
+            format!("{:?}", MobContext::default())
+        );
+        assert!(session.cx.ids.capacity() >= 1);
+        for _ in 0..=KEPT_CAPACITY {
+            crate::output::game_event(&mut session.out, 1, soulshale_base::Vec3::ZERO, None);
+        }
+        session.reset();
+        assert_eq!(
+            session.out.capacity(),
+            0,
+            "a large list goes back to the allocator"
+        );
     }
 }

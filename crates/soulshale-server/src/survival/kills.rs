@@ -167,7 +167,7 @@ fn award_mob_kill(
         victim,
         removed_victim,
         (killer, killer_kind),
-        message.as_ref(),
+        message.as_deref(),
     );
     let Some(killed) = killed else {
         return;
