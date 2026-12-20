@@ -8,7 +8,11 @@ with a few clicks: no clone, no command line, no toolchain to set up by hand. It
 
 ## Start
 
-Start `soulshale-builder` (`soulshale-builder.exe` on Windows). It needs no installation.
+Download `soulshale-builder-<os>-<arch>.zip` for your system from a
+[release](https://github.com/hthoene/soulshale/releases) (`windows-x86_64`, `linux-x86_64`,
+`macos-aarch64` or `macos-x86_64`), unpack it and start `soulshale-builder`
+(`soulshale-builder.exe` on Windows). It needs no installation. On macOS the app is not signed:
+run `xattr -d com.apple.quarantine soulshale-builder` once (or open it with right-click > Open).
 Build it yourself with:
 
 ```sh
@@ -87,9 +91,14 @@ interface: for them Git is not needed.
 ## Releases
 
 The release workflow builds the app for Windows (x86_64), Linux (x86_64, glibc 2.28 or newer)
-and macOS (aarch64, x86_64) in its job `builder` and keeps the archives as workflow artifacts
-(`builder-<os>-<arch>`); they are not part of the GitHub release. On a release tag the job `sign`
-signs `soulshale-builder.exe` the same way as `soulshale.exe` (see [Signing the Windows
-build](development.md#signing-the-windows-build)); without the signing secrets it stays unsigned.
+and macOS (aarch64, x86_64) in its job `builder`, one zip per platform
+(`soulshale-builder-<os>-<arch>.zip`, a zip everywhere so that no installer looking for the
+server's `.tar.gz`/`.tar.xz` archives picks it up), kept as the workflow artifact
+`builder-<os>-<arch>`. On a release tag the job `sign` signs `soulshale-builder.exe` the same way
+as `soulshale.exe` (see [Signing the Windows build](development.md#signing-the-windows-build)),
+and the job `publish` adds the zips to the GitHub release (with SHA256SUMS and build provenance)
+and names them in the release notes. The app is optional there: an archive that failed to build
+is left out, as is the Windows one when signing is set up but it could not be signed; neither
+stops the release.
 
 The app's font is Inter (SIL Open Font License, `tools/builder/assets/Inter-LICENSE.txt`).
