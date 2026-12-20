@@ -822,7 +822,7 @@ fn call_task(
     f: abi::scheduler::TaskFn,
     ctx: &mut CallCtx<'_, '_>,
 ) -> Status {
-    plugin.call("a scheduled task", || {
+    plugin.call_in(ctx, "a scheduled task", |ctx| {
         // SAFETY: the plugin's task and user data live until its drop function runs.
         unsafe { f(task.user.0, ctx.as_raw()) }
     })

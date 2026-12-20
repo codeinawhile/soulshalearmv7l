@@ -17,6 +17,7 @@ rustc-hash.workspace = true
 log.workspace = true
 soulshale-chunk.workspace = true
 soulshale-config.workspace = true
+soulshale-handover.workspace = true
 soulshale-platform.workspace = true
 
 [lints]

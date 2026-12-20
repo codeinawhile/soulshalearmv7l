@@ -3,9 +3,10 @@
 //! thread hands its world over and waits until it gets it back.
 
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 
 use soulshale_abi::{Status, status};
+use soulshale_handover::{Owned, PollingWait, Wait, Waker};
 use soulshale_plugin_host::{GlobalWorlds, WorldCreator};
 
 mod input;
@@ -24,6 +25,8 @@ pub(super) struct LentWorld {
     world: Option<Box<ServerWorld>>,
     id: WorldId,
     back: Sender<Box<ServerWorld>>,
+    /// Wakes the world's thread, which waits for it.
+    owner: Waker,
 }
 
 impl LentWorld {
@@ -37,6 +40,7 @@ impl Drop for LentWorld {
         if let Some(world) = self.world.take() {
             // The thread waits for it; it is gone only when that thread is.
             let _ = self.back.send(world);
+            self.owner.wake();
         }
     }
 }
@@ -54,6 +58,7 @@ pub(super) fn lend(
         id: world.id(),
         world: Some(world),
         back,
+        owner: soulshale_handover::waker(),
     };
     match reply.send(lent) {
         Ok(()) => {
@@ -64,7 +69,11 @@ pub(super) fn lend(
         // Not sent: dropping it sends the world straight back.
         Err(unsent) => drop(unsent),
     }
-    wait.recv().ok()
+    soulshale_handover::owner_wait(Wait::Lent, || match wait.try_recv() {
+        Ok(world) => Some(Some(world)),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(None),
+    })
 }
 
 /// The worlds of a server for one batch of global callbacks.
@@ -74,16 +83,45 @@ pub(crate) struct LentWorlds<'a> {
     /// Parallel mode: the worlds the threads lent, by world index.
     lent: Vec<Option<LentWorld>>,
     lent_all: bool,
+    /// This thread owns the worlds it has (H): its calls on them never wait for themselves.
+    owned: Vec<Owned>,
 }
 
 impl<'a> LentWorlds<'a> {
     pub(crate) fn new(server: &'a mut Server) -> LentWorlds<'a> {
         let global = Arc::clone(&server.global);
+        let owned = match &server.worlds {
+            Worlds::Sequential(worlds) => {
+                crate::plugins::own_worlds(&global, worlds.iter().flatten())
+            }
+            Worlds::Parallel(_) => Vec::new(),
+        };
         LentWorlds {
             server,
             global,
             lent: Vec::new(),
             lent_all: false,
+            owned,
+        }
+    }
+
+    /// Runs `f` while this thread holds the world `id` whole (borrowed from its thread in
+    /// parallel mode): calls of `f` on it run at once.
+    pub(super) fn holding(&mut self, id: WorldId, f: &mut dyn FnMut()) {
+        self.borrow_threads(Some(id));
+        GlobalWorlds::hold(self, f);
+    }
+
+    /// The worlds this thread has.
+    fn worlds_here(&mut self) -> Vec<&mut ServerWorld> {
+        match &mut self.server.worlds {
+            Worlds::Sequential(worlds) => worlds.iter_mut().flatten().collect(),
+            Worlds::Parallel(_) => self
+                .lent
+                .iter_mut()
+                .flatten()
+                .filter_map(LentWorld::world)
+                .collect(),
         }
     }
 
@@ -104,7 +142,19 @@ impl<'a> LentWorlds<'a> {
         }
         drop(reply);
         // Ends when every thread replied or dropped its message (a stopped thread).
-        for lent in replies {
+        loop {
+            let lent = match replies.try_recv() {
+                Ok(lent) => lent,
+                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => match self.wait_reply(&replies) {
+                    Some(lent) => lent,
+                    None => break,
+                },
+            };
+            self.owned.extend(crate::plugins::own_worlds(
+                &self.global,
+                lent.world.as_deref().into_iter(),
+            ));
             let index = lent.id.index();
             if self.lent.len() <= index {
                 self.lent.resize_with(index + 1, || None);
@@ -113,6 +163,25 @@ impl<'a> LentWorlds<'a> {
                 *slot = Some(lent);
             }
         }
+    }
+
+    /// The next world a thread lends, `None` once all have: meanwhile the worlds here are
+    /// lent to the threads that wait for them, one of which may be a world thread still busy
+    /// with a task before it gets to the lend.
+    fn wait_reply(&mut self, replies: &mpsc::Receiver<LentWorld>) -> Option<LentWorld> {
+        let mut reply = None;
+        GlobalWorlds::hold(self, &mut || {
+            let mut wait = PollingWait::new(Wait::Barrier);
+            reply = loop {
+                wait.serve();
+                match replies.recv_timeout(std::time::Duration::from_millis(1)) {
+                    Ok(lent) => break Some(lent),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break None,
+                }
+            };
+        });
+        reply
     }
 
     /// Opens an extra world now; its `WORLD_LOAD` event waits for the next global phase (the
@@ -342,6 +411,11 @@ impl GlobalWorlds for LentWorlds<'_> {
 
     fn open_world(&mut self, creator: &WorldCreator<'_>, create: bool) -> Result<u32, Status> {
         self.open_now(creator, create)
+    }
+
+    fn hold(&mut self, f: &mut dyn FnMut()) {
+        let global = Arc::clone(&self.global);
+        crate::plugins::hold_worlds(&global, &mut self.worlds_here(), f);
     }
 
     fn entity_world(&mut self, entity: u128) -> Option<u32> {

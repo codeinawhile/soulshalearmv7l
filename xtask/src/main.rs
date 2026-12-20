@@ -89,6 +89,7 @@ mod loadtest;
 mod merge;
 mod microbench;
 mod names_check;
+mod owner_waits;
 mod parity;
 mod parity_farms;
 mod parity_fluids;

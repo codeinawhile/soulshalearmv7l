@@ -70,20 +70,38 @@ impl ServerWorld {
     }
 
     /// A phase boundary: the plugin writes queued in the phase that a step's level could not
-    /// make (they need the world's ports) apply here with the whole world
-    /// (`docs/architecture/plugin-world-access.md`).
-    pub(super) fn plugin_phase_end(&mut self, ctx: &TickContext<'_>) {
-        if !self.level.plugin_phase_due() {
-            return;
+    /// make (they need the world's ports) apply here with the whole world, then the threads
+    /// that wait for the world get it (`docs/architecture/plugin-world-access.md`). In
+    /// sequential mode the other worlds, which do not tick now, serve theirs as well.
+    pub(super) fn plugin_phase_end(&mut self, ctx: &mut TickContext<'_>) {
+        // Without queued writes or waiting threads one relaxed load; no slot without plugins.
+        if self.level.plugin_phase_due()
+            && let Some(slot) = crate::plugins::world_slot(ctx.global, self.id)
+        {
+            let frame = Arc::clone(&self.frame);
+            slot.safe_point(&mut crate::plugins::PluginWorld(self, &*frame), true, None);
         }
-        let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {
+        let (global, time) = (ctx.global, ctx.global.world.level.game_time());
+        for other in ctx.other_worlds() {
+            other.serve_plugin_calls(global, Some(time));
+        }
+    }
+
+    /// Lends this world whole to the threads that wait for it (H): between ticks, and in the
+    /// stretches of a tick without a phase boundary. `time`: the game time of another world's
+    /// tick, which this world runs on then (`DerivedLevelData`).
+    pub(crate) fn serve_plugin_calls(&mut self, global: &crate::global::Global, time: Option<i64>) {
+        let Some(slot) =
+            crate::plugins::world_slot(global, self.id).filter(|s| s.handover.pending())
+        else {
             return;
         };
-        let Some(slot) = ctx.global.plugin.worlds.get(self.id, generation) else {
-            return;
-        };
+        if let Some(time) = time {
+            self.level.set_game_time(time);
+        }
         let frame = Arc::clone(&self.frame);
-        slot.safe_point(&mut crate::plugins::PluginWorld(self, &*frame), true, None);
+        slot.handover
+            .serve(&mut crate::plugins::PluginWorld(self, &*frame), true);
     }
 
     /// The plugins' `PLAYERS_MOVED` of the players that moved since `before`.

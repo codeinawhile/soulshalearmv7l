@@ -839,6 +839,8 @@ impl ServerWorld {
         self.updates
             .broadcast(&mut self.level, ctx.global, ctx.frame, self.id);
         lap!(self, Chunks);
+        // No phase boundary until the chunks are sent: the waiting threads get the world here.
+        self.serve_plugin_calls(ctx.global, None);
         self.players
             .tick_progress(&mut self.level, ctx.global, ctx.frame, self.id, ctx.compute);
         // Entities added or removed since `ChunkMap.tick` pair at once (`addEntity`).
@@ -846,6 +848,7 @@ impl ServerWorld {
         // `ChunkMap.sendEntityChanges`: what the entities did this tick.
         self.send_entity_changes(ctx.compute, ctx.global);
         lap!(self, Tracking);
+        self.serve_plugin_calls(ctx.global, None);
         // `sendNextChunks` runs after `ChunkMap.tick`: entities in the chunks sent now are
         // still pending for this tick's tracking and become visible from the next one.
         self.level
@@ -1341,6 +1344,14 @@ impl<'a> TickContext<'a> {
             let after = others.after.iter_mut().map(move |w| level_at(w, time));
             before.chain(std::iter::once(None)).chain(after)
         })
+    }
+
+    /// The other worlds when they are at hand (sequential mode); nothing otherwise.
+    pub(crate) fn other_worlds(&mut self) -> impl Iterator<Item = &mut ServerWorld> {
+        self.others
+            .iter_mut()
+            .flat_map(|others| others.before.iter_mut().chain(others.after.iter_mut()))
+            .flatten()
     }
 
     /// Runs `op` on another world after the world phase of this tick, in both modes: for what

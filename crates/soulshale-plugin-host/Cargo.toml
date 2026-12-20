@@ -15,6 +15,7 @@ categories = ["game-development", "api-bindings"]
 [dependencies]
 arc-swap.workspace = true
 soulshale-abi.workspace = true
+soulshale-handover.workspace = true
 soulshale-nbt.workspace = true
 soulshale-platform.workspace = true
 log.workspace = true

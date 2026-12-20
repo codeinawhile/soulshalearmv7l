@@ -355,7 +355,7 @@ pub(crate) fn queue(
 pub(crate) fn draft_or_queue(
     raw: abi::Ctx,
     subject: Subject,
-    f: impl FnOnce(&mut dyn World) -> Result<Uuid>,
+    f: impl FnMut(&mut dyn World) -> Result<Uuid>,
     queue: impl FnOnce(&CallArgs, &dyn World) -> Result<(Uuid, Option<Take>, QueuedWrite)>,
 ) -> Result<Uuid> {
     let mut answer = None;

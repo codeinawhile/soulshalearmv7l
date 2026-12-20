@@ -173,6 +173,33 @@ flowchart TD
   world phase (D2), and the caller sees the target location at once. Reads of another world's
   players keep using the published end-of-tick values (fast and Paper-plausible). Once a
   callback has written into B, its later reads of B use H so that it reads its own writes.
+- **Where it lives.** `soulshale-handover` holds the request slot (`Slot`, one per world in the
+  world's `WorldSlot`), the lend and its lease, `owner_wait` and the chain report; its `lend`
+  module holds every `unsafe` of the handover with the soundness argument, checked with loom
+  and miri. The host gate knows only the trait `Handover` (`with_world`, `entity_world`, `hold`)
+  of `ServerHost`. A callback's own world is held while it runs (`Handover::hold`), so a wait
+  inside the callback can lend it.
+- **Safe points of the build.** Every W apply point (`WorldSlot::safe_point`) serves after its
+  writes applied, on the step's view; a step view serves only calls it can answer, a call that
+  needs the whole world (`WRONG_OWNER` from a step view) is asked once more for the whole world
+  and waits for the next phase boundary. Each phase boundary (`plugin_phase_end`) serves on the
+  whole world, and so do the points after chunk work (light, chunk sending) and after entity
+  tracking. Saving has no safe point: an entity moved between two chunk captures could be
+  written twice. Between ticks the slot wakes its owner with a world task.
+- **Waits that cannot lend.** A wait whose world is in use by the waiting code itself (a part of
+  a parallel tick phase, a wait inside a host function) keeps the request queued; the owner
+  answers it at its next safe point. Two exceptions decline the call (`WRONG_OWNER`) instead,
+  because waiting would close a cycle: a request from the thread the owner waits for (the
+  plugin lock's holder) when no frame of the world is free, and a plugin generator's request to a
+  world that waits for a chunk load. A part of a parallel tick phase never asks for its own world
+  (debug assertion, refused in release).
+- **Watchdog.** A wait over 1 ms is logged at debug level; a wait over 1 s reports the whole
+  chain of waiting threads and the worlds they wait for. `cargo xtask lints` rejects a raw
+  `Condvar`, `recv`, `join` or `listen` in world-thread crates outside `owner_wait` and a short
+  list of waits that never run on a world owner.
+- **Sequential mode.** The server thread ticks all worlds and holds the others while one ticks,
+  so its own calls into another world during a world's tick still answer `WRONG_OWNER`. Other
+  threads' calls are served at each phase boundary for every world and between ticks.
 
 ```mermaid
 sequenceDiagram

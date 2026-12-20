@@ -39,7 +39,11 @@ impl WorldHooks {
             stacks: Arc::clone(&plugin.item_stacks),
             spawn: state.level.spawn_reader().clone(),
             weather: Arc::clone(state.level.weather_cell()),
-            slot: plugin.worlds.open(world, generation),
+            slot: plugin.worlds.open(
+                world,
+                state.dimensions.name(world).unwrap_or("?"),
+                generation,
+            ),
         }
     }
 
