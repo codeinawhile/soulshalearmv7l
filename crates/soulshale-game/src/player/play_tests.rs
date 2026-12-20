@@ -948,8 +948,10 @@ fn cancelled_left_click_keeps_the_block() {
     }
 }
 
+/// As on Paper, a hand the handlers of `BlockCanBuildEvent` or `BlockPlaceEvent` replaced stays
+/// as they left it, and the block is placed.
 #[test]
-fn placement_does_not_consume_a_replaced_hand() {
+fn placement_keeps_a_hand_the_handlers_replaced() {
     use crate::hooks::{BlockPlaced, Event, EventKind, GameHooks, LentPlay};
     use soulshale_data::item::ids::{DIAMOND, STONE};
 
@@ -989,8 +991,73 @@ fn placement_does_not_consume_a_replaced_hand() {
                 Digging::new().use_item_on(ctx, &use_on(FLOOR, 1.0), &Sink::default());
             },
         );
-        assert!(level.block(BlockPos::new(1, 0, 0)).is_air());
+        assert!(level.block(BlockPos::new(1, 0, 0)).is(blocks::STONE));
         assert_eq!(inventory.items[0], ItemStack::new(DIAMOND.0, 3));
+    }
+}
+
+/// `BlockPlaceEvent` handlers that write the target (the placed block again, as Bukkit's
+/// `getBlock().setBlockData(getBlockData(), false)`, or another block): allowed, their block
+/// stays and the item is used exactly once; cancelled, the target is reverted and the item kept.
+#[test]
+fn place_event_writes_at_the_target_neither_dupe_nor_lose_the_item() {
+    use crate::hooks::{BlockPlaced, EventKind, GameHooks, LentPlay};
+    use soulshale_data::item::ids::STONE;
+
+    struct Rewrite {
+        cancel: bool,
+        with: Option<BlockState>,
+    }
+    impl GameHooks for Rewrite {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::BlockPlace
+        }
+
+        fn block_place(
+            &self,
+            play: &mut dyn LentPlay,
+            _: u128,
+            pos: BlockPos,
+            state: BlockState,
+            _: &BlockPlaced<'_>,
+        ) -> bool {
+            let level = play.level_mut().expect("level");
+            level.set_block(
+                pos,
+                self.with.unwrap_or(state),
+                crate::level::update::CLIENTS,
+            );
+            !self.cancel
+        }
+    }
+
+    let target = BlockPos::new(1, 0, 0);
+    let glass = blocks::GLASS.default_state();
+    for (cancel, with, placed, left) in [
+        (false, None, blocks::STONE, 1),
+        (true, None, blocks::AIR, 2),
+        (false, Some(glass), blocks::GLASS, 1),
+        (true, Some(glass), blocks::AIR, 2),
+    ] {
+        let mut world = crate::level::tests::flat_level_with(crate::block::Behaviours::vanilla());
+        world.set_block_and_update(FLOOR, blocks::STONE.default_state());
+        let mut level = TestLevel {
+            world: Some(Box::new(world)),
+            ..TestLevel::default()
+        };
+        let inventory = with_hooks(
+            None,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::new(STONE.0, 2),
+            &Rewrite { cancel, with },
+            |ctx| {
+                Digging::new().use_item_on(ctx, &use_on(FLOOR, 1.0), &Sink::default());
+            },
+        );
+        let case = format!("cancel {cancel}, write {with:?}");
+        assert!(level.block(target).is(placed), "{case}");
+        assert_eq!(inventory.items[0], ItemStack::new(STONE.0, left), "{case}");
     }
 }
 

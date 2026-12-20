@@ -82,6 +82,20 @@ impl LentWorlds<'_> {
         }
     }
 
+    /// [`Self::visit_world`] with the server's frame, borrowed instead of shared anew: plugin
+    /// calls on one world come here once per call.
+    pub(super) fn visit_world_framed<R>(
+        &mut self,
+        index: usize,
+        f: impl FnOnce(&mut ServerWorld, &crate::frame::Frame) -> R,
+    ) -> Option<R> {
+        let frame = &*self.server.frame;
+        match &mut self.server.worlds {
+            Worlds::Sequential(worlds) => visit(worlds, index, &self.global, |w| f(w, frame)),
+            Worlds::Parallel(_) => visit(&mut self.lent, index, &self.global, |w| f(w, frame)),
+        }
+    }
+
     /// The joint input phase: world by world, the joins and the chat messages and commands
     /// ahead of the other packets, then the other packets; after each part the server runs the
     /// plugin events the world queued, with every world lent ([`LentWorlds::run_joint`]).

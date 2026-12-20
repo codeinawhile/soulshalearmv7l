@@ -54,11 +54,15 @@ impl SharedContainer {
         self.lock().items.get(slot).cloned()
     }
 
-    /// Puts a stack into a slot; `false` outside the container.
+    /// Puts a stack into a slot; `false` outside the container. Writing the stack the slot
+    /// already holds changes nothing, not even the version (open menus keep their click).
     pub fn set(&self, slot: usize, stack: ItemStack) -> bool {
         let mut items = self.lock();
-        if slot >= items.items.len() {
+        let Some(old) = items.items.get(slot) else {
             return false;
+        };
+        if *old == stack {
+            return true;
         }
         items.replace(slot, stack, None);
         items.version += 1;

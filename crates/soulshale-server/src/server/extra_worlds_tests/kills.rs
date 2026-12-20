@@ -132,3 +132,67 @@ fn a_player_kill_outside_the_tick_awards_both_once_at_once() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// An RCON command's answer.
+fn rcon(server: &mut Server, line: &str) -> String {
+    let out = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&out);
+    server.run_rcon_command(
+        line.to_owned(),
+        "127.0.0.1:25575".to_owned(),
+        Box::new(move |text| *sink.lock().unwrap() = Some(text)),
+    );
+    let text = out.lock().unwrap().take();
+    text.unwrap_or_else(|| panic!("`{line}` answered at once"))
+}
+
+fn world_named(server: &Server, name: &str) -> WorldId {
+    let dimensions = &server.global.world.dimensions;
+    (0..u16::try_from(dimensions.len()).unwrap())
+        .map(WorldId)
+        .find(|&w| dimensions.name(w) == Some(name))
+        .unwrap()
+}
+
+/// `@e` skips entities that are not alive (`Entity::isAlive`): a mob killed the same tick and a
+/// dead player in another world; `@a` still has the dead player.
+#[test]
+fn entity_selectors_skip_the_dying_in_every_world() {
+    let (dir, mut server) = start("selector-dying", "");
+    let uuid = 0x7715;
+    let _inbound = server.join_unread("Victim", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    rcon(
+        &mut server,
+        "execute at Victim run summon minecraft:zombie ~ ~ ~ {NoAI:1b}",
+    );
+    rcon(&mut server, "kill @e[type=minecraft:zombie]");
+    let zombie = rcon(&mut server, "execute if entity @e[type=minecraft:zombie]");
+    assert!(
+        zombie.contains("commands.execute.conditional.fail"),
+        "{zombie}"
+    );
+    let nether = world_named(&server, "minecraft:the_nether");
+    rcon(
+        &mut server,
+        "execute in minecraft:the_nether run tp Victim 0 100 0",
+    );
+    server.step_until_held(nether, uuid);
+    // Dead (a harness player without a loaded client is invulnerable to `kill`).
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let entities = worlds.world(nether.index()).unwrap().entities_mut();
+        let id = entities.player_by_uuid(uuid).unwrap();
+        entities.player_mut(id).unwrap().survival.health = 0.0;
+    }
+    for _ in 0..2 {
+        server.step_once();
+    }
+    let dead = rcon(&mut server, "execute if entity @e[type=minecraft:player]");
+    assert!(dead.contains("commands.execute.conditional.fail"), "{dead}");
+    let all = rcon(&mut server, "execute if entity @a");
+    assert!(all.contains("commands.execute.conditional.pass"), "{all}");
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

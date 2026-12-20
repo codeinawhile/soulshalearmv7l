@@ -286,7 +286,6 @@ impl<'a> PlayContext<'a> {
 
     fn allow_place(
         &mut self,
-        hand: Hand,
         target: BlockPos,
         state: BlockState,
         placed: &crate::hooks::BlockPlaced<'_>,
@@ -294,25 +293,9 @@ impl<'a> PlayContext<'a> {
         if !self.hooks.wants(crate::hooks::EventKind::BlockPlace) {
             return true;
         }
-        let before = self.level.block(target);
         let player = self.actor.uuid;
         let hooks = self.hooks;
         hooks.block_place(&mut self.loan(), player, target, state, placed)
-            && self.placement_unchanged(hand, target, before, placed.item)
-    }
-
-    fn placement_unchanged(
-        &self,
-        hand: Hand,
-        target: BlockPos,
-        before: BlockState,
-        item: &ItemStack,
-    ) -> bool {
-        let current = match hand {
-            Hand::MainHand => self.inventory.selected_item(),
-            Hand::OffHand => &self.inventory.offhand,
-        };
-        current == item && self.level.block(target) == before
     }
 
     pub(super) fn event_play(&mut self, event: &mut crate::hooks::Event, motion: PacketMotion<'_>) {

@@ -204,8 +204,7 @@ impl GlobalWorlds for LentWorlds<'_> {
         let Ok(index) = usize::try_from(world) else {
             return status::NOT_FOUND;
         };
-        let frame = Arc::clone(&self.server.frame);
-        self.visit_world(index, |world| f(&mut PluginWorld(world, &*frame)))
+        self.visit_world_framed(index, |world, frame| f(&mut PluginWorld(world, frame)))
             .unwrap_or(status::NOT_FOUND)
     }
 

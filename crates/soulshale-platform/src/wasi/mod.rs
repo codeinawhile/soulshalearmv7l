@@ -132,7 +132,7 @@ impl Limits for Wasi {
     }
 
     #[inline]
-    fn limited_memory() -> Option<u64> {
+    fn limited_memory() -> Option<crate::limits::HeldMemory> {
         None
     }
 

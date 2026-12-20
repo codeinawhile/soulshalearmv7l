@@ -917,8 +917,11 @@ impl Digging {
             }
         }
         // Bukkit's `BlockPlaceEvent` of the fire (Paper's placement capture of `useOn`):
-        // cancelled, no fire.
+        // cancelled, no fire (the target reverted over the handlers' writes); else what they
+        // wrote at the target stays, as Paper fires it with the fire placed already.
+        let mut written = false;
         if !lightable {
+            let existing = ctx.level.block(target);
             let fire = place::fire_state(Some(ctx.data), &LevelReader(&*ctx.level), target);
             let item = match hand {
                 Hand::MainHand => ctx.inventory.selected_item().clone(),
@@ -929,10 +932,14 @@ impl Digging {
                 hand: hand_index(hand),
                 item: &item,
             };
-            if !ctx.allow_place(hand, target, fire, &placed) {
+            if !ctx.allow_place(target, fire, &placed) {
+                if ctx.level.block(target) != existing {
+                    ctx.level.set_block(target, existing, update::CLIENTS);
+                }
                 self.plugin_denied = true;
                 return false;
             }
+            written = ctx.level.block(target) != existing;
         }
         // `FlintAndSteelItem.playSound` (26.4): for everyone, in the player's sound source; a
         // lit block hears it before it lights, placed fire after it is set.
@@ -962,8 +969,10 @@ impl Digging {
         } else {
             place::fire_state(Some(ctx.data), &LevelReader(&*ctx.level), target)
         };
-        ctx.level
-            .set_block(target, new_state, update::ALL_IMMEDIATE);
+        if !written {
+            ctx.level
+                .set_block(target, new_state, update::ALL_IMMEDIATE);
+        }
         // `BLOCK_PLACE` at the clicked block for fire, `BLOCK_CHANGE` for a lit block.
         let event = if lightable {
             events_ids().block_change

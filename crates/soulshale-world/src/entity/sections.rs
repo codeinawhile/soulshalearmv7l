@@ -521,11 +521,20 @@ impl SectionIndex {
         };
         if volume <= self.sections.len() as u64 {
             // The sections in key order without collecting them: a field of the key orders
-            // as unsigned, so 0 and up come before the negatives.
+            // as unsigned, so 0 and up come before the negatives. One lookup per chunk
+            // column; only the sections its list holds are looked up.
             let unsigned = |min: i32, max: i32| (min.max(0)..=max).chain(min..=max.min(-1));
             for x in min_x..=max_x {
                 for z in unsigned(min_z, max_z) {
-                    for y in unsigned(min_y, max_y) {
+                    let Some(ys) = self.columns.get(&(x, z)) else {
+                        continue;
+                    };
+                    let upper = ys.iter().filter(|&&y| y >= 0);
+                    let lower = ys.iter().filter(|&&y| y < 0);
+                    for &y in upper.chain(lower) {
+                        if y < min_y || y > max_y {
+                            continue;
+                        }
                         let key = SectionPos::new(x, y, z).as_long();
                         if let Some(section) = self.sections.get(&key) {
                             f(section);

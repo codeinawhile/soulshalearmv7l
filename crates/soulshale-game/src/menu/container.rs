@@ -196,30 +196,15 @@ impl ContainerView<'_> {
                     crate::hooks::EventKind::InventoryClick
                 },
             );
-        let before = guarded.then(|| {
-            (
-                self.menu.state.carried.clone(),
-                (0..self.menu.slot_count())
-                    .map(|i| slot_item(self.menu, self.inv, self.level, i).clone())
-                    .collect::<Vec<_>>(),
-            )
-        });
         let allowed = super::click_event(self, hooks, info, slot, button, input);
-        if let Some((cursor, items)) = before {
+        // As Paper, the click runs on the slots and cursor as the handlers left them (it reads
+        // them live), not on a copy from before the event; only a menu whose block storage
+        // changed under it is skipped.
+        if guarded {
             if detached::changed(self.menu, self.level) {
                 return false;
             }
-            let version = self.menu.shared_version;
             plugin::pull(self.menu);
-            if version != self.menu.shared_version
-                || cursor != self.menu.state.carried
-                || items
-                    .iter()
-                    .enumerate()
-                    .any(|(i, s)| s != slot_item(self.menu, self.inv, self.level, i))
-            {
-                return false;
-            }
         }
         if !allowed {
             return false;
