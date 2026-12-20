@@ -2,6 +2,7 @@
 //! [`Reporter`]; the server folder is only touched in the last step, after everything built.
 
 use crate::estimate::{self, Meter, Record};
+use crate::fit::{self, Fit};
 use crate::layer::{self, LayerSource, Plan};
 use crate::proc::{self, StepError, StepResult, Stream};
 use crate::progress::{Failure, Outcome, Reporter, StepId, Summary};
@@ -63,6 +64,8 @@ pub struct Job {
     pub target: PathBuf,
     pub profile: Profile,
     pub layer: Option<LayerSource>,
+    /// "Matching": the layer commit is the newest of its branch whose plugin ABI the server has.
+    pub layer_fit: bool,
     pub keep_backup: bool,
     /// Earlier successful builds of this profile (for the time estimate).
     pub history: Vec<Record>,
@@ -121,6 +124,12 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
     let pin = std::fs::read_to_string(src.join(layer::PIN_FILE))
         .ok()
         .and_then(|t| layer::parse_pin(&t));
+    if job
+        .layer
+        .is_some_and(|l| layer::pin_may_mismatch(l, &job.branch, &job.commit))
+    {
+        rep.log("warning: the pinned layer is chosen for a version that is no release; it may be older than the server");
+    }
     let plan = match job.layer {
         Some(source) => Some(layer::plan(
             source,
@@ -130,20 +139,14 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
         )?),
         None => None,
     };
-    let layer_src = match &plan {
+    // Both commits are fixed here, before anything is built: what lands later is not mixed in.
+    let (layer_src, layer_name) = match &plan {
         Some(Plan::Source { git_ref }) => {
-            let (dir, _) = source::fetch(
-                rep,
-                base,
-                &job.layer_repo,
-                git_ref,
-                &["build", "target"],
-                "the layer source",
-            )?;
-            repo::check_project(&dir, &job.layer_repo, false)?;
-            Some(dir)
+            let (dir, name) = fetch_layer(rep, base, job, &sha, git_ref)?;
+            (Some(dir), name)
         }
-        _ => None,
+        Some(Plan::Release { version, .. }) => (None, format!("{version} (release)")),
+        None => (None, String::new()),
     };
     rep.step(StepId::Source, St::Done);
     rep.frac(0.04);
@@ -221,16 +224,87 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
         .push((name, job.target.display().to_string()));
     summary.backup = backup;
     summary.binary = job.target.join(tools::exe("soulshale"));
+    summary.built = format!("{rev}@{}", short(&sha));
     if let Some(dir) = package {
-        let version = layer::toml_value(&dir.join("plugin.toml"), "version").unwrap_or_default();
         layer::install(&dir, &job.target)?;
+        let repo = if job.layer_repo.official {
+            "Open Bukkit Layer".to_owned()
+        } else {
+            job.layer_repo.label()
+        };
         summary.placed.push((
-            format!("Open Bukkit Layer {version}"),
+            format!("{repo} {layer_name}"),
             "plugins/openbukkit/".to_owned(),
         ));
+        summary.built = format!("{} + layer {layer_name}", summary.built);
     }
     rep.step(StepId::Install, St::Done);
     Ok(summary)
+}
+
+/// Fetches the layer branch `git_ref`; with "Matching" its newest commit whose plugin ABI the
+/// server commit `server_sha` has. Returns the folder and "branch@commit".
+fn fetch_layer(
+    rep: &Reporter,
+    base: &Path,
+    job: &Job,
+    server_sha: &str,
+    git_ref: &str,
+) -> StepResult<(PathBuf, String)> {
+    let mut rev = git_ref.to_owned();
+    if job.layer_fit {
+        rep.status("Finding the layer commit that fits the server");
+        let head = repo::list_refs(&job.layer_repo, base)
+            .ok()
+            .and_then(|refs| {
+                let name = format!("refs/heads/{git_ref}");
+                refs.into_iter().find(|(n, _)| *n == name).map(|(_, s)| s)
+            });
+        let fit = match (&job.server.slug, &job.layer_repo.slug, head) {
+            (Some(server), Some(layer), Some(head)) => fit::pick(server, server_sha, layer, &head),
+            _ => Fit::Unknown("not a GitHub repository".to_owned()),
+        };
+        match fit {
+            Fit::Commit { sha, older } => {
+                if older {
+                    rep.log(&format!(
+                        "layer: newer commits of {git_ref} need a newer server; {} fits",
+                        short(&sha)
+                    ));
+                }
+                rev = sha;
+            }
+            Fit::Unknown(why) => rep.log(&format!(
+                "layer: not checked against the server's plugin ABI ({why}); the newest {git_ref}"
+            )),
+            Fit::None => {
+                return Err(Failure::new(
+                    "No layer commit fits this server version",
+                    format!(
+                        "The recent commits of the layer's {git_ref} need a newer plugin ABI than {} has.",
+                        short(server_sha)
+                    ),
+                    &[
+                        "Choose a newer server version",
+                        "Or choose \"Latest main\" under More options (it may not load)",
+                        "Or build without the Bukkit layer",
+                    ],
+                )
+                .into());
+            }
+        }
+    }
+    let (dir, sha) = source::fetch(
+        rep,
+        base,
+        &job.layer_repo,
+        &rev,
+        &["build", "target"],
+        "the layer source",
+    )?;
+    repo::check_project(&dir, &job.layer_repo, false)?;
+    rep.log(&format!("layer: {git_ref}@{sha}"));
+    Ok((dir, format!("{git_ref}@{}", short(&sha))))
 }
 
 /// The cargo command of the server build, with `extra` arguments.

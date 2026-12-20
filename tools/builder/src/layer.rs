@@ -14,13 +14,54 @@ pub const PIN_FILE: &str = "crates/soulshale-plugin-bridge/openbukkit.txt";
 /// Which layer to build with the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LayerSource {
-    /// The release the server version pins (what its auto-setup would install).
+    /// The layer that matches the chosen version: the pinned release for a release, else the
+    /// layer's branch of the same name or its main branch (see [`resolve`]).
     #[default]
+    Matching,
+    /// The release the server version pins (what its auto-setup would install).
     Pinned,
     /// The layer's main branch, built from source.
     Main,
     /// The layer's branch of the same name as the server's, built from source.
     SameBranch,
+}
+
+/// Whether the chosen version is a release, whose pin names the layer built for it: a release
+/// tag (`v…`), or the newest commit of `main` or a `release/…` branch. The pin is renewed only
+/// at a release, so on `dev` and other branches the core is newer than the pinned layer.
+pub fn is_release(branch: &str, commit: &str) -> bool {
+    let commit = commit.trim();
+    if commit.is_empty() {
+        branch == "main" || branch.starts_with("release/")
+    } else {
+        commit
+            .strip_prefix('v')
+            .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+    }
+}
+
+/// The concrete source of [`LayerSource::Matching`]: the pinned release for a release, the
+/// layer's branch of the same name if it has one (a change made on both sides), else its main
+/// branch. Other choices stay as they are.
+pub fn resolve(
+    source: LayerSource,
+    branch: &str,
+    commit: &str,
+    layer_has_branch: bool,
+) -> LayerSource {
+    match source {
+        LayerSource::Matching if is_release(branch, commit) => LayerSource::Pinned,
+        LayerSource::Matching if layer_has_branch && commit.trim().is_empty() => {
+            LayerSource::SameBranch
+        }
+        LayerSource::Matching => LayerSource::Main,
+        other => other,
+    }
+}
+
+/// The pinned layer was chosen for a version that is no release: it may be older than the core.
+pub fn pin_may_mismatch(source: LayerSource, branch: &str, commit: &str) -> bool {
+    source == LayerSource::Pinned && !is_release(branch, commit)
 }
 
 /// The layer pin of a server version.
@@ -82,6 +123,13 @@ pub fn plan(
     official: bool,
 ) -> Result<Plan, Failure> {
     match source {
+        // Resolved before (with the layer's branches); without them its main branch.
+        LayerSource::Matching => plan(
+            resolve(source, server_branch, "", false),
+            server_branch,
+            pin,
+            official,
+        ),
         LayerSource::Main => Ok(Plan::Source {
             git_ref: "main".to_owned(),
         }),
@@ -225,6 +273,27 @@ mod tests {
         assert_eq!(pin.java, Some(25));
         assert_eq!(pin.archives.len(), 2);
         assert_eq!(parse_pin("# only a comment\n"), None);
+    }
+
+    #[test]
+    fn matching_takes_the_pin_only_for_a_release() {
+        let m = LayerSource::Matching;
+        assert_eq!(resolve(m, "dev", "", false), LayerSource::Main);
+        assert_eq!(resolve(m, "dev", "e02f42c", true), LayerSource::Main);
+        assert_eq!(resolve(m, "fix-x", "", true), LayerSource::SameBranch);
+        assert_eq!(resolve(m, "main", "", true), LayerSource::Pinned);
+        assert_eq!(resolve(m, "release/0.1", "", false), LayerSource::Pinned);
+        assert_eq!(
+            resolve(m, "dev", "v0.1.0-beta.35", false),
+            LayerSource::Pinned
+        );
+        assert_eq!(
+            resolve(LayerSource::Pinned, "dev", "", false),
+            LayerSource::Pinned
+        );
+        assert!(pin_may_mismatch(LayerSource::Pinned, "dev", ""));
+        assert!(!pin_may_mismatch(LayerSource::Pinned, "main", ""));
+        assert!(!pin_may_mismatch(LayerSource::Main, "dev", ""));
     }
 
     #[test]

@@ -121,6 +121,33 @@ pub fn branches(refs: Vec<(String, String)>) -> Vec<(String, String)> {
     list
 }
 
+/// A JSON answer of GitHub's API (`path` after api.github.com/); `Ok(None)` when it has no such
+/// thing (404).
+pub fn github_api(path: &str) -> Result<Option<serde_json::Value>, String> {
+    let url = format!("https://api.github.com/{path}");
+    let mut res = match agent()
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+    {
+        Ok(res) => res,
+        Err(ureq::Error::StatusCode(404 | 422)) => return Ok(None),
+        Err(ureq::Error::StatusCode(403 | 429)) => {
+            return Err("GitHub's limit of requests without an account is reached".to_owned());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let text = res
+        .body_mut()
+        .with_config()
+        .limit(16 * 1024 * 1024)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
 /// The first line and date of a commit's message (GitHub's API; only for showing it).
 pub fn commit_title(repo: &str, sha: &str) -> Option<(String, String)> {
     let url = format!("https://api.github.com/repos/{repo}/commits/{sha}");
