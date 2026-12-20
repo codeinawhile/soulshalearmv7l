@@ -806,6 +806,17 @@ impl ServerWorld {
         }
     }
 
+    /// Paper's untrack events of `ChunkMap.removeEntity` for a player leaving the world, while
+    /// it is still in it (its handlers read the player): what it saw (`seen`) leaves its view,
+    /// then it leaves its viewers', whose removal the tracker then does not announce again.
+    fn untrack_leaving(&mut self, id: EntityId, seen: &[soulshale_world::entity::NetworkId]) {
+        crate::world::untrack_seen(&self.level, id, seen);
+        let viewers = self.survival.tracker.seen_by(id);
+        if !viewers.is_empty() && crate::world::untrack_viewers(&self.level, viewers, id) {
+            self.survival.untracked_dead.push(id);
+        }
+    }
+
     /// `removePlayerImmediately`: the player entity leaves; its data travels.
     pub(super) fn take_player(
         &mut self,
@@ -832,6 +843,7 @@ impl ServerWorld {
         } else {
             let mut seen = Vec::new();
             self.survival.tracker.seen_of(id, &mut seen);
+            self.untrack_leaving(id, &seen);
             seen.into_iter().map(|n| n.0).collect()
         };
         let attributes = self.players.take_dirty_attributes(id);

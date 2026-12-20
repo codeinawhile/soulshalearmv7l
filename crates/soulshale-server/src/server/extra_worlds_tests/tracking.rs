@@ -98,3 +98,52 @@ fn the_tracker_fires_track_and_untrack_of_a_removed_entity() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Paper's `ChunkMap.removeEntity` of a player leaving its world fires the untrack events of
+/// what it saw while it is still there (the tracker cannot once it is gone): a zombie it saw
+/// leaves its view once, in the event's world and not marked as gone.
+#[test]
+fn a_player_leaving_its_world_untracks_what_it_saw() {
+    let (dir, mut server) = start("track-leave", "");
+    let listener = Arc::new(Listener::default());
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let level = worlds.world(0).unwrap().level_mut();
+        level.set_hooks(listener.clone());
+    }
+    let uuid = 0x7731;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    server.run_console_command("summon minecraft:zombie 40.5 -60 0.5 {NoAI:1b}");
+    server.step_once();
+    server.run_console_command("tp @e[type=minecraft:zombie] 2.5 -60 0.5");
+    for _ in 0..5 {
+        server.step_once();
+    }
+    let zombie = listener.0.lock().unwrap().first().map(|s| s.1);
+    assert!(zombie.is_some(), "the traveller saw the zombie");
+    let nether = server
+        .global
+        .world
+        .dimensions
+        .world("minecraft:the_nether")
+        .unwrap();
+    server.run_console_command("execute in minecraft:the_nether run tp Traveller 0 100 0");
+    server.step_until_held(nether, uuid);
+    for _ in 0..2 {
+        server.step_once();
+    }
+    let untracked: Vec<Seen> = listener
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.0 == EventKind::PlayerUntrackEntity && Some(s.1) == zombie)
+        .copied()
+        .collect();
+    assert_eq!(untracked.len(), 1, "{untracked:?}");
+    assert_eq!((untracked[0].2, untracked[0].3), (true, 0));
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
