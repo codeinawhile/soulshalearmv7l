@@ -469,10 +469,7 @@ impl PlayerList {
 
     /// The tab list entries of all players, with current latencies.
     pub fn info_entries(&self) -> Vec<InfoEntry> {
-        self.lock()
-            .iter()
-            .map(PlayerEntry::current_info)
-            .collect()
+        self.lock().iter().map(PlayerEntry::current_info).collect()
     }
 
     /// The connection and chat inbox of an online player.
