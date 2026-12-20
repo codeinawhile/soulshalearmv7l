@@ -110,6 +110,8 @@ mod scoreboard;
 mod server;
 pub mod server_ping;
 mod slot_moves;
+#[cfg(test)]
+mod spawn_query_tests;
 pub mod structure_hook;
 mod structures;
 #[cfg(test)]

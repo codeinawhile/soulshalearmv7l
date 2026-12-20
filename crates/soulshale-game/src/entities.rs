@@ -160,11 +160,13 @@ impl Entities {
         if self.has_hooks() {
             self.record_spawn(id, reason);
             let mut data = self.take_spawn_data(id);
+            let outer = self.unadded.replace(id);
             let world = crate::hooks::HookWorld {
                 level,
                 ..crate::hooks::HookWorld::entities(self)
             };
             let keep = self.spawn_event(world, id, reason, parent, placer, &mut data);
+            self.unadded = outer;
             if !self.finish_spawn_event(id, data, keep) {
                 return false;
             }
@@ -304,11 +306,13 @@ impl Entities {
             ..crate::hooks::Event::new(crate::hooks::EventKind::ProjectileLaunch)
         };
         let mut data = self.take_spawn_data(id);
+        let outer = self.unadded.replace(id);
         let world = crate::hooks::HookWorld {
             level,
             ..crate::hooks::HookWorld::entities(self)
         };
         hooks.event_spawn(world, &mut ev, &mut data);
+        self.unadded = outer;
         self.finish_spawn_event(id, data, !ev.cancelled)
     }
 
@@ -349,9 +353,9 @@ impl Entities {
         let Some((kind, uuid)) = self.store.get(new).map(|e| (e.kind(), e.uuid())) else {
             return true;
         };
-        self.unadded = Some(new);
+        let outer = self.unadded.replace(new);
         let go = self.transforming(id, kind, uuid, reason);
-        self.unadded = None;
+        self.unadded = outer;
         go
     }
 
