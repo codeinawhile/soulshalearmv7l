@@ -2,11 +2,12 @@
 //! to a new server process for a restart with `restart.keep-players`.
 
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use soulshale_protocol::text::style;
 
-use super::{Server, WorldMsg, Worlds};
+use super::{Server, ServerMsg, WorldMsg, Worlds};
 use crate::world::WorldId;
 
 /// How long a stop waits for a full disk to take the unsaved records.
@@ -70,6 +71,7 @@ impl Server {
             player.sink.kick(message.clone());
         }
         log::info!("Saving players");
+        self.players_leave_all();
         log::info!("Saving worlds");
         let level = &self.config.properties.level_name;
         let mut unsaved = Vec::new();
@@ -165,5 +167,71 @@ impl Server {
             watchdog.stop();
         }
         package
+    }
+
+    /// `PlayerList.removeAll` before any world saves: the players of every world leave
+    /// ([`crate::world::ServerWorld::leave_all`]), then the requests their leaves sent to other
+    /// worlds run (the ender pearls a player owns in another world go to its data from there).
+    /// In parallel mode those requests are queued on the world threads ahead of their `Stop`;
+    /// in sequential mode they come through the server's channel and run here.
+    fn players_leave_all(&mut self) {
+        let (global, frame) = (Arc::clone(&self.global), Arc::clone(&self.frame));
+        match &mut self.worlds {
+            Worlds::Sequential(_) => self.sequential_leave_all(),
+            Worlds::Parallel(threads) => {
+                let (done, finished) = std::sync::mpsc::channel::<()>();
+                let mut sent = 0;
+                for thread in threads.iter().flatten() {
+                    let (global, frame, done) =
+                        (Arc::clone(&global), Arc::clone(&frame), done.clone());
+                    let task: crate::world::WorldTask = Box::new(move |world| {
+                        world.leave_all(&global, &frame);
+                        let _ = done.send(());
+                    });
+                    if thread.sender.send(WorldMsg::Task(task)).is_ok() {
+                        sent += 1;
+                    }
+                }
+                drop(done);
+                // Every leave has sent its requests before the `Stop` messages go out. A world
+                // that crashed drops its task, and with it its sender, so this cannot hang.
+                for _ in 0..sent {
+                    if finished.recv().is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Server::players_leave_all`] in sequential mode. The queued world tasks run like
+    /// between ticks; one of them may bring a traveller into a world that has already been
+    /// left (a portal arrival), so the worlds are left again until no task comes (a few
+    /// rounds at most: a task queued anew every round would otherwise keep the stop going).
+    fn sequential_leave_all(&mut self) {
+        const ROUNDS: usize = 4;
+        let (global, frame) = (Arc::clone(&self.global), Arc::clone(&self.frame));
+        for _ in 0..ROUNDS {
+            if let Worlds::Sequential(worlds) = &mut self.worlds {
+                for world in worlds.iter_mut().flatten() {
+                    // A world that panics here is saved (or reported unsaved) by its stop.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                        world.leave_all(&global, &frame);
+                    }));
+                }
+            }
+            // Only the world tasks are wanted now; the rest would be dropped by the stop.
+            let queued: Vec<_> = std::iter::from_fn(|| self.receiver.try_recv().ok()).collect();
+            let mut ran = false;
+            for msg in queued {
+                if let ServerMsg::WorldTask(id, task) = msg {
+                    ran = true;
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.run_in_world(id, task)));
+                }
+            }
+            if !ran {
+                break;
+            }
+        }
     }
 }

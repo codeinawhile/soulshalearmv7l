@@ -151,6 +151,12 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/soulshale-server/src/server/shutdown.rs",
+        "finished.recv()",
+        "the stop: the players' leaves run on the world threads without waiting for the server \
+         thread, and a crashed world drops its task",
+    ),
+    (
+        "crates/soulshale-server/src/server/shutdown.rs",
         "backup.join()",
         "the stop, after the worlds stopped",
     ),
