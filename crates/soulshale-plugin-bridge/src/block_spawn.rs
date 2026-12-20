@@ -53,7 +53,7 @@ pub(super) fn merge_into(
             merged.insert(key, value.clone());
         }
     }
-    if merged == old || level.load_block_entity_nbt(pos, &merged) {
+    if merged == old || level.load_block_entity_nbt_paper(pos, &merged) {
         Ok(())
     } else {
         Err(status::INVALID_ARGUMENT)

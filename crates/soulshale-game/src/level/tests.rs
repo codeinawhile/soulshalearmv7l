@@ -1220,9 +1220,13 @@ fn loot_table_container_keeps_its_items() {
          LootTableSeed:7L,Items:[{id:\"minecraft:diamond\",count:3,Slot:0b}]}",
     )
     .expect("snbt");
-    assert!(level.load_block_entity_nbt(pos, &nbt));
+    assert!(level.load_block_entity_nbt_paper(pos, &nbt));
     let saved = level.block_entity_nbt(pos).expect("saved");
     assert_eq!(saved.get("Items"), nbt.get("Items"));
+    // A command's load (`/data merge`) drops them, as Vanilla's `tryLoadLootTable` does.
+    assert!(level.load_block_entity_nbt(pos, &nbt));
+    let saved = level.block_entity_nbt(pos).expect("saved");
+    assert_eq!(saved.get("Items"), None);
     assert_eq!(saved.get("LootTable"), nbt.get("LootTable"));
     assert_eq!(saved.get("LootTableSeed"), nbt.get("LootTableSeed"));
 }
