@@ -7,7 +7,8 @@
 # BRANCH is the branch to release, dev by default or a release branch release/<version>.
 # 1. Checks its head: Cargo.toml version and Minecraft id match, CHANGELOG.md has a section for the
 #    version, and CI passed on the branch (on the head itself, also as a commit of dev, or on an
-#    earlier one when only files CI ignores changed since).
+#    earlier one when only files CI ignores changed since), and the revert guard CI runs on main
+#    passes on the commits dev does not have.
 # 2. Promotes the head to main (fast-forward only) and pushes the tag v<VERSION>+mc<MC> on that
 #    commit, which starts .github/workflows/release.yml.
 # 3. Waits for the release workflow and checks the GitHub release has its files.
@@ -30,7 +31,8 @@ step() { printf '\n== %s\n' "$*"; }
 fail() { echo "error: $*" >&2; exit 1; }
 
 step "Fetch"
-git -C "$root" fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" main --tags --force
+git -C "$root" fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" \
+    +refs/heads/dev:refs/remotes/origin/dev main --tags --force
 head="$(git -C "$root" rev-parse "origin/$BRANCH")"
 echo "$BRANCH = $head"
 
@@ -80,6 +82,12 @@ else
     else
         echo "CI green on $BRANCH"
     fi
+
+    # The push to main runs CI's step "Silent reverts" on the commits dev does not have (the
+    # release's own ones): the same check here, before main gets them.
+    step "Silent reverts in the commits dev does not have"
+    (cd "$root" && python3 scripts/revert-guard.py "$(git merge-base "$head" origin/dev)" "$head") \
+        || fail "$BRANCH undoes landed commits without naming them (Reverts: <sha> in a commit message)"
 
     step "Verify plugin releases for $head"
     "$root/scripts/release/verify-plugins.sh" "$TAG" "soulshale-${VERSION}-mc${MC}" "$head"

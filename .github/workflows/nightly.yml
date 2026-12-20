@@ -4,10 +4,9 @@ name: Nightly
 # repeated smoke runs of the web shell,
 # fuzzing, random parity scenarios against Vanilla, the Minecraft version check and cargo-deny
 # (new RustSec advisories also between pushes). Runs on dev
-# once a night and on demand; started on a release branch, it checks that branch's head.
+# once a night (started by night.yml, so the run is listed under dev, not main) and on demand;
+# started on a release branch, it checks that branch's head.
 on:
-  schedule:
-    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       fuzz_seconds:
