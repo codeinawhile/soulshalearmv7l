@@ -1085,9 +1085,15 @@ impl TerrainChunk for HookChunk<'_> {
             }
             return;
         };
-        let changed: Vec<usize> = (0..blocks.len().min(height << 8))
-            .filter(|&i| blocks[i] != u32::from(states[(i & 255) * height + (i >> 8)]))
-            .collect();
+        let mut changed = Vec::new();
+        for (y, layer) in blocks.as_chunks::<256>().0.iter().take(height).enumerate() {
+            let columns = states.chunks_exact(height);
+            for (column, (&state, old)) in layer.iter().zip(columns).enumerate() {
+                if state != u32::from(old[y]) {
+                    changed.push((y << 8) | column);
+                }
+            }
+        }
         for i in changed {
             self.write_block(i, blocks[i]);
         }

@@ -17,8 +17,12 @@ pub(super) fn take(len: usize) -> Vec<u32> {
     let mut blocks = SPARE
         .with(|spare| {
             let mut spare = spare.borrow_mut();
-            // One large enough if there is one (populate areas and single chunks alternate).
-            let fit = spare.iter().position(|b| b.capacity() >= len);
+            // One of the same length if there is one, else one large enough (populate areas
+            // and single chunks alternate): growing an array fills the new part.
+            let fit = spare
+                .iter()
+                .position(|b| b.len() == len)
+                .or_else(|| spare.iter().position(|b| b.capacity() >= len));
             fit.or(spare.len().checked_sub(1))
                 .map(|i| spare.swap_remove(i))
         })
