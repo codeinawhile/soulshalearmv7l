@@ -78,7 +78,7 @@ fn load_edge_chunks(level: &mut soulshale_game::level::Level, pos: soulshale_bas
         if level.chunks.visibility(at) == soulshale_world::chunks::Visibility::Hidden
             && super::chunks::valid_chunk(at.x, at.z).is_ok()
         {
-            level.load_chunk(at);
+            level.load_chunk_for_plugin(at);
         }
     };
     if dx != 0 {

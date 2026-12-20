@@ -31,6 +31,8 @@ version shows its section.
 
 ### Fixes
 
+- Plugins change blocks and block entities in `ChunkLoadEvent` and `ChunkPopulateEvent` at
+  once, as on Paper: `BlockState.update` answers `true` there instead of failing.
 - A paused empty server releases its memory again after a server-list ping (such as the
   leaving player's client) instead of keeping it for the whole pause, and with
   `huge-pages = "auto"` turns transparent huge pages off at the release time even while pings
