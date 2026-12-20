@@ -11,7 +11,8 @@ use soulshale_platform::time::Duration;
 use soulshale_handover::{Slot, Wait, owner_wait_for, thread_token, waker};
 
 use super::{
-    SLOW_READ, Subject, on_owner, on_owner_or_queue, read_inventory_on_owner, read_on_owner,
+    SLOW_READ, Subject, WAITED_READ_LEVEL, on_owner, on_owner_or_queue, read_inventory_on_owner,
+    read_on_owner,
 };
 use crate::api::write_behind::{self, QueuedWrite, WriteBehind, keep::CallArgs};
 use crate::api::{self, Caller, Error, Owned, Result, World};
@@ -399,6 +400,14 @@ fn a_callback_read_that_waits_long_for_another_world_is_counted() {
     assert_eq!(plugin.gate.waited_reads.load(Ordering::Relaxed), 0);
     assert!(read(CallCtx::new(None, &plugin)));
     assert_eq!(plugin.gate.waited_reads.load(Ordering::Relaxed), 1);
+}
+
+/// A callback's read that waits for another world's owner is an ordinary handover (a few
+/// milliseconds while a plugin starts): counted, but no console warning, which Paper does not
+/// show either.
+#[test]
+fn a_callback_read_that_waits_is_no_console_warning() {
+    assert_eq!(WAITED_READ_LEVEL, log::Level::Debug);
 }
 
 /// The worlds a global context holds: world [`WORLD`], whole, whose reads take
