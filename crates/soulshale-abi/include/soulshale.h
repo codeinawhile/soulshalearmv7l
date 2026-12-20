@@ -12343,7 +12343,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 41
+#define SOUL_EVENTS_MINOR 42
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -16320,6 +16320,8 @@ struct SoulServices {
 #define SOUL_SUBSCRIBE_FLAG_CONCURRENT 4u
 #define SOUL_SUBSCRIBE_FLAG_BATCH 8u
 #define SOUL_SUBSCRIBE_FLAG_BATCH_ONCE 16u
+#define SOUL_SUBSCRIBE_FLAG_SOLE 32u
+#define SOUL_SUBSCRIBE_FLAG_NOT_SOLE 64u
 
 /**
  * What a player does with an item frame (`ItemFrameChangeEvent::action`). Since 1.30.

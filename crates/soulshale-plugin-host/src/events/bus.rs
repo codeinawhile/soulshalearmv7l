@@ -367,13 +367,24 @@ impl Table {
 }
 
 fn valid_flags(flags: u32) -> bool {
-    flags
-        & !(ev::subscribe_flag::IGNORE_CANCELLED
-            | ev::subscribe_flag::NESTED
-            | ev::subscribe_flag::CONCURRENT
-            | ev::subscribe_flag::BATCH
-            | ev::subscribe_flag::BATCH_ONCE)
-        == 0
+    use ev::subscribe_flag::{
+        BATCH, BATCH_ONCE, CONCURRENT, IGNORE_CANCELLED, NESTED, NOT_SOLE, SOLE,
+    };
+    let known = IGNORE_CANCELLED | NESTED | CONCURRENT | BATCH | BATCH_ONCE | SOLE | NOT_SOLE;
+    let sole_conflicts = IGNORE_CANCELLED | NOT_SOLE | BATCH;
+    flags & !known == 0 && (flags & SOLE == 0 || flags & sole_conflicts == 0)
+}
+
+/// Whether a handler with `flags` runs where it `may_take` the rest of its dispatch or not
+/// ([`ev::subscribe_flag::SOLE`], [`ev::subscribe_flag::NOT_SOLE`]).
+fn runs_here(flags: u32, may_take: bool) -> bool {
+    if flags & ev::subscribe_flag::SOLE != 0 {
+        may_take
+    } else if flags & ev::subscribe_flag::NOT_SOLE != 0 {
+        !may_take
+    } else {
+        true
+    }
 }
 
 /// The handlers of one run: called with the run's record.
@@ -509,8 +520,12 @@ impl Inner {
             let outer = TAKE.replace(Take::Closed);
             let sole = sole_from(list, except);
             for (i, subscriber) in list.iter().enumerate() {
-                if Some(subscriber.plugin) != except
-                    && self.call_handler(kind, subscriber, &mut scope, header, i >= sole)
+                let may_take = i >= sole;
+                if Some(subscriber.plugin) == except || !runs_here(subscriber.flags, may_take) {
+                    continue;
+                }
+                if self.call_handler(kind, subscriber, &mut scope, header, may_take)
+                    || subscriber.flags & ev::subscribe_flag::SOLE != 0
                 {
                     break;
                 }
@@ -729,6 +744,24 @@ impl crate::PluginHost {
 mod tests {
     /// A batch goes to every handler of its one plugin, or to the first only with `BATCH_ONCE`;
     /// to none with a handler of another plugin or one without `BATCH`.
+    /// Of a plugin's `SOLE` and `NOT_SOLE` handlers exactly one runs: the `SOLE` one where no
+    /// other plugin's handler comes after it; `SOLE` takes no flag it contradicts.
+    #[test]
+    fn sole_and_not_sole_handlers_split_the_dispatches() {
+        use soulshale_abi::events::subscribe_flag::{
+            BATCH, IGNORE_CANCELLED, NESTED, NOT_SOLE, SOLE,
+        };
+        for may_take in [false, true] {
+            assert_eq!(super::runs_here(NESTED | SOLE, may_take), may_take);
+            assert_eq!(super::runs_here(NESTED | NOT_SOLE, may_take), !may_take);
+            assert!(super::runs_here(NESTED, may_take));
+        }
+        assert!(super::valid_flags(NESTED | SOLE) && super::valid_flags(NESTED | NOT_SOLE));
+        for conflict in [IGNORE_CANCELLED, NOT_SOLE, BATCH] {
+            assert!(!super::valid_flags(SOLE | conflict));
+        }
+    }
+
     #[test]
     fn batches_go_to_the_first_handler_with_batch_once() {
         use soulshale_abi::events::subscribe_flag::{BATCH, BATCH_ONCE, NESTED};
