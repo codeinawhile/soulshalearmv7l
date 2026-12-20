@@ -245,6 +245,40 @@ pub trait PluginGoal<C: WorldTypes = World>: Send + Sync + std::fmt::Debug {
     fn tick(&self, t: &mut crate::state::callback::Tick<'_, '_, C>, mob: &GoalMob) -> GoalAction;
 }
 
+/// What reduces a hit after the plugins' damage event (`LivingEntity.hurtServer` and
+/// `actuallyHurt`), as the entity is when the event fires: the inputs of Bukkit's damage
+/// modifiers. Only filled where a plugin listens; the damage type decides which of them apply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DamageReductions {
+    /// Its enchantments' damage protection against the hit (`getDamageProtection`); 0 where the
+    /// damage type bypasses enchantments or effects.
+    pub protection: f32,
+    /// `getArmorValue`.
+    pub armor: f32,
+    /// `ARMOR_TOUGHNESS`.
+    pub toughness: f32,
+    /// The amplifier of its Resistance effect, -1 for none.
+    pub resistance: i32,
+    /// `getAbsorptionAmount`.
+    pub absorption: f32,
+    /// Something on its head (`#damages_helmet` takes a quarter off).
+    pub helmet: bool,
+}
+
+impl Default for DamageReductions {
+    /// None of them: no armour, no Resistance.
+    fn default() -> Self {
+        DamageReductions {
+            protection: 0.0,
+            armor: 0.0,
+            toughness: 0.0,
+            resistance: -1,
+            absorption: 0.0,
+            helmet: false,
+        }
+    }
+}
+
 /// Game events the server forwards to plugins.
 pub trait GameHooks<C: WorldTypes = World>: Sync {
     /// Whether a plugin listens to an event kind of [`Event`]. With no plugin at all the
@@ -371,8 +405,8 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
 
     /// An entity is about to take `amount` damage of `damage_type` (e.g. `minecraft:fall`)
     /// from `attacker` (the responsible entity) and `direct` (e.g. its projectile);
-    /// `protection` is its enchantments' damage protection against it. Returns the damage to
-    /// apply, or `None` to cancel it.
+    /// `reductions` are what reduces it afterwards. Returns the damage to apply, or `None` to
+    /// cancel it.
     #[allow(clippy::too_many_arguments, reason = "one parameter per field")]
     fn entity_damage(
         &self,
@@ -381,7 +415,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         _entity_type: &str,
         _damage_type: &str,
         amount: f32,
-        _protection: f32,
+        _reductions: &DamageReductions,
         _attacker: Option<u128>,
         _direct: Option<u128>,
     ) -> Option<f32> {

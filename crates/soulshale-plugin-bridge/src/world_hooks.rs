@@ -183,7 +183,7 @@ impl GameHooks for WorldHooks {
         entity_type: &str,
         damage_type: &str,
         amount: f32,
-        protection: f32,
+        reductions: &soulshale_game::hooks::DamageReductions,
         attacker: Option<u128>,
         direct: Option<u128>,
     ) -> Option<f32> {
@@ -193,7 +193,7 @@ impl GameHooks for WorldHooks {
             entity_type,
             damage_type,
             amount,
-            protection,
+            reductions,
             attacker,
             direct,
         )

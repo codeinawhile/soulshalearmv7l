@@ -31,6 +31,7 @@ use soulshale_gamedata::advancements::predicate::EntityView;
 mod hit;
 pub use hit::MobHurt;
 mod names;
+mod reductions;
 
 pub use names::{attacker_name, custom_name_of, own_type_name_key, source_names};
 pub(crate) use names::{custom_named_item, mob_name};
@@ -102,20 +103,10 @@ fn damage_event(
         return Some(amount);
     };
     let uuid_of = |id: Option<EntityId>| id.and_then(|i| ents.store.get(i)).map(|e| e.uuid());
-    // `getDamageAfterMagicAbsorb`'s protection, for the event's modifiers
-    let bypasses = types.is(source.kind, tag::BYPASSES_EFFECTS)
-        || types.is(source.kind, tag::BYPASSES_ENCHANTMENTS);
-    let protection = if bypasses || !hooks.wants(crate::hooks::EventKind::EntityDamage) {
-        0.0
+    let reductions = if hooks.wants(crate::hooks::EventKind::EntityDamage) {
+        reductions::of(data, ents, types, target, source)
     } else {
-        protection_with(
-            data,
-            ents,
-            types,
-            target,
-            source,
-            &mut soulshale_gamedata::enchant::MetChances,
-        )
+        crate::hooks::DamageReductions::default()
     };
     let (uuid, name) = (e.uuid(), e.kind().name());
     let (cause, direct) = (uuid_of(source.cause), uuid_of(source.direct));
@@ -125,7 +116,7 @@ fn damage_event(
         name,
         &types.get(source.kind).id,
         amount,
-        protection,
+        &reductions,
         cause,
         direct,
     )

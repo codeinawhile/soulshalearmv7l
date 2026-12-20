@@ -3147,6 +3147,30 @@ struct SoulEntityDamageEvent {
      * enchantment's effect count as met.
      */
     float protection;
+    /**
+     * Since 1.41. The entity's armour (`getArmorValue`) when the event fires: what
+     * the server reduces the damage with after the event unless the damage type
+     * bypasses armour. 0 for an entity without armour.
+     */
+    float armor;
+    /**
+     * Since 1.41. Its armour toughness (`ARMOR_TOUGHNESS`) when the event fires.
+     */
+    float toughness;
+    /**
+     * Since 1.41. The amplifier of its Resistance effect, -1 for none.
+     */
+    int32_t resistance;
+    /**
+     * Since 1.41. Its absorption (`getAbsorptionAmount`), which takes the damage left
+     * before its health.
+     */
+    float absorption;
+    /**
+     * Since 1.41. It wears something on its head: damage of `#damages_helmet` is cut
+     * to three quarters (Bukkit's `HARD_HAT` modifier).
+     */
+    SoulBool helmet;
 };
 
 /**
@@ -12255,7 +12279,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 40
+#define SOUL_EVENTS_MINOR 41
 struct SoulEvents {
     uint32_t size;
     uint16_t major;

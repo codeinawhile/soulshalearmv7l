@@ -111,8 +111,8 @@ pub struct PlayerHurt {
     pub(super) stage: HurtStage,
     /// A death without a hurt ([`PlayerHurt::die`]): no hurt's end.
     pub(super) direct: bool,
-    /// The enchantments' damage protection the damage event reports.
-    pub(super) protection: f32,
+    /// What reduces the damage after the plugins' damage event, as it reports them.
+    pub(super) reductions: crate::hooks::DamageReductions,
 }
 
 /// Where a [`PlayerHurt`] goes on; the stages before a plugin event hold its answer.
@@ -167,7 +167,7 @@ impl PlayerHurt {
             names,
             stage: HurtStage::Start(amount),
             direct: false,
-            protection: 0.0,
+            reductions: crate::hooks::DamageReductions::default(),
         }
     }
 
@@ -189,7 +189,7 @@ impl PlayerHurt {
                     };
                     self.stage = HurtStage::Damage(Some(damage));
                     if env.hooks.wants(crate::hooks::EventKind::EntityDamage) {
-                        self.protection = protection_preview(entity, player, env, &source);
+                        self.reductions = reductions(entity, player, env, &source);
                         return None;
                     }
                 }
@@ -278,7 +278,7 @@ impl PlayerHurt {
     ) {
         let damage_type = &types.get(self.source.kind).id;
         let (uuid, (attacker, direct)) = (self.uuid, self.attackers);
-        let protection = self.protection;
+        let reductions = self.reductions;
         match &mut self.stage {
             HurtStage::Damage(damage) => {
                 if let Some(amount) = *damage {
@@ -288,7 +288,7 @@ impl PlayerHurt {
                         names::entity_type::PLAYER,
                         damage_type,
                         amount,
-                        protection,
+                        &reductions,
                         attacker,
                         direct,
                     );
@@ -712,6 +712,29 @@ fn actually_hurt(
             entity.as_ref().pos(),
             Some(entity.as_ref().id()),
         );
+    }
+}
+
+/// What reduces a player's damage after the plugins' damage event ([`actually_hurt`] and the
+/// helmet of [`hurt_apply`]), as it is now.
+fn reductions(
+    entity: &EntityMut<'_>,
+    player: &PlayerData,
+    env: &mut Env<'_>,
+    source: &DamageSource,
+) -> crate::hooks::DamageReductions {
+    let (armor, toughness) = armor_values(player);
+    crate::hooks::DamageReductions {
+        protection: protection_preview(entity, player, env, source),
+        armor,
+        toughness,
+        resistance: player
+            .survival
+            .effects
+            .amplifier(soulshale_item::effect::MobEffect::RESISTANCE)
+            .unwrap_or(-1),
+        absorption: player.survival.absorption,
+        helmet: !player.inventory.get(39).is_empty(),
     }
 }
 

@@ -1,4 +1,4 @@
-abi 1.40
+abi 1.41
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -880,7 +880,7 @@ struct PickItemEvent size=96 align=8
   include_data: Bool @80
   target_slot: i32 @84
   source_slot: i32 @88
-struct EntityDamageEvent size=96 align=8
+struct EntityDamageEvent size=112 align=8
   header: EventHeader @0
   world: WorldHandle @12
   entity: Uuid @24
@@ -890,6 +890,11 @@ struct EntityDamageEvent size=96 align=8
   attacker: Uuid @56
   direct: Uuid @72
   protection: f32 @88
+  armor: f32 @92
+  toughness: f32 @96
+  resistance: i32 @100
+  absorption: f32 @104
+  helmet: Bool @108
 struct EntityDeathEvent size=64 align=8
   header: EventHeader @0
   world: WorldHandle @12

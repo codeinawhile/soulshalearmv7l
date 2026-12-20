@@ -68,8 +68,8 @@ pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Send
 pub use density::PluginDensity;
 pub use entity_views::EntityView;
 pub use events::{
-    ChatLine, ChatRenderer, EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText,
-    PingStatus, PlaceFacts, PlayerDeath, TextDecision,
+    ChatLine, ChatRenderer, DamageReductions, EventWorlds, GameEvent, InteractTarget, LoginOutcome,
+    NewText, PingStatus, PlaceFacts, PlayerDeath, TextDecision,
 };
 pub use generator::{
     GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,

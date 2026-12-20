@@ -168,6 +168,20 @@ decl! {
             /// for none or damage that bypasses enchantments. Chance conditions of an
             /// enchantment's effect count as met.
             pub protection: f32,
+            /// Since 1.41. The entity's armour (`getArmorValue`) when the event fires: what
+            /// the server reduces the damage with after the event unless the damage type
+            /// bypasses armour. 0 for an entity without armour.
+            pub armor: f32,
+            /// Since 1.41. Its armour toughness (`ARMOR_TOUGHNESS`) when the event fires.
+            pub toughness: f32,
+            /// Since 1.41. The amplifier of its Resistance effect, -1 for none.
+            pub resistance: i32,
+            /// Since 1.41. Its absorption (`getAbsorptionAmount`), which takes the damage left
+            /// before its health.
+            pub absorption: f32,
+            /// Since 1.41. It wears something on its head: damage of `#damages_helmet` is cut
+            /// to three quarters (Bukkit's `HARD_HAT` modifier).
+            pub helmet: Bool,
         }
         /// `ENTITY_DEATH`.
         pub struct EntityDeathEvent {
