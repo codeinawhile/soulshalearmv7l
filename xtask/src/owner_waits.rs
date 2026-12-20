@@ -100,6 +100,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the layer's setup before the worlds load",
     ),
     (
+        "crates/soulshale-plugin-bridge/src/layer_setup.rs",
+        ".join()",
+        "a plugin layer's install unpacks its archive before the worlds load",
+    ),
+    (
         "crates/soulshale-server/src/blocks.rs",
         ".join()",
         "loading the game data at start, before the worlds exist",
