@@ -177,28 +177,7 @@ impl Server {
     fn players_leave_all(&mut self) {
         let (global, frame) = (Arc::clone(&self.global), Arc::clone(&self.frame));
         match &mut self.worlds {
-            Worlds::Sequential(worlds) => {
-                for world in worlds.iter_mut().flatten() {
-                    // A world that panics here is saved (or reported unsaved) by its stop.
-                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-                        world.leave_all(&global, &frame);
-                    }));
-                }
-                // Only the world tasks are wanted now; the rest would be dropped by the stop.
-                while let Ok(msg) = self.receiver.try_recv() {
-                    if let ServerMsg::WorldTask(id, task) = msg {
-                        let world = match &mut self.worlds {
-                            Worlds::Sequential(worlds) => {
-                                worlds.get_mut(id.index()).and_then(Option::as_mut)
-                            }
-                            Worlds::Parallel(_) => None,
-                        };
-                        if let Some(world) = world {
-                            let _ = panic::catch_unwind(AssertUnwindSafe(|| task(world)));
-                        }
-                    }
-                }
-            }
+            Worlds::Sequential(_) => self.sequential_leave_all(),
             Worlds::Parallel(threads) => {
                 let (done, finished) = std::sync::mpsc::channel::<()>();
                 let mut sent = 0;
@@ -221,6 +200,37 @@ impl Server {
                         break;
                     }
                 }
+            }
+        }
+    }
+
+    /// [`Server::players_leave_all`] in sequential mode. The queued world tasks run like
+    /// between ticks; one of them may bring a traveller into a world that has already been
+    /// left (a portal arrival), so the worlds are left again until no task comes (a few
+    /// rounds at most: a task queued anew every round would otherwise keep the stop going).
+    fn sequential_leave_all(&mut self) {
+        const ROUNDS: usize = 4;
+        let (global, frame) = (Arc::clone(&self.global), Arc::clone(&self.frame));
+        for _ in 0..ROUNDS {
+            if let Worlds::Sequential(worlds) = &mut self.worlds {
+                for world in worlds.iter_mut().flatten() {
+                    // A world that panics here is saved (or reported unsaved) by its stop.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+                        world.leave_all(&global, &frame);
+                    }));
+                }
+            }
+            // Only the world tasks are wanted now; the rest would be dropped by the stop.
+            let queued: Vec<_> = std::iter::from_fn(|| self.receiver.try_recv().ok()).collect();
+            let mut ran = false;
+            for msg in queued {
+                if let ServerMsg::WorldTask(id, task) = msg {
+                    ran = true;
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| self.run_in_world(id, task)));
+                }
+            }
+            if !ran {
+                break;
             }
         }
     }
