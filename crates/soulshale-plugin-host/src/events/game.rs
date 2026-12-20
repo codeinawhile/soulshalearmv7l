@@ -90,16 +90,21 @@ impl PluginHost {
     fn dispatch_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
         let kind = event.kind;
         let removal = removal_of(event);
-        if let Some(entity) = removal {
-            // its watches end with this event, fired or not
-            let watched = self.inner.events.removal_watch.watched(entity);
-            self.inner.events.removal_watch.fired(entity);
-            if !watched && !self.inner.events.wants(kind) {
-                return false;
-            }
-        } else if !self.inner.events.wants(kind) {
+        if !self.inner.events.wants(kind)
+            && !removal.is_some_and(|entity| self.inner.events.removal_watch.watched(entity))
+        {
             return false;
         }
+        let fired = self.fire_game(scope, event);
+        // the watches of the entity end with its removal event, also one made by a handler
+        if let Some(entity) = removal {
+            self.inner.events.removal_watch.fired(entity);
+        }
+        fired
+    }
+
+    fn fire_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
+        let kind = event.kind;
         let Some(list) = bus::Slot::of(kind).and_then(|slot| self.inner.events.list(slot)) else {
             return false;
         };
