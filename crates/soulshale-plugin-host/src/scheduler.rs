@@ -1,7 +1,8 @@
 //! Plugin tasks on owners. There is no main thread: a task only touches what its owner owns.
 //!
 //! - global: the server thread between ticks, without worlds (`GLOBAL`);
-//! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged when it is slow;
+//! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged at
+//!   debug level when it is slow;
 //! - either of those as soon as the server is between ticks (`task_flag::BETWEEN_TICKS`), on
 //!   queues of their own that the server drains in its wait for the next tick;
 //! - a world: worlds, regions (the world of a block today) and entities (the world the entity
@@ -24,7 +25,8 @@ use crate::api::{Error, Subject};
 use crate::context::CallCtx;
 use crate::{GlobalWorlds, Inner, Plugin, SendPtr, Shared};
 
-/// A stop-the-world task slower than this is logged as a warning.
+/// A stop-the-world task slower than this is logged at debug level (Paper reports overload only as
+/// "Can't keep up!").
 const SLOW_EXCLUSIVE: Duration = Duration::from_millis(50);
 /// After a plugin's slow stop-the-world task is logged, its further ones are counted for this
 /// long and logged as one line (#763).
@@ -272,7 +274,7 @@ pub(crate) struct Tasks {
     cancelled_count: AtomicUsize,
     /// Tasks that run once their chunk request ended, by task id ([`Tasks::request_chunk`]).
     chunk_requests: CheckedMutex<HashMap<u64, Task>>,
-    /// Slow stop-the-world tasks per plugin id since its last warning ([`SLOW_REPORT`]).
+    /// Slow stop-the-world tasks per plugin id since its last log line ([`SLOW_REPORT`]).
     slow: CheckedMutex<HashMap<String, SlowTasks>>,
     /// Tasks wait on the queues between ticks and the server was woken for them.
     between_pending: AtomicBool,
@@ -289,7 +291,7 @@ impl std::fmt::Debug for BetweenWaker {
     }
 }
 
-/// A plugin's slow stop-the-world tasks since its last warning.
+/// A plugin's slow stop-the-world tasks since its last log line.
 #[derive(Debug)]
 struct SlowTasks {
     since: Instant,
@@ -593,9 +595,8 @@ impl Tasks {
         }
     }
 
-    /// Logs a slow stop-the-world task: a plugin's first at once, its further ones within
-    /// [`SLOW_REPORT`] as one line when that ends, so a plugin that stalls the server often
-    /// does not flood the console.
+    /// Logs a slow stop-the-world task at debug level: a plugin's first at once, its further
+    /// ones within [`SLOW_REPORT`] as one line when that ends, so the debug log stays readable.
     fn log_exclusive(&self, plugin: &Plugin, took: Duration) {
         if took < SLOW_EXCLUSIVE {
             log::trace!(
@@ -612,7 +613,7 @@ impl Tasks {
             seen.total += took;
             return;
         }
-        log::warn!(
+        log::debug!(
             "Plugin {} stopped every world for {} ms (an exclusive task); further ones within \
              {} s are counted",
             plugin.id(),
@@ -630,7 +631,7 @@ impl Tasks {
         );
     }
 
-    /// Logs the counted slow stop-the-world tasks of every plugin whose [`SLOW_REPORT`] ended
+    /// Logs (debug) the counted slow stop-the-world tasks of every plugin whose [`SLOW_REPORT`] ended
     /// (`all`: also the running ones, when the server stops).
     pub(crate) fn report_slow(&self, all: bool) {
         let mut slow = self.slow.lock().unwrap_or_else(PoisonError::into_inner);
@@ -640,7 +641,7 @@ impl Tasks {
         slow.retain(|plugin, seen| {
             let ended = all || seen.since.elapsed() >= SLOW_REPORT;
             if ended && seen.count > 0 {
-                log::warn!(
+                log::debug!(
                     "Plugin {plugin} stopped every world {} more times in {} s (exclusive \
                      tasks): {} ms in total, the longest {} ms",
                     seen.count,

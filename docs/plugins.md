@@ -7,11 +7,12 @@ its dependencies. The Rust SDK [`soulshale-plugin`](../crates/soulshale-plugin) 
 over it; any language that can export a C function can use the ABI directly through the C header
 [`soulshale.h`](../crates/soulshale-abi/include/soulshale.h).
 
-WebAssembly (WASM) plugins use the same plugin API: the optional
+WebAssembly (WASM) plugins use the same plugin API: the
 [WASM plugin layer](https://github.com/hthoene/soulshale-wasm) is a native plugin that runs
 plugins built as WebAssembly components in Rust, C, Go, C# or Java, each in its own sandbox with
-memory and time limits, with dangerous permissions only when the operator grants them. Its
-repository has the SDKs, the examples and the guide for operators and authors.
+memory and time limits, with dangerous permissions only when the operator grants them. The server
+installs it by itself, see [WebAssembly plugins](#webassembly-plugins); its repository has the
+SDKs, the examples and the guide for operators and authors.
 
 Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spigot-plugins).
 
@@ -162,6 +163,34 @@ directory. This takes up to 48 hours. If it is not listed after 48 hours, ask on
   moderator approves it again. Removing the topic, making the repository private or deleting it
   removes the listing.
 
+## WebAssembly plugins
+
+WebAssembly plugins (`plugins/wasm/*.wasm`) run on the
+[WebAssembly plugin layer](https://github.com/hthoene/soulshale-wasm): an ordinary native plugin
+(`plugins/wasm/`) that runs each of them in a sandbox of its own. Put the `.wasm` files into
+`plugins/wasm/` and start the server:
+
+1. At startup the server finds them. If the layer is not installed it takes the layer release
+   pinned for this Soulshale version (`crates/soulshale-plugin-bridge/wasm.txt`):
+   `plugins/wasm-<version>-<target>.tar.gz` if it lies there, else a download from the layer's
+   GitHub releases into `plugins/.cache/`. The archive must match the pinned SHA-256; it is
+   unpacked into `plugins/wasm/` next to the plugins. Layer releases are built for Linux
+   (x86_64, aarch64), Windows (x86_64) and macOS (aarch64, x86_64).
+2. The layer loads with the other plugins and loads the `.wasm` plugins (see its
+   [guide for operators](https://github.com/hthoene/soulshale-wasm/blob/main/docs/wasm-plugins.md)
+   for permissions and limits).
+
+An installed layer that is older than the release pinned for this Soulshale version is replaced
+by that release at startup, the same way (archive checked by SHA-256; the plugins,
+`permissions.toml`, the plugins' folders and everything else of yours in `plugins/wasm/` stay).
+`plugins.wasm.auto-update = false` keeps the installed layer as it is (a layer you built or chose
+yourself); a newer or self-built version (not `<number>.<number>.<number>`) is never replaced.
+`plugins.wasm.auto-setup = false` turns the download off (offline or air-gapped servers): the log
+then names the archive with its SHA-256 and where to put it. While no layer release is pinned
+for this Soulshale version or this platform, the log says how to build and install the layer by
+hand. Without `.wasm` plugins none of this runs. The server itself contains no WebAssembly
+runtime; only the layer does.
+
 ## Paper and Spigot plugins
 
 Bukkit, Spigot and Paper plugins (`plugins/*.jar` with a `plugin.yml` or `paper-plugin.yml`) run
@@ -213,8 +242,8 @@ names each other jar with its hash. The check runs at startup.
 
 The static Linux builds (release archives, the release's single Linux program, Docker image)
 cannot load libraries. They start `soulshale-gnu`, the same commit linked against glibc 2.28, in
-their place when `plugins/` holds packages or Bukkit jars (`plugins.runtime`: `auto`, `gnu` or
-`static`). The archives and the image ship it next to `soulshale`. The single program
+their place when `plugins/` holds packages, Bukkit jars or WebAssembly plugins
+(`plugins.runtime`: `auto`, `gnu` or `static`). The archives and the image ship it next to `soulshale`. The single program
 (`soulshale-<version>-mc<mc>-linux-<arch>`) downloads it on the first start with plugins: the file
 `soulshale-<version>-mc<mc>-linux-<arch>-gnu` of exactly its own release, checked against the
 release's `SHA256SUMS`, saved next to it as `soulshale-gnu`. Both must come from the same build

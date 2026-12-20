@@ -133,7 +133,8 @@ them) and named in the report; porting them is part of the switch.
    - the behaviour of new blocks, items and entity types;
    - the Bedrock tables (`tools/bedrock-data/generate.py`) once the Java and Bedrock
      mappings of the new version are published;
-   - a release of the Open Bukkit Layer for the new server (`scripts/release/pin-openbukkit.sh`);
+   - a release of the Open Bukkit Layer for the new server (`scripts/release/pin-layer.sh openbukkit`)
+     and of the WebAssembly plugin layer when the plugin ABI grew (`scripts/release/pin-layer.sh wasm`);
    - `cargo xtask lints` and `cargo xtask parity quick`.
 4. Commit the pins, goldens, vectors, block tags and version texts with the code changes.
 

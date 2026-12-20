@@ -74,6 +74,7 @@ mod hurt_props;
 mod inventories;
 mod items;
 mod last_tick;
+mod layer_setup;
 mod loot;
 mod maps;
 mod menu_extras;
@@ -114,6 +115,7 @@ mod structures;
 #[cfg(test)]
 mod test_level;
 mod trim;
+mod wasm_layer;
 mod world_broadcast;
 mod world_effects;
 mod world_extras;
@@ -146,8 +148,8 @@ pub use world_hooks::WorldHooks;
 
 /// Loads the plugins of `dir/plugins` with the `plugins.*` settings, with the packet tap the
 /// network layer asks about every packet. `vanilla_jar` is where plugins get Mojang's server
-/// jar from. `prepared` runs when the Open Bukkit Layer and its Java runtime
-/// are installed, before the plugins load; its result is returned with them.
+/// jar from. `prepared` runs when the Open Bukkit Layer and its Java runtime and the WebAssembly
+/// plugin layer are installed, before the plugins load; its result is returned with them.
 pub fn load<T>(
     dir: &std::path::Path,
     config: &Config,
@@ -166,6 +168,7 @@ pub fn load<T>(
         if openbukkit::retire_former(&dir.join("plugins")) {
             skip.push(openbukkit::FORMER_LAYER_ID.to_owned());
         }
+        wasm_layer::prepare(&dir.join("plugins"), &config.server.wasm);
     }
     let prepared = prepared();
     let tap = Arc::new(soulshale_protocol::tap::PacketTap::new());

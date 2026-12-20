@@ -675,11 +675,11 @@ rules! {
             /// Which build loads the plugins. The Linux release downloads and the Docker image
             /// run a static build, which cannot load libraries; it starts `soulshale-gnu` (built
             /// from the same commit against glibc) next to it in its place: `"auto"` when
-            /// `plugins/` holds plugins (packages or Paper/Spigot jars), `"gnu"` always,
-            /// `"static"` never (plugins are then not loaded). The archives and the image ship
-            /// `soulshale-gnu`; the single Linux program downloads it from its own release. If
-            /// it cannot be had, the server does not start. Other builds load plugins
-            /// themselves and ignore this.
+            /// `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins),
+            /// `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and
+            /// the image ship `soulshale-gnu`; the single Linux program downloads it from its own
+            /// release. If it cannot be had, the server does not start. Other builds load
+            /// plugins themselves and ignore this.
             runtime: PluginRuntime = "runtime", Setting, restart = true,
                 vanilla = PluginRuntime::Auto;
         }
@@ -707,6 +707,21 @@ rules! {
             /// layer only starts when every Bukkit jar in `plugins/` has a listed hash;
             /// otherwise the log names each jar with its hash and no Java runtime starts.
             pins: String = "pins", Security, restart = true, vanilla = String::new();
+        }
+        /// WebAssembly plugins (`plugins/wasm/*.wasm`). They run on the WebAssembly plugin
+        /// layer, a native plugin in `plugins/wasm/`; without such files nothing of it exists.
+        wasm: WasmRules = "plugins.wasm" {
+            /// When `plugins/wasm/` holds WebAssembly plugins and the layer is not installed,
+            /// download the layer release made for this Soulshale version into `plugins/wasm/`
+            /// (checked by SHA-256). Off (offline servers): the log says what to download and
+            /// where to put it.
+            auto_setup: bool = "auto-setup", Setting, restart = true, vanilla = true;
+            /// When the installed layer (`plugins/wasm/`) is older than the release made for this
+            /// Soulshale version, replace it at startup with that release (checked by SHA-256;
+            /// the plugins, `permissions.toml` and the plugins' folders stay). Off for a layer you
+            /// installed or built yourself: it is then never replaced. Downloads also need
+            /// `auto-setup`.
+            auto_update: bool = "auto-update", Setting, restart = true, vanilla = true;
         }
         /// Bedrock Edition players (`soulshale-bedrock`): a RakNet listener on UDP that
         /// translates Bedrock clients into virtual connections. The address is `server-ip`.
