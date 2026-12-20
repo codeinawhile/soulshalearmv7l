@@ -329,6 +329,7 @@ typedef struct SoulGenStepMask SoulGenStepMask;
 typedef struct SoulGenChunk SoulGenChunk;
 typedef struct SoulGenBlockEntity SoulGenBlockEntity;
 typedef struct SoulGeneratorSpec SoulGeneratorSpec;
+typedef struct SoulGenCarverRule SoulGenCarverRule;
 typedef struct SoulGenFeatureRule SoulGenFeatureRule;
 typedef struct SoulDensityFunctionSpec SoulDensityFunctionSpec;
 typedef struct SoulDensityInstance SoulDensityInstance;
@@ -619,6 +620,9 @@ typedef struct SoulListSink_FeatureBlock { uint32_t size; void *state; void (*pu
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_GameInfo { uint32_t size; void *state; void (*push)(void *state, const SoulGameInfo *item); } SoulListSink_GameInfo;
+
+/** Receives a list one element after another. */
+typedef struct SoulListSink_GenCarverRule { uint32_t size; void *state; void (*push)(void *state, const SoulGenCarverRule *item); } SoulListSink_GenCarverRule;
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_GenDensity { uint32_t size; void *state; void (*push)(void *state, const SoulGenDensity *item); } SoulListSink_GenDensity;
@@ -974,8 +978,10 @@ typedef void (*SoulDensityDestroyFn)(void *instance);
 /**
  * Since 1.8. Writes the values of a density function instance at the points of `grid`
  * to `out` (one per point, in the grid's order). Each value is a pure function of the
- * position: the same point gives the same value in every call. Called from many world
- * generation threads at once; the grid and `out` are valid only during the call.
+ * position: the same point gives the same value in every call. Since 1.13, an instance
+ * that wraps what it replaces (`density_flag::WRAP`) finds the replaced function's
+ * values at the points in `out` and its value may depend on them too. Called from many
+ * world generation threads at once; the grid and `out` are valid only during the call.
  */
 typedef SoulStatus (*SoulDensitySampleFn)(void *instance, const SoulDensityGrid *grid, SoulItemsMut_f32 out);
 
@@ -996,11 +1002,19 @@ typedef SoulStatus (*SoulGeneratorFeaturesFn)(void *instance, const SoulListSink
 /**
  * Since 1.11. Writes the per-chunk factors of the feature rules of a generator instance
  * (`GenFeatureRule::factor`) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
- * (one per factor index, prefilled with 1). Each factor is a pure function of the
- * chunk. Called from many world generation threads at once; `out` is valid only during
- * the call.
+ * (one per factor index, prefilled with 1); since 1.13 also those of its carver rules
+ * (`GenCarverRule::factor`) for the chunk carvers start in. Each factor is a pure
+ * function of the chunk. Called from many world generation threads at once; `out` is
+ * valid only during the call.
  */
 typedef SoulStatus (*SoulGeneratorFeatureFactorsFn)(void *instance, int32_t chunk_x, int32_t chunk_z, SoulItemsMut_f32 out);
+
+/**
+ * Since 1.13. Pushes the rules the built-in carvers step of a generator instance applies
+ * to its carvers (each `GenCarverRule` is copied during the push), asked once after
+ * `steps`.
+ */
+typedef SoulStatus (*SoulGeneratorCarversFn)(void *instance, const SoulListSink_GenCarverRule *out);
 
 /**
  * Since 1.2. Writes a plugin's report about a hang into `sink` (see
@@ -10398,10 +10412,12 @@ struct SoulGenChunk {
      * Since 1.12. The boxes of the structure pieces that reach the area in the
      * populate step: what the built-in features step places there, also in chunks of
      * the area it has not decorated yet (pieces of starts more than 8 chunks from the
-     * centre are left out). A piece that settles on the ground only when it is placed
-     * (a temple, an igloo, a shipwreck) reaches over the world's whole height until
-     * then. Empty in other steps and without built-in `STRUCTURES`. Records that end
-     * before this field have none.
+     * centre are left out). Since 1.13 also in the terrain steps (`NOISE`, `SURFACE`,
+     * `BEDROCK`, `CAVES`): the pieces the features step will place in the chunk. A
+     * piece that settles on the ground only when it is placed (a temple, an igloo, a
+     * shipwreck) reaches over the world's whole height until then. Empty in the biome
+     * step and without built-in `STRUCTURES`. Records that end before this field have
+     * none.
      */
     SoulItems_BlockBox structures;
 };
@@ -10504,9 +10520,45 @@ struct SoulGeneratorSpec {
     SoulGeneratorSpawnFn spawn;
     /**
      * Since 1.11. The per-chunk factors of the feature rules that name one; null: they
-     * are 1.
+     * are 1. Since 1.13 also those of the carver rules. Records that end before this
+     * field have none.
      */
     SoulGeneratorFeatureFactorsFn feature_factors;
+    /**
+     * Since 1.13. Rules for the carvers of the built-in carvers step of an instance;
+     * null: Vanilla's carvers. Only for instances with built-in `CAVES`. Records that end
+     * before this field have none.
+     */
+    SoulGeneratorCarversFn carvers;
+};
+
+/**
+ * Since 1.13. How often the built-in carvers step starts the carvers a rule names: a
+ * carver starts in a chunk with its probability times the scale. Rules apply in order:
+ * a later rule overrides an earlier one for the carvers both name.
+ */
+struct SoulGenCarverRule {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * A `worldgen/carver` key (`minecraft:cave`, `minecraft:canyon`) or a tag of them
+     * (`#minecraft:...`), as the biomes list them.
+     */
+    SoulStr carver;
+    /**
+     * Its start probability compared to Vanilla (finite, 0 to 64): 0 never starts the
+     * carvers, 1 keeps Vanilla's carving block for block, 2 starts them twice as often.
+     */
+    float scale;
+    /**
+     * 0: the scale holds everywhere; `n`: in each chunk the carver may start in, the
+     * scale is multiplied by the factor at index `n - 1` of the generator's
+     * `feature_factors` for that chunk (`n` at most 64), so a carver's whole tunnel
+     * follows the factor of the chunk it starts in.
+     */
+    uint32_t factor;
 };
 
 /**
@@ -10598,6 +10650,11 @@ struct SoulDensityInstance {
      * sampled once per column or plane.
      */
     uint32_t axes;
+    /**
+     * Since 1.13. Bits of `density_flag` (0 set by the host). Records that end before
+     * this field have none.
+     */
+    uint32_t flags;
 };
 
 /**
@@ -10659,8 +10716,11 @@ struct SoulGenDensity {
     uint32_t size;
     /**
      * What it replaces: a field of the noise router (`final_density`, `depth`,
-     * `continents`, ...) or a `worldgen/density_function` entry the noise settings use
-     * (`minecraft:overworld/offset`), wherever it is used.
+     * `continents`, ...), since 1.13 also of the aquifers (`barrier`,
+     * `fluid_level_floodedness`, `fluid_level_spread`, `lava`, `exclusion`,
+     * `surface_level`), or a `worldgen/density_function` entry the noise settings use
+     * (`minecraft:overworld/offset`, the ore veins'
+     * `minecraft:overworld/ore_vein/toggle`), wherever it is used.
      */
     SoulStr target;
     /**
@@ -14813,7 +14873,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 12
+#define SOUL_SLOTS_MINOR 13
 struct SoulSlots {
     uint32_t size;
     uint16_t major;
@@ -17682,6 +17742,11 @@ struct SoulServices {
 #define SOUL_DENSITY_AXIS_X 1u
 #define SOUL_DENSITY_AXIS_Y 2u
 #define SOUL_DENSITY_AXIS_Z 4u
+
+/**
+ * Since 1.13. Flags of `DensityInstance::flags`.
+ */
+#define SOUL_DENSITY_FLAG_WRAP 1u
 
 /**
  * Limits of hosting.

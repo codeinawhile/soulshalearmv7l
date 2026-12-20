@@ -66,7 +66,8 @@ fn forced_area_decorates_in_vanilla_order() {
 }
 
 /// The pieces of a structure that reach the populate area around its start chunk are listed
-/// once the area is generated: plugin generators keep their own blocks out of them.
+/// once the area is generated, and those that reach the start chunk alone for its terrain
+/// steps: plugin generators keep their own blocks out of them.
 #[test]
 fn populate_areas_list_the_structure_pieces_that_reach_them() {
     let (terrain, info) = overworld(372);
@@ -105,19 +106,36 @@ fn populate_areas_list_the_structure_pieces_that_reach_them() {
         .flat_map(|dx| (-8..=8).map(move |dz| ChunkPos::new(start.x + dx, start.z + dz)))
         .filter_map(|pos| chunks.chunk(pos).cloned())
         .collect();
-    let mut pieces = Vec::new();
-    generator.structure_pieces(start, 1, &[], &Neighbours::new(&mut loaded), &mut pieces);
+    let neighbours = Neighbours::new(&mut loaded);
     // Scattered features settle their height when they are placed: compare the columns.
-    let mut pieces: Vec<[i32; 4]> = pieces
-        .iter()
-        .map(|(min, max)| [min.x, min.z, max.x, max.z])
-        .collect();
-    pieces.sort_unstable();
+    let columns = |radius: u32| {
+        let mut pieces = Vec::new();
+        generator.structure_pieces(start, radius, &[], &neighbours, &mut pieces);
+        let mut columns: Vec<[i32; 4]> = pieces
+            .iter()
+            .map(|(min, max)| [min.x, min.z, max.x, max.z])
+            .collect();
+        columns.sort_unstable();
+        columns
+    };
+    let pieces = columns(1);
     expected.sort_unstable();
     assert_ne!(expected, [] as [[i32; 4]; 0]);
     assert!(
         expected.iter().all(|b| pieces.binary_search(b).is_ok()),
         "{expected:?} not all in {pieces:?}"
+    );
+    let (min_x, min_z) = (start.x * 16, start.z * 16);
+    let in_chunk =
+        |b: &[i32; 4]| b[0] <= min_x + 15 && b[2] >= min_x && b[1] <= min_z + 15 && b[3] >= min_z;
+    let own = columns(0);
+    assert!(own.iter().all(in_chunk), "{own:?} outside {start:?}");
+    assert!(
+        expected
+            .iter()
+            .filter(|b| in_chunk(b))
+            .all(|b| own.binary_search(b).is_ok()),
+        "{expected:?} reaching {start:?} not all in {own:?}"
     );
 }
 

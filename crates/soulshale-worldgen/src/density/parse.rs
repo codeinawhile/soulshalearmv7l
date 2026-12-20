@@ -170,6 +170,15 @@ impl<'a> DensityParser<'a> {
         Ok(function)
     }
 
+    /// The value of the registry entry `id` (what a reference to it stands for).
+    pub fn entry(&mut self, id: &str) -> Result<DensityFunction, Error> {
+        let reference = self.reference(id)?;
+        Ok(match reference.kind() {
+            Kind::Reference(holder) => holder.value.clone(),
+            _ => reference,
+        })
+    }
+
     /// A `worldgen/noise` holder (`NormalNoise.CODEC`); only registry references are supported,
     /// since Vanilla can only instantiate noises with a registry key.
     fn noise(&mut self, json: &Value) -> Result<NoiseRef, Error> {

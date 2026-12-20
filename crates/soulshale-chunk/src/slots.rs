@@ -863,15 +863,31 @@ pub struct BuiltInChanges {
     pub densities: Vec<PluginDensity>,
     /// Rules for the placed features of the features step, in order.
     pub features: Vec<FeatureRule>,
-    /// The per-chunk factors of the feature rules that have one ([`FeatureRule::factor`]).
+    /// The per-chunk factors of the feature and carver rules that have one
+    /// ([`FeatureRule::factor`], [`CarverRule::factor`]).
     pub feature_factors: Option<Arc<dyn FeatureFactors>>,
+    /// Rules for the carvers of the carvers step, in order.
+    pub carvers: Vec<CarverRule>,
 }
 
 impl BuiltInChanges {
     /// Whether it changes nothing.
     pub fn is_empty(&self) -> bool {
-        self.densities.is_empty() && self.features.is_empty()
+        self.densities.is_empty() && self.features.is_empty() && self.carvers.is_empty()
     }
+}
+
+/// How often the carvers step starts the carvers a key or tag names
+/// ([`BuiltInChanges::carvers`]); a later rule overrides an earlier one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CarverRule {
+    /// A `worldgen/carver` key (`minecraft:cave`) or `#` and a tag of them.
+    pub carver: String,
+    /// Its start probability compared to Vanilla: 0 never, 1 Vanilla's, 2 twice as often.
+    pub scale: f32,
+    /// The index of the per-chunk factor ([`FeatureFactors`]) of the chunk a carver starts in
+    /// that the scale is multiplied by; `None`: the scale holds everywhere.
+    pub factor: Option<u32>,
 }
 
 /// How often the features step places the placed features a key or tag names
@@ -912,6 +928,10 @@ pub struct PluginDensity {
     pub max: f32,
     /// The axes its value depends on: bit 1 X, 2 Y, 4 Z.
     pub axes: u8,
+    /// Whether it wraps what it replaces: its source gets the replaced function's values at
+    /// the points it samples and returns its own. Its values then lie within its bounds or the
+    /// replaced function's, and depend on the axes of both.
+    pub wraps: bool,
     /// Computes its values.
     pub source: Arc<dyn DensitySource>,
 }
@@ -920,8 +940,9 @@ pub struct PluginDensity {
 pub trait DensitySource: Send + Sync + std::fmt::Debug {
     /// Writes the values at `count` points per axis (X, Y, Z) from the block `min` in steps of
     /// `step` blocks to `out`, Y fastest, then X, then Z. Each value is a pure function of its
-    /// position. When the plugin fails, `out` holds anything and its world's generator fails
-    /// ([`ChunkGenerator::failed`]).
+    /// position (and, when it wraps ([`PluginDensity::wraps`]), of the replaced function's
+    /// value there, which `out` holds on entry). When the plugin fails, `out` holds anything
+    /// and its world's generator fails ([`ChunkGenerator::failed`]).
     fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]);
 }
 

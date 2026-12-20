@@ -44,8 +44,10 @@ In the populate step, `GenChunkView::structures()` lists the boxes (lowest and h
 the structure pieces that reach the area, also in its chunks whose structures the server
 places later, so a generator can keep its trees and rocks out of villages and outposts
 (`soulshale.slots` 1.12). A piece that settles on the ground only when it is placed (a temple,
-an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. It
-is empty in other steps and without the built-in structures.
+an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. In
+the terrain steps (noise, surface, bedrock, caves) it lists the pieces that reach the chunk, so
+a generator shaping caves or riverbeds there can keep its distance too (`soulshale.slots` 1.13).
+It is empty in the biome step and without the built-in structures.
 
 ```rust
 slots::Generator::named("lands").biomes_at().population().register(|world| {
@@ -63,9 +65,13 @@ A generator that keeps the server's terrain steps can still shape the terrain an
 `<plugin>:<name>`, and a generator registered with `.densities()` names in
 `ChunkGenerator::densities` which density functions of the world's noise settings its types
 replace, as (target, type) pairs. A target is a noise router field (`final_density`, `depth`,
-`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`) or a
-`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`), which is then replaced
-wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
+`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`), a field
+of the aquifers (`barrier`, `fluid_level_floodedness`, `fluid_level_spread`, `lava`,
+`exclusion`, `surface_level`: where caves fill with water or lava and how high;
+`soulshale.slots` 1.13) or a
+`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`, the caves'
+`minecraft:overworld/caves/noodle`, the ore veins' `minecraft:overworld/ore_vein/toggle`), which
+is then replaced wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
 caves, aquifers, ore veins, surface rules, carvers, structure heights and their terrain
 adaptation, `/locate` and the spawn search.
 
@@ -88,6 +94,24 @@ slots::Generator::named("lands").densities().register(|world| {
 // In Lands: fn densities(&self) -> Vec<(String, String)> {
 //     vec![("minecraft:overworld/continents".into(), "lands:height".into())]
 // }
+```
+
+A density function can also wrap the function it replaces instead of computing it anew
+(`Density::new(f, min, max).wrapping()`, `soulshale.slots` 1.13): `sample` then finds the
+replaced function's values at the grid's points in `out` and writes its own in their place.
+Returning them unchanged keeps the built-in terrain block for block; taking the minimum with
+its own value carves (`minecraft:overworld/caves/entrances`), the maximum fills
+(`minecraft:overworld/caves/pillars`), a factor scales noodle or spaghetti caves where the
+generator wants more or fewer of them. `min` and `max` then bound only the values it writes in
+place of its input: the server widens them by the replaced function's bounds and adds that
+function's axes to its own.
+
+```rust
+slots::density_function("caverns", |world| {
+    Ok(Density::new(Caverns::new(world.seed()), -1.0, -1.0).wrapping())
+})?;
+// In Caverns::sample: out[i] = out[i].min(self.carve(point)) where a cavern lies.
+// In Lands::densities: ("minecraft:overworld/caves/entrances".into(), "lands:caverns".into())
 ```
 
 ### Feature rules
@@ -127,6 +151,29 @@ fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
 fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
     out[0] = if self.lowland(chunk_x, chunk_z) { 2.0 } else { 0.5 };
     Ok(())
+}
+```
+
+### Carver rules
+
+A generator that keeps the server's carvers step can change how often its carvers start
+(`soulshale.slots` 1.13): registered with `.carver_rules()`, it returns from
+`ChunkGenerator::carver_rules` (carver, scale, factor) rules for its world. The carver is a
+`worldgen/carver` key as the biomes list it (`minecraft:cave`, `minecraft:canyon`) or `#` and
+a tag of them; its start probability in a chunk is multiplied by the scale, 0 to 64 (0 never,
+1 keeps Vanilla's carving block for block, 2 twice as often). With a factor index, the scale is
+also multiplied by that factor of `ChunkGenerator::feature_factors` for the chunk the carver
+starts in, so a whole tunnel or ravine follows the region it starts in; the factors are asked
+once per such chunk. A later rule overrides an earlier one; an unknown key or tag or a scale
+out of range stops the world from starting.
+
+```rust
+// In Lands: no ravines, and caves only where the region wants them.
+fn carver_rules(&self) -> Vec<(String, f32, Option<u32>)> {
+    vec![
+        ("minecraft:canyon".into(), 0.0, None),
+        ("minecraft:cave".into(), 1.0, Some(1)),
+    ]
 }
 ```
 

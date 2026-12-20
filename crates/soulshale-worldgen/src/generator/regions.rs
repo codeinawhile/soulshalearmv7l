@@ -1,11 +1,16 @@
 //! The `WorldGenRegion`s a generator hands to features and structure pieces, and the features
-//! stage that runs in them.
+//! stage that runs in them; the plugin rules for features and carvers.
+
+use std::sync::Arc;
 
 use soulshale_base::{BlockPos, ChunkPos};
-use soulshale_chunk::slots::StructureHook;
+use soulshale_chunk::slots::{CarverRule, FeatureFactors, StructureHook};
 use soulshale_data::block::BlockState;
+use soulshale_datapack::LoadedPacks;
 
 use super::{FeatureSteps, TerrainGenerator};
+use crate::Error;
+use crate::carver::CarverRules;
 use crate::feature::WorldGenRegion;
 use crate::feature::region::FarBlocks;
 use crate::proto::ProtoChunk;
@@ -17,6 +22,20 @@ impl TerrainGenerator {
     /// ([`FeatureSet::apply_rules`](crate::feature::FeatureSet::apply_rules)).
     pub fn features_mut(&mut self) -> &mut crate::feature::FeatureSet {
         &mut self.features
+    }
+
+    /// Makes the carvers that `rules` name start as often as their scale says, times the
+    /// per-chunk factor of `factors` a rule names in the chunk a carver starts in, a later
+    /// rule overriding an earlier one ([`CarverRules::new`]).
+    pub fn apply_carver_rules(
+        &mut self,
+        packs: &LoadedPacks,
+        rules: &[CarverRule],
+        factors: Option<Arc<dyn FeatureFactors>>,
+    ) -> Result<(), Error> {
+        let rules = CarverRules::new(&self.carvers, packs, rules, factors)?;
+        self.carver_plans.set_rules(rules);
+        Ok(())
     }
 
     /// The `WorldGenRegion` of the features stage over `chunks` (3×3, row-major, `dz` outer),
