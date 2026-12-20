@@ -351,7 +351,7 @@ pub fn execute(
         | CommandId::TimeAdd
         | CommandId::TimePause
         | CommandId::TimeResume
-        | CommandId::TimeRate => time(source, global, parsed),
+        | CommandId::TimeRate => time(source, (global, env.level_ref(source.world)), parsed),
         CommandId::GameRuleQuery(index) => Ok(survival::game_rule_query(
             source,
             global,
@@ -364,7 +364,8 @@ pub fn execute(
                 (None, Some(i)) => *i,
                 (None, None) => return Err(missing("value")),
             };
-            survival::game_rule_set(source, global, env.frame, rule, value)
+            let level = env.level_ref(source.world);
+            survival::game_rule_set(source, (global, level), env.frame, rule, value)
         }
         CommandId::KillSelf | CommandId::KillTargets => {
             let victims = if parsed.command == CommandId::KillSelf {
@@ -519,7 +520,10 @@ fn execute_other(
             super::world_cmd::spawn_point(&targets, &parsed.args, source, env)
         }
         CommandId::DifficultyQuery => Ok(super::world_cmd::difficulty_query(source, global)),
-        CommandId::DifficultySet(id) => super::world_cmd::difficulty_set(source, global, id),
+        CommandId::DifficultySet(id) => {
+            let level = env.level_ref(source.world);
+            super::world_cmd::difficulty_set(source, (global, level), id)
+        }
         CommandId::DefaultGameMode => {
             super::world_cmd::default_game_mode(&parsed.args, source, env)
         }
@@ -604,7 +608,7 @@ fn teleport(
 /// The `time` commands of `execute`.
 fn time(
     source: &CommandSource,
-    global: &crate::Parts<'_>,
+    (global, level): (&crate::Parts<'_>, Option<&soulshale_game::level::Level>),
     parsed: &Parsed<CommandId>,
 ) -> Result<i32, CommandError> {
     let clock = survival::clock(
@@ -629,18 +633,18 @@ fn time(
         }
         CommandId::TimeSet => {
             let time = parsed.args.time("time").ok_or_else(|| missing("time"))?;
-            survival::time_set(source, global, clock, *time)
+            survival::time_set(source, (global, level), clock, *time)
         }
         CommandId::TimeSetMarker => {
             let marker = parsed
                 .args
                 .identifier("timemarker")
                 .ok_or_else(|| missing("timemarker"))?;
-            survival::time_set_marker(source, global, clock, marker)
+            survival::time_set_marker(source, (global, level), clock, marker)
         }
         CommandId::TimeAdd => {
             let time = parsed.args.time("time").ok_or_else(|| missing("time"))?;
-            Ok(survival::time_add(source, global, clock, *time))
+            Ok(survival::time_add(source, (global, level), clock, *time))
         }
         CommandId::TimePause => survival::time_pause(source, global, clock, true),
         CommandId::TimeResume => survival::time_pause(source, global, clock, false),

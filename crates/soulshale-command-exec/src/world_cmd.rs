@@ -247,7 +247,7 @@ fn wrap_degrees(v: f32) -> f32 {
 /// spawn and the clients (`/setworldspawn`, plugins' `world_set_spawn`).
 pub fn set_respawn(
     global: &Parts<'_>,
-    frame: &dyn crate::CommandFrame,
+    (frame, level): (&dyn crate::CommandFrame, Option<&Level>),
     dimension: &str,
     pos: BlockPos,
     yaw: f32,
@@ -294,6 +294,7 @@ pub fn set_respawn(
                 .dimensions
                 .world(dimension)
                 .unwrap_or(WorldId(0)),
+            level,
             &mut ev,
         );
     }
@@ -332,7 +333,8 @@ pub fn set_world_spawn(
     let (yaw, pitch) = (wrap_degrees(yaw), pitch.clamp(-90.0, 90.0));
     let dimension = dimension_name(env.global, source.world);
     let global = env.global;
-    set_respawn(global, env.frame, dimension, pos, yaw, pitch);
+    let level = env.level_ref(source.world);
+    set_respawn(global, (env.frame, level), dimension, pos, yaw, pitch);
     source.send_success(
         global,
         Component::translatable_args(
@@ -433,7 +435,7 @@ pub fn difficulty_query(source: &CommandSource, global: &Parts<'_>) -> i32 {
 /// `DifficultyCommand.setDifficulty` (`MinecraftServer.setDifficulty(difficulty, true)`).
 pub fn difficulty_set(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     id: u8,
 ) -> Result<i32, CommandError> {
     let difficulty = Difficulty::from_id(i32::from(id));
@@ -466,7 +468,7 @@ pub fn difficulty_set(
             player,
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::DifficultyChange)
         };
-        source.frame.fire_event(source.world, &mut ev);
+        source.frame.fire_event(source.world, level, &mut ev);
     }
     source.send_success(
         global,

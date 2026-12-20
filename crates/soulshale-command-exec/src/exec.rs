@@ -127,7 +127,12 @@ pub fn enforce_game_mode(
     target: &Target,
     mode: GameMode,
 ) -> bool {
-    if target.game_mode == mode || !frame.game_mode_change(target.uuid, target.game_mode, mode) {
+    if target.game_mode == mode {
+        return false;
+    }
+    // A target of this level: its handlers read the player there.
+    let at = target.entity.is_some().then_some((&*level, target.world));
+    if !frame.game_mode_change(at, target.uuid, target.game_mode, mode) {
         return false;
     }
     apply_approved_game_mode(level, global, frame, target, mode)

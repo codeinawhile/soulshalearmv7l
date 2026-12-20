@@ -794,6 +794,7 @@ fn send_vanilla_error(
 /// Vanilla's error lines.
 fn command_failed(
     source: &CommandSource,
+    at: Option<(&soulshale_game::level::Level, WorldId)>,
     global: &Parts<'_>,
     error: &CommandError,
     command: &str,
@@ -807,7 +808,7 @@ fn command_failed(
     }
     match source
         .frame
-        .unknown_command(source.uuid(), command, &error_message(error))
+        .unknown_command(at, source.uuid(), command, &error_message(error))
     {
         Message::Vanilla => send_error(source, global, error, command),
         Message::Hidden => {}
@@ -1006,7 +1007,10 @@ pub fn finish_player_command(
             };
             run_line(&mut env, line, source);
         }
-        Err(e) => command_failed(&source, global, &e, &command, || unknown),
+        Err(e) => {
+            let at = Some((&*env.level, world));
+            command_failed(&source, at, global, &e, &command, || unknown);
+        }
     }
     command_spam(env.level.entities.player_mut(id)?, global, uuid)
 }
@@ -1350,7 +1354,8 @@ fn run_server_command_at(
                         .next()
                         .is_none()
                 };
-                command_failed(&source, global, &e, command, unknown);
+                let at = Some((world.level(), world.id()));
+                command_failed(&source, at, global, &e, command, unknown);
                 return;
             }
             log::warn!("{}", world.frame().console_text(&error_message(&e)));

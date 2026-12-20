@@ -124,12 +124,20 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Whether a plugin listens to the event `kind` (`soulshale_abi::events::event`).
     fn wants_event(&self, kind: u32) -> bool;
 
-    /// Fires a game event of a command on `world` to the plugins.
-    fn fire_event(&self, world: WorldId, event: &mut soulshale_game::hooks::Event);
+    /// Fires a game event of a command on `world` to the plugins; `level` is that world's
+    /// level when the command has it at hand: the handlers read it.
+    fn fire_event(
+        &self,
+        world: WorldId,
+        level: Option<&Level>,
+        event: &mut soulshale_game::hooks::Event,
+    );
 
-    /// Bukkit's `PlayerGameModeChangeEvent`: whether the change may happen.
+    /// Bukkit's `PlayerGameModeChangeEvent`: whether the change may happen. `at`: the
+    /// player's level and world when the command has it at hand (the handlers read it).
     fn game_mode_change(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: u128,
         from: soulshale_config::GameMode,
         to: soulshale_config::GameMode,
@@ -139,9 +147,11 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// player.
     fn player_kick(&self, world: WorldId, player: u128, reason: Component) -> Option<Component>;
 
-    /// Bukkit's `UnknownCommandEvent`.
+    /// Bukkit's `UnknownCommandEvent`; `at`: the level and world the command runs in, which
+    /// the handlers read.
     fn unknown_command(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: Option<u128>,
         command: &str,
         message: &Component,

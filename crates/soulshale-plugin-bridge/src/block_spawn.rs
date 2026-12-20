@@ -140,7 +140,7 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
     if id == WorldId(0) {
         soulshale_command_exec::world_cmd::set_respawn(
             &w.1.parts(),
-            w.0.frame(),
+            (w.0.frame(), Some(w.0.level())),
             dimension,
             block,
             yaw,

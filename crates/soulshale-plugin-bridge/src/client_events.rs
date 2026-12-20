@@ -137,9 +137,10 @@ pub fn server_command<'a>(
 pub use soulshale_command_exec::UnknownCommand as UnknownCommandMessage;
 
 /// Bukkit's `UnknownCommandEvent` (`UNKNOWN_COMMAND`) for a command no command of the tree
-/// matched, with Vanilla's error `message`.
+/// matched, with Vanilla's error `message`; `world` is the command's world for the handlers.
 pub fn unknown_command(
     global: &dyn PluginFrame,
+    world: Option<&mut dyn soulshale_plugin_host::api::World>,
     player: Option<u128>,
     command: &str,
     message: &Component,
@@ -157,7 +158,7 @@ pub fn unknown_command(
         text: &json,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    host.game_event(world, &mut ev);
     match ev.text_out {
         None => UnknownCommandMessage::Vanilla,
         Some(text) if is_empty(&text) => UnknownCommandMessage::Hidden,
