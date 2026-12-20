@@ -54,8 +54,12 @@ pub trait Handover: Send + Sync {
         whole: bool,
         f: &mut dyn FnMut(&mut dyn api::World, bool),
     ) -> Result<(), soulshale_handover::Refused>;
-    /// The index of the loaded world that holds `entity` now.
+    /// The index of the loaded world that holds `entity` now, when the server knows it without
+    /// asking the worlds (an online player); `None` otherwise. The gate then asks the worlds
+    /// themselves ([`Handover::worlds`]) and makes the call in the same handover.
     fn entity_world(&self, entity: u128) -> Option<u32>;
+    /// The indices of the loaded worlds.
+    fn worlds(&self, out: &mut dyn FnMut(u32));
     /// Runs `f` while this thread holds `world`, its own: the waits inside `f` (for another
     /// world, a plugin's lock) lend it to the threads that wait for it, so no wait cycle can
     /// form.

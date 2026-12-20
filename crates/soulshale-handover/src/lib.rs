@@ -19,7 +19,10 @@
 //!   answering, and A waiting for B while B waits for A, a chain A → B → C → A, a plugin lock
 //!   held by a thread that waits for a world, all resolve. A synchronous chunk load that cannot
 //!   lend its world declines the requests of the generator threads it waits for
-//!   ([`as_generator`], [`Refused::Generator`]) instead of waiting for them forever.
+//!   ([`as_generator`], [`Refused::Generator`]) instead of waiting for them forever. A request
+//!   for more than a waiting owner can lend (the whole world while it holds the view of a
+//!   step) from a thread that owner waits for, directly or through others' waits (a ring of
+//!   worlds), is declined the same way ([`Refused::Cycle`]).
 //! - **Diagnostics.** A wait over [`LOG_AFTER`] is logged at debug level with its kind and
 //!   world; one over [`REPORT_AFTER`] is reported as a warning with the whole chain of waits.
 //!
@@ -63,6 +66,10 @@ pub enum Refused {
     /// The owner waits for a synchronous chunk load this generator thread makes and cannot
     /// lend the world at the moment.
     Generator,
+    /// The owner waits for this thread through a chain of other threads' waits (worlds that
+    /// wait for each other in a ring) and has no free view of the world that can make the
+    /// call: waiting would close a cycle.
+    Cycle,
     /// This thread uses the world already (a call inside a call on it) or owns it and is not
     /// at a point where it may lend it.
     Reentrant,

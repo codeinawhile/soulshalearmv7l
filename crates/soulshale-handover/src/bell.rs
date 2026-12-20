@@ -22,8 +22,19 @@ pub(crate) struct Doorbell {
     sleep: Sleep,
     /// The thread's name, for the wait chains.
     thread: String,
-    /// What the thread waits for while it sleeps in a wait, for the wait chains.
-    waiting: Mutex<Option<(Wait, Option<Target>)>>,
+    /// What the thread waits for while it sleeps in a wait (and the token of the lock holder
+    /// it waits for), for the wait chains; from the start of a wait whose target or holder is
+    /// known.
+    waiting: Mutex<Option<Waiting>>,
+}
+
+/// What a thread waits for, in [`Doorbell::waiting`].
+#[derive(Clone, Debug)]
+struct Waiting {
+    wait: Wait,
+    target: Option<Target>,
+    /// The token of the lock holder the thread waits for.
+    holder: Option<u64>,
 }
 
 /// Whom a waiting thread waits for, for the wait chains.
@@ -155,7 +166,7 @@ pub(crate) fn wait_for<R>(
     waiting_for: Option<u64>,
     mut check: impl FnMut() -> Check<R>,
 ) -> R {
-    let mut watch = Watch::new(wait, target);
+    let mut watch = Watch::new(wait, target, waiting_for);
     let bell = Arc::clone(&watch.bell);
     loop {
         // A ring after `listen` ends the sleep below; whatever rang before it (a request, a
@@ -187,7 +198,7 @@ pub struct PollingWait(Watch);
 impl PollingWait {
     /// A wait of this kind starts.
     pub fn new(wait: Wait) -> PollingWait {
-        PollingWait(Watch::new(wait, None))
+        PollingWait(Watch::new(wait, None, None))
     }
 
     /// Before a sleep of the wait.
@@ -205,16 +216,29 @@ struct Watch {
     bell: Arc<Doorbell>,
     wait: Wait,
     target: Option<Target>,
+    holder: Option<u64>,
     since: Option<Instant>,
     reported: bool,
 }
 
 impl Watch {
-    fn new(wait: Wait, target: Option<Target>) -> Watch {
+    /// A wait for `target` or the lock holder `holder` shows in the wait chains from its
+    /// start: a request it declines because it would close a cycle ([`waited_for`]) must see
+    /// it before this thread first sleeps.
+    fn new(wait: Wait, target: Option<Target>, holder: Option<u64>) -> Watch {
+        let bell = bell();
+        if target.is_some() || holder.is_some() {
+            *lock(&bell.waiting) = Some(Waiting {
+                wait,
+                target: target.clone(),
+                holder,
+            });
+        }
         Watch {
-            bell: bell(),
+            bell,
             wait,
             target,
+            holder,
             since: None,
             reported: false,
         }
@@ -224,7 +248,11 @@ impl Watch {
     fn sleeping(&mut self) {
         let at = now();
         let since = *self.since.get_or_insert_with(|| {
-            *lock(&self.bell.waiting) = Some((self.wait, self.target.clone()));
+            *lock(&self.bell.waiting) = Some(Waiting {
+                wait: self.wait,
+                target: self.target.clone(),
+                holder: self.holder,
+            });
             at
         });
         if !self.reported && at.duration_since(since) >= REPORT_AFTER {
@@ -237,6 +265,9 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         let Some(since) = self.since else {
+            if self.target.is_some() || self.holder.is_some() {
+                *lock(&self.bell.waiting) = None;
+            }
             return;
         };
         *lock(&self.bell.waiting) = None;
@@ -276,7 +307,7 @@ fn chain(start: &Arc<Doorbell>) -> String {
         }
         seen.push(std::ptr::from_ref(&*at));
         let waiting = lock(&at.waiting).clone();
-        let Some((wait, target)) = waiting else {
+        let Some(Waiting { wait, target, .. }) = waiting else {
             let _ = write!(out, "'{}' runs", at.thread);
             break;
         };
@@ -298,4 +329,37 @@ fn chain(start: &Arc<Doorbell>) -> String {
         out.push_str(" → ");
     }
     out
+}
+
+/// The tokens of the threads the thread of `start` waits for, directly or through their own
+/// waits, as far as the wait chain reaches (the holder of a lock one of them waits for ends
+/// it): a request of one of these threads for a world `start` cannot lend now waits for
+/// `start`'s own wait, so it would close a cycle.
+pub(crate) fn waited_for(start: &Arc<Doorbell>) -> Vec<u64> {
+    let mut ranks = Vec::new();
+    let mut at = Arc::clone(start);
+    loop {
+        let Some(Waiting { target, holder, .. }) = lock(&at.waiting).clone() else {
+            break;
+        };
+        if let Some(holder) = holder
+            && !ranks.contains(&holder)
+        {
+            ranks.push(holder);
+        }
+        let next = match target {
+            Some(Target::Thread(bell)) => bell,
+            Some(Target::World(core)) => match core.holder() {
+                Some(holder) => holder,
+                None => break,
+            },
+            None => break,
+        };
+        if next.rank == start.rank || ranks.contains(&next.rank) {
+            break;
+        }
+        ranks.push(next.rank);
+        at = next;
+    }
+    ranks
 }

@@ -16,9 +16,9 @@ pub(crate) struct CallCtx<'w, 'p> {
     pub(crate) worlds: Option<&'w mut dyn GlobalWorlds>,
     exclusive: bool,
     pub(crate) allow_transfer: bool,
-    /// Whether this callback wrote into a world it reached through a handover: its reads of
-    /// other worlds then go to their owners too, so it reads its own writes.
-    pub(crate) handed: bool,
+    /// The worlds this callback wrote into through a handover: its reads of their players then
+    /// go to their owners too, so it reads its own writes.
+    handed: Handed,
     /// Whether this is a call through a thread's context outside every callback
     /// ([`thread_ctx`]).
     pub(crate) thread: bool,
@@ -35,7 +35,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             worlds: None,
             exclusive: false,
             allow_transfer: false,
-            handed: false,
+            handed: Handed(0),
             thread: false,
             plugin,
             serial: next_serial(),
@@ -50,6 +50,16 @@ impl<'w, 'p> CallCtx<'w, 'p> {
         ctx
     }
 
+    /// Records that this callback wrote into world `index` through a handover.
+    pub(crate) fn hand_into(&mut self, index: u32) {
+        self.handed.0 |= Handed::bit(index);
+    }
+
+    /// The worlds this callback wrote into through a handover.
+    pub(crate) fn handed_worlds(&self) -> Handed {
+        self.handed
+    }
+
     /// A context of the global owner, with every loaded world.
     pub(crate) fn global(worlds: &'w mut dyn GlobalWorlds, plugin: &'p Plugin) -> Self {
         CallCtx {
@@ -57,7 +67,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             worlds: Some(worlds),
             exclusive: true,
             allow_transfer: false,
-            handed: false,
+            handed: Handed(0),
             thread: false,
             plugin,
             serial: next_serial(),
@@ -106,6 +116,22 @@ impl Drop for CallCtx<'_, '_> {
                 live.swap_remove(i);
             }
         });
+    }
+}
+
+/// Worlds a callback wrote into through a handover, one bit per world index (the last bit
+/// for every index from 63 on).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Handed(u64);
+
+impl Handed {
+    fn bit(index: u32) -> u64 {
+        1 << index.min(63)
+    }
+
+    /// Whether world `index` is one of them.
+    pub(crate) fn contains(self, index: u32) -> bool {
+        self.0 & Handed::bit(index) != 0
     }
 }
 

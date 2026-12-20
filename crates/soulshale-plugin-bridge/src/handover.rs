@@ -3,9 +3,8 @@
 //! and the world's owner lends the world at its next safe point
 //! (`docs/architecture/plugin-world-access.md`).
 
-use soulshale_abi::Uuid;
 use soulshale_handover::Refused;
-use soulshale_plugin_host::api::{Subject, World};
+use soulshale_plugin_host::api::World;
 use soulshale_plugin_host::{Handover, ServerHost};
 use soulshale_server_state::WorldId;
 
@@ -43,22 +42,17 @@ impl Handover for Services {
     }
 
     fn entity_world(&self, entity: u128) -> Option<u32> {
-        if let Some(world) = self.player_world(entity) {
-            return Some(world);
+        // No index of all entities: the gate asks the worlds themselves in the handover that
+        // makes the call.
+        self.player_world(entity)
+    }
+
+    fn worlds(&self, out: &mut dyn FnMut(u32)) {
+        if let Some(frame) = self.frame.upgrade() {
+            for id in frame.parts().world.dimensions.worlds() {
+                out(u32::from(id.0));
+            }
         }
-        // No index of all entities: the loaded worlds are asked one after another, each lent
-        // at its owner's next safe point (later calls on the one that has it use the lease).
-        let frame = self.frame.upgrade()?;
-        let subject = Subject::Entity(Uuid::from_u128(entity));
-        let worlds: Vec<WorldId> = frame.parts().world.dimensions.worlds().collect();
-        worlds.into_iter().find_map(|id| {
-            let index = u32::from(id.0);
-            let slot = self.slot(index)?;
-            slot.handover
-                .call(false, |world, _| world.owns(&subject))
-                .is_ok_and(|owns| owns)
-                .then_some(index)
-        })
     }
 
     fn hold(&self, world: &mut dyn World, f: &mut dyn FnMut()) {

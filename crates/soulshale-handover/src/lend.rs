@@ -150,6 +150,9 @@ const CLOSED: u8 = 3;
 
 /// The owner waits for a chunk load the calling generator makes ([`Refused::Generator`]).
 const DECLINED_LOAD: u8 = 4;
+/// The owner waits for the caller through a chain of waits and cannot lend what it needs
+/// ([`Refused::Cycle`]).
+const DECLINED_CYCLE: u8 = 5;
 
 /// [`Request::lease`], low bits: the caller is inside a call on the world.
 const IN_CALL: u64 = 0;
@@ -329,8 +332,8 @@ fn held(core: &Arc<Core>) -> Option<*const Frame> {
 /// requests a wait cannot serve without waiting for them forever: those for a world this
 /// thread owns but cannot lend them now (no free frame, or only the view of a step for a call
 /// that needs the whole world), from the thread it waits for (`waiting_for`, the holder of a
-/// lock) or, in a synchronous chunk load, from generator threads. Returns whether it answered
-/// any request.
+/// lock), from a thread it waits for through a chain of waits ([`bell::waited_for`]) or, in a
+/// synchronous chunk load, from generator threads. Returns whether it answered any request.
 pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
     let mut served = false;
     let count = local(|l| l.holds.borrow().len()).unwrap_or(0);
@@ -344,15 +347,20 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
             served |= serve_frame(frame);
         }
     }
+    let owned: Vec<Arc<Core>> = local(|l| {
+        let owned = l.owned.borrow();
+        owned
+            .iter()
+            .filter(|core| core.pending.load(Ordering::Relaxed))
+            .cloned()
+            .collect()
+    })
+    .unwrap_or_default();
     let chunks = wait == Wait::ChunkLoad;
-    if !chunks && waiting_for.is_none() {
-        return served;
-    }
-    let owned = local(|l| l.owned.borrow().clone()).unwrap_or_default();
+    // Walked once, outside the slots' locks, and only when a request waits that this thread
+    // cannot serve now.
+    let mut chain: Option<Vec<u64>> = None;
     for core in owned {
-        if !core.pending.load(Ordering::Relaxed) {
-            continue;
-        }
         // What a free frame of this thread lends of the world (whole or not), if any.
         let lends = held(&core).and_then(|frame| {
             // SAFETY: a registered frame is alive (module docs, point 1).
@@ -362,13 +370,23 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
         if lends == Some(true) {
             continue;
         }
-        let blocks = |r: &Request| {
-            (lends.is_none() || r.whole)
-                && ((chunks && r.generator) || Some(r.caller.rank) == waiting_for)
+        let chain = chain.get_or_insert_with(|| bell::waited_for(&bell::bell()));
+        let declines = |r: &Request| {
+            if !(lends.is_none() || r.whole) {
+                return None;
+            }
+            if chunks && r.generator {
+                Some(DECLINED_LOAD)
+            } else if Some(r.caller.rank) == waiting_for {
+                Some(DECLINED)
+            } else if chain.contains(&r.caller.rank) {
+                Some(DECLINED_CYCLE)
+            } else {
+                None
+            }
         };
-        while let Some(request) = core.next(blocks) {
-            let generator = chunks && request.generator;
-            answer(&request, if generator { DECLINED_LOAD } else { DECLINED });
+        while let Some(request) = core.next(|r| declines(r).is_some()) {
+            answer(&request, declines(&request).unwrap_or(DECLINED_CYCLE));
             served = true;
         }
     }
@@ -701,6 +719,7 @@ impl<L: Lend> Slot<L> {
                 }
                 DECLINED => return Err(Refused::LockHolder),
                 DECLINED_LOAD => return Err(Refused::Generator),
+                DECLINED_CYCLE => return Err(Refused::Cycle),
                 CLOSED => return Err(Refused::Closed),
                 _ => {}
             }
