@@ -386,6 +386,12 @@ pub trait WorldPorts {
     /// The world's game state to change, with the frame next to it.
     fn level_and_frame(&mut self) -> (&mut Level, &dyn CommandFrame);
 
+    /// Runs `f` with the frame while the command does not use this world (an event before
+    /// it runs): the plugin calls of this thread that `f` causes reach the world at once.
+    fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
+        f(self.frame());
+    }
+
     /// The world's entities.
     fn entities(&self) -> &Entities {
         &self.level().entities

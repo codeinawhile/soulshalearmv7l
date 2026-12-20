@@ -10,7 +10,9 @@ use soulshale_platform::time::Duration;
 
 use soulshale_handover::{Slot, Wait, owner_wait_for, thread_token, waker};
 
-use super::{SLOW_READ, Subject, on_owner, on_owner_or_queue, read_on_owner};
+use super::{
+    SLOW_READ, Subject, on_owner, on_owner_or_queue, read_inventory_on_owner, read_on_owner,
+};
 use crate::api::write_behind::{self, QueuedWrite, WriteBehind, keep::CallArgs};
 use crate::api::{self, Caller, Error, Owned, Result, World};
 use crate::context::CallCtx;
@@ -755,6 +757,79 @@ impl Owned for Published {
 }
 
 no_functions!(Published);
+
+/// The view of the world a player travels to before it lands there: its entities do not have
+/// the player, the landing lends only its inventory (a portal's teleport event).
+struct Landing;
+
+impl Owned for Landing {
+    fn handle(&self) -> WorldHandle {
+        WORLD
+    }
+
+    fn owns(&self, subject: &Subject) -> bool {
+        is_player_in(subject, OTHER.index)
+    }
+
+    fn owns_inventory_only(&self, subject: &Subject) -> bool {
+        is_player_in(subject, OTHER.index)
+    }
+
+    fn last_tick(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        if is_player_in(subject, OTHER.index) {
+            visitor(&mut Travelling);
+        }
+    }
+}
+
+no_functions!(Landing);
+
+/// A player between worlds as the world it left published it last.
+struct Travelling;
+
+impl Owned for Travelling {
+    fn handle(&self) -> WorldHandle {
+        WorldHandle {
+            index: OTHER.index,
+            generation: PUBLISHED,
+        }
+    }
+
+    fn owns(&self, subject: &Subject) -> bool {
+        is_player_in(subject, OTHER.index)
+    }
+
+    fn between_worlds(&self) -> bool {
+        true
+    }
+}
+
+no_functions!(Travelling);
+
+/// A player between worlds (in a portal's `PlayerTeleportEvent`, and the `InventoryCloseEvent`
+/// of its arrival): its inventory reads answer from the landing that lends it, its other reads
+/// from what its world published last, never `NOT_FOUND` from a view without it; also after
+/// the callback wrote into the world it left, which no longer has it.
+#[test]
+fn a_player_between_worlds_reads_its_inventory_from_the_landing_and_the_rest_from_its_last_tick() {
+    let (_host, plugin, server) = host();
+    let mut landing = Landing;
+    let mut ctx = CallCtx::new(Some(&mut landing), &plugin);
+    ctx.hand_into(OTHER.index);
+    let player = player_in(OTHER.index);
+    let location = read_on_owner(&mut ctx, &player, |w| {
+        assert_eq!(w.handle().generation, PUBLISHED, "from its last tick");
+        Ok(())
+    });
+    assert!(location.is_ok(), "{location:?}");
+    let inventory = read_inventory_on_owner(&mut ctx, &player, |w| {
+        assert_eq!(w.handle().index, WORLD.index, "from the landing");
+        assert_ne!(w.handle().generation, PUBLISHED, "from the landing");
+        Ok(())
+    });
+    assert!(inventory.is_ok(), "{inventory:?}");
+    assert!(server.asked.lock().expect("asked").is_empty());
+}
 
 /// The third world of its own thread, for the ring.
 const FOURTH: WorldHandle = WorldHandle {

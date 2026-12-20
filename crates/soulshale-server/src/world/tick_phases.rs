@@ -8,7 +8,6 @@ use soulshale_game::level::{Phases, TileRun};
 use soulshale_game::survival::{Difficulty, Rule};
 
 use super::{ServerWorld, TickContext, effective_spawn, tickets};
-use crate::players::WorldBlocks;
 
 impl ServerWorld {
     /// The players' packets, then the plugins' tasks: the first part of [`ServerWorld::tick`].
@@ -137,9 +136,6 @@ impl ServerWorld {
             ctx.global,
             ctx.frame,
             self.id,
-            &mut WorldBlocks {
-                tracker: &*self.survival.tracker,
-            },
             ctx.compute,
             resume,
         );

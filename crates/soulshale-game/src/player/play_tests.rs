@@ -531,9 +531,10 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
     });
     let rules = WorldRules::for_profile(Profile::Balanced);
     let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
-    let mut track = |world: &Level| {
+    let mut track = |world: &mut Level| {
+        let (view, seen) = world.entities.tracking_parts();
         let input = TrackerInput {
-            entities: &world.entities.store,
+            entities: view.store,
             viewers: &viewers,
             chunk_pending: &|_, _| false,
             moved_viewers: &[],
@@ -543,11 +544,11 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
             fork: &inline_fork,
         };
         let mut out = TrackerOutput::default();
-        tracker.update(&input, &mut out);
-        tracker.send_changes(&input, &mut out);
+        tracker.update(&input, seen, &mut out);
+        tracker.send_changes(&input, seen, &mut out);
         out
     };
-    track(&world);
+    track(&mut world);
     let mut sync = crate::player::DataSync::default();
     sync.packed(&world.entities, player);
     let mut level = TestLevel {
@@ -579,12 +580,16 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
     );
     let entity = world.entities.store.get(player).expect("sleeper");
     assert_eq!(entity.pos(), target);
+    let network_id = entity.network_id().0;
     let out = track(world);
     let mut sent = out.messages().iter().filter(|m| m.entity == player);
     let movement = sent
         .find(|m| matches!(m.update, EntityUpdate::Pos { .. }))
         .expect("move");
-    assert_eq!(out.viewers_of(movement, &tracker), &[observer]);
+    assert_eq!(
+        out.viewers_of(movement, world.entities.seen_by()),
+        &[observer]
+    );
     assert!(matches!(
         movement.update,
         EntityUpdate::Pos {
@@ -602,10 +607,10 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
         .find(|m| m.update == EntityUpdate::Data)
         .expect("sleep data");
     for id in [player, observer] {
-        assert!(out.viewers_of(data, &tracker).contains(&id));
+        assert!(out.viewers_of(data, world.entities.seen_by()).contains(&id));
     }
     let packet = sync
-        .changes(&world.entities, player, entity.network_id().0)
+        .changes(&world.entities, player, network_id)
         .expect("pose and bed");
     let mut items = vec![6, 20, 2, 14, 11, 1];
     items.extend_from_slice(&head.as_long().to_be_bytes());

@@ -196,6 +196,7 @@ impl Entities {
         k.primed_tnts.shrink_to_fit();
         k.stuck_arrows.shrink_to_fit();
         self.by_network_id.shrink_to_fit();
+        self.seen_by.release_memory();
     }
 
     /// The specials (end crystals, eyes of ender, …) with their data.

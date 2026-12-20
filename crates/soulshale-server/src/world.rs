@@ -17,7 +17,7 @@ use soulshale_world::tracking::{TrackerOutput, Viewer};
 use crate::chunk_packets::ChunkPackets;
 use crate::compute::Compute;
 use crate::global::Global;
-use crate::players::{FanOut, WorldBlocks, WorldPlayers};
+use crate::players::{FanOut, WorldPlayers};
 use crate::world_updates::WorldUpdates;
 use soulshale_game::level::Fork;
 use tickets::{place_player_tickets, release_center};
@@ -571,7 +571,7 @@ impl ServerWorld {
         &self,
         entity: soulshale_world::entity::EntityId,
     ) -> &[soulshale_world::entity::EntityId] {
-        crate::players::trackers_of(&*self.survival.tracker, &self.level.entities, entity)
+        crate::players::trackers_of(&self.level.entities, entity)
     }
 
     /// The entities of this world.
@@ -874,15 +874,13 @@ impl ServerWorld {
         self.plugin_phase_end(ctx);
         self.players
             .set_waypoint_interval(self.rules.crowd.waypoint_interval);
+        self.close_connections(ctx.global, ctx.frame);
         self.players.tick_connections(
             &mut self.level,
             ctx.tick,
             ctx.global,
             ctx.frame,
             self.id,
-            &mut WorldBlocks {
-                tracker: &*self.survival.tracker,
-            },
             ctx.compute,
         );
         self.plugin_phase_end(ctx);

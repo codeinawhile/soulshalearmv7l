@@ -525,24 +525,9 @@ impl PlayerInventory {
                 ))
     }
 
-    /// `CRAFT_PREPARE` for a 2 × 2 crafting result computed since the last
-    /// [`Self::flush_result_updates`]: plugins may replace it before it is sent.
-    pub fn craft_prepare_event(
-        &mut self,
-        game_data: Option<&soulshale_gamedata::GameData>,
-        hooks: &dyn crate::hooks::GameHooks,
-        player: u128,
-    ) {
-        if let Some(new) =
-            self.craft_prepared(game_data, hooks, crate::hooks::HookWorld::NONE, player)
-        {
-            self.set_craft_prepared(new);
-        }
-    }
-
-    /// The `PrepareItemCraftEvent` of [`Self::craft_prepare_event`] in `world` (whose handlers
-    /// read the grid through this inventory): the result a plugin set, for
-    /// [`Self::set_craft_prepared`].
+    /// `CRAFT_PREPARE` (Bukkit's `PrepareItemCraftEvent`) for a 2 × 2 crafting result computed
+    /// since the last [`Self::flush_result_updates`], in `world` (whose handlers read the grid
+    /// through this inventory): the result a plugin set, for [`Self::set_craft_prepared`].
     pub fn craft_prepared(
         &self,
         game_data: Option<&soulshale_gamedata::GameData>,

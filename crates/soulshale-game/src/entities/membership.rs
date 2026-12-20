@@ -18,10 +18,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use soulshale_protocol::SharedPacket;
-use soulshale_world::entity::EntityId;
+use soulshale_world::entity::{EntityId, EntityStore};
+use soulshale_world::tracking::SeenBy;
 
-use super::Entities;
+use super::{Entities, KindData};
 use crate::level::game_event::Listener;
+use crate::state::PlayerData;
 
 pub(crate) use crate::state::entities::membership::Membership;
 use crate::state::entities::membership::Pending;
@@ -163,6 +165,40 @@ impl Entities {
         let pending = self.membership.pending.get(&id).or_else(ghost)?;
         self.send_spawn(id, pending)
             .then_some(pending.pairing.viewers.as_slice())
+    }
+
+    /// The players `id` is shown to now (`ServerEntity.seenBy`), without sending anything:
+    /// those of the tracker's last update for an entity it tracks, else those it was paired
+    /// with at entry ([`Entities::pair_now`]), else none.
+    pub fn viewers(&self, id: EntityId) -> &[EntityId] {
+        if self.seen_by.tracks(id) {
+            return self.seen_by.get(id);
+        }
+        if self.membership.pending.is_empty() && self.membership.ghosts.is_empty() {
+            return &[];
+        }
+        let ghosts = &self.membership.ghosts;
+        self.membership
+            .pending
+            .get(&id)
+            .or_else(|| ghosts.iter().find(|(g, _)| *g == id).map(|(_, p)| p))
+            .map_or(&[], |p| p.pairing.viewers.as_slice())
+    }
+
+    /// The players each tracked entity is shown to (`seenBy` of the tracker's last update).
+    #[inline]
+    pub fn seen_by(&self) -> &SeenBy {
+        &self.seen_by
+    }
+
+    /// What the world's entity tracker reads of the entities, and their `seenBy`, which only
+    /// it changes.
+    pub fn tracking_parts(&mut self) -> (TrackerView<'_>, &mut SeenBy) {
+        let view = TrackerView {
+            store: &self.store,
+            kinds: &self.kinds,
+        };
+        (view, &mut self.seen_by)
     }
 
     /// Sends the spawn packets of `pending` to its viewers unless they have them; whether
@@ -359,4 +395,21 @@ fn tracked_of(
         pos,
         rot: (unpack(y_rot), unpack(x_rot)),
     })
+}
+
+/// What the world's entity tracker reads of the entities while it changes their `seenBy`
+/// ([`Entities::tracking_parts`]): the store and the players.
+#[derive(Clone, Copy, Debug)]
+pub struct TrackerView<'a> {
+    /// The core store.
+    pub store: &'a EntityStore,
+    kinds: &'a KindData,
+}
+
+impl<'a> TrackerView<'a> {
+    /// The player data of an entity, `None` if it is no (live) player ([`Entities::player`]).
+    #[inline]
+    pub fn player(self, id: EntityId) -> Option<&'a PlayerData> {
+        super::player_in(self.store, self.kinds, id)
+    }
 }

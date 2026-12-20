@@ -23,7 +23,7 @@ mod membership;
 
 pub use access::{Riding, SplitWorld};
 pub use kinds::KindData;
-pub use membership::{EntityCallbacks, Pairing};
+pub use membership::{EntityCallbacks, Pairing, TrackerView};
 
 use crate::state::entities::EntityHooks;
 pub use crate::state::entities::{
@@ -1138,11 +1138,7 @@ impl Entities {
     /// The player data of an entity, `None` if it is no (live) player.
     #[inline]
     pub fn player(&self, id: EntityId) -> Option<&PlayerData> {
-        let loc = self.store.loc(id)?;
-        if loc.kind != ids::PLAYER {
-            return None;
-        }
-        self.kinds.players.get(loc.kind_row)
+        player_in(&self.store, &self.kinds, id)
     }
 
     /// The player data of an entity, mutably.
@@ -1154,6 +1150,20 @@ impl Entities {
         }
         self.kinds.players.get_mut(loc.kind_row)
     }
+}
+
+/// [`Entities::player`] from the store and the kind data.
+#[inline]
+fn player_in<'a>(
+    store: &soulshale_world::entity::EntityStore,
+    kinds: &'a KindData,
+    id: EntityId,
+) -> Option<&'a PlayerData> {
+    let loc = store.loc(id)?;
+    if loc.kind != ids::PLAYER {
+        return None;
+    }
+    kinds.players.get(loc.kind_row)
 }
 
 /// The tick loop's check of an entity in the tick order (`ServerLevel.tick`): players always

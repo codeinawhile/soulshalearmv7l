@@ -102,8 +102,8 @@ pub fn player_values(
     })
 }
 
-/// Runs `visitor` with the player `subject` of another world as published before this world's
-/// tick, when `entities` finds it there.
+/// Runs `visitor` with the player `subject` of another world, or travelling between worlds, as
+/// published before this world's tick, when `entities` finds it there.
 pub(crate) fn visit(
     entities: &Entities,
     subject: &Subject,
@@ -112,8 +112,12 @@ pub(crate) fn visit(
     let Subject::Entity(uuid) = *subject else {
         return;
     };
-    if let Some(values) = entities.elsewhere.values(uuid.to_u128()) {
-        visitor(&mut LastTick { uuid, values });
+    if let Some((values, between_worlds)) = entities.elsewhere.values(uuid.to_u128()) {
+        visitor(&mut LastTick {
+            uuid,
+            values,
+            between_worlds,
+        });
     }
 }
 
@@ -165,6 +169,8 @@ impl api::WorldsRead for Published {
 struct LastTick {
     uuid: Uuid,
     values: PlayerValues,
+    /// The player travels between worlds.
+    between_worlds: bool,
 }
 
 impl Owned for LastTick {
@@ -181,6 +187,10 @@ impl Owned for LastTick {
 
     fn missing_write(&self) -> Error {
         Error::wrong_owner()
+    }
+
+    fn between_worlds(&self) -> bool {
+        self.between_worlds
     }
 }
 
@@ -349,7 +359,11 @@ mod tests {
         let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
         let uuid = soulshale_abi::Uuid::from_u128(1);
         let values = player_values(&level.entities, id, 2, 9).expect("published");
-        let mut last = LastTick { uuid, values };
+        let mut last = LastTick {
+            uuid,
+            values,
+            between_worlds: false,
+        };
         for (i, &p) in PROPS.iter().enumerate() {
             let own = view.get(uuid, p).expect("own world reads it");
             let published = last.get(uuid, p).expect("published");

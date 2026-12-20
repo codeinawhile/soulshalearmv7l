@@ -60,6 +60,8 @@ pub struct Presence {
     pub(crate) item_use: std::sync::atomic::AtomicU8,
     /// The respawns of this login (`PlayerList.respawn` makes a new `ServerPlayer`).
     pub(crate) lives: std::sync::atomic::AtomicU32,
+    /// The player travels between worlds: no world has it until it lands.
+    pub(crate) transit: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Debug)]
@@ -111,9 +113,10 @@ pub trait PlayersElsewhere: Send + Sync {
     }
     /// The server tick the world runs now (what [`Self::find`] reads is from before it).
     fn set_tick(&self, _tick: u64) {}
-    /// What the player `uuid` in another world was at the end of its world's last tick
-    /// before the current one ([`Presence::publish_values`]).
-    fn values(&self, _uuid: u128) -> Option<PlayerValues> {
+    /// What the player `uuid` in another world, or travelling between worlds, was at the end
+    /// of its world's last tick before the current one ([`Presence::publish_values`]), and
+    /// whether it travels (in no world: no write into a world reaches it).
+    fn values(&self, _uuid: u128) -> Option<(PlayerValues, bool)> {
         None
     }
 }
