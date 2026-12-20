@@ -148,9 +148,9 @@ pub struct FireWorld<'a> {
     /// Whether a block has an `entityInside` behaviour of its own (pressure plates, tripwire,
     /// big dripleaves, ...): [`burn_effects`] runs it.
     pub reacts: &'a dyn Fn(BlockState) -> bool,
-    /// Paper's `EntityInsideBlockEvent` of the item, where a plugin listens
-    /// ([`crate::gameplay_actions::item_inside_veto`]).
-    pub veto: Option<&'a dyn Fn(&crate::survival::inside::Cell) -> bool>,
+    /// Paper's `EntityInsideBlockEvent` of the item at its current place and motion, where a
+    /// plugin listens ([`crate::gameplay_actions::item_inside_veto`]).
+    pub veto: Option<&'a dyn Fn(Vec3, Vec3, &crate::survival::inside::Cell) -> bool>,
 }
 
 impl std::fmt::Debug for FireWorld<'_> {
@@ -316,13 +316,18 @@ fn inside_blocks_fire(
     };
     let mut cacti = 0_u8;
     let mut reacting = 0;
+    let motion = *v;
+    let veto = world
+        .veto
+        .map(|veto| move |cell: &crate::survival::inside::Cell| veto(pos, motion, cell));
     let inside = crate::survival::blocks::inside_walk(
         world.blocks,
         world.facts,
         (dims, data.fall_distance > 2.5),
         &[movement],
         None,
-        world.veto,
+        veto.as_ref()
+            .map(|v| v as &dyn Fn(&crate::survival::inside::Cell) -> bool),
         |cell| {
             if cell.state.block() == soulshale_data::block::ids::CACTUS {
                 cacti = cacti.saturating_add(1);

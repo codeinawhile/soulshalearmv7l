@@ -406,6 +406,11 @@ pub trait ReadWorld {
     fn global(&self) -> Option<&dyn PluginFrame> {
         None
     }
+    /// The current place and motion of `entity` when the hook site holds them outside the
+    /// store ([`HookWorld::held`]).
+    fn held(&self, _entity: u128) -> Option<&soulshale_game::hooks::HeldEntity> {
+        None
+    }
 }
 
 /// The writes of plugins to a world's level (blocks, block entities, block containers): one
@@ -771,6 +776,7 @@ impl<'a> Hooks<'a> {
             entities: None,
             player: lent.player,
             attributes: lent.attributes,
+            held: None,
         };
         let mut view = self.view(world);
         if lent.writes == LentWrites::WorldAndEntities {

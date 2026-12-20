@@ -769,6 +769,7 @@ fn egg_throw_event(
         entities: Some(&*t.ents),
         player: None,
         attributes: None,
+        held: None,
     };
     let Some(e) = crate::gameplay_events::player_event(&*hooks, world, kind, player, |e| {
         e.other = egg;

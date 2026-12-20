@@ -776,6 +776,7 @@ impl WorldMobs {
                     entities: None,
                     player: None,
                     attributes: None,
+                    held: None,
                 };
                 if let Some((hit, saved)) = resume.take() {
                     hit.finish(level, &mut ents, &mut env, &mut self.cx);
