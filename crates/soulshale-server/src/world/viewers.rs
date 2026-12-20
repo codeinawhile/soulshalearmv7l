@@ -135,6 +135,7 @@ impl ServerWorld {
         self.fan_out
             .paired_at_entry(entities, adopted.iter().map(|(id, _)| id));
         tracker.update(&input, &mut self.entity_updates);
+        self.tracking_events();
         self.level.entities.store.clear_changes();
         self.send_tracked(compute, global);
         self.survival.deliver_later(&mut self.level, global, frame);
@@ -241,6 +242,7 @@ impl ServerWorld {
             self.fan_out
                 .paired_at_entry(entities, adopted.iter().map(|(id, _)| id));
             tracker.pair_changes(&input, &mut self.entity_updates);
+            self.tracking_events();
             self.level.entities.store.clear_changes();
             self.send_tracked(compute, global);
         }

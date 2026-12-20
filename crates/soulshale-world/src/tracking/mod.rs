@@ -640,4 +640,39 @@ impl TrackerOutput {
             .get(start..start + message.viewers_len as usize)
             .unwrap_or(&[])
     }
+
+    /// Takes `viewer` out of the viewers of the message at `index` (a spawn a plugin withheld
+    /// from it, `PlayerTrackEntityEvent`); the tracker still counts it as a viewer. A message
+    /// that shares the list keeps it.
+    pub fn withhold(&mut self, index: usize, viewer: EntityId, tracker: &dyn EntityTracker) {
+        let Some(message) = self.messages.get(index) else {
+            return;
+        };
+        if message.viewers_len == SEEN_BY {
+            let entity = message.entity;
+            let rest: Vec<EntityId> = tracker
+                .seen_by(entity)
+                .iter()
+                .copied()
+                .filter(|&v| v != viewer)
+                .collect();
+            let span = self.push_viewers(rest);
+            if let Some(message) = self.messages.get_mut(index) {
+                message.viewers_start = span.start;
+                message.viewers_len = span.len;
+            }
+            return;
+        }
+        let (start, len) = (message.viewers_start as usize, message.viewers_len as usize);
+        let Some(list) = self.viewers.get_mut(start..start + len) else {
+            return;
+        };
+        let Some(at) = list.iter().position(|&v| v == viewer) else {
+            return;
+        };
+        list.swap(at, len - 1);
+        if let Some(message) = self.messages.get_mut(index) {
+            message.viewers_len -= 1;
+        }
+    }
 }

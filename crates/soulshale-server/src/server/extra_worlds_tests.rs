@@ -1158,6 +1158,9 @@ fn load_test_can_read_each_tick_before_the_next_one() {
 #[path = "extra_worlds_tests/console.rs"]
 mod console;
 
+#[path = "extra_worlds_tests/tracking.rs"]
+mod tracking;
+
 /// With the worlds ticking in parallel, another world can get to its tick before the overworld
 /// advanced the shared game time: it still runs on the advanced time, like after the overworld in
 /// Vanilla. Otherwise the stored ticks it unpacks start one tick early and a fluid tick stored

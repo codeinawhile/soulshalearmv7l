@@ -253,6 +253,10 @@ impl WorldSurvival {
             // leaves its view (the viewers drop it without packets from now on).
             seen.clear();
             self.tracker.seen_of(id, &mut seen);
+            crate::world::untrack_seen(world, id, &seen);
+            if crate::world::untrack_viewers(world, self.tracker.seen_by(id), id) {
+                self.untracked_dead.push(id);
+            }
             if !seen.is_empty() {
                 self.effects.push(Effect::To {
                     player: id,

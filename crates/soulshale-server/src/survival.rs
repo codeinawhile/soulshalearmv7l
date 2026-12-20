@@ -104,6 +104,9 @@ pub(crate) struct WorldSurvival {
     /// The players by row while effects are delivered.
     receivers: Vec<Receiver>,
     scratch: Vec<EntityId>,
+    /// Dead players whose trackers got Paper's untrack event at the death
+    /// ([`crate::world::untrack_viewers`]): the tracker's later removal of them fires none.
+    pub(crate) untracked_dead: Vec<EntityId>,
     /// The players of a tick (reused).
     ticking: Vec<EntityId>,
     /// What the players' ticks ask of the blocks, worked out ahead on the tick phase threads
@@ -364,6 +367,7 @@ impl WorldSurvival {
             grid: FxHashMap::default(),
             receivers: Vec::new(),
             scratch: Vec::new(),
+            untracked_dead: Vec::new(),
             ticking: Vec::new(),
             ahead: Vec::new(),
             outgoing: Outgoing::default(),
