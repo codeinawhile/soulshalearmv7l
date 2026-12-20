@@ -260,6 +260,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "fired_kinds",
             "take_stages",
             "fire_voice",
+            "set_armed",
         ],
     ),
     (

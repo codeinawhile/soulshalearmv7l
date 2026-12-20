@@ -64,7 +64,10 @@ const EXTENSION_FUNCTIONS: &[(&str, &[&str])] = &[
         ],
     ),
     ("soulshale.data", &["server_rule"]),
-    ("soulshale.events", &["take_stages", "fire_voice"]),
+    (
+        "soulshale.events",
+        &["take_stages", "fire_voice", "set_armed"],
+    ),
     ("soulshale.players", &["client"]),
     (
         "soulshale.chunks",

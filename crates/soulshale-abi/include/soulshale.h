@@ -12255,7 +12255,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 39
+#define SOUL_EVENTS_MINOR 40
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -12309,6 +12309,17 @@ struct SoulEvents {
      */
     /* Tier: extension. */
     SoulStatus (*fire_voice)(SoulPluginId plugin, uint32_t kind, SoulUuid player, SoulBool whispering, SoulBool *out);
+    /**
+     * Since 1.40. Arms or rests a handler of the plugin by its handle, at any time: a
+     * handler that rests does not make its kind wanted, so while every handler of a
+     * built-in kind rests the server builds no such event (a dispatch for other
+     * handlers still calls it). A handler is armed when it is added; one that is never
+     * rested behaves as before. For a layer that subscribes for listeners of its own
+     * and has none at the moment: it arms the handler before such a listener may hear
+     * the next event. `crate::status::NOT_FOUND` for no handler of the plugin.
+     */
+    /* Tier: extension. */
+    SoulStatus (*set_armed)(SoulPluginId plugin, uint64_t handler, SoulBool armed);
 };
 
 /**
