@@ -10,10 +10,18 @@ name: Dev build
 #
 # Night (night.yml, on the default branch) starts it at 00:00 and 12:00 Berlin time with the slot
 # as input; a manual run without a slot takes the current Berlin time. It builds only when dev has
-# commits since the last dev build (or with force). Built like the release (scripts/release/), from
+# commits since the last dev build (or with force). A push to dev that changes this workflow or
+# its script runs it as a dry run (built, nothing published), so a broken dev build shows at once;
+# only while there is no dev build yet it publishes the first one (a manual run is possible only
+# once the workflow is on the default branch). Built like the release (scripts/release/), from
 # source without restored caches. Windows is signed only when the repository variable
 # DEV_BUILD_SIGNING is true and the release-signing environment admits dev; otherwise unsigned.
 on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/dev-build.yml
+      - scripts/release/dev-build.sh
   workflow_dispatch:
     inputs:
       slot:
@@ -48,6 +56,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
       tag: ${{ steps.plan.outputs.tag }}
       title: ${{ steps.plan.outputs.title }}
       previous: ${{ steps.plan.outputs.previous }}
@@ -87,11 +96,18 @@ jobs:
             echo "::notice::dev has no commits since the dev build $previous; nothing to build."
             build=false
           fi
+          publish=true
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$previous" ]]; then
+            echo "::notice::A push to dev: dry run, nothing is published."
+            publish=false
+            build=true
+          fi
           git clone -q --filter=blob:none --no-checkout "https://github.com/$LAYER_REPOSITORY.git" "$RUNNER_TEMP/layer"
           layer="$(scripts/release/dev-build.sh layer "$RUNNER_TEMP/layer" origin/main "$GITHUB_SHA")" \
               || echo "::warning::No Open Bukkit Layer commit fits dev@$short; the build has no layer."
           {
             echo "build=$build"
+            echo "publish=$publish"
             echo "tag=$tag"
             echo "title=$title"
             echo "previous=$previous_sha"
@@ -467,7 +483,7 @@ jobs:
   # Publishes the pre-release once every server archive is there (the layer and the builder are
   # optional: what failed is left out), then deletes all but the newest ten dev builds.
   publish:
-    name: Publish the dev build
+    name: ${{ needs.plan.outputs.publish == 'true' && 'Publish the dev build' || 'Dry run (nothing published)' }}
     needs: [plan, package, layer, builder, sign]
     if: ${{ !cancelled() && needs.plan.outputs.build == 'true' && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
@@ -524,6 +540,7 @@ jobs:
           scripts/release/dev-build.sh notes "$GITHUB_SHA" "$PREVIOUS" "$LAYER" "$SIGNED" > notes.md
           cat notes.md
       - name: Create the pre-release
+        if: needs.plan.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
@@ -540,6 +557,7 @@ jobs:
           done
           echo "::notice::published $TAG: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
       - name: Keep the newest ten dev builds
+        if: needs.plan.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/release/dev-build.sh prune "$GITHUB_REPOSITORY" 10
