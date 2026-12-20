@@ -81,6 +81,21 @@ impl MenuTargetsWrite for PluginWorld<'_> {
                     .map_err(|_| Error::code(status::DENIED))?;
                 Storage::Merchant(id)
             }
+            menu_owner::ENTITY | menu_owner::MOUNT => {
+                let id = level
+                    .entities
+                    .store
+                    .by_uuid(owner)
+                    .ok_or_else(|| Error::not_found("missing menu owner"))?;
+                let mount = target.kind == menu_owner::MOUNT;
+                menu::open_entity(level, viewer, id, mount, title)
+                    .ok_or_else(|| Error::not_found("missing menu provider"))?;
+                if mount {
+                    Storage::Mount(id)
+                } else {
+                    Storage::Entity(id)
+                }
+            }
             menu_owner::BLOCK | menu_owner::DOUBLE | menu_owner::STATION => {
                 let other = at(target.other);
                 if target.kind != menu_owner::STATION

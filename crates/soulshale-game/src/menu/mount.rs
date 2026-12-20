@@ -72,6 +72,16 @@ pub fn request(ents: &Entities, mount: EntityId, player: EntityId) -> Option<Men
             return None;
         }
     }
+    menu_of(ents, mount, player)
+}
+
+/// `openHorseInventory` / `openNautilusInventory` as a plugin calls them: the menu of any
+/// mount, without the tame and rider checks of a click.
+pub fn menu_of(ents: &Entities, mount: EntityId, player: EntityId) -> Option<MenuRequest> {
+    let m = ents.mob(mount)?;
+    if !is_mount(m.kind) {
+        return None;
+    }
     let pos = ents.store.get(mount)?.pos();
     Some(MenuRequest {
         player: Some(player),

@@ -575,6 +575,30 @@ pub fn set_cursor(level: &mut Level, player: EntityId, stack: ItemStack) -> Opti
     })
 }
 
+/// Opens the menu of a container entity (its `createMenu`) or a mount's inventory
+/// (`openHorseInventory`) for a plugin, on the entity's live slots, with the plugin's title.
+pub fn open_entity(
+    level: &mut Level,
+    player: EntityId,
+    owner: EntityId,
+    mount: bool,
+    title: Component,
+) -> Option<i32> {
+    let mut request = if mount {
+        crate::menu::mount::menu_of(&level.entities, owner, player)?
+    } else {
+        crate::minecart::menu_request(&level.entities, owner, player)?
+    };
+    request.title = title;
+    let storage = request.storage;
+    with_player(level, player, |inv, level, who, _, drops, sink| {
+        open_with(inv, level, request, who, drops, sink, None);
+        let menu = inv.container.as_ref()?;
+        (menu.storage == storage).then_some(menu.state.container_id)
+    })
+    .flatten()
+}
+
 /// Opens storage directly on its owner. No slot is copied on open or close.
 pub fn open_player_storage(
     level: &mut Level,

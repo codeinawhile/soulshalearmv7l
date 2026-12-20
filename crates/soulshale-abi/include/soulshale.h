@@ -9841,7 +9841,7 @@ struct SoulMenuTarget {
      */
     SoulWorldHandle world;
     /**
-     * The player or merchant that owns the contents.
+     * The player, merchant or entity that owns the contents.
      */
     SoulUuid entity;
     /**
@@ -14550,7 +14550,7 @@ struct SoulInventories {
 /* Tier: common. */
 #define SOUL_MENU_TARGETS_NAME "soulshale.menu_targets"
 #define SOUL_MENU_TARGETS_MAJOR 1
-#define SOUL_MENU_TARGETS_MINOR 0
+#define SOUL_MENU_TARGETS_MINOR 1
 struct SoulMenuTargets {
     uint32_t size;
     uint16_t major;
@@ -17633,6 +17633,8 @@ struct SoulServices {
 #define SOUL_MENU_OWNER_ENDER 4u
 #define SOUL_MENU_OWNER_TRADER 5u
 #define SOUL_MENU_OWNER_STATION 6u
+#define SOUL_MENU_OWNER_ENTITY 7u
+#define SOUL_MENU_OWNER_MOUNT 8u
 
 /**
  * Recipe types, as the recipe files name them.
