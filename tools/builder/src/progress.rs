@@ -93,6 +93,9 @@ pub struct Progress {
     pub eta_note: &'static str,
     pub log: VecDeque<String>,
     pub outcome: Outcome,
+    /// The worker waits for "Stop & install" or "Cancel" on the running server.
+    pub asking: bool,
+    pub answer: Option<bool>,
 }
 
 impl Default for Progress {
@@ -109,6 +112,8 @@ impl Default for Progress {
             eta_note: "",
             log: VecDeque::new(),
             outcome: Outcome::Running,
+            asking: false,
+            answer: None,
         }
     }
 }
@@ -221,6 +226,27 @@ impl Reporter {
                 }),
             }
         });
+    }
+
+    /// Asks whether to stop the running server and waits for the click: true for "Stop &
+    /// install", false for "Cancel".
+    pub fn ask(&self) -> bool {
+        self.with(|p| {
+            p.asking = true;
+            p.answer = None;
+        });
+        loop {
+            let answer = self.lock().answer;
+            if let Some(yes) = answer.filter(|_| !self.cancelled()) {
+                self.with(|p| p.asking = false);
+                return yes;
+            }
+            if self.cancelled() {
+                self.with(|p| p.asking = false);
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 
     pub fn finish(&self, outcome: Outcome) {
