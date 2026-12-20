@@ -925,7 +925,7 @@ pub(crate) fn drop_contents(env: &mut Env<'_>, pos: Vec3, items: &[ItemStack]) {
 pub fn menu_request(
     ents: &Entities,
     id: EntityId,
-    player: EntityId,
+    player: Option<EntityId>,
 ) -> Option<crate::state::menu::container::MenuRequest> {
     use crate::state::menu::container::MenuRequest;
     use crate::state::menu::container::Storage;
@@ -957,7 +957,7 @@ pub fn menu_request(
         );
     let p = e.pos();
     Some(MenuRequest {
-        player: Some(player),
+        player,
         menu,
         storage: Storage::Entity(id),
         title,
@@ -1043,7 +1043,7 @@ pub fn open_container(
     player: EntityId,
     target: EntityId,
 ) {
-    if let Some(request) = menu_request(ents, target, player) {
+    if let Some(request) = menu_request(ents, target, Some(player)) {
         cx.menus.push(request);
     }
 }

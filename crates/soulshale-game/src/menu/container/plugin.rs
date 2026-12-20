@@ -587,7 +587,7 @@ pub fn open_entity(
     let mut request = if mount {
         crate::menu::mount::menu_of(&level.entities, owner, player)?
     } else {
-        crate::minecart::menu_request(&level.entities, owner, player)?
+        crate::minecart::menu_request(&level.entities, owner, Some(player))?
     };
     request.title = title;
     let storage = request.storage;

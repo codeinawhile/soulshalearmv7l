@@ -20,10 +20,11 @@ decl! {
             /// A workstation with no block entity inventory.
             STATION = 6,
             /// Since 1.1. A container entity in `entity` (a chest or hopper minecart, a chest
-            /// boat or raft): its own menu, as a player opens it.
+            /// boat or raft): its own menu, as a player opens it, also in another world.
             ENTITY = 7,
             /// Since 1.1. The inventory of the mount in `entity` (a horse, llama, camel or
-            /// nautilus), also of one that is not tame or carries someone else.
+            /// nautilus), also of one that is not tame or carries someone else. Not across
+            /// worlds: a client shows a mount's screen only for an entity it tracks.
             MOUNT = 8,
         }
     }

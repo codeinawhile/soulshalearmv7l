@@ -384,6 +384,7 @@ impl GlobalWorlds for LentWorlds<'_> {
                 [Some(spec.first), Some(spec.second)],
             ),
             menu_owner::STATION => Owner::Station(at(spec.pos)),
+            menu_owner::ENTITY => Owner::Entity(spec.entity.to_u128()),
             _ => return Err(status::INVALID_ARGUMENT),
         };
         let (Some(a), Some(b)) = self.pair(index as usize, target.index as usize) else {
