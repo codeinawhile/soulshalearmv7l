@@ -103,6 +103,9 @@ decl! {
             /// entity left its world (removed, unloaded) or the player its view
             /// ([`TrackEntityEvent`](crate::events::TrackEntityEvent)).
             PLAYER_UNTRACK_ENTITY = 0x144,
+            /// Since 1.39. A command block or command block minecart is about to run its command
+            /// ([`BlockCommandEvent`](crate::events::BlockCommandEvent)); cancellable.
+            BLOCK_COMMAND = 0x145,
             /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
             /// Saturation effect, cake ([`FoodLevelEvent`](crate::events::FoodLevelEvent)); cancellable.
             PLAYER_FOOD_LEVEL_CHANGE = 0x123,
@@ -629,6 +632,10 @@ decl! {
             /// Since 1.5. A player turns a lectern's page
             /// ([`LecternEvent`](crate::events::LecternEvent)); cancellable.
             LECTERN_PAGE = 0x627,
+            /// Since 1.39. A merchant menu computed its result
+            /// ([`ResultPrepareEvent`](crate::events::ResultPrepareEvent), `menu_type`
+            /// `minecraft:merchant`; the result is only to read).
+            TRADE_RESULT_UPDATE = 0x628,
             /// A chunk was loaded ([`ChunkEvent`](crate::events::ChunkEvent)).
             CHUNK_LOAD = 0x701,
             /// A chunk is about to be unloaded ([`ChunkEvent`](crate::events::ChunkEvent)).

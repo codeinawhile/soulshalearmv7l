@@ -540,8 +540,9 @@ impl ServerWorld {
         }
     }
 
-    /// Sends a traveller back to the world it left (its destination had no place for it).
-    fn send_back(
+    /// Sends a traveller back to the world it left (its destination had no place for it, or a
+    /// plugin cancelled its teleport).
+    pub(super) fn send_back(
         &mut self,
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
@@ -936,6 +937,7 @@ impl ServerWorld {
     /// whose exit is loaded and lets portal tickets expire.
     pub(crate) fn tick_travel(&mut self, global: &Global) {
         self.place_arrivals(global, &std::sync::Arc::clone(&self.frame));
+        self.send_deferred_trees(global);
         let mut waits = std::mem::take(&mut self.gateway_waits);
         waits.retain_mut(|wait| {
             let done =

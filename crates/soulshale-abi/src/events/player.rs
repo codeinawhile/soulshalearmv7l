@@ -94,6 +94,10 @@ decl! {
             END_GATEWAY = 6,
             /// Dismounting a vehicle.
             DISMOUNT = 7,
+            /// Since 1.39. A nether portal.
+            NETHER_PORTAL = 8,
+            /// Since 1.39. An end portal.
+            END_PORTAL = 9,
         }
         /// Resource pack statuses ([`ResourcePackEvent::status`]), Vanilla's action ids.
         pub mod resource_pack_status: u32 {

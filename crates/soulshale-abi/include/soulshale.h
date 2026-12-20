@@ -219,6 +219,7 @@ typedef struct SoulRecipeBookSettingsEvent SoulRecipeBookSettingsEvent;
 typedef struct SoulConnectionCloseEvent SoulConnectionCloseEvent;
 typedef struct SoulSpawnLocationEvent SoulSpawnLocationEvent;
 typedef struct SoulServerCommandEvent SoulServerCommandEvent;
+typedef struct SoulBlockCommandEvent SoulBlockCommandEvent;
 typedef struct SoulUnknownCommandEvent SoulUnknownCommandEvent;
 typedef struct SoulMaintenanceEvent SoulMaintenanceEvent;
 typedef struct SoulRestartEvent SoulRestartEvent;
@@ -5666,7 +5667,7 @@ struct SoulBrewEvent {
 };
 
 /**
- * Since 1.5. `PREPARE_RESULT`.
+ * Since 1.5. `PREPARE_RESULT`, since 1.39 `TRADE_RESULT_UPDATE`.
  */
 struct SoulResultPrepareEvent {
     /**
@@ -6493,6 +6494,16 @@ struct SoulPortalCreateEvent {
      * The entity whose travel created it (`Uuid::NIL` when fire lit it).
      */
     SoulUuid entity;
+    /**
+     * Since 1.39. Every block the portal sets (a traveller's exit: its platform, frame
+     * and portal blocks; fire: the portal blocks), each once, in the order of its last
+     * change; read it only when the header's size covers it.
+     */
+    SoulItems_BlockPos blocks;
+    /**
+     * Since 1.39. The state each of `Self::blocks` gets.
+     */
+    SoulItems_BlockState states;
 };
 
 /**
@@ -7051,6 +7062,32 @@ struct SoulServerCommandEvent {
      * read it only when the header's size covers it.
      */
     SoulStr address;
+};
+
+/**
+ * `BLOCK_COMMAND`. Since 1.39.
+ */
+struct SoulBlockCommandEvent {
+    /**
+     * Header; cancellable: the command does not run.
+     */
+    SoulEventHeader header;
+    /**
+     * The command line without `/`.
+     */
+    SoulStr command;
+    /**
+     * Replaces the command line that runs (plain).
+     */
+    const SoulTextOut *command_out;
+    /**
+     * The command block's world and block corner; a minecart's world and position.
+     */
+    SoulLocation location;
+    /**
+     * The command block minecart; nil for a command block.
+     */
+    SoulUuid entity;
 };
 
 /**
@@ -12218,7 +12255,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 38
+#define SOUL_EVENTS_MINOR 39
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -15917,6 +15954,7 @@ struct SoulServices {
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_REVOKE 322u
 #define SOUL_EVENT_PLAYER_TRACK_ENTITY 323u
 #define SOUL_EVENT_PLAYER_UNTRACK_ENTITY 324u
+#define SOUL_EVENT_BLOCK_COMMAND 325u
 #define SOUL_EVENT_PLAYER_FOOD_LEVEL_CHANGE 291u
 #define SOUL_EVENT_PLAYER_BUCKET 292u
 #define SOUL_EVENT_PLAYER_LOCALE_CHANGE 293u
@@ -16086,6 +16124,7 @@ struct SoulServices {
 #define SOUL_EVENT_LECTERN_TAKE 1573u
 #define SOUL_EVENT_LECTERN_INSERT 1574u
 #define SOUL_EVENT_LECTERN_PAGE 1575u
+#define SOUL_EVENT_TRADE_RESULT_UPDATE 1576u
 #define SOUL_EVENT_CHUNK_LOAD 1793u
 #define SOUL_EVENT_CHUNK_UNLOAD 1794u
 #define SOUL_EVENT_WORLD_SAVE 1795u
@@ -16196,6 +16235,8 @@ struct SoulServices {
 #define SOUL_TELEPORT_CAUSE_SPECTATE 5u
 #define SOUL_TELEPORT_CAUSE_END_GATEWAY 6u
 #define SOUL_TELEPORT_CAUSE_DISMOUNT 7u
+#define SOUL_TELEPORT_CAUSE_NETHER_PORTAL 8u
+#define SOUL_TELEPORT_CAUSE_END_PORTAL 9u
 
 /**
  * Resource pack statuses (`ResourcePackEvent::status`), Vanilla's action ids.

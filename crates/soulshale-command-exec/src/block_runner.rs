@@ -95,6 +95,22 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
         .with_callback(engine::Callback::Count(Arc::clone(&successes)));
         // `performPrefixedCommand`: one leading `/` is optional.
         let command = run.command.strip_prefix('/').unwrap_or(run.command);
+        // Paper's `ServerCommandEvent` with the command block (or minecart) as the sender.
+        let sender = match run.entity {
+            None => {
+                let b = soulshale_base::pos::block_pos_of(run.pos);
+                let corner = soulshale_base::Vec3::new(b.x.into(), b.y.into(), b.z.into());
+                (corner, 0)
+            }
+            Some(id) => (
+                run.pos,
+                level.entities.store.get(id).map_or(0, |e| e.uuid()),
+            ),
+        };
+        let Some(command) = frame.block_command((level, self.world), sender, command) else {
+            return soulshale_game::block::CommandOutcome::default();
+        };
+        let command = command.as_ref();
         // The other worlds are the command's while it runs: nothing else reaches them
         // meanwhile, and the lender waits for the command before it takes them back.
         self.lent.with_others(|others| {

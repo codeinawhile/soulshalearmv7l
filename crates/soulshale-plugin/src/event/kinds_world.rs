@@ -961,6 +961,17 @@ impl EventKind for LecternPage {
     type Event<'a> = LecternEvent<'a>;
 }
 
+///  Since 1.39. A merchant menu computed its result
+///  (`ResultPrepareEvent`, `menu_type`
+///  `minecraft:merchant`; the result is only to read).
+#[derive(Debug)]
+pub enum TradeResultUpdate {}
+
+impl EventKind for TradeResultUpdate {
+    const KIND: u32 = abi::events::event::TRADE_RESULT_UPDATE;
+    type Event<'a> = ResultPrepareEvent<'a>;
+}
+
 ///  A chunk was loaded (`ChunkEvent`).
 #[derive(Debug)]
 pub enum ChunkLoad {}

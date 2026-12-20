@@ -171,6 +171,26 @@ impl CommandFrame for Frame {
         crate::plugins::server_command(self, sender, address, command)
     }
 
+    fn block_command<'a>(
+        &self,
+        (level, world): (&Level, WorldId),
+        (pos, minecart): (soulshale_base::Vec3, u128),
+        command: &'a str,
+    ) -> Option<Cow<'a, str>> {
+        if !self
+            .global
+            .plugin
+            .plugins
+            .wants(soulshale_abi::events::event::BLOCK_COMMAND)
+        {
+            return Some(Cow::Borrowed(command));
+        }
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+        let at = [pos.x, pos.y, pos.z];
+        crate::plugins::block_command(self, (&mut view, world), (at, minecart), command)
+    }
+
     fn player_command(
         &self,
         level: &Level,

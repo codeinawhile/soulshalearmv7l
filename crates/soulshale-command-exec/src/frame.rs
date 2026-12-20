@@ -166,6 +166,18 @@ pub trait CommandFrame: Send + Sync + 'static {
         command: &'a str,
     ) -> Option<Cow<'a, str>>;
 
+    /// Paper's `ServerCommandEvent` of a command block or command block minecart in `world`,
+    /// whose level the handlers read: `pos` the block's corner or the minecart's position,
+    /// `minecart` its UUID (0 for a block). The line that runs, `None` when cancelled.
+    fn block_command<'a>(
+        &self,
+        _at: (&Level, WorldId),
+        _sender: (soulshale_base::Vec3, u128),
+        command: &'a str,
+    ) -> Option<Cow<'a, str>> {
+        Some(Cow::Borrowed(command))
+    }
+
     /// Bukkit's `PlayerCommandPreprocessEvent` with the player's world readable.
     fn player_command(
         &self,

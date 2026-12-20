@@ -111,18 +111,52 @@ pub fn server_command<'a>(
     address: &str,
     command: &'a str,
 ) -> Option<Cow<'a, str>> {
-    let host = &global.plugin().plugins;
-    if !host.wants(event::SERVER_COMMAND) {
-        return Some(Cow::Borrowed(command));
-    }
-    let mut ev = GameEvent {
+    let ev = GameEvent {
         kind: event::SERVER_COMMAND,
         cause: sender,
         key: address,
-        text: command,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    fire_server_command(global, None, ev, command)
+}
+
+/// Paper's `ServerCommandEvent` of a command block or command block minecart
+/// (`BaseCommandBlock.performCommand`; `BLOCK_COMMAND`) in `world`, whose level the handlers
+/// read: `pos` the block's corner or the minecart's position, `minecart` its UUID (0 for a
+/// block). The command line that runs, `None` when a plugin cancelled it.
+pub fn block_command<'a>(
+    global: &dyn PluginFrame,
+    world: (&mut dyn soulshale_plugin_host::api::World, WorldId),
+    (pos, minecart): ([f64; 3], u128),
+    command: &'a str,
+) -> Option<Cow<'a, str>> {
+    let (view, id) = world;
+    let ev = GameEvent {
+        kind: event::BLOCK_COMMAND,
+        entity: minecart,
+        to: Location {
+            world: u32::from(id.0),
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+        },
+        ..GameEvent::default()
+    };
+    fire_server_command(global, Some(view), ev, command)
+}
+
+fn fire_server_command<'a: 'b, 'b>(
+    global: &dyn PluginFrame,
+    world: Option<&mut dyn soulshale_plugin_host::api::World>,
+    mut ev: GameEvent<'b>,
+    command: &'a str,
+) -> Option<Cow<'a, str>> {
+    let host = &global.plugin().plugins;
+    if !host.wants(ev.kind) {
+        return Some(Cow::Borrowed(command));
+    }
+    ev.text = command;
+    host.game_event(world, &mut ev);
     if ev.cancelled {
         return None;
     }

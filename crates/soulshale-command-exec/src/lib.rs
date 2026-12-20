@@ -649,7 +649,8 @@ pub fn send_permissions(
 }
 
 /// `sendPlayerPermissionLevel` of a player on its way into `world`, before it is in the
-/// world's entities (`ServerPlayer.teleport` sends it before the player moves).
+/// world's entities (`ServerPlayer.teleport` sends it before the player moves); without
+/// `tree` only the operator level (the command tree goes out later).
 #[allow(
     clippy::too_many_arguments,
     reason = "the player's parts while it travels"
@@ -664,6 +665,7 @@ pub fn send_traveller_permissions(
     world: WorldId,
     pos: soulshale_base::Vec3,
     rot: (f32, f32),
+    tree: bool,
 ) {
     let source = CommandSource::new(
         frame.arc(),
@@ -678,7 +680,11 @@ pub fn send_traveller_permissions(
         rot,
         None,
     );
-    send_permissions(global, sink.as_ref(), entity_id, &source);
+    if tree {
+        send_permissions(global, sink.as_ref(), entity_id, &source);
+    } else {
+        sink.send(&permission_event(entity_id, source.level));
+    }
 }
 
 /// `PlayerList.sendPlayerPermissionLevel` after `op`/`deop`: on the player's world.

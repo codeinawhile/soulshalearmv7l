@@ -116,6 +116,58 @@ impl<'a> TrackEntityEvent<'a> {
     }
 }
 
+///  `BLOCK_COMMAND`. Since 1.39.
+///
+/// The record of [`BlockCommand`](super::super::BlockCommand).
+#[derive(Debug)]
+pub struct BlockCommandEvent<'a> {
+    raw: &'a mut abi::events::BlockCommandEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for BlockCommandEvent<'a> {
+    type Raw = abi::events::BlockCommandEvent;
+
+    fn wrap(raw: &'a mut abi::events::BlockCommandEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> BlockCommandEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::BlockCommandEvent {
+        self.raw
+    }
+
+    ///  The command line without `/`.
+    pub fn command(&self) -> &'a str {
+        self.lent.str(self.raw.command)
+    }
+
+    ///  Replaces the command line that runs (plain).
+    pub fn set_command(&mut self, text: &crate::Text) {
+        self.lent.set_text(self.raw.command_out, text);
+    }
+
+    ///  The command block's world and block corner; a minecart's world and position.
+    pub fn location(&self) -> abi::Location {
+        self.raw.location
+    }
+
+    ///  The command block minecart; nil for a command block.
+    pub fn entity(&self) -> abi::Uuid {
+        self.raw.entity
+    }
+}
+
 ///  `TAB_COMPLETE`. Since 1.30.
 ///
 /// The record of [`TabComplete`](super::super::TabComplete).

@@ -819,3 +819,105 @@ fn open_event_writes_into_the_new_menu() {
     let menu = inv.container.as_deref().expect("the anvil is open");
     assert_eq!(menu.local[0].item, stack("diamond_sword", 1).item);
 }
+
+/// Counts the prepare events of a menu (Bukkit's `PrepareAnvilEvent`, Paper's
+/// `PrepareResultEvent` and `TradeResultUpdateEvent`).
+#[derive(Default)]
+struct Prepares(std::sync::atomic::AtomicUsize);
+
+impl GameHooks for Prepares {
+    fn wants(&self, kind: EventKind) -> bool {
+        matches!(
+            kind,
+            EventKind::AnvilPrepare | EventKind::PrepareResult | EventKind::TradeResultUpdate
+        )
+    }
+
+    fn event_lent(&self, _: HookWorld<'_>, _: &mut Event, _: u128, _: &mut dyn LentMenu) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Prepares {
+    fn take(&self) -> usize {
+        self.0.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// A plugin's write into a workstation (Bukkit's `Inventory.setItem`, `Container.setItem`)
+/// makes it prepare its result once, as on Paper; a player's click (`Slot.set`, then
+/// `Slot.setChanged`) twice, as in Vanilla. A smithing table prepares twice per change (its
+/// own `slotsChanged` once more), a stonecutter also when its input stays.
+#[test]
+fn a_plugin_write_into_a_workstation_prepares_once() {
+    let data = install_data();
+    for (kind, block, per_change) in [
+        (MenuKind::Anvil, blocks::ANVIL, 1),
+        (MenuKind::Smithing, blocks::SMITHING_TABLE, 2),
+        (MenuKind::Stonecutter, blocks::STONECUTTER, 1),
+        (MenuKind::Grindstone, blocks::GRINDSTONE, 1),
+        (MenuKind::CartographyTable, blocks::CARTOGRAPHY_TABLE, 1),
+    ] {
+        let mut level = level_with(CHEST, block.default_state());
+        let mut inv = PlayerInventory::default();
+        open(
+            &mut inv,
+            &mut level,
+            request(kind, Storage::Local, CHEST, block),
+        );
+        let hooks = std::sync::Arc::new(Prepares::default());
+        level.set_hooks(hooks.clone());
+        super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+            use super::MenuSlots;
+            view.container_set_item(Some(&data), 0, crate::item::ItemStack::EMPTY);
+            assert_eq!(hooks.take(), per_change, "{kind:?}: a plugin write");
+            view.set_item(Some(&data), 0, crate::item::ItemStack::EMPTY);
+            view.set_changed(Some(&data), 0);
+            assert_eq!(hooks.take(), 2 * per_change, "{kind:?}: a click");
+        });
+    }
+}
+
+/// A plugin's write into a merchant menu (`MerchantContainer.setItem`): a payment slot
+/// updates the result once (Paper's `TradeResultUpdateEvent`), the result slot keeps what the
+/// plugin wrote and updates nothing.
+#[test]
+fn a_plugin_write_into_a_merchant_updates_its_result_once() {
+    use soulshale_gamedata::trading::{ItemCost, MerchantOffer, MerchantOffers};
+    let data = install_data();
+    let mut level = crate::level::tests::flat_level();
+    let mut inv = PlayerInventory::default();
+    let emerald = stack("emerald", 1);
+    let offer = MerchantOffer::new(
+        ItemCost::new(emerald.item, 1),
+        None,
+        stack("diamond", 1),
+        0,
+        3,
+        0,
+        0.0,
+        0,
+    );
+    open(
+        &mut inv,
+        &mut level,
+        request(
+            MenuKind::Merchant,
+            Storage::Local,
+            BlockPos::new(0, 1, 0),
+            blocks::AIR,
+        ),
+    );
+    let hooks = std::sync::Arc::new(Prepares::default());
+    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+        use super::MenuSlots;
+        view.menu.merchant.own = Some(Box::new(MerchantOffers(vec![offer])));
+        view.level.set_hooks(hooks.clone());
+        view.container_set_item(Some(&data), 0, emerald.clone());
+        assert_eq!(hooks.take(), 1, "a payment slot");
+        assert_eq!(view.menu.local[2], stack("diamond", 1));
+        view.container_set_item(Some(&data), 2, stack("stick", 1));
+        assert_eq!(hooks.take(), 0, "the result slot");
+        assert_eq!(view.menu.local[2], stack("stick", 1));
+    });
+}

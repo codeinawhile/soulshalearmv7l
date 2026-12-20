@@ -7,9 +7,9 @@ use soulshale_abi as abi;
 
 use crate::event::Event;
 
-///  Since 1.5. `PREPARE_RESULT`.
+///  Since 1.5. `PREPARE_RESULT`, since 1.39 `TRADE_RESULT_UPDATE`.
 ///
-/// The record of [`PrepareResult`](super::super::PrepareResult).
+/// The record of [`PrepareResult`](super::super::PrepareResult), [`TradeResultUpdate`](super::super::TradeResultUpdate).
 #[derive(Debug)]
 pub struct ResultPrepareEvent<'a> {
     raw: &'a mut abi::events::ResultPrepareEvent,
