@@ -89,6 +89,7 @@ pub fn start_fall_flying(
                     entities: Some(ents),
                     player: None,
                     attributes: None,
+                    held: None,
                 },
                 player,
                 crate::gameplay_events::toggle_kind::GLIDE,

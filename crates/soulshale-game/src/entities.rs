@@ -941,8 +941,9 @@ impl Entities {
         crate::gameplay_actions::removed_from_world(self, id, cause);
     }
 
-    /// Discard a non-player immediately. The ticking mob's accessors require its row
-    /// until the current call unwinds, even after it has left the world.
+    /// Discard a non-player immediately. The ticking mob's (or held entity's, [`Self::hold`])
+    /// accessors require its row until the current call unwinds, even after it has left the
+    /// world.
     pub fn remove_by_plugin(&mut self, id: EntityId) -> bool {
         if self.store.detached(id) || self.store.loc(id).is_none_or(|loc| loc.kind == ids::PLAYER) {
             return false;
@@ -951,14 +952,30 @@ impl Entities {
         if self.ticking_mob != Some(id) {
             return self.despawn_for(id, cause).is_some();
         }
-        let Some(mob) = self.mob_mut(id) else {
-            return false;
-        };
-        mob.removed = true;
+        if let Some(mob) = self.mob_mut(id) {
+            mob.removed = true;
+        }
         self.record_removal(id, cause);
         self.unlink(id);
         self.store.detach_ticking_mob(id);
         true
+    }
+
+    /// Holds the entity `id` for a plugin event about it (the item a player picks up): a
+    /// handler that removes it takes it out of the world, but its row and data stay readable
+    /// until [`Self::release_held`], as Paper's removed entity keeps its fields.
+    pub fn hold(&mut self, id: EntityId) {
+        self.ticking_mob = Some(id);
+    }
+
+    /// Ends [`Self::hold`] of `id`: whether a handler removed it; then it is taken out now.
+    pub fn release_held(&mut self, id: EntityId) -> bool {
+        self.ticking_mob = None;
+        let removed = self.store.detached(id);
+        if removed {
+            self.take_out(id);
+        }
+        removed
     }
 
     pub(crate) fn with_ticking_mob(&mut self, id: EntityId, tick: impl FnOnce(&mut Self)) {

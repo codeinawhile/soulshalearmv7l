@@ -741,20 +741,23 @@ pub fn tick_item(
             return burn;
         }
     }
-    let ticked = item_entity::tick(
-        data,
-        input,
-        &scratch.solid,
-        &view,
-        &fluids,
+    let world = (
+        &view as &dyn soulshale_game::mob::Blocks,
+        &fluids as _,
         fire,
-        &mut scratch.boxes,
-        &mut burn,
     );
+    let Some(ticked) = tick_data(entities, level, (id, row), input, scratch, world, &mut burn)
+    else {
+        return burn;
+    };
     if ticked.discard {
         entities.despawn(id);
         return item_entity::Burn::default();
     }
+    let (store, kinds) = entities.split_kinds();
+    let Some(data) = kinds.items.get_mut(row) else {
+        return burn;
+    };
     let rate = if ticked.moved_block { 2 } else { 40 };
     let merge = data.tick_count.is_multiple_of(rate) && data.is_mergable(lifetime);
     let on_fire = data.fire_ticks > 0;
@@ -799,6 +802,69 @@ pub fn tick_item(
         despawn_item(entities, id);
     }
     burn
+}
+
+/// [`item_entity::tick`] of the item `id` (kind row `row`) in `world` (its blocks, fluids and
+/// fire); on a copy of its data where a plugin listens to its `EntityInsideBlockEvent`
+/// ([`inside_copy`]), written back after. `None` when it has no data.
+fn tick_data(
+    entities: &mut Entities,
+    level: &Level,
+    (id, row): (EntityId, u32),
+    input: item_entity::TickInput,
+    scratch: &mut ItemScratch,
+    (blocks, fluids, fire): ItemWorld<'_>,
+    burn: &mut item_entity::Burn,
+) -> Option<item_entity::Ticked> {
+    let Some(mut own) = inside_copy(entities, level, id) else {
+        let data = entities.split_kinds().1.items.get_mut(row)?;
+        let solid = &scratch.solid;
+        return Some(item_entity::tick(
+            data,
+            input,
+            solid,
+            blocks,
+            fluids,
+            fire,
+            &mut scratch.boxes,
+            burn,
+        ));
+    };
+    let ticked = {
+        let veto = soulshale_game::gameplay_actions::item_inside_veto(level, entities, id);
+        let fire = item_entity::FireWorld {
+            veto: veto.as_ref().map(|v| v as _),
+            ..*fire
+        };
+        let solid = &scratch.solid;
+        item_entity::tick(
+            &mut own,
+            input,
+            solid,
+            blocks,
+            fluids,
+            &fire,
+            &mut scratch.boxes,
+            burn,
+        )
+    };
+    *entities.item_mut(id)? = own;
+    Some(ticked)
+}
+
+/// What an item's tick reads of its world: blocks, fluids, fire.
+type ItemWorld<'a> = (
+    &'a dyn soulshale_game::mob::Blocks,
+    &'a dyn Fn(Aabb) -> item_entity::Fluids,
+    &'a item_entity::FireWorld<'a>,
+);
+
+/// A copy of the item `id`'s data for its tick where a plugin listens to its
+/// `EntityInsideBlockEvent`: the tick changes the copy, so the handlers read the whole entities
+/// ([`soulshale_game::gameplay_actions::item_inside_veto`]); the caller writes it back.
+fn inside_copy(entities: &Entities, level: &Level, id: EntityId) -> Option<item_entity::ItemData> {
+    let _veto = soulshale_game::gameplay_actions::item_inside_veto(level, entities, id)?;
+    entities.item(id).cloned()
 }
 
 /// An item reached its lifetime: Bukkit's `ItemDespawnEvent`, cancelled its age starts again.

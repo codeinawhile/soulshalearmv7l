@@ -416,7 +416,7 @@ impl Server {
             generator,
             keep_without_generator: false,
         };
-        let mut world = self.factory.build(
+        let world = self.factory.build(
             &self.global,
             &self.frame,
             &self.config,
@@ -425,9 +425,11 @@ impl Server {
             &build,
             players,
         )?;
-        world.level_mut().own_spawn = saved_spawn
-            .as_ref()
-            .map(soulshale_server_state::level::spawn_place);
+        world.level().own_spawn.set(
+            saved_spawn
+                .as_ref()
+                .map(soulshale_server_state::level::spawn_place),
+        );
         // Commit the choice only after the generator loaded. A new world saves it with spawn.
         if store {
             let data = level_data

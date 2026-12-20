@@ -588,8 +588,15 @@ fn collide_move(w: &impl ReadWorld, q: &MoveQuery) -> Result<MoveResult> {
 fn spawn(
     w: &(impl ReadWorld + Owned),
     server: Option<&soulshale_server_state::level::SpawnReader>,
+    own: Option<&soulshale_game::level::OwnSpawn>,
 ) -> Result<Location> {
-    let spawn = block_spawn::spawn(w.level()?, server).ok_or_else(Error::wrong_owner)?;
+    let spawn = match (w.level(), own) {
+        (Ok(level), _) => block_spawn::spawn(level, server),
+        // A view without the level (an entity's event) reads the spawn the level shares.
+        (Err(_), Some(own)) => own.get().or_else(|| server?.read()),
+        (Err(e), None) => return Err(e.into()),
+    }
+    .ok_or_else(Error::wrong_owner)?;
     let [x, y, z] = spawn.pos;
     Ok(Location {
         world: w.handle(),
@@ -601,7 +608,7 @@ fn spawn(
 
 impl WorldsRead for PluginWorld<'_> {
     fn spawn(&self, _world: WorldHandle) -> Result<Location> {
-        spawn(self, Some(self.1.parts().world.level.spawn_reader()))
+        spawn(self, Some(self.1.parts().world.level.spawn_reader()), None)
     }
 
     fn border(&self, _world: WorldHandle) -> Result<BorderInfo> {
@@ -706,7 +713,7 @@ impl WorldsRead for PluginWorld<'_> {
 
 impl WorldsRead for LevelView<'_> {
     fn spawn(&self, _world: WorldHandle) -> Result<Location> {
-        spawn(self, self.spawn)
+        spawn(self, self.spawn, self.own_spawn)
     }
 
     fn border(&self, _world: WorldHandle) -> Result<BorderInfo> {

@@ -224,9 +224,11 @@ impl PluginHost {
     }
 
     /// A player completed an advancement; `message` is its chat announcement as a JSON text
-    /// component (empty for none). The announcement a plugin set instead.
+    /// component (empty for none); `world`: the world the handlers read. The announcement a
+    /// plugin set instead.
     pub fn advancement_done(
         &self,
+        world: Option<&mut dyn crate::api::World>,
         player: u128,
         advancement: &str,
         message: &str,
@@ -239,7 +241,7 @@ impl PluginHost {
         let slot = TextSlot::display();
         self.inner.fire_kind(
             kind,
-            None,
+            world,
             false,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(

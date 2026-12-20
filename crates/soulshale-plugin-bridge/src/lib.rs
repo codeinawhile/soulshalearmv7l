@@ -204,10 +204,13 @@ pub fn load<T>(
 /// plugins (`PLAYER_ADVANCEMENT_CRITERION`) before a criterion is granted, when one listens.
 pub fn grant_gate(plugin: &PluginParts, player: u128) -> soulshale_game::advancements::GrantGate {
     let host = plugin.plugins.clone();
-    soulshale_game::advancements::GrantGate(Arc::new(move |advancement: &str, criterion: &str| {
+    soulshale_game::advancements::GrantGate(Arc::new(move |events, advancement, criterion| {
         let kind = soulshale_abi::events::event::PLAYER_ADVANCEMENT_CRITERION;
         if !host.wants(kind) {
             return true;
+        }
+        if let Some(events) = events {
+            return events.criterion_grant(player, advancement, criterion);
         }
         let mut event = soulshale_plugin_host::GameEvent {
             kind,
@@ -406,6 +409,11 @@ pub trait ReadWorld {
     fn global(&self) -> Option<&dyn PluginFrame> {
         None
     }
+    /// The current place and motion of `entity` when the hook site holds them outside the
+    /// store ([`HookWorld::held`]).
+    fn held(&self, _entity: u128) -> Option<&soulshale_game::hooks::HeldEntity> {
+        None
+    }
 }
 
 /// The writes of plugins to a world's level (blocks, block entities, block containers): one
@@ -567,6 +575,8 @@ pub struct LevelView<'a> {
     /// What plugins may change through `level_mut`.
     writes: LentWrites,
     spawn: Option<&'a SpawnReader>,
+    /// The world's own spawn, for a view without the level.
+    own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
     /// The server's weather, when the hook site has it.
     weather: Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>>,
     /// The registry tags, when the hook site has them.
@@ -594,6 +604,7 @@ impl<'a> LevelView<'a> {
             level_mut: None,
             writes: LentWrites::World,
             spawn: None,
+            own_spawn: None,
             weather: None,
             tags: None,
             behind: None,
@@ -724,6 +735,8 @@ pub struct Hooks<'a> {
     /// The item stacks plugins hold.
     pub stacks: &'a Stacks,
     spawn: &'a SpawnReader,
+    /// The world's own spawn, for views without the level; `None` outside its world's hooks.
+    own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
     /// The server's weather.
     pub weather: &'a std::sync::Mutex<soulshale_game::survival::WeatherData>,
     /// The world's slot (its queued plugin writes); `None` for no loaded world.
@@ -737,6 +750,7 @@ impl<'a> Hooks<'a> {
     pub fn view<'v>(&'v self, world: HookWorld<'v>) -> LevelView<'v> {
         let mut view = LevelView::new(world, self.world, self.generation, self.stacks);
         view.spawn = Some(self.spawn);
+        view.own_spawn = self.own_spawn;
         view.weather = Some(self.weather);
         view.tags = Some(self.tags);
         view.behind = self.slot.get().map(|s| &s.writes);
@@ -771,6 +785,7 @@ impl<'a> Hooks<'a> {
             entities: None,
             player: lent.player,
             attributes: lent.attributes,
+            held: None,
         };
         let mut view = self.view(world);
         if lent.writes == LentWrites::WorldAndEntities {
@@ -898,6 +913,29 @@ impl GameHooks for Hooks<'_> {
         }
         let mut view = self.view(world);
         self.event_in(Some(&mut view), event);
+    }
+
+    fn advancement_done(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<soulshale_game::hooks::NewText> {
+        let kind = soulshale_abi::events::event::PLAYER_ADVANCEMENT_DONE;
+        if !self.host.wants(kind) {
+            return None;
+        }
+        let mut view = self.view(world);
+        Some(
+            match self
+                .host
+                .advancement_done(Some(&mut view), player, advancement, message)?
+            {
+                NewText::Plain(s) => soulshale_game::hooks::NewText::Plain(s),
+                NewText::Json(s) => soulshale_game::hooks::NewText::Json(s),
+            },
+        )
     }
 
     fn event_entities(

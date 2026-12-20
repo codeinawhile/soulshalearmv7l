@@ -77,6 +77,7 @@ use crate::block::weather::Climate;
 use crate::block::{self, Behaviours};
 use crate::state::Entities;
 
+pub use crate::state::level::OwnSpawn;
 pub use block_entity::{BlockEntities, BlockEntity};
 pub use neighbors::NeighborUpdater;
 
@@ -325,7 +326,7 @@ impl Level {
             tree_features: None,
             block_entities: BlockEntities::default(),
             pushed_up_players: Vec::new(),
-            own_spawn: None,
+            own_spawn: crate::state::level::OwnSpawn::default(),
             border: border::WorldBorder::default(),
             forced: forced::ForcedChunks::default(),
             generation: None,

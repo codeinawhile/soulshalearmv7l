@@ -183,7 +183,7 @@ pub struct Level {
     /// sends them to the entities' trackers with its next one.
     pub tracking_effects: Vec<crate::output::Effect>,
     /// This world's own spawn, when it does not use the server spawn.
-    pub own_spawn: Option<crate::event::Place>,
+    pub own_spawn: OwnSpawn,
     /// The world border (`getWorldBorder`).
     pub border: border::WorldBorder,
     /// Force-loaded chunks (`getForceLoadedChunks`).
@@ -340,3 +340,26 @@ pub(crate) mod redstone_memo;
 pub(crate) mod settings;
 pub(crate) mod structure_refs;
 pub(crate) mod timings;
+
+/// A world's own spawn ([`Level::own_spawn`]), shared with the world's plugin hooks: their
+/// views without the level read it too.
+#[derive(Clone, Debug, Default)]
+pub struct OwnSpawn(Arc<std::sync::Mutex<Option<crate::event::Place>>>);
+
+impl OwnSpawn {
+    /// The spawn, `None` when the world uses the server spawn.
+    pub fn get(&self) -> Option<crate::event::Place> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sets the spawn (`None`: the server spawn).
+    pub fn set(&self, spawn: Option<crate::event::Place>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = spawn;
+    }
+}

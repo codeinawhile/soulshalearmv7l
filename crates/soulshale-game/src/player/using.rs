@@ -725,8 +725,7 @@ fn consume(
             crate::hooks::HookWorld {
                 level: env.hook_world.level,
                 entities: Some(ents),
-                player: None,
-                attributes: None,
+                ..crate::hooks::HookWorld::default()
             },
             EventKind::PlayerItemConsume,
             uuid,
@@ -1298,6 +1297,7 @@ fn food_event(
         entities: Some(ents),
         player: None,
         attributes: None,
+        held: None,
     };
     let new = old.saturating_add(food.nutrition);
     let level = crate::hook_events::food_level(env.hooks, world, uuid, new, Some(stack))?;

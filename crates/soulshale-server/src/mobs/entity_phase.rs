@@ -107,7 +107,6 @@ impl WorldMobs {
                 return;
             }
             let burn = {
-                let veto = soulshale_game::gameplay_actions::item_inside_veto(level, ents, id);
                 let chunks = &level.chunks;
                 let (weather, climate) = (&survival.weather, survival.climate());
                 let raining = |pos| raining_at(chunks, climate.map(|c| &**c), weather, pos);
@@ -124,7 +123,8 @@ impl WorldMobs {
                         types: &state.damage_types,
                         raining_at: &raining,
                         reacts: &|s| level.has_entity_inside(s),
-                        veto: veto.as_ref().map(|v| v as _),
+                        // Set by the item's tick where a plugin listens.
+                        veto: None,
                     },
                 )
             };

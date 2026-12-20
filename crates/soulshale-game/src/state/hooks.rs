@@ -29,6 +29,21 @@ pub struct HookWorld<'a, C: WorldTypes = World> {
     /// The acting player's attribute modifiers, out of the level with it while its own packets
     /// are handled: plugins read its attributes from here.
     pub attributes: Option<LentAttributes<'a, C>>,
+    /// The entity of the event while the site holds its current values outside the store (its
+    /// tick writes them back afterwards): plugins read its place and motion from here.
+    pub held: Option<&'a HeldEntity>,
+}
+
+/// The current place and motion of an entity a hook site holds outside the store during its
+/// event ([`HookWorld::held`]); the store has the values from before the site's step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldEntity {
+    /// Its UUID.
+    pub uuid: u128,
+    /// Its position.
+    pub pos: soulshale_base::Vec3,
+    /// Its motion.
+    pub velocity: soulshale_base::Vec3,
 }
 
 impl<C: WorldTypes> Copy for HookWorld<'_, C> {}
@@ -46,6 +61,7 @@ impl<C: WorldTypes> Default for HookWorld<'_, C> {
             entities: None,
             player: None,
             attributes: None,
+            held: None,
         }
     }
 }
@@ -331,6 +347,19 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         0
     }
 
+    /// Paper's `PlayerAdvancementDoneEvent` of `player` completing `advancement`, whose chat
+    /// announcement is `message` (JSON, empty for none): the announcement a handler set
+    /// instead, `None` when none did.
+    fn advancement_done(
+        &self,
+        _world: HookWorld<'_, C>,
+        _player: u128,
+        _advancement: &str,
+        _message: &str,
+    ) -> Option<crate::event::NewText> {
+        None
+    }
+
     /// Fires `event` when a plugin listens to its kind: whether it goes on (not cancelled).
     fn cancellable(&self, world: HookWorld<'_, C>, mut event: Event) -> bool {
         if !self.wants(event.kind) {
@@ -597,6 +626,7 @@ impl<C: WorldTypes> LentLevel<'_, C> {
             entities: Some(C::entities(self.level)),
             player: self.player,
             attributes: self.attributes,
+            held: None,
         }
     }
 }
