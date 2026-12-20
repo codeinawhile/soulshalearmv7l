@@ -19,6 +19,12 @@ decl! {
             TRADER = 5,
             /// A workstation with no block entity inventory.
             STATION = 6,
+            /// Since 1.1. A container entity in `entity` (a chest or hopper minecart, a chest
+            /// boat or raft): its own menu, as a player opens it.
+            ENTITY = 7,
+            /// Since 1.1. The inventory of the mount in `entity` (a horse, llama, camel or
+            /// nautilus), also of one that is not tame or carries someone else.
+            MOUNT = 8,
         }
     }
     structs {
@@ -30,7 +36,7 @@ decl! {
             pub kind: u32,
             /// The owning world.
             pub world: WorldHandle,
-            /// The player or merchant that owns the contents.
+            /// The player, merchant or entity that owns the contents.
             pub entity: Uuid,
             /// Block position or first half.
             pub pos: BlockPos,
@@ -50,7 +56,7 @@ decl! {
 
 interface! {
     /// Live menus with an explicit owner independent of the viewer.
-    pub interface MenuTargets = "soulshale.menu_targets" (1, 0), export soulshale_menu_targets {
+    pub interface MenuTargets = "soulshale.menu_targets" (1, 1), export soulshale_menu_targets {
         /// The identity of the block entity at this position. Replacement invalidates the identity.
         fn identity(ctx: Ctx, world: WorldHandle, pos: BlockPos) -> u32 [read(world, pos)];
         /// Open a validated live binding and return the window id. A trader must be free.

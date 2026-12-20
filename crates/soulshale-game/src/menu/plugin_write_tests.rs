@@ -921,3 +921,66 @@ fn a_plugin_write_into_a_merchant_updates_its_result_once() {
         assert_eq!(view.menu.local[2], stack("stick", 1));
     });
 }
+
+/// A plugin opens a chest minecart and an untamed donkey out of reach on their live slots; a
+/// write through the menu lands in the entity, and the menu is no longer valid once the donkey
+/// dies or the minecart is gone, so nothing is taken out of a dead or removed owner.
+#[test]
+fn entity_menus_bind_live_slots_and_end_with_their_owner() {
+    use crate::block::spawner_tests::add_player;
+    use soulshale_config::GameMode;
+    use soulshale_protocol::text::Component;
+    fn load(level: &mut Level, snbt: &str) -> soulshale_world::entity::EntityId {
+        let before: Vec<_> = level.entities.store.ids().collect();
+        assert!(level.load_entity(soulshale_nbt::snbt::parse_compound(snbt).expect("snbt")));
+        let id = level.entities.store.ids().find(|id| !before.contains(id));
+        id.expect("loaded")
+    }
+    let (mut level, _) = open_chest(&[]);
+    let viewer = add_player(&mut level, Vec3::new(0.5, -60.0, 0.5), GameMode::Survival);
+    let cart = load(
+        &mut level,
+        "{id:\"minecraft:chest_minecart\",UUID:[I;1,2,3,4],Pos:[12.5d,-60.0d,12.5d],\
+         Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+    );
+    let donkey = load(
+        &mut level,
+        "{id:\"minecraft:donkey\",UUID:[I;1,2,3,5],Pos:[8.5d,-60.0d,12.5d],ChestedHorse:1b}",
+    );
+    let valid = |level: &mut Level| {
+        let inv = &level.entities.player(viewer).expect("viewer").inventory;
+        super::still_valid(inv, level, Some(viewer), &|_| false, &|_| false)
+    };
+    let unreachable = |level: &mut Level| {
+        let p = level.entities.player_mut(viewer).expect("viewer");
+        p.inventory.container.as_mut().expect("menu").reachable = false;
+    };
+    for (owner, mount) in [(cart, false), (donkey, true)] {
+        let title = Component::text("entity");
+        assert!(super::open_entity(&mut level, viewer, owner, mount, title).is_some());
+        let storage = super::open_container(&level, viewer).map(|m| m.storage);
+        let expected = if mount {
+            Storage::Mount(owner)
+        } else {
+            Storage::Entity(owner)
+        };
+        assert_eq!(storage, Some(expected));
+        unreachable(&mut level);
+        assert!(valid(&mut level), "out of reach, as a plugin opened it");
+    }
+    level.entities.mob_mut(donkey).expect("donkey").health = 0.0;
+    assert!(!valid(&mut level), "a dead mount's menu ends");
+    assert!(super::open_entity(&mut level, viewer, cart, false, Component::text("c")).is_some());
+    unreachable(&mut level);
+    assert_eq!(
+        super::open_menu_item(&level, viewer, 0),
+        Some(stack("diamond", 2))
+    );
+    super::with_open_menu(&mut level, viewer, |slots, _| {
+        slots.set_item(None, 1, stack("stone", 1));
+    });
+    let items = level.entities.container_items(cart).expect("cart");
+    assert_eq!(items[1], stack("stone", 1));
+    level.entities.despawn(cart);
+    assert!(!valid(&mut level), "a removed minecart's menu ends");
+}
