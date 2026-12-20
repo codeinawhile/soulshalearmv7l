@@ -3,7 +3,7 @@
 The changes of each Soulshale release for players and server owners; the GitHub release of a
 version shows its section.
 
-## Unreleased
+## 0.1.0-beta.35
 
 ### Minecraft 26.4.1
 
