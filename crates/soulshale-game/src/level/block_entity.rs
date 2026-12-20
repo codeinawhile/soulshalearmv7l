@@ -1162,7 +1162,7 @@ impl Level {
             }
         }
         chunks.clear();
-        self.finish_promotions(&mut chunks);
+        self.finish_promotions(&mut chunks, crate::hooks::LentWrites::World);
         self.apply_visibility();
         self.chunk_scratch = chunks;
     }
@@ -1177,7 +1177,7 @@ impl Level {
         if !self.chunks.promote_between_ticks(chunks) {
             return false;
         }
-        self.finish_promotions(&mut Vec::new());
+        self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         self.apply_visibility();
         self.post_process();
         true
@@ -1192,7 +1192,7 @@ impl Level {
     /// [`Chunks::apply_tickets_between_ticks`]: soulshale_world::chunks::Chunks::apply_tickets_between_ticks
     pub fn apply_tickets_between_ticks(&mut self) {
         self.chunks.apply_tickets_between_ticks();
-        self.finish_promotions(&mut Vec::new());
+        self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         self.apply_visibility();
         self.post_process();
     }
@@ -1216,8 +1216,15 @@ impl Level {
     }
 
     /// Fires `CHUNK_LOAD` for chunks that became live (`flags` 1: generated now); the
-    /// handlers write the chunks' plugin data at once.
-    pub(super) fn finish_promotions(&mut self, chunks: &mut Vec<ChunkPos>) {
+    /// handlers' writes within `writes` apply at once, as on Paper. The chunk runtime's tick,
+    /// the promotions between ticks and the loads plugins ask for run no action that depends
+    /// on the world and lend [`crate::hooks::LentWrites::World`]; a synchronous load inside a
+    /// running game action ([`Level::load_chunk`]) lends the chunks' plugin data only.
+    pub(super) fn finish_promotions(
+        &mut self,
+        chunks: &mut Vec<ChunkPos>,
+        writes: crate::hooks::LentWrites,
+    ) {
         if !self.prepared_chunks.is_empty() {
             std::mem::swap(chunks, &mut self.prepared_chunks);
         }
@@ -1231,8 +1238,11 @@ impl Level {
                 flags: u32::from(self.chunks.generated_now(chunk)),
                 ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkLoad)
             };
-            // Handlers may set the chunk's plugin data at once (`Chunk.getPersistentDataContainer`).
-            hooks.event_level(&mut crate::hooks::LentLevel::plugin_data(self), &mut ev);
+            let mut lent = crate::hooks::LentLevel {
+                writes,
+                ..crate::hooks::LentLevel::of(self)
+            };
+            hooks.event_level(&mut lent, &mut ev);
         }
     }
 

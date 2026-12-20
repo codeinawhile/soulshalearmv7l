@@ -142,7 +142,7 @@ fn chunk(level: &mut Level, x: i32, z: i32, load: bool) -> Result<ChunkPos> {
     }
     let pos = ChunkPos::new(x, z);
     if load && level.chunks.chunk(pos).is_none() {
-        level.load_chunk(pos);
+        level.load_chunk_for_plugin(pos);
     }
     if level.chunks.chunk(pos).is_none() {
         return Err(status::NOT_FOUND);

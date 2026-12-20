@@ -881,10 +881,22 @@ impl Level {
     /// `getChunk(x, z)` (`ServerChunkCache.getChunk(x, z, FULL, true)`): a chunk that is not
     /// accessible gets a temporary `unknown` ticket and is loaded or generated while the
     /// world thread waits; chunks that became live get their block entities.
+    /// The `CHUNK_LOAD` handlers of a chunk loaded inside a running game action write only
+    /// the chunks' plugin data ([`crate::hooks::LentWrites::PluginData`]): the action does not
+    /// re-validate what it read before.
     #[inline]
     pub fn load_chunk(&mut self, chunk: ChunkPos) {
         if self.chunks.load_now(chunk) {
-            self.finish_promotions(&mut Vec::new());
+            self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::PluginData);
+        }
+    }
+
+    /// [`Level::load_chunk`] for a plugin that holds the level writable (its task, or a hook
+    /// site that lent [`crate::hooks::LentWrites::World`] and re-validates on
+    /// [`Level::plugin_writes`]): the `CHUNK_LOAD` handlers write blocks at once, as on Paper.
+    pub fn load_chunk_for_plugin(&mut self, chunk: ChunkPos) {
+        if self.chunks.load_now(chunk) {
+            self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         }
     }
 
