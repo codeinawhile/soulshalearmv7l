@@ -111,6 +111,9 @@ v0-xu only * */Entities[U]/*
 v0-xu * */region/r.mca@/block_entities*
 v0-xu * */region/r.mca@/fluid_ticks*
 v0-xu value players/data/<uuid>.dat/*
+# The Vanilla world holds water ticks that wash gravel into a cave at chunk -3,-1; Soulshale may
+# stop while it still falls.
+v0-xu file only B dimensions/minecraft/overworld/entities/r.-1.-1.mca
 
 # --- Spigot's startup tick ---------------------------------------------------------------------
 # Spigot runs a tick before the freeze: entities move and count down (a lead falls), the jukebox
