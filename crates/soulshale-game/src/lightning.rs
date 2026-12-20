@@ -99,11 +99,18 @@ pub fn strike(level: &mut Level, column: BlockPos, input: StrikeInput) -> Option
 /// Whether plugins let lightning strike at `pos` (`LIGHTNING_STRIKE`, Bukkit's
 /// `LightningStrikeEvent`; `cause` from `lightning_cause`). `true` when no plugin listens.
 pub fn may_strike(level: &Level, pos: Vec3, visual_only: bool, cause: u32) -> bool {
+    may_strike_as(level, pos, visual_only, cause, 0)
+}
+
+/// [`may_strike`] of a bolt whose UUID was given out before it strikes (a plugin's queued
+/// strike): the event names it, as Paper's names the bolt it then adds.
+pub fn may_strike_as(level: &Level, pos: Vec3, visual_only: bool, cause: u32, bolt: u128) -> bool {
     crate::block::hook_events::passes(level, crate::hooks::EventKind::LightningStrike, |base| {
         crate::hooks::Event {
             to: crate::hooks::Place::at(pos),
             flags: u32::from(visual_only),
             cause,
+            entity: bolt,
             ..base
         }
     })

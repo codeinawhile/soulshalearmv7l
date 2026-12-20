@@ -1150,11 +1150,12 @@ pub(super) fn strike_lightning(
     }
     let at = soulshale_base::Vec3::new(pos.x, pos.y, pos.z);
     let visual = flags & lightning_flag::VISUAL_ONLY != 0;
-    if !soulshale_game::lightning::may_strike(
+    if !soulshale_game::lightning::may_strike_as(
         level,
         at,
         visual,
         soulshale_abi::events::lightning_cause::CUSTOM,
+        uuid.unwrap_or(0),
     ) {
         let uuid = uuid.unwrap_or_else(|| soulshale_game::seeds::new_uuid(&level.seeds));
         return Ok(Uuid::from_u128(uuid));
