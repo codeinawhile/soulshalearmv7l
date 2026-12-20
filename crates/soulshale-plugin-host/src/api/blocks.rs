@@ -111,3 +111,37 @@ fn queued_state(w: &dyn super::World, aspect: &super::write_behind::Aspect) -> O
         })
         .flatten()
 }
+
+/// `blocks.dispense`. On a view that queues it ([`super::write_behind`]), it answers at once
+/// whether the block dispenses (a dispenser or dropper, as the state after the writes queued
+/// before gives it); it dispenses at the apply point from what the block holds then.
+pub(crate) fn dispense_or_queue(
+    raw: Ctx,
+    world: WorldHandle,
+    pos: BlockPos,
+) -> super::Result<bool> {
+    let mut dispenses = false;
+    super::write_or_queue(
+        raw,
+        super::Subject::Block(world, pos),
+        |w| BlocksWrite::dispense(w, world, pos),
+        |_, w| {
+            let aspect = super::write_behind::Aspect::block(pos);
+            let now = match queued_state(w, &aspect) {
+                Some(state) => state,
+                None => BlocksRead::get(w, world, pos)?,
+            };
+            let answer = w.dispenses(now).ok_or_else(super::Error::wrong_owner)?;
+            let write: super::write_behind::QueuedWrite =
+                Box::new(move |w: &mut dyn super::World| {
+                    BlocksWrite::dispense(w, world, pos).map(drop)
+                });
+            Ok((answer, (None, Vec::new(), write)))
+        },
+        |answer| {
+            dispenses = answer;
+            Ok(())
+        },
+    )?;
+    Ok(dispenses)
+}

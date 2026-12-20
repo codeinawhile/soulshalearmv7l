@@ -476,6 +476,14 @@ macro_rules! shim {
         $crate::api::ai::spawn_npc_or_draft($first, $world, $spec)
             .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
     };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident dispense ($world:ident,$pos:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::dispense_or_queue($first, $world, $pos)
+            .and_then(|dispenses| $crate::api::generate::Deliver::deliver(dispenses, $out))
+    };
+    (@owner [$g:ident $r:ident WorldsWrite $h:ident] [write ($s:ident)] $first:ident $out:ident strike_lightning ($world:ident,$pos:ident,$flags:ident) $ret:tt $types:tt) => {
+        $crate::api::worlds::strike_lightning_or_draft($first, $world, $pos, $flags)
+            .and_then(|bolt| $crate::api::generate::Deliver::deliver(bolt, $out))
+    };
     (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident destroy ($world:ident,$pos:ident,$tool:ident,$breaker:ident,$flags:ident) $ret:tt $types:tt) => {
         $crate::api::blocks::destroy_or_queue($first, $world, $pos, $tool, $breaker, $flags)
             .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
