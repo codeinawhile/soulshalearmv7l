@@ -986,3 +986,63 @@ fn entity_menus_bind_live_slots_and_end_with_their_owner() {
     level.entities.despawn(cart);
     assert!(!valid(&mut level), "a removed minecart's menu ends");
 }
+
+/// A plugin opens a chest minecart in another world: a click takes its item through the lent
+/// worlds, and once the minecart is gone the menu ends and the taken item stays with the viewer.
+#[test]
+fn remote_container_entity_menu_ends_with_its_owner() {
+    use soulshale_protocol::text::Component;
+    let (mut home, _) = open_chest(&[]);
+    let viewer = crate::block::spawner_tests::add_player(
+        &mut home,
+        Vec3::default(),
+        soulshale_config::GameMode::Survival,
+    );
+    let (mut target, _) = open_chest(&[]);
+    let snbt = "{id:\"minecraft:chest_minecart\",UUID:[I;1,2,3,4],Pos:[12.5d,-60.0d,12.5d],\
+                Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}";
+    assert!(target.load_entity(soulshale_nbt::snbt::parse_compound(snbt).expect("snbt")));
+    let uuid = (1u128 << 96) | (2 << 64) | (3 << 32) | 4;
+    let cart = target.entities.store.by_uuid(uuid).expect("cart");
+    let (window, binding) = super::remote::open(
+        &mut home,
+        &mut target,
+        0xABCD,
+        super::remote::Owner::Entity(uuid),
+        9,
+        "minecraft:generic_9x3",
+        Component::text("cart"),
+    )
+    .expect("binding");
+    let inv = &mut home.entities.player_mut(viewer).expect("viewer").inventory;
+    let queue = inv
+        .container
+        .as_mut()
+        .and_then(|menu| menu.remote.as_mut())
+        .expect("pending window");
+    queue.push(soulshale_protocol::sets::ServerboundPlay::ContainerClick(
+        soulshale_protocol::packets::play::serverbound::ContainerClick {
+            container_id: window,
+            state_id: 0,
+            slot: 0,
+            button: 0,
+            input: ContainerInput::Pickup,
+            changed: Vec::new(),
+            carried: soulshale_protocol::packets::play::serverbound::HashedStack { item: None },
+        }
+        .into(),
+    ));
+    assert!(binding.tick(&mut home, &mut target));
+    assert_eq!(super::cursor(&home, viewer), Some(stack("diamond", 2)));
+    let items = target.entities.container_items(cart).expect("cart");
+    assert!(items[0].is_empty());
+    target.entities.despawn(cart);
+    assert!(
+        !binding.tick(&mut home, &mut target),
+        "a removed minecart's menu ends"
+    );
+    binding.release(&mut target);
+    assert!(super::open_container(&home, viewer).is_none());
+    let inv = &home.entities.player(viewer).expect("viewer").inventory;
+    assert_eq!(inv.items.iter().map(|s| s.count).sum::<i32>(), 2);
+}

@@ -21,6 +21,8 @@ pub enum Owner {
     Block(BlockPos, Option<BlockPos>, [Option<u32>; 2]),
     /// Workstation slots owned by the session.
     Station(BlockPos),
+    /// The live slots of a container entity (a chest or hopper minecart, a chest boat).
+    Entity(u128),
 }
 
 /// A binding in the global phase. It contains no copy of either inventory.
@@ -60,6 +62,12 @@ fn request(level: &mut Level, owner: Owner, name: &str, title: Component) -> Opt
         Owner::Station(pos) => {
             let request = super::plugin::bound_request(level, None, name, title, pos)?;
             return (request.storage == Storage::Local).then_some(request);
+        }
+        Owner::Entity(uuid) => {
+            let id = level.entities.store.by_uuid(uuid)?;
+            let mut request = crate::minecart::menu_request(&level.entities, id, None)?;
+            request.title = title;
+            return Some(request);
         }
         Owner::Trader(uuid) => {
             let id = level.entities.store.by_uuid(uuid)?;
@@ -168,11 +176,23 @@ impl Binding {
 
     /// The home world lost the owner world. Return the viewer's own inputs once.
     pub fn end(&self, home: &mut Level) {
+        self.close_in(home, false);
+    }
+
+    /// Closes the viewer's menu of this session; `by_client` when its screen closed already:
+    /// no close packet back, and the close event names the player as the cause.
+    fn close_in(&self, home: &mut Level, by_client: bool) {
         if let Some(player) = home.entities.player_by_uuid(self.viewer)
             && super::open_container(home, player)
                 .is_some_and(|m| m.remote.is_some() && m.session == self.session)
         {
-            super::close_for(home, player);
+            if by_client {
+                super::with_player(home, player, |inv, level, who, _, drops, _| {
+                    super::close(inv, level, who, drops, None);
+                });
+            } else {
+                super::close_for(home, player);
+            }
         }
     }
 
@@ -217,6 +237,7 @@ impl Binding {
         let replaced = super::detached::changed(menu, target);
         let mut drops = Vec::new();
         let mut keep = self.valid(menu, target);
+        let mut by_client = false;
         if !queue.is_empty() || replaced || !keep {
             link();
         }
@@ -236,6 +257,7 @@ impl Binding {
                         if matches!(&packet, Packet::ContainerClose(c) if c.container_id == view.menu.state.container_id)
                         {
                             keep = false;
+                            by_client = true;
                             break;
                         }
                         if !replaced
@@ -278,7 +300,7 @@ impl Binding {
             crate::block::drops::spawn_item(home, pos, drop.stack, Vec3::default(), 40, None);
         }
         if !keep {
-            self.end(home);
+            self.close_in(home, by_client);
         }
         keep
     }
