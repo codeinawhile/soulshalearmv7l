@@ -13,9 +13,26 @@ pub struct GrantGate(pub Arc<GrantFn>);
 /// The function of a [`GrantGate`].
 pub type GrantFn = dyn Fn(AwardEvents<'_>, &str, &str) -> bool + Send + Sync;
 
-/// The hooks of the player's world and the view their handlers read (the world with the
-/// player in it) for the events of an award; `None` where the awarding code has neither.
-pub type AwardEvents<'a> = Option<(&'a dyn crate::hooks::GameHooks, crate::hooks::HookWorld<'a>)>;
+/// Where the plugin events of an award fire: the hooks of the player's world with the view
+/// their handlers read (the world with the player in it); `None` where the awarding code has
+/// neither.
+pub type AwardEvents<'a> = Option<&'a dyn AwardWorld>;
+
+/// The plugin events of an award in the player's world ([`AwardEvents`]).
+pub trait AwardWorld {
+    /// Paper's `PlayerAdvancementCriterionGrantEvent` of `player`: whether the criterion is
+    /// granted (not cancelled).
+    fn criterion_grant(&self, player: u128, advancement: &str, criterion: &str) -> bool;
+
+    /// Paper's `PlayerAdvancementDoneEvent` of `player`, whose chat announcement is `message`
+    /// (JSON, empty for none): the announcement a handler set instead, `None` when none did.
+    fn advancement_done(
+        &self,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<crate::event::NewText>;
+}
 
 /// Called when an award completes an advancement, right after its criterion (Paper's
 /// `PlayerAdvancementDoneEvent` inside `PlayerAdvancements.award`): returns the chat

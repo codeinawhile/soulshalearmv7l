@@ -51,7 +51,7 @@ pub enum Grant {
 
 use crate::state::advancements::progress::Paused;
 pub use crate::state::advancements::progress::{
-    AwardEvents, Completed, DoneFn, DoneGate, GrantFn, GrantGate, PlayerAdvancements,
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, GrantFn, GrantGate, PlayerAdvancements,
 };
 
 impl std::fmt::Debug for GrantGate {

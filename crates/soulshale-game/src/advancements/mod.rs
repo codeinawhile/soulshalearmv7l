@@ -33,7 +33,7 @@ pub use view::{
 use std::collections::BTreeMap;
 
 pub use progress::{
-    AwardEvents, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements,
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements,
     SlotChange, fire_slot_changes,
 };
 use serde_json::Value;

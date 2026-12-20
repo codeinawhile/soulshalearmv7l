@@ -180,3 +180,36 @@ impl std::fmt::Debug for HookWorld<'_> {
 pub struct NoHooks;
 
 impl GameHooks for NoHooks {}
+
+/// The plugin events of an award fired through `hooks` with `world`, the view their handlers
+/// read (`AwardEvents` of the advancements).
+#[derive(Clone, Copy)]
+#[allow(
+    missing_debug_implementations,
+    reason = "the hooks are a trait object without Debug"
+)]
+pub struct AwardIn<'a>(pub &'a dyn GameHooks, pub HookWorld<'a>);
+
+impl crate::state::advancements::progress::AwardWorld for AwardIn<'_> {
+    fn criterion_grant(&self, player: u128, advancement: &str, criterion: &str) -> bool {
+        self.0.cancellable(
+            self.1,
+            Event {
+                entity: player,
+                entity_type: soulshale_data::names::entity_type::PLAYER.to_owned(),
+                key: advancement.to_owned(),
+                text: criterion.to_owned(),
+                ..Event::new(EventKind::PlayerAdvancementCriterion)
+            },
+        )
+    }
+
+    fn advancement_done(
+        &self,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<crate::event::NewText> {
+        self.0.advancement_done(self.1, player, advancement, message)
+    }
+}

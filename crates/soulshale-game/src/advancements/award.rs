@@ -8,7 +8,7 @@ use crate::state::PlayerData;
 pub use crate::state::advancements::award::Award;
 
 impl Award {
-    /// The recipes it unlocks, for their events ([`crate::player::with_recipe_events`]).
+    /// The recipes it unlocks, for their `PlayerRecipeDiscoverEvent`s.
     pub fn recipes(&self) -> Vec<String> {
         match self {
             Award::Recipes(ids) => ids.clone(),
@@ -22,7 +22,7 @@ impl Award {
         self,
         data: Option<&soulshale_gamedata::GameData>,
         player: &mut PlayerData,
-        events: Option<&crate::player::Discoveries>,
+        events: Option<&crate::state::advancements::award::Discoveries>,
     ) {
         match self {
             Award::Stat(stat, count) => player.stats.award(stat, count),

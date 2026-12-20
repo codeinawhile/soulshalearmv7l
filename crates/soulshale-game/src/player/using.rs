@@ -725,9 +725,7 @@ fn consume(
             crate::hooks::HookWorld {
                 level: env.hook_world.level,
                 entities: Some(ents),
-                player: None,
-                attributes: None,
-                held: None,
+                ..crate::hooks::HookWorld::default()
             },
             EventKind::PlayerItemConsume,
             uuid,

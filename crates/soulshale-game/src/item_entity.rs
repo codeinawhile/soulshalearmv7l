@@ -152,8 +152,11 @@ pub struct FireWorld<'a> {
     pub reacts: &'a dyn Fn(BlockState) -> bool,
     /// Paper's `EntityInsideBlockEvent` of the item at its current place and motion, where a
     /// plugin listens ([`crate::gameplay_actions::item_inside_veto`]).
-    pub veto: Option<&'a dyn Fn(Vec3, Vec3, &crate::survival::inside::Cell) -> bool>,
+    pub veto: Option<&'a InsideVeto<'a>>,
 }
+
+/// Whether plugins let the item at `pos` moving by `motion` into `cell` ([`FireWorld::veto`]).
+pub type InsideVeto<'a> = dyn Fn(Vec3, Vec3, &crate::survival::inside::Cell) -> bool + 'a;
 
 impl std::fmt::Debug for FireWorld<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

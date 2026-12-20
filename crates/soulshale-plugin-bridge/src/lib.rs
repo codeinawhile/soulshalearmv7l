@@ -209,19 +209,8 @@ pub fn grant_gate(plugin: &PluginParts, player: u128) -> soulshale_game::advance
         if !host.wants(kind) {
             return true;
         }
-        if let Some((hooks, world)) = events {
-            return hooks.cancellable(
-                world,
-                soulshale_game::hooks::Event {
-                    entity: player,
-                    entity_type: names::entity_type::PLAYER.to_owned(),
-                    key: advancement.to_owned(),
-                    text: criterion.to_owned(),
-                    ..soulshale_game::hooks::Event::new(
-                        soulshale_game::hooks::EventKind::PlayerAdvancementCriterion,
-                    )
-                },
-            );
+        if let Some(events) = events {
+            return events.criterion_grant(player, advancement, criterion);
         }
         let mut event = soulshale_plugin_host::GameEvent {
             kind,

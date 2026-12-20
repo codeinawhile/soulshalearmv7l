@@ -376,17 +376,7 @@ fn lock_recipes(
     n
 }
 
-/// What Bukkit's `PlayerRecipeDiscoverEvent`s of an unlock decided ([`recipe_discoveries`]):
-/// per recipe whether it unlocks (`None`: cancelled) and shows its toast.
-#[derive(Debug, Default)]
-pub struct Discoveries(soulshale_base::hash::FxHashMap<Box<str>, Option<bool>>);
-
-impl Discoveries {
-    /// The decision for recipe `id` whose toast shows by default as `notify`.
-    fn of(&self, id: &str, notify: bool) -> Option<bool> {
-        self.0.get(id).copied().unwrap_or(Some(notify))
-    }
-}
+pub use crate::state::advancements::award::Discoveries;
 
 /// Bukkit's `PlayerRecipeDiscoverEvent` of each recipe of `ids` the player `uuid` (its book:
 /// `known`) does not know yet, in order, its handlers reading `world` with the player in it:

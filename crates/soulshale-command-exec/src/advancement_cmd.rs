@@ -135,7 +135,8 @@ fn grant_in(
         let world = soulshale_game::hooks::HookWorld::of(level)
             .with_player(uuid, inventory)
             .with_attributes(Some(attributes));
-        let events = Some((hooks as &dyn soulshale_game::hooks::GameHooks, world));
+        let site = soulshale_game::hooks::AwardIn(hooks, world);
+        let events = Some(&site as &dyn soulshale_game::advancements::AwardWorld);
         match criterion {
             Some(c) => advancements.award_in(index, c, events),
             None => advancements.perform_in(Grant::Grant, index, events),
