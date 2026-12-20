@@ -172,6 +172,11 @@ impl GameWorld {
             self.portal_travel_now();
             return;
         }
+        let settings = soulshale_server::ItemSettings {
+            lifetime: ITEM_LIFETIME,
+            merge_radius: 0.5,
+            idle_interval: 1,
+        };
         let burn = {
             let raining = |pos| level.is_raining_at(pos);
             soulshale_server::tick_item(
@@ -179,11 +184,7 @@ impl GameWorld {
                 level,
                 id,
                 MIN_Y,
-                soulshale_server::ItemSettings {
-                    lifetime: ITEM_LIFETIME,
-                    merge_radius: 0.5,
-                    idle_interval: 1,
-                },
+                settings,
                 &mut self.item_scratch,
                 &soulshale_game::item_entity::FireWorld {
                     blocks: &ChunkBlocks(&level.chunks, &level.block_entities),
@@ -198,6 +199,7 @@ impl GameWorld {
         level.entities = ents;
         if !burn.is_none() {
             soulshale_game::item_entity::burn_effects(level, id, &burn);
+            soulshale_server::finish_item(&mut level.entities, settings, &mut self.item_scratch);
         }
         self.enter_portals(id);
     }

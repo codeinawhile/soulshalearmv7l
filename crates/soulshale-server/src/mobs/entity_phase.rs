@@ -133,6 +133,7 @@ impl WorldMobs {
                 std::mem::swap(&mut *level.entities, ents);
                 soulshale_game::item_entity::burn_effects(level, id, &burn);
                 std::mem::swap(&mut *level.entities, ents);
+                crate::blocks::finish_item(&mut *ents, items.settings, &mut self.item_scratch);
             }
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
             return;
