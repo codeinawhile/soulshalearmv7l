@@ -35,7 +35,8 @@ pub(super) fn prepare_and_ramp(
         })
         .and_then(|()| {
             if with_plugins {
-                install_plugins(host, plugins)
+                install_plugins(host, plugins)?;
+                o.bukkit.install(host)
             } else {
                 Ok(())
             }
@@ -60,6 +61,7 @@ pub(super) fn prepare_and_ramp(
 pub(super) fn stop_target(
     host: &str,
     target: Target,
+    o: &Options,
     plugins: &[StagedPlugin],
     with_plugins: bool,
 ) {
@@ -79,6 +81,7 @@ pub(super) fn stop_target(
         ) {
             eprintln!("warning: cannot remove the plugins from {PLUGINS}: {e}");
         }
+        o.bukkit.remove(host);
     }
     // Always written for Soulshale (at least the profile): a drop-in left behind would
     // override the rule profile of every later start of the instance, `xtask bench` too.
@@ -115,6 +118,9 @@ pub(super) fn run_settings(
     }
     if with_plugins {
         run["settings"]["plugins"] = plugins.iter().map(|p| p.info.clone()).collect();
+        if !o.bukkit.is_empty() {
+            run["settings"]["bukkit"] = o.bukkit.info();
+        }
     }
     if let (Target::Soulshale, Some(binary)) = (target, &o.binary) {
         run["settings"]["binary"] = json!(binary.display().to_string());

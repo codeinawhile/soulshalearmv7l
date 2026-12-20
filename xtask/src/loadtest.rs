@@ -36,12 +36,14 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::Result;
+pub(crate) use bukkit::Bukkit;
 pub(crate) use load::{load_sample, load_window};
 pub(crate) use lock::{LOCK_HELD, Lock, overview as lock_overview};
 use target_run::{prepare_and_ramp, run_settings, stop_target};
 pub(crate) use validity::{BOTS_SATURATED_PERCENT, max_players_under, step_invalid};
 
 mod bots;
+mod bukkit;
 mod charts;
 mod chunk_work;
 mod load;
@@ -150,6 +152,8 @@ pub(crate) struct Options {
     pub(crate) binary: Option<PathBuf>,
     /// Plugins installed on `soulshale@30901` for the run.
     pub(crate) plugins: Vec<PluginSpec>,
+    /// Bukkit plugins (and a layer build) installed on `soulshale@30901` for the run.
+    pub(crate) bukkit: bukkit::Bukkit,
     /// Delete the saved players of `soulshale@30901` first, so the bots start at the spawn.
     pub(crate) fresh_players: bool,
     /// Delete the server's world first (`soulshale-bench reset`): a new world, the shared seed.
@@ -192,11 +196,14 @@ fn parse(args: &[&str]) -> Result<Options> {
         gate: true,
         binary: None,
         plugins: Vec::new(),
+        bukkit: bukkit::Bukkit::default(),
         fresh_players: false,
         fresh_world: false,
         rules: Vec::new(),
     };
-    let mut movement = "random";
+    let mut movement = None;
+    let mut steps_given = false;
+    let mut scenario = None;
     let mut step_movements = vec![None; o.steps.len()];
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -226,8 +233,12 @@ fn parse(args: &[&str]) -> Result<Options> {
                     .collect::<Result<Vec<(u64, Option<String>)>>>()?
                     .into_iter()
                     .unzip();
+                steps_given = true;
             }
-            "--movement" => movement = value()?,
+            "--movement" => movement = Some(value()?),
+            "--scenario" => scenario = Some(value()?),
+            "--bukkit" => o.bukkit.jars.push(PathBuf::from(value()?)),
+            "--layer" => o.bukkit.layer = Some(PathBuf::from(value()?)),
             "--hold" => o.hold = Duration::from_secs_f64(num(value()?)?),
             "--settle" => o.settle = Duration::from_secs_f64(num(value()?)?),
             "--join-rate" => o.join_rate = num(value()?)?,
@@ -272,9 +283,15 @@ fn parse(args: &[&str]) -> Result<Options> {
             _ => return Err(crate::USAGE.to_owned()),
         }
     }
+    if let Some(name) = scenario {
+        movement = bukkit::scenario(name, &mut o, steps_given, &mut step_movements, movement)?;
+    }
+    let rules = o.bukkit.check()?;
+    o.rules.splice(0..0, rules);
     if o.steps.is_empty() || o.steps.windows(2).any(|w| w[0] > w[1]) {
         return Err("--steps must not decrease".into());
     }
+    let movement = movement.unwrap_or("random");
     o.movements = step_movements
         .into_iter()
         .map(|m| m.unwrap_or_else(|| movement.to_owned()))
@@ -337,7 +354,8 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             target.name(),
             target.port()
         );
-        let with_plugins = target == Target::Soulshale && !plugins.is_empty();
+        let with_plugins =
+            target == Target::Soulshale && !(plugins.is_empty() && o.bukkit.is_empty());
         let before = load_sample(&host);
         let reset = if o.fresh_world {
             bench_cmd(&host, &["reset", target.name()]).map(drop)
@@ -346,7 +364,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         };
         let limits = reset.and_then(|()| bench_json(&host, &["limit", target.name(), &o.limits]));
         let result = prepare_and_ramp(&host, target, &o, &limits, &plugins, with_plugins, &bin_dir);
-        stop_target(&host, target, &plugins, with_plugins);
+        stop_target(&host, target, &o, &plugins, with_plugins);
         let steps = match result {
             Ok(steps) => steps,
             Err(e) => {
@@ -810,9 +828,11 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
         let ramp_end = session.now();
         std::thread::sleep(o.settle);
         let work_start = chunk_work::now(&session.host, session.target);
+        let plugin_start = bukkit::session_stats(o, session);
         let hold_start = session.now();
         std::thread::sleep(o.hold);
         let hold_end = session.now();
+        let plugin_end = bukkit::session_stats(o, session);
         let work_end = chunk_work::now(&session.host, session.target);
         let mut step = {
             let d = session.data.lock().map_err(|_| "poisoned")?;
@@ -826,6 +846,9 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
         };
         if let (Some(a), Some(b)) = (work_start, work_end) {
             step["server"]["chunk_work"] = chunk_work::step(&a, &b);
+        }
+        if let (Some(a), Some(b)) = (&plugin_start, &plugin_end) {
+            step["plugin"] = bukkit::step(a, b);
         }
         step["command"] = command_latency(&session.host, session.target);
         step["movement"] = json!(spec);
