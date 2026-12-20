@@ -173,7 +173,7 @@ pub struct NetConfig {
     /// instead of taking the core from it (machines with less than two cores). Default none:
     /// a flush wakes its writer at once.
     pub tick_gate: Option<std::sync::Arc<crate::TickGate>>,
-    /// Connections on the game port that start with a plain HTTP request (`GET ` or `POST`)
+    /// Connections on the game port that start with a plain HTTP request (`GET `, `HEAD` or `POST`)
     /// go here instead of being read as Minecraft: the Bedrock frontend's `NetherNet`
     /// signaling when Bedrock shares the Java port. Default none: every connection is
     /// Minecraft and nothing waits for its first bytes.
