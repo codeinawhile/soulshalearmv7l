@@ -24,14 +24,16 @@ pub fn bottom(app: &mut App, ui: &mut Ui, x: f32, y: f32, w: f32) -> f32 {
         (
             p.outcome.clone(),
             p.installing && p.current == StepId::Setup,
+            p.asking,
         )
     });
     let end = match snapshot {
-        None | Some((Outcome::Cancelled, _)) => ready(app, ui, x, y, w),
-        Some((Outcome::Running, true)) => setup(app, ui, x, y, w),
-        Some((Outcome::Running, false)) => building(app, ui, x, y, w),
-        Some((Outcome::Done(sum), _)) => done(app, ui, x, y, w, &sum),
-        Some((Outcome::Failed(f), _)) => failed(app, ui, x, y, w, &f),
+        None | Some((Outcome::Cancelled, ..)) => ready(app, ui, x, y, w),
+        Some((Outcome::Running, _, true)) => ask_stop(app, ui, x, y, w),
+        Some((Outcome::Running, true, _)) => setup(app, ui, x, y, w),
+        Some((Outcome::Running, false, _)) => building(app, ui, x, y, w),
+        Some((Outcome::Done(sum), ..)) => done(app, ui, x, y, w, &sum),
+        Some((Outcome::Failed(f), ..)) => failed(app, ui, x, y, w, &f),
     };
     if app.s.details && app.run.is_some() {
         details(app, ui, x, end + 12.0, w)
@@ -133,7 +135,62 @@ fn progress_snapshot(app: &App) -> Progress {
         eta_note: p.eta_note,
         log: Default::default(),
         outcome: Outcome::Running,
+        asking: false,
+        answer: None,
     }
+}
+
+/// The server runs in the folder: stop it (with its save) and install, or cancel the run.
+/// Asked on every build that finds it running; nothing skips the question.
+fn ask_stop(app: &mut App, ui: &mut Ui, x: f32, y: f32, w: f32) -> f32 {
+    let lines = [
+        "Stop it and install?",
+        "It stops like /stop: worlds and player data are saved first.",
+        "Its window closes then; Start server starts the new version.",
+    ];
+    let c = Rect::from_min_size(pos2(x, y), vec2(w, 52.0 + 18.0 * lines.len() as f32 + 12.0));
+    theme::card(ui, c);
+    theme::warning_icon(ui, pos2(c.left() + 28.0, c.top() + 26.0), ACCENT_FG);
+    text(
+        ui,
+        pos2(c.left() + 48.0, c.top() + 26.0),
+        Align2::LEFT_CENTER,
+        "Server is running in this folder",
+        fsb(14.0),
+        FG,
+    );
+    for (i, l) in lines.iter().enumerate() {
+        text_fit(
+            ui,
+            pos2(c.left() + 48.0, c.top() + 48.0 + 18.0 * i as f32),
+            Align2::LEFT_TOP,
+            l,
+            f(12.0),
+            FG2,
+            w - 64.0,
+        );
+    }
+    let by = c.bottom() + 14.0;
+    let (cancel, stop) = two_buttons(
+        ui,
+        x,
+        by,
+        w,
+        ("Cancel", Btn::Secondary),
+        ("Stop & install", Btn::Primary),
+    );
+    if let Some(run) = &app.run {
+        if cancel {
+            run.cancel.store(true, Ordering::Relaxed);
+        }
+        if stop {
+            run.progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .answer = Some(true);
+        }
+    }
+    by + BUTTON_H
 }
 
 fn cancel_button(app: &mut App, ui: &mut Ui, x: f32, y: f32, w: f32) {
@@ -730,22 +787,21 @@ pub fn open_folder(dir: &str) {
     let _ = std::process::Command::new(program).arg(dir).spawn();
 }
 
-/// `start` reads its first quoted argument as the window title. The standard library only
-/// quotes arguments with spaces, so an unquoted title would be taken as the program to run
-/// (and a folder of that name next to the builder would be opened instead, with a console
-/// window flashing up and closing).
+/// The server in a console window of its own. The window closes when the server ends with 0
+/// (`/stop`, or the builder stopping it for an install) and waits for a key after an error or
+/// a crash, so its last messages can still be read.
 #[cfg(windows)]
 fn start_windows(dir: &std::path::Path, binary: &std::path::Path) -> bool {
     use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    // cmd keeps the quotes of a /C line that does not start with one.
     std::process::Command::new("cmd")
-        .args(["/C", "start"])
-        .raw_arg("\"Soulshale\"")
-        .arg("/D")
-        .arg(dir)
-        // Through `cmd /K` the window stays open when the server stops, so its last
-        // messages (an error at start, for example) can still be read.
-        .args(["cmd", "/K"])
-        .arg(binary)
+        .raw_arg(format!(
+            "/C title Soulshale& \"{}\" || pause",
+            binary.display()
+        ))
+        .current_dir(dir)
+        .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .is_ok()
 }

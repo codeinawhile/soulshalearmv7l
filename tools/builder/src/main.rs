@@ -12,6 +12,7 @@ mod net;
 mod proc;
 mod progress;
 mod repo;
+mod running;
 mod settings;
 mod source;
 mod theme;

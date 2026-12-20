@@ -102,3 +102,6 @@
 "crates/soulshale-world" = 2
 "crates/soulshale-worldgen" = 2
 "examples/service" = 6
+# 2: the builder app's Ctrl+C into the console of a server it stops before installing (Windows
+# has no safe wrapper for it): the handler that ignores that Ctrl+C and the console calls.
+"tools/builder" = 2

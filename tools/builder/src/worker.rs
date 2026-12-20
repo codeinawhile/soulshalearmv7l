@@ -218,6 +218,7 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
         ..Summary::default()
     };
     summary.version = proc::output_line(&binary, &["--version"]).unwrap_or_default();
+    crate::running::make_way(rep, &job.target)?;
     let (name, backup) = place_server(&binary, &job.target, job.keep_backup)?;
     summary
         .placed
