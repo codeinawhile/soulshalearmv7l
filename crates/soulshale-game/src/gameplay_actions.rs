@@ -734,7 +734,13 @@ pub fn removed_from_world(
     id: soulshale_world::entity::EntityId,
     cause: u32,
 ) {
-    fire(entities, action::REMOVE_FROM_WORLD, id, |a| a.cause(cause));
+    // also for a plugin that watches this entity's removal only (`entities.watch_removal`)
+    let Some(hooks) = entities.removal_hooks(id) else {
+        return;
+    };
+    if let Some(a) = Action::of(entities, action::REMOVE_FROM_WORLD, id) {
+        a.cause(cause).fire(&*hooks, HookWorld::entities(entities));
+    }
 }
 
 /// Bukkit's `EntityRemoveEvent` once more for `cause` of the entity `uuid` (of type `kind`)

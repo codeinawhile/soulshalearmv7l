@@ -120,6 +120,8 @@ pub(crate) struct Events {
     custom: CheckedRwLock<Vec<String>>,
     /// The last handler id handed out.
     next_id: AtomicU64,
+    /// Entities whose removal event plugins want while no handler is armed.
+    pub(crate) removal_watch: super::removal_watch::RemovalWatch,
 }
 
 impl Events {
@@ -282,6 +284,7 @@ impl Events {
     /// Removes a plugin's subscriptions (failed load, development reload).
     pub(crate) fn remove_plugin(&self, _inner: &Inner, plugin: u32) {
         self.retain(|_, s| s.plugin != plugin);
+        self.removal_watch.drop_plugin(plugin);
     }
 
     /// Removes a handler of a plugin; whether it existed.

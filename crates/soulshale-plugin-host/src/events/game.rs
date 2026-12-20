@@ -89,7 +89,15 @@ impl PluginHost {
 
     fn dispatch_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
         let kind = event.kind;
-        if !self.inner.events.wants(kind) {
+        let removal = removal_of(event);
+        if let Some(entity) = removal {
+            // its watches end with this event, fired or not
+            let watched = self.inner.events.removal_watch.watched(entity);
+            self.inner.events.removal_watch.fired(entity);
+            if !watched && !self.inner.events.wants(kind) {
+                return false;
+            }
+        } else if !self.inner.events.wants(kind) {
             return false;
         }
         let Some(list) = bus::Slot::of(kind).and_then(|slot| self.inner.events.list(slot)) else {
@@ -110,6 +118,35 @@ impl PluginHost {
         event.cancelled = cancelled;
         event.text_out = text.take();
         true
+    }
+}
+
+/// The entity of a `REMOVE_FROM_WORLD` event, whose removal a plugin may watch
+/// (`entities.watch_removal`).
+fn removal_of(event: &GameEvent<'_>) -> Option<u128> {
+    use soulshale_abi::events::{event, gameplay_action};
+    (event.kind == event::ENTITY_WORLD_CHANGE
+        && event.flags >> 24 == gameplay_action::REMOVE_FROM_WORLD)
+        .then_some(event.entity)
+}
+
+impl PluginHost {
+    /// Whether a plugin watches the removal of `entity` (`entities.watch_removal`): its
+    /// `REMOVE_FROM_WORLD` event is fired while no handler of its kind is armed.
+    #[inline]
+    pub fn removal_watched(&self, entity: u128) -> bool {
+        self.inner.events.removal_watch.watched(entity)
+    }
+
+    /// Whether a plugin listens to the kind of the game event `kind` of `entity` with `flags`,
+    /// or watches the removal it is about (`entities.watch_removal`).
+    #[inline]
+    pub fn wants_game_event(&self, kind: u32, entity: u128, flags: u32) -> bool {
+        use soulshale_abi::events::{event, gameplay_action};
+        self.inner.events.wants(kind)
+            || kind == event::ENTITY_WORLD_CHANGE
+                && flags >> 24 == gameplay_action::REMOVE_FROM_WORLD
+                && self.inner.events.removal_watch.watched(entity)
     }
 }
 

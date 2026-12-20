@@ -928,8 +928,15 @@ impl GameHooks for Hooks<'_> {
         self.host.wants(game_codes::abi_kind(kind))
     }
 
+    fn watches_removal(&self, uuid: u128) -> bool {
+        self.host.removal_watched(uuid)
+    }
+
     fn event(&self, world: HookWorld<'_>, event: &mut soulshale_game::hooks::Event) {
-        if !self.host.wants(game_codes::abi_kind(event.kind)) {
+        if !self
+            .host
+            .wants_game_event(game_codes::abi_kind(event.kind), event.entity, event.flags)
+        {
             return;
         }
         let mut view = self.view(world);

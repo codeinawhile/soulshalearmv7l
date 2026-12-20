@@ -1040,7 +1040,7 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "soulshale.entities" (1, 21), export soulshale_entities {
+    pub interface Entities = "soulshale.entities" (1, 22), export soulshale_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.
@@ -1177,6 +1177,14 @@ interface! {
         /// ones being moved between worlds) of one type ([`key::NONE`]: any), as
         /// `in_box_into` writes them.
         fn all_into(ctx: Ctx, world: WorldHandle, kind: Key, found: ItemsMut<EntityInfo>) -> u32 [read(world)];
+        /// Since 1.22. Watches the removal of `entity` (`watch` true) or stops watching it:
+        /// when it is about to leave its world (removed, dead, unloaded, moved to another
+        /// world) the server fires its `ENTITY_WORLD_CHANGE` event `REMOVE_FROM_WORLD` also
+        /// while every handler of the kind rests (`events.set_armed`), and
+        /// forgets the watch. A layer that keeps the last state of the entities it handed out
+        /// reads it then. From any thread; a player's removal is never watched. While no entity
+        /// is watched a removal costs one load.
+        fn watch_removal(plugin: PluginId, entity: Uuid, watch: Bool) [host];
     }
 }
 

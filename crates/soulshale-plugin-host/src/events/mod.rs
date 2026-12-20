@@ -15,6 +15,7 @@ use crate::{Inner, PluginHost};
 pub(crate) mod bus;
 mod chat;
 mod game;
+pub(crate) mod removal_watch;
 mod server_events;
 
 use bus::record;
