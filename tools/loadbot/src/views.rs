@@ -3,21 +3,24 @@
 //! got (animations, level events, screens, ...) and the packets the vanilla client refuses or
 //! warns about (`violation`). The `!view` say command prints all of it (kind `view`), sorted, so
 //! that two servers' runs compare line by line; the effects and violations start anew. `!skins`
-//! prints the skin the client shows for each player of its player list (kind `view`).
+//! prints the skin the client shows for each player of its player list (kind `view`). The
+//! `!players` say command prints the player entities the client has and whether each is
+//! invisible, and whether the bot's own player is (kind `view`).
 
 use std::collections::BTreeMap;
 
+use soulshale_data::entity::ENTITY_TYPES;
 use soulshale_protocol::Decode;
 use soulshale_protocol::codec::Reader;
 use soulshale_protocol::ids::play::clientbound as id;
 use soulshale_protocol::packets::play::clientbound::{
-    Animate, BlockDestruction, BlockEntityData, BossEvent, BossEventOperation, ClearTitles,
-    CommandSuggestions, CustomChatCompletions, EntityEvent, GameEvent, HurtAnimation,
+    AddEntity, Animate, BlockDestruction, BlockEntityData, BossEvent, BossEventOperation,
+    ClearTitles, CommandSuggestions, CustomChatCompletions, EntityEvent, GameEvent, HurtAnimation,
     InitializeBorder, LevelEvent, MapItemData, PlayerInfoRemove, PlayerInfoUpdate, PlayerLookAt,
-    RemoveMobEffect, ResetScore, ServerLinks, SetBorderCenter, SetBorderLerpSize, SetBorderSize,
-    SetBorderWarningDelay, SetBorderWarningDistance, SetDisplayObjective, SetExperience, SetHealth,
-    SetObjective, SetPlayerTeam, SetScore, StoreCookie, TakeItemEntity, TeamAction, TeamParameters,
-    UpdateMobEffect, info_action,
+    RemoveEntities, RemoveMobEffect, ResetScore, ServerLinks, SetBorderCenter, SetBorderLerpSize,
+    SetBorderSize, SetBorderWarningDelay, SetBorderWarningDistance, SetDisplayObjective,
+    SetEntityData, SetExperience, SetHealth, SetObjective, SetPlayerTeam, SetScore, StoreCookie,
+    TakeItemEntity, TeamAction, TeamParameters, UpdateMobEffect, info_action,
 };
 use soulshale_protocol::packets::play::clientbound::{ObjectiveAction, ObjectiveParameters};
 use soulshale_protocol::text::Component;
@@ -36,6 +39,10 @@ pub(crate) struct ClientView {
     border: Option<Border>,
     /// The player list's profiles: UUID -> (name, skin URL of its `textures` property).
     players: BTreeMap<u128, (String, Option<String>)>,
+    /// The player entities the client has: entity id -> UUID.
+    player_entities: BTreeMap<i32, u128>,
+    /// The shared flags (entity data 0) of those and of the bot's own player.
+    shared_flags: BTreeMap<i32, u8>,
     events: Vec<String>,
     violations: Vec<String>,
 }
@@ -94,8 +101,14 @@ impl ClientView {
                     ..Self::default()
                 };
             }
-            // The level is new: the client's border is the default one until the server's.
-            id::RESPAWN => self.border = None,
+            // The level is new: the client's border is the default one until the server's, and it
+            // has none of the old level's entities.
+            id::RESPAWN => {
+                self.border = None;
+                self.player_entities.clear();
+                let own = self.own;
+                self.shared_flags.retain(|id, _| *id == own);
+            }
             // A new play session after the configuration: a new scoreboard.
             id::START_CONFIGURATION => {
                 let own = self.own;
@@ -143,9 +156,59 @@ impl ClientView {
                     self.players.remove(&id.0);
                 }
             }
+            id::ADD_ENTITY => {
+                let e = AddEntity::decode(r)?;
+                let player = usize::try_from(e.entity_type)
+                    .ok()
+                    .and_then(|t| ENTITY_TYPES.get(t))
+                    .is_some_and(|t| t.name == "minecraft:player");
+                self.shared_flags.remove(&e.entity_id);
+                if player {
+                    self.player_entities.insert(e.entity_id, e.uuid.0);
+                }
+            }
+            id::REMOVE_ENTITIES => {
+                for id in RemoveEntities::decode(r)?.ids.0 {
+                    self.player_entities.remove(&id);
+                    self.shared_flags.remove(&id);
+                }
+            }
+            id::SET_ENTITY_DATA => {
+                let d = SetEntityData::decode(r)?;
+                if (d.entity_id == self.own || self.player_entities.contains_key(&d.entity_id))
+                    && let Some(flags) = shared_flags(&d.items.0)
+                {
+                    self.shared_flags.insert(d.entity_id, flags);
+                }
+            }
             _ => self.border_or_event(packet_id, r)?,
         }
         Ok(())
+    }
+
+    /// Prints the player entities the client has (`!players`): `player <name> invisible=<bool>`
+    /// (the name of the player list's profile, `unlisted` without one), and `self
+    /// invisible=<bool>` for the bot's own player.
+    pub(crate) fn print_players(&self, bot: &str) {
+        let invisible = |id: &i32| {
+            self.shared_flags
+                .get(id)
+                .is_some_and(|f| f & 1 << INVISIBLE_FLAG != 0)
+        };
+        let mut lines: Vec<String> = self
+            .player_entities
+            .iter()
+            .map(|(id, uuid)| {
+                let name = self.players.get(uuid).map_or("unlisted", |p| p.0.as_str());
+                format!("player {name} invisible={}", invisible(id))
+            })
+            .collect();
+        lines.sort();
+        lines.push(format!("self invisible={}", invisible(&self.own)));
+        for line in lines {
+            let json = serde_json::Value::String(line).to_string();
+            crate::control::log_text(bot, "view", &json, None);
+        }
     }
 
     /// The profiles of added players; a change of the listing is an effect (latency and game
@@ -546,6 +609,18 @@ impl ClientView {
             let json = serde_json::Value::String(line).to_string();
             crate::control::log_text(bot, "view", &json, None);
         }
+    }
+}
+
+/// The bit of the invisible flag in an entity's shared flags (`Entity.FLAG_INVISIBLE`).
+const INVISIBLE_FLAG: u8 = 5;
+
+/// The shared flags of entity data items (`SynchedEntityData.DataValue`s, sorted by index, 0xFF
+/// at the end) when they hold them: index 0, a byte.
+fn shared_flags(items: &[u8]) -> Option<u8> {
+    match items {
+        [0, 0, flags, ..] => Some(*flags),
+        _ => None,
     }
 }
 
