@@ -4,7 +4,7 @@
 
 use crate::proc::{self, StepResult, Stream};
 use crate::progress::{Failure, Reporter};
-use crate::source::LAYER_REPO;
+use crate::repo::LAYER_URL;
 use crate::tools::{self, Env};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -73,7 +73,14 @@ pub enum Plan {
     Source { git_ref: String },
 }
 
-pub fn plan(source: LayerSource, server_branch: &str, pin: Option<&Pin>) -> Result<Plan, Failure> {
+/// `official`: the layer comes from its official repository, whose releases the pin names; a
+/// fork's pinned version is built from its tag.
+pub fn plan(
+    source: LayerSource,
+    server_branch: &str,
+    pin: Option<&Pin>,
+    official: bool,
+) -> Result<Plan, Failure> {
     match source {
         LayerSource::Main => Ok(Plan::Source {
             git_ref: "main".to_owned(),
@@ -92,13 +99,14 @@ pub fn plan(source: LayerSource, server_branch: &str, pin: Option<&Pin>) -> Resu
                     ],
                 ));
             };
-            Ok(match pinned_archive(pin) {
+            Ok(match pinned_archive(pin).filter(|_| official) {
                 Some((file, sha256)) => Plan::Release {
                     version: pin.version.clone(),
                     file,
                     sha256,
                 },
-                // No release archive for this machine: the pinned version built from its tag.
+                // No release archive for this machine (or a fork): the pinned version built from
+                // its tag.
                 None => Plan::Source {
                     git_ref: format!("v{}", pin.version),
                 },
@@ -132,7 +140,8 @@ pub fn fetch_release(
     sha256: &str,
     show: impl FnMut(&str),
 ) -> StepResult<PathBuf> {
-    let url = format!("https://github.com/{LAYER_REPO}/releases/download/v{version}/{file}");
+    let repo = LAYER_URL.trim_end_matches(".git");
+    let url = format!("{repo}/releases/download/v{version}/{file}");
     let archive = base.join("downloads").join(file);
     crate::net::download(rep, &url, &archive, Some(sha256), show)?;
     let stage = base.join("stage").join("layer");
@@ -225,7 +234,25 @@ mod tests {
             java: None,
             archives: Vec::new(),
         };
-        match plan(LayerSource::Pinned, "dev", Some(&pin)) {
+        match plan(LayerSource::Pinned, "dev", Some(&pin), true) {
+            Ok(Plan::Source { git_ref }) => assert_eq!(git_ref, "v0.1.46"),
+            other => panic!("unexpected plan {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_fork_builds_the_pinned_tag() {
+        let archive = format!("openbukkit-0.1.46-{}.tar.gz", tools::host_triple());
+        let pin = Pin {
+            version: "0.1.46".into(),
+            java: None,
+            archives: vec![("aaaa".into(), archive)],
+        };
+        assert!(matches!(
+            plan(LayerSource::Pinned, "dev", Some(&pin), true),
+            Ok(Plan::Release { .. })
+        ));
+        match plan(LayerSource::Pinned, "dev", Some(&pin), false) {
             Ok(Plan::Source { git_ref }) => assert_eq!(git_ref, "v0.1.46"),
             other => panic!("unexpected plan {other:?}"),
         }

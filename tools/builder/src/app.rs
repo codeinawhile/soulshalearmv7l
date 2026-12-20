@@ -4,7 +4,7 @@
 use crate::layer::{self, LayerSource, Pin};
 use crate::net;
 use crate::progress::{Outcome, Progress, Reporter};
-use crate::source::{LAYER_REPO, SERVER_REPO};
+use crate::repo::Repo;
 use crate::theme::{self, *};
 use crate::worker::{self, Job, Profile};
 use eframe::egui::{self, Align2, Rect, Stroke, Ui, pos2, vec2};
@@ -33,6 +33,14 @@ pub struct Settings {
     pub units: HashMap<String, usize>,
     /// The last successful build, in words.
     pub last: String,
+    /// Git URL of the server's repository; empty for the official one.
+    pub server_url: String,
+    /// Git URL of the layer's repository; empty for the official one.
+    pub layer_url: String,
+    /// Repository URLs used before (newest first), offered in Settings.
+    pub recent_urls: Vec<String>,
+    /// Non-official repository URLs the user confirmed to trust.
+    pub trusted_urls: Vec<String>,
 }
 
 impl Default for Settings {
@@ -51,6 +59,10 @@ impl Default for Settings {
             details: false,
             units: HashMap::new(),
             last: String::new(),
+            server_url: String::new(),
+            layer_url: String::new(),
+            recent_urls: Vec::new(),
+            trusted_urls: Vec::new(),
         }
     }
 }
@@ -73,8 +85,17 @@ pub struct Run {
     pub job: Job,
 }
 
+/// What the window shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Main,
+    Settings,
+}
+
 pub struct App {
     pub s: Settings,
+    pub page: Page,
+    pub draft: crate::settings::Draft,
     pub branches: Shared<Option<BranchList>>,
     pub layer_branches: Shared<Option<HashSet<String>>>,
     /// commit → (first line of the message, date)
@@ -91,6 +112,8 @@ pub struct App {
     pub max_height: f32,
     /// When the commit field last changed; lookups wait until typing pauses.
     commit_edited: f64,
+    /// The source changed: once its branches are in, a branch it lacks gives way to its first.
+    pub pick_branch: bool,
 }
 
 impl App {
@@ -104,6 +127,8 @@ impl App {
                 .load_texture("logo", crate::logo_image(96), egui::TextureOptions::LINEAR);
         let app = Self {
             s,
+            page: Page::Main,
+            draft: crate::settings::Draft::default(),
             branches: Arc::new(Mutex::new(None)),
             layer_branches: Arc::new(Mutex::new(None)),
             commits: Arc::default(),
@@ -116,26 +141,41 @@ impl App {
             notice: String::new(),
             max_height: f32::INFINITY,
             commit_edited: f64::NEG_INFINITY,
+            pick_branch: false,
         };
         app.refresh_branches(&cc.egui_ctx);
         app
     }
 
+    pub fn server_repo(&self) -> Repo {
+        Repo::server(&self.s.server_url)
+    }
+
+    pub fn layer_repo(&self) -> Repo {
+        Repo::layer(&self.s.layer_url)
+    }
+
     pub fn refresh_branches(&self, ctx: &egui::Context) {
         *self.branches.lock().unwrap_or_else(|e| e.into_inner()) = Some(Fetch::Loading);
+        *self
+            .layer_branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let (list, layers, ctx) = (
             self.branches.clone(),
             self.layer_branches.clone(),
             ctx.clone(),
         );
+        let (server, layer) = (self.server_repo(), self.layer_repo());
         crate::proc::spawn(move || {
-            let result = match net::branches(SERVER_REPO) {
-                Ok(b) => Fetch::Ready(b),
+            let base = worker::base_dir();
+            let result = match crate::repo::list_refs(&server, &base) {
+                Ok(refs) => Fetch::Ready(net::branches(refs)),
                 Err(f) => Fetch::Failed(f.title),
             };
             *list.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
             ctx.request_repaint();
-            if let Ok(b) = net::branches(LAYER_REPO) {
+            if let Ok(b) = crate::repo::list_refs(&layer, &base).map(net::branches) {
                 *layers.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some(b.into_iter().map(|(n, _)| n).collect());
                 ctx.request_repaint();
@@ -175,9 +215,10 @@ impl App {
             return v.clone();
         }
         map.insert(sha.to_owned(), None);
+        let slug = self.server_repo().slug?;
         let (commits, sha, ctx) = (self.commits.clone(), sha.to_owned(), ctx.clone());
         crate::proc::spawn(move || {
-            let title = net::commit_title(SERVER_REPO, &sha);
+            let title = net::commit_title(&slug, &sha);
             commits
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -189,24 +230,54 @@ impl App {
 
     /// The layer pin of a version (fetched once in the background).
     pub fn pin(&self, ctx: &egui::Context, rev: &str) -> Option<Pin> {
+        let slug = self.server_repo().slug?;
+        let key = format!("{slug}@{rev}");
         let mut map = self.pins.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(v) = map.get(rev) {
+        if let Some(v) = map.get(&key) {
             return v.clone();
         }
-        map.insert(rev.to_owned(), None);
+        map.insert(key.clone(), None);
         let (pins, rev, ctx) = (self.pins.clone(), rev.to_owned(), ctx.clone());
         crate::proc::spawn(move || {
             let url = format!(
-                "https://raw.githubusercontent.com/{SERVER_REPO}/{rev}/{}",
+                "https://raw.githubusercontent.com/{slug}/{rev}/{}",
                 layer::PIN_FILE
             );
             let pin = net::get_text(&url).ok().and_then(|t| layer::parse_pin(&t));
             pins.lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(rev, pin);
+                .insert(key, pin);
             ctx.request_repaint();
         });
         None
+    }
+
+    /// After a change of the source: keeps the branch if the new repository has it, else takes
+    /// its first (dev, main, then by name).
+    fn pick_existing_branch(&mut self) {
+        if !self.pick_branch {
+            return;
+        }
+        let first = match self
+            .branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(Fetch::Ready(list)) => {
+                if list.iter().any(|(b, _)| *b == self.s.branch) {
+                    None
+                } else {
+                    list.first().map(|(b, _)| b.clone())
+                }
+            }
+            Some(Fetch::Loading) => return,
+            _ => None,
+        };
+        if let Some(b) = first {
+            self.s.branch = b;
+        }
+        self.pick_branch = false;
     }
 
     pub fn running(&self) -> bool {
@@ -222,6 +293,8 @@ impl App {
             return;
         }
         let job = Job {
+            server: self.server_repo(),
+            layer_repo: self.layer_repo(),
             branch: self.s.branch.clone(),
             commit: self.s.commit.trim().to_owned(),
             target: self.s.target.trim().into(),
@@ -284,6 +357,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.note_finished();
+        self.pick_existing_branch();
         let screen = ui.ctx().content_rect();
         // Leaves room for the title bar and the task bar.
         self.max_height = ui
@@ -292,45 +366,87 @@ impl eframe::App for App {
             .map_or(f32::INFINITY, |m| m.y - 100.0);
         ui.painter().rect_filled(screen, 0.0, PAGE);
         let inner = Rect::from_min_size(pos2(PAD, PAD), vec2(WIDTH - 2.0 * PAD, 10_000.0));
-        header(ui, inner, &self.logo);
-        let mut y = inner.top() + 58.0;
-        y = self.form(ui, inner.left(), y, inner.width());
-        let bottom = crate::view::bottom(self, ui, inner.left(), y + 16.0, inner.width());
+        self.header(ui, inner);
+        let y = inner.top() + 58.0;
+        let bottom = match self.page {
+            Page::Main => {
+                let y = self.form(ui, inner.left(), y, inner.width());
+                crate::view::bottom(self, ui, inner.left(), y + 16.0, inner.width())
+            }
+            Page::Settings => self.settings_page(ui, inner.left(), y, inner.width()),
+        };
         let height = (bottom + PAD).round();
         if (screen.height() - height).abs() > 1.0 {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(WIDTH, height)));
         }
-        if self.popup {
+        if self.popup && self.page == Page::Main {
             crate::view::branch_popup(self, ui);
         }
     }
 }
 
-fn header(ui: &Ui, inner: Rect, logo: &egui::TextureHandle) {
-    let r = Rect::from_min_size(inner.min, vec2(34.0, 34.0));
-    ui.painter().image(
-        logo.id(),
-        r,
-        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-        egui::Color32::WHITE,
-    );
-    text(
-        ui,
-        pos2(inner.left() + 46.0, inner.top() + 1.0),
-        Align2::LEFT_TOP,
-        "Soulshale Builder",
-        fsb(17.0),
-        FG,
-    );
-    text(
-        ui,
-        pos2(inner.left() + 46.0, inner.top() + 22.0),
-        Align2::LEFT_TOP,
-        "Build a version into your server folder",
-        f(12.5),
-        FG3,
-    );
+impl App {
+    /// Logo, title and the gear that opens Settings.
+    fn header(&mut self, ui: &mut Ui, inner: Rect) {
+        let r = Rect::from_min_size(inner.min, vec2(34.0, 34.0));
+        ui.painter().image(
+            self.logo.id(),
+            r,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        text(
+            ui,
+            pos2(inner.left() + 46.0, inner.top() + 1.0),
+            Align2::LEFT_TOP,
+            "Soulshale Builder",
+            fsb(17.0),
+            FG,
+        );
+        let sub = match self.page {
+            Page::Main => "Build a version into your server folder",
+            Page::Settings => "Settings",
+        };
+        text(
+            ui,
+            pos2(inner.left() + 46.0, inner.top() + 22.0),
+            Align2::LEFT_TOP,
+            sub,
+            f(12.5),
+            FG3,
+        );
+        if self.page == Page::Main {
+            let gear = Rect::from_center_size(
+                pos2(inner.right() - 14.0, inner.top() + 17.0),
+                vec2(30.0, 30.0),
+            );
+            let enabled = !self.running();
+            let resp = ui.allocate_rect(
+                gear,
+                if enabled {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                },
+            );
+            let color = if !enabled {
+                FG3.gamma_multiply(0.4)
+            } else if resp.hovered() {
+                FG
+            } else {
+                FG3
+            };
+            if enabled && resp.hovered() {
+                ui.painter().circle_filled(gear.center(), 15.0, SUNK);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            theme::gear_icon(ui, gear.center(), color);
+            if enabled && resp.clicked() {
+                self.open_settings();
+            }
+        }
+    }
 }
 
 impl App {
@@ -460,6 +576,7 @@ impl App {
             fm(12.0),
             FG3,
         );
+        self.source_hint(ui, fx + fw, fy - 7.0, fw - 80.0);
         fy += 6.0;
         self.version_field(ui, &ctx, fx, fy, fw, enabled);
         fy += 52.0 + 26.0;
@@ -497,10 +614,10 @@ impl App {
             &layer_text,
             f(12.0),
             FG3,
-            fw - 60.0,
+            fw - 132.0,
         );
-        if theme::toggle(ui, row, self.s.layer, enabled) {
-            self.s.layer = !self.s.layer;
+        if let Some(on) = theme::on_off(ui, row, self.s.layer, enabled) {
+            self.s.layer = on;
         }
         fy += 52.0;
 
@@ -563,6 +680,32 @@ impl App {
         card.bottom()
     }
 
+    /// A quiet line over the version when a repository is not the official one; a click opens
+    /// Settings.
+    fn source_hint(&mut self, ui: &mut Ui, right: f32, y: f32, width: f32) {
+        let (server, layer) = (self.server_repo(), self.layer_repo());
+        let line = match (server.official, layer.official || !self.s.layer) {
+            (true, true) => return,
+            (false, true) => format!("From {} (not official)", server.label()),
+            (true, false) => format!("Layer from {} (not official)", layer.label()),
+            (false, false) => format!(
+                "From {} and {} (not official)",
+                server.label(),
+                layer.label()
+            ),
+        };
+        if theme::link_fit(
+            ui,
+            pos2(right, y),
+            Align2::RIGHT_CENTER,
+            &line,
+            width,
+            !self.running(),
+        ) {
+            self.open_settings();
+        }
+    }
+
     fn branch_state_text(&self) -> String {
         match self
             .branches
@@ -577,14 +720,29 @@ impl App {
     }
 
     fn layer_text(&self, ctx: &egui::Context) -> String {
+        let layer = self.layer_repo();
+        if !layer.official {
+            let git_ref = match self.s.layer_source {
+                LayerSource::Main => "main".to_owned(),
+                LayerSource::SameBranch => self.s.branch.clone(),
+                LayerSource::Pinned => self
+                    .settled_revision(ctx)
+                    .and_then(|r| self.pin(ctx, &r))
+                    .map_or_else(
+                        || "the pinned version".to_owned(),
+                        |p| format!("v{}", p.version),
+                    ),
+            };
+            return format!("{git_ref} of {} (from source)", layer.label());
+        }
         match self.s.layer_source {
-            LayerSource::Main => "Open Bukkit Layer main, built from source".to_owned(),
+            LayerSource::Main => "Open Bukkit Layer main (from source)".to_owned(),
             LayerSource::SameBranch => {
-                format!("Open Bukkit Layer {}, built from source", self.s.branch)
+                format!("Open Bukkit Layer {} (from source)", self.s.branch)
             }
             LayerSource::Pinned => match self.settled_revision(ctx).and_then(|r| self.pin(ctx, &r))
             {
-                Some(pin) => format!("Open Bukkit Layer {}, pinned by this version", pin.version),
+                Some(pin) => format!("Open Bukkit Layer {} (pinned)", pin.version),
                 None => "The Open Bukkit Layer this version pins".to_owned(),
             },
         }
@@ -706,8 +864,8 @@ impl App {
             f(12.0),
             FG3,
         );
-        if theme::toggle(ui, row, self.s.keep_backup, enabled) {
-            self.s.keep_backup = !self.s.keep_backup;
+        if let Some(on) = theme::on_off(ui, row, self.s.keep_backup, enabled) {
+            self.s.keep_backup = on;
         }
     }
 }

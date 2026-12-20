@@ -13,6 +13,7 @@ pub const RUST: &str = "Rust";
 pub const CC: &str = "C compiler and linker";
 pub const JAVA: &str = "Java";
 pub const BASH: &str = "Bash";
+pub const GIT: &str = "Git";
 
 /// The tools found or installed, and how to start programs with them.
 #[derive(Clone, Debug, Default)]
@@ -453,23 +454,7 @@ pub fn bash(rep: &Reporter, base: &Path) -> StepResult<PathBuf> {
         rep.tool(BASH, "Git Bash", St::Done);
         return Ok(found);
     }
-    let setup = base.join("downloads").join("PortableGit.7z.exe");
-    net::download(
-        rep,
-        PORTABLE_GIT_URL,
-        &setup,
-        Some(PORTABLE_GIT_SHA256),
-        |p| rep.tool(BASH, &format!("Portable Git · downloading {p}"), St::Run),
-    )?;
-    rep.tool(BASH, "Portable Git · unpacking", St::Run);
-    let dir = base.join("git");
-    let mut cmd = proc::command(&setup);
-    cmd.arg(format!("-o{}", dir.display())).arg("-y");
-    proc::run(rep, cmd, "the Portable Git installer", |kind, _| {
-        kind == Stream::Out
-    })
-    .map_err(|e| proc::tool_failure(e, "bash could not be installed", &["Click Build again"]))?;
-    let _ = std::fs::remove_file(&setup);
+    let dir = portable_git(rep, base, BASH)?;
     let bash = dir.join("bin").join("bash.exe");
     if !bash.is_file() {
         return Err(Failure::new(
@@ -479,6 +464,64 @@ pub fn bash(rep: &Reporter, base: &Path) -> StepResult<PathBuf> {
         )
         .into());
     }
-    rep.tool(BASH, "Portable Git installed", St::Done);
     Ok(bash)
+}
+
+/// Git for fetching a fork: this machine's, else on Windows the portable Git installed into
+/// the builder's folder.
+pub fn git(rep: &Reporter, base: &Path) -> StepResult<PathBuf> {
+    rep.tool(GIT, "checking", St::Run);
+    if let Some(found) = crate::repo::git_path(base) {
+        rep.tool(GIT, "found", St::Done);
+        return Ok(found);
+    }
+    if !cfg!(windows) {
+        return Err(Failure::new(
+            "Git is missing",
+            "Repositories other than the official ones are fetched with Git.",
+            &[
+                "Linux: install git with your package manager · macOS: xcode-select --install",
+                "Or reset the repository to the official one in Settings",
+            ],
+        )
+        .into());
+    }
+    let git = portable_git(rep, base, GIT)?.join("cmd").join("git.exe");
+    if !git.is_file() {
+        return Err(Failure::new(
+            "Git could not be installed",
+            format!("{} is missing", git.display()),
+            &["Click Build again"],
+        )
+        .into());
+    }
+    Ok(git)
+}
+
+/// The portable Git for Windows (bash and git) in the builder's folder, installed if missing;
+/// returns its folder.
+fn portable_git(rep: &Reporter, base: &Path, tool: &str) -> StepResult<PathBuf> {
+    let dir = base.join("git");
+    if dir.join("cmd").join("git.exe").is_file() {
+        rep.tool(tool, "Portable Git", St::Done);
+        return Ok(dir);
+    }
+    let setup = base.join("downloads").join("PortableGit.7z.exe");
+    net::download(
+        rep,
+        PORTABLE_GIT_URL,
+        &setup,
+        Some(PORTABLE_GIT_SHA256),
+        |p| rep.tool(tool, &format!("Portable Git · downloading {p}"), St::Run),
+    )?;
+    rep.tool(tool, "Portable Git · unpacking", St::Run);
+    let mut cmd = proc::command(&setup);
+    cmd.arg(format!("-o{}", dir.display())).arg("-y");
+    proc::run(rep, cmd, "the Portable Git installer", |kind, _| {
+        kind == Stream::Out
+    })
+    .map_err(|e| proc::tool_failure(e, "Git could not be installed", &["Click Build again"]))?;
+    let _ = std::fs::remove_file(&setup);
+    rep.tool(tool, "Portable Git installed", St::Done);
+    Ok(dir)
 }

@@ -9,6 +9,8 @@ mod layer;
 mod net;
 mod proc;
 mod progress;
+mod repo;
+mod settings;
 mod source;
 mod theme;
 mod tools;
