@@ -607,9 +607,10 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
     ) else {
         return;
     };
-    t.env.out.push(Effect::Tracking {
+    // The item may be discarded right after: the packet goes to its trackers where it was.
+    t.env.out.push(Effect::TrackingAt {
         entity: item,
-        with_self: false,
+        pos,
         packet: SharedPacket::of(&TakeItemEntity {
             item_id: item_net,
             player_id: me,
@@ -821,6 +822,71 @@ mod tests {
         // Non-finite and non-numeric values keep the default.
         assert_eq!(d[6], DEFAULT_DROP_CHANCE);
         assert_eq!(d[7], DEFAULT_DROP_CHANCE);
+    }
+
+    /// A mob's pickup sends `take_item_entity` with the taken amount to the item's trackers
+    /// at the item's position, so it still arrives when the emptied item is discarded in the
+    /// same tick (#1839).
+    #[test]
+    fn pickup_packet_outlives_the_discarded_item() {
+        use crate::mob::fam::SpawnReason;
+        use crate::output::Effect;
+        use soulshale_base::Vec3;
+        let mut level = crate::level::tests::flat_level();
+        let at = Vec3::new(0.5, -60.0, 0.5);
+        let mob = MobData::new(Kind::Zombie, 1);
+        let id = crate::mob::spawn::add_mob(&mut level, mob, at, 0.0, SpawnReason::Natural);
+        let net = level.network_ids().next();
+        let item_at = Vec3::new(1.5, -60.0, 0.5);
+        let item = level.entities.spawn_item(
+            net,
+            7,
+            item_at,
+            Vec3::ZERO,
+            0.0,
+            crate::state::item_entity::ItemData::new(
+                stack("minecraft:apple").with_count(5),
+                0,
+                None,
+                0,
+            ),
+        );
+        let me = level.entities.store.get(id).map(|e| e.network_id().0);
+        let (out, discarded) =
+            crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+                let mut t = crate::mob::Tick {
+                    level,
+                    ents,
+                    env,
+                    cx,
+                    id,
+                };
+                take(&mut t, item, 2);
+                assert_eq!(t.ents.item(item).map(|d| d.stack.count), Some(3));
+                assert!(!t.cx.discarded.contains(&item));
+                take(&mut t, item, 3);
+                (std::mem::take(t.env.out), t.cx.discarded.clone())
+            });
+        assert_eq!(discarded, [item]);
+        let sent: Vec<_> = out
+            .iter()
+            .filter_map(|e| match e {
+                Effect::TrackingAt {
+                    entity,
+                    pos,
+                    packet,
+                } if *entity == item => Some((*pos, packet.body().to_vec())),
+                _ => None,
+            })
+            .collect();
+        let body = |amount| {
+            soulshale_protocol::frame::encode_body(&TakeItemEntity {
+                item_id: net.0,
+                player_id: me.unwrap_or_default(),
+                amount,
+            })
+        };
+        assert_eq!(sent, [(item_at, body(2)), (item_at, body(3))]);
     }
 
     #[test]
