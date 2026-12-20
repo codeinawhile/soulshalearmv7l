@@ -40,7 +40,7 @@ impl PacketSink for Recorder {
 
 #[derive(Default)]
 struct PickupHooks {
-    cancel: bool,
+    cancel: std::sync::atomic::AtomicBool,
     slots: Mutex<Vec<i64>>,
 }
 
@@ -54,7 +54,7 @@ impl GameHooks for PickupHooks {
     fn event(&self, _: HookWorld<'_>, event: &mut Event) {
         if event.kind == EventKind::EntityPickupItem {
             assert_eq!(event.value, 5);
-            event.cancelled = self.cancel;
+            event.cancelled = self.cancel.load(std::sync::atomic::Ordering::Relaxed);
         } else {
             self.slots.lock().unwrap().push(event.value);
         }
@@ -173,11 +173,13 @@ fn check_pickup(profile: Profile) {
     let player = level.entities.player_mut(a).unwrap();
     player.inventory.items[0] = logs(59);
     player.advancements.check_inventory(&player.inventory, None);
-    let mut hooks = PickupHooks {
-        cancel: true,
+    let hooks = Arc::new(PickupHooks {
+        cancel: true.into(),
         ..PickupHooks::default()
-    };
-    collect(&mut level, &tracker, Some(&hooks));
+    });
+    // The inventory listener takes the level's hooks.
+    level.set_hooks(hooks.clone());
+    collect(&mut level, &tracker, Some(&*hooks));
     assert!(hooks.slots.lock().unwrap().is_empty());
     assert_eq!(*level.entities.item(first).unwrap().stack, logs(6));
     assert_eq!(
@@ -185,8 +187,10 @@ fn check_pickup(profile: Profile) {
         logs(59)
     );
     assert_eq!(level.entities.player(a).unwrap().stats.get(stat), 0);
-    hooks.cancel = false;
-    collect(&mut level, &tracker, Some(&hooks));
+    hooks
+        .cancel
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    collect(&mut level, &tracker, Some(&*hooks));
     assert_eq!(*hooks.slots.lock().unwrap(), [36]);
     assert_eq!(*level.entities.item(first).unwrap().stack, logs(1));
     assert_eq!(
@@ -262,24 +266,39 @@ fn check_pickup(profile: Profile) {
     }
 }
 
-/// A pickup handler that removes the item and gives the player its stack itself (a plugin
-/// with its own pickup): the item is gone and the player holds the stack once, not twice.
+/// A pickup handler that removes the item: as Paper's `playerTouch`, the pickup goes on with
+/// the removed item's stack, so the player holds it exactly once and nothing is lost; a
+/// handler that also gives the stack itself adds a second one, as on Paper.
 #[test]
-fn pickup_handler_that_takes_the_item_itself_gets_it_once() {
-    struct TakeItself;
-    impl GameHooks for TakeItself {
+fn pickup_handler_that_removes_the_item_still_gets_its_stack() {
+    struct Remove {
+        give: bool,
+        amount: Option<i32>,
+    }
+    impl GameHooks for Remove {
         fn wants(&self, kind: EventKind) -> bool {
             kind == EventKind::EntityPickupItem
         }
         fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
             let item = entities.store.by_uuid(event.other).unwrap();
+            if let Some(amount) = self.amount {
+                entities.item_mut(item).unwrap().stack.count = amount;
+            }
             let stack = entities.item(item).unwrap().stack.clone();
             assert!(entities.remove_by_plugin(item));
-            let player = entities.player_by_uuid(event.entity).unwrap();
-            entities.player_mut(player).unwrap().inventory.items[0] = stack;
+            if self.give {
+                let player = entities.player_by_uuid(event.entity).unwrap();
+                entities.player_mut(player).unwrap().inventory.items[0] = stack;
+            }
         }
     }
+    // A handler that changes the amount before it removes the item: the player gets that.
+    for (give, amount, expected) in [(false, None, 6), (true, None, 12), (false, Some(4), 4)] {
+        check_removed_pickup(&Remove { give, amount }, expected);
+    }
+}
 
+fn check_removed_pickup(hooks: &(dyn GameHooks + Send), expected: i32) {
     let mut level = Level::new(
         crate::anti_xray::tests::flat_chunks(),
         LevelSettings::default(),
@@ -309,9 +328,15 @@ fn pickup_handler_that_takes_the_item_itself_gets_it_once() {
         100,
         &WorldRules::for_profile(Profile::Vanilla).tracking,
     ));
-    collect(&mut level, &tracker, Some(&TakeItself));
+    collect(&mut level, &tracker, Some(hooks));
     assert!(level.entities.item(item).is_none());
-    let inventory = &level.entities.player(player).unwrap().inventory;
-    let held: i32 = inventory.items.iter().map(|s| s.count).sum();
-    assert_eq!((inventory.items[0].clone(), held), (logs(6), 6));
+    let player = level.entities.player(player).unwrap();
+    let held: i32 = player.inventory.items.iter().map(|s| s.count).sum();
+    assert_eq!(
+        (player.inventory.items[0].clone(), held),
+        (logs(expected), expected)
+    );
+    let stat = Stat::of(StatType::PickedUp, OAK_LOG.0);
+    assert_eq!(player.stats.get(stat), expected.min(6));
+    assert_eq!(level.entities.store.len(), 1, "only the player is left");
 }
