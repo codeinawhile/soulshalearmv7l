@@ -343,8 +343,10 @@ fn on_hit(t: &mut MissileTick<'_, '_>, owner: Owner) {
             .and_then(|p| p.portals.get(&t.id))
             .is_some_and(|p| p.cooldown > 0),
     );
-    let spawn_monsters =
-        t.env.rules.bool(Rule::SPAWN_MONSTERS) && t.env.difficulty != Difficulty::Peaceful;
+    // `ServerLevel.isSpawningMonsters` (`spawn_mobs` and `spawn_monsters`), not peaceful.
+    let spawn_monsters = t.env.rules.bool(Rule::SPAWN_MOBS)
+        && t.env.rules.bool(Rule::SPAWN_MONSTERS)
+        && t.env.difficulty != Difficulty::Peaceful;
     match owner {
         Owner::Player(id) => {
             let allowed = t.ents.player(id).is_some_and(|p| {
@@ -637,5 +639,52 @@ mod tests {
             (true, 1),
             "an owner elsewhere"
         );
+    }
+
+    /// How many of 200 pearls landing for an owner elsewhere leave an endermite with
+    /// `spawn_mobs` at `spawn_mobs`.
+    fn endermites(spawn_mobs: bool) -> usize {
+        let mut rules = crate::survival::GameRules::default();
+        rules.set(Rule::SPAWN_MOBS, i32::from(spawn_mobs));
+        // The environment borrows its rules for any lifetime.
+        let rules: &'static crate::survival::GameRules = Box::leak(Box::new(rules));
+        let mut count = 0;
+        let mut level = crate::level::tests::flat_level();
+        level.entities.elsewhere = crate::presence::Elsewhere(Some(std::sync::Arc::new(Away)));
+        for seed in 0..200_u16 {
+            let mut d = MissileData::new(MissileKind::EnderPearl);
+            d.owner_uuid = Some(OWNER);
+            d.random_state = LegacyRandom::new(i64::from(seed)).state();
+            let network_ids = std::sync::Arc::clone(level.network_ids_arc());
+            let pearl = missile::spawn(
+                &mut level.entities,
+                &network_ids,
+                0x1000 + u128::from(seed),
+                Vec3::new(0.5, -59.5, 0.5),
+                Vec3::new(0.0, -1.0, 0.0),
+                Rotation::default(),
+                d,
+            );
+            crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+                env.rules = rules;
+                missile::tick(level, ents, env, cx, pearl);
+                count += cx
+                    .travel
+                    .iter()
+                    .filter(|r| {
+                        matches!(r, TravelRequest::PearlOwner { arrival, .. } if arrival.endermite)
+                    })
+                    .count();
+            });
+        }
+        count
+    }
+
+    /// `ThrownEnderpearl.onHit` leaves an endermite only while `isSpawningMonsters`: with
+    /// `spawn_mobs` off none appears (a session replay saw one Vanilla never spawned).
+    #[test]
+    fn landing_leaves_no_endermite_without_spawn_mobs() {
+        assert!(endermites(true) > 0, "the 5 % chance with every rule on");
+        assert_eq!(endermites(false), 0, "spawn_mobs off");
     }
 }
