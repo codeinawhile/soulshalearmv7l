@@ -42,6 +42,10 @@ pub struct PluginParts {
     pub joint_input: std::sync::atomic::AtomicBool,
     /// A player's chat message, command or plugin message waits for the joint input phase.
     pub input_waiting: std::sync::atomic::AtomicBool,
+    /// The slots of the loaded worlds (their queued plugin writes), by world id.
+    pub worlds: crate::world_slots::WorldSlots,
+    /// The registry tags as `/reload` replaces them: hook views read them (a structure search).
+    pub tags: soulshale_command_exec::systems::SharedTags,
 }
 
 impl PluginParts {
@@ -51,6 +55,7 @@ impl PluginParts {
         plugins: soulshale_plugin_host::PluginHost,
         packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
         journal: Option<Arc<soulshale_storage::journal::Journal>>,
+        tags: soulshale_command_exec::systems::SharedTags,
     ) -> Self {
         Self {
             paused: std::sync::atomic::AtomicBool::new(false),
@@ -63,6 +68,8 @@ impl PluginParts {
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
             joint_input: std::sync::atomic::AtomicBool::new(false),
             input_waiting: std::sync::atomic::AtomicBool::new(false),
+            worlds: crate::world_slots::WorldSlots::default(),
+            tags,
         }
     }
 }
@@ -79,16 +86,22 @@ impl<'a> crate::Hooks<'a> {
     }
 
     fn for_id(plugin: &'a PluginParts, state: &'a WorldState, world: Option<WorldId>) -> Self {
+        let generation = world
+            .and_then(|w| state.dimensions.generation(w))
+            .unwrap_or(0);
         Self {
             packet_frame: None,
             host: &plugin.plugins,
             world: world.map_or(0, |w| u32::from(w.0)),
-            generation: world
-                .and_then(|w| state.dimensions.generation(w))
-                .unwrap_or(0),
+            generation,
             stacks: &plugin.item_stacks,
             spawn: state.level.spawn_reader(),
+            own_spawn: None,
             weather: state.level.weather_cell(),
+            slot: crate::world_slots::SlotRef::Found(
+                world.and_then(|w| plugin.worlds.get(w, generation)),
+            ),
+            tags: &plugin.tags,
         }
     }
 }
@@ -163,6 +176,16 @@ pub trait PluginFrame: CommandFrame {
     /// The folder of a plugin's dimension `key` in the default world `level_dir` (Paper's
     /// `World.getWorldFolder`), `None` for Vanilla's dimensions.
     fn plugin_key_dir(&self, level_dir: &Path, key: &str) -> Option<PathBuf>;
+
+    /// Runs `f` on `world` at once when this thread ticks another world and `world` waits for
+    /// its turn (sequential dimensions), loaded and not in use; false otherwise, when only the
+    /// world's owner can lend it (H).
+    fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool;
+
+    /// Runs `f` while this thread holds the worlds that wait for their turn while it ticks
+    /// another one (sequential dimensions) whole, so that the waits inside `f` lend them to
+    /// the threads that wait for them (H); just runs `f` otherwise.
+    fn hold_idle_worlds(&self, f: &mut dyn FnMut());
 
     // --- Game services ---
 

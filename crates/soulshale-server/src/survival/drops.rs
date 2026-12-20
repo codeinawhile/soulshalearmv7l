@@ -190,6 +190,7 @@ fn drop_event(
         entities: Some(entities),
         player: None,
         attributes: None,
+        held: None,
     };
     soulshale_game::hook_events::entity_drop_item(
         &*hooks,

@@ -441,7 +441,7 @@ impl ServerGlobal for Services {
             let pos = soulshale_base::BlockPos::new(x as i32, y as i32, z as i32);
             soulshale_command_exec::world_cmd::set_respawn(
                 &shared.parts(),
-                w.frame(),
+                (w.frame(), Some(w.level())),
                 &dimension,
                 pos,
                 spawn.yaw,

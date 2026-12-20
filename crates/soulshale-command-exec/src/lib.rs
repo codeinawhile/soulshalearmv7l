@@ -28,6 +28,7 @@ pub mod locate;
 pub mod loot_cmd;
 pub mod nbt_json;
 pub mod nbt_ops;
+mod others;
 pub mod pack_cmd;
 pub mod particle;
 pub mod player_data;
@@ -79,6 +80,7 @@ pub use entities_cmd::{dismount, hurt_any, kill_any, mount, mount_refusal};
 pub use exec::permission_event;
 pub use execute::{spawn_prepared, summon_for};
 pub use locate::{plugin_locate, plugin_locate_biome};
+pub use others::{LevelGuard, LevelRead, LevelSlots, OtherLevels};
 pub use particle::particle;
 pub use player_data::add_experience;
 pub use select::{find_uuid, local as local_target};
@@ -153,24 +155,18 @@ pub struct Env<'a> {
     pub others: OtherLevels<'a>,
 }
 
-/// The levels of the other worlds by world index, with `None` at the own world's index: what
-/// a world's tick sees of the others when the dimensions tick one after another (Vanilla's
-/// order). Empty when they are not at hand (parallel dimensions, work between the ticks):
-/// what leaves the world then runs there later.
-pub type OtherLevels<'a> = Vec<Option<&'a mut soulshale_game::level::Level>>;
-
-impl<'a> Env<'a> {
+impl Env<'_> {
     /// Whether `world` is this execution's world or one at hand.
     pub fn has(&self, world: WorldId) -> bool {
-        world == self.world || self.others.get(world.index()).is_some_and(Option::is_some)
+        world == self.world || self.others.has(world.index())
     }
 
-    /// The level of `world`, when it is this one or at hand.
-    pub fn level_of(&mut self, world: WorldId) -> Option<&mut soulshale_game::level::Level> {
+    /// The level of `world`, when it is this one or at hand and not in use.
+    pub fn level_of(&mut self, world: WorldId) -> Option<LevelGuard<'_>> {
         if world == self.world {
-            return Some(&mut *self.level);
+            return Some(LevelGuard::Own(&mut *self.level));
         }
-        self.others.get_mut(world.index())?.as_deref_mut()
+        self.others.level(world.index()).map(LevelGuard::Other)
     }
 
     /// A target's level and entity, when its world is this one or at hand (`clear`, `give` and
@@ -178,16 +174,13 @@ impl<'a> Env<'a> {
     pub fn target_level(
         &mut self,
         target: &select::Target,
-    ) -> Option<(
-        &mut soulshale_game::level::Level,
-        soulshale_world::entity::EntityId,
-    )> {
+    ) -> Option<(LevelGuard<'_>, soulshale_world::entity::EntityId)> {
         if let Some(id) = target.entity {
-            return Some((&mut *self.level, id));
+            return Some((LevelGuard::Own(&mut *self.level), id));
         }
-        let level = self.others.get_mut(target.world.index())?.as_deref_mut()?;
+        let level = self.others.level(target.world.index())?;
         let id = select::find_uuid(&level.entities, target.uuid)?;
-        Some((level, id))
+        Some((LevelGuard::Other(level), id))
     }
 
     /// Runs `f` on `target` as seen from its own world: there with its `entity` set when that
@@ -195,7 +188,7 @@ impl<'a> Env<'a> {
     pub fn at_target<R>(
         &mut self,
         target: &select::Target,
-        f: impl FnOnce(&mut Env<'a>, &select::Target) -> R,
+        f: impl FnOnce(&mut Env<'_>, &select::Target) -> R,
     ) -> R {
         if target.entity.is_none()
             && target.world != self.world
@@ -211,105 +204,140 @@ impl<'a> Env<'a> {
     }
 
     /// [`Self::level_of`] for reading.
-    pub fn level_ref(&self, world: WorldId) -> Option<&soulshale_game::level::Level> {
+    pub fn level_ref(&self, world: WorldId) -> Option<LevelRead<'_>> {
         if world == self.world {
-            return Some(&*self.level);
+            return Some(LevelRead::Own(&*self.level));
         }
-        self.others.get(world.index())?.as_deref()
+        self.others.level(world.index()).map(LevelRead::Other)
     }
 
-    /// The other levels at hand with their worlds.
-    pub fn other_levels(&self) -> impl Iterator<Item = (WorldId, &soulshale_game::level::Level)> {
-        self.others.iter().enumerate().filter_map(|(index, level)| {
-            Some((WorldId(u16::try_from(index).ok()?), &**level.as_ref()?))
+    /// The other levels at hand and not in use, with their worlds; each is borrowed until the
+    /// next one is taken.
+    pub fn other_levels(&self) -> impl Iterator<Item = (WorldId, LevelRead<'_>)> {
+        let others = self.others;
+        (0..others.world_count()).filter_map(move |index| {
+            let world = WorldId(u16::try_from(index).ok()?);
+            if world == self.world {
+                return None;
+            }
+            Some((world, LevelRead::Other(others.level(index)?)))
         })
     }
 
     /// Runs `f` as an execution on `world` with this world among its others (a source that
-    /// left its world, `execute in`), or here when `world` is not at hand.
-    #[allow(
-        clippy::mut_mut,
-        reason = "swaps which world the borrowed level points to, not the levels themselves"
-    )]
-    pub fn at<R>(&mut self, world: WorldId, f: impl FnOnce(&mut Env<'a>) -> R) -> R {
-        let home = self.world;
-        let other = if world != home && home.index() < self.others.len() {
-            self.others.get_mut(world.index()).and_then(Option::take)
-        } else {
-            None
-        };
-        let Some(other) = other else {
+    /// left its world, `execute in`), or here when `world` is not at hand or in use. The level
+    /// of `world` is borrowed until `f` returns; this world's level is lent like the others
+    /// meanwhile.
+    pub fn at<R>(&mut self, world: WorldId, f: impl FnOnce(&mut Env<'_>) -> R) -> R {
+        if world == self.world {
+            return f(self);
+        }
+        let Some(mut level) = self.others.level(world.index()) else {
             return f(self);
         };
-        let own = std::mem::replace(&mut self.level, other);
-        if let Some(slot) = self.others.get_mut(home.index()) {
-            *slot = Some(own);
-        }
-        self.world = world;
-        let result = f(self);
-        if let Some(own) = self.others.get_mut(home.index()).and_then(Option::take) {
-            let other = std::mem::replace(&mut self.level, own);
-            if let Some(slot) = self.others.get_mut(world.index()) {
-                *slot = Some(other);
-            }
-            self.world = home;
-        }
-        result
+        let left = others::LeftLevels {
+            left: self.world,
+            level: std::cell::RefCell::new(&mut *self.level),
+            rest: self.others,
+        };
+        let mut env = Env {
+            level: &mut level,
+            global: self.global,
+            frame: self.frame,
+            world,
+            others: OtherLevels::new(&left),
+        };
+        f(&mut env)
     }
 }
 
 /// The other worlds' levels lent to a world's command blocks while a phase of its tick runs:
 /// the blocks run inside the level, which cannot carry the borrows itself.
 ///
-/// The slot holds the levels only inside [`LentLevels::with`], and a command reads them only
-/// under the lock, which the lender takes again before it has the levels back.
+/// The slot holds the lender ([`LevelSource`]) only inside [`LentLevels::with`]; a command
+/// takes the levels from it under the lock, for the command alone, and the lender takes the
+/// lock again before it returns.
 #[derive(Default)]
-pub struct LentLevels(std::sync::Mutex<Vec<Option<LevelPtr>>>);
+pub struct LentLevels(std::sync::Mutex<Option<SourcePtr>>);
 
-struct LevelPtr(std::ptr::NonNull<soulshale_game::level::Level>);
+/// What lends the other worlds' levels to one command at a time ([`LentLevels`]).
+pub trait LevelSource {
+    /// Runs `f` with the other worlds' levels ([`OtherLevels`]), each lent for one access
+    /// at a time.
+    fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>));
+}
 
-// SAFETY: a `LevelPtr` stands for a `&mut Level` (see `LentLevels::with`), which is `Send`.
-unsafe impl Send for LevelPtr {}
+/// A [`LevelSource`] without other worlds at hand.
+#[derive(Debug)]
+pub struct NoOtherLevels;
+
+impl LevelSource for NoOtherLevels {
+    fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>)) {
+        f(OtherLevels::none());
+    }
+}
+
+struct SourcePtr(std::ptr::NonNull<dyn LevelSource + 'static>);
+
+// SAFETY: a `SourcePtr` stands for a `&dyn LevelSource` that only the lending thread's
+// commands use (see `LentLevels::with`).
+unsafe impl Send for SourcePtr {}
 
 impl LentLevels {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Option<LevelPtr>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SourcePtr>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Lends `levels` (as [`OtherLevels`]) to the command blocks that run inside `f`.
-    pub fn with<'a, R>(
-        &self,
-        levels: impl Iterator<Item = Option<&'a mut soulshale_game::level::Level>>,
-        f: impl FnOnce() -> R,
-    ) -> R {
+    /// Lends the levels `source` hands out (as [`OtherLevels`]) to the command blocks that run
+    /// inside `f`.
+    pub fn with<R>(&self, source: &dyn LevelSource, f: impl FnOnce() -> R) -> R {
         struct TakeBack<'s>(&'s LentLevels);
         impl Drop for TakeBack<'_> {
             fn drop(&mut self) {
                 // Waits for a command that still runs on the levels.
-                self.0.lock().clear();
+                *self.0.lock() = None;
             }
         }
         let take_back = TakeBack(self);
-        {
-            let mut slot = self.lock();
-            slot.clear();
-            slot.extend(levels.map(|l| l.map(|l| LevelPtr(std::ptr::NonNull::from(l)))));
-        }
+        // SAFETY: only the lifetime is erased; the slot is emptied under the lock before this
+        // function returns, while `source` is still borrowed.
+        let source: &(dyn LevelSource + 'static) = unsafe { std::mem::transmute(source) };
+        *self.lock() = Some(SourcePtr(std::ptr::NonNull::from(source)));
         let result = f();
         drop(take_back);
         result
     }
 
-    /// The slot for one command, or nothing while another command has it (a command block
-    /// run from inside a command sees no other worlds).
-    fn hold(&self) -> Option<std::sync::MutexGuard<'_, Vec<Option<LevelPtr>>>> {
-        match self.0.try_lock() {
+    /// Runs `f` with the lent levels for one command; with none while another command has
+    /// them (a command block run from inside a command sees no other worlds) or outside
+    /// [`LentLevels::with`].
+    fn with_others<R>(&self, f: impl FnOnce(OtherLevels<'_>) -> R) -> R {
+        let slot = match self.0.try_lock() {
             Ok(slot) => Some(slot),
             Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        let mut f = Some(f);
+        let mut result = None;
+        if let Some(source) = slot.as_ref().and_then(|s| s.as_ref()) {
+            // SAFETY: the slot holds a source only inside `LentLevels::with`, which empties
+            // it under the lock before the source's borrow ends; the lock is held here.
+            let source = unsafe { source.0.as_ref() };
+            source.with_levels(&mut |levels| {
+                if let Some(f) = f.take() {
+                    result = Some(f(levels));
+                }
+            });
         }
+        let result = match (result, f) {
+            (Some(result), _) => result,
+            (None, Some(f)) => f(OtherLevels::none()),
+            (None, None) => unreachable!("the source ran the command"),
+        };
+        drop(slot);
+        result
     }
 }
 
@@ -468,7 +496,7 @@ pub fn resolve_book_stack(
         level,
         global,
         world,
-        others: Vec::new(),
+        others: OtherLevels::none(),
     };
     soulshale_game::book::resolve_for_item(stack, &mut |c| {
         text::resolve(&env, &source, c, None).ok()
@@ -537,7 +565,7 @@ pub fn resolve_book(
             level: &mut *level,
             global,
             world,
-            others: Vec::new(),
+            others: OtherLevels::none(),
         };
         soulshale_game::book::resolve_for_item(&mut stack, &mut |c| {
             text::resolve(&env, &source, c, None).ok()
@@ -759,6 +787,7 @@ fn send_vanilla_error(
 /// Vanilla's error lines.
 fn command_failed(
     source: &CommandSource,
+    at: Option<(&soulshale_game::level::Level, WorldId)>,
     global: &Parts<'_>,
     error: &CommandError,
     command: &str,
@@ -772,7 +801,7 @@ fn command_failed(
     }
     match source
         .frame
-        .unknown_command(source.uuid(), command, &error_message(error))
+        .unknown_command(at, source.uuid(), command, &error_message(error))
     {
         Message::Vanilla => send_error(source, global, error, command),
         Message::Hidden => {}
@@ -959,7 +988,7 @@ pub fn finish_player_command(
         level,
         global,
         world,
-        others: Vec::new(),
+        others: OtherLevels::none(),
     };
     let unknown = parse.nodes().next().is_none();
     match parse.finish(&commands) {
@@ -971,7 +1000,10 @@ pub fn finish_player_command(
             };
             run_line(&mut env, line, source);
         }
-        Err(e) => command_failed(&source, global, &e, &command, || unknown),
+        Err(e) => {
+            let at = Some((&*env.level, world));
+            command_failed(&source, at, global, &e, &command, || unknown);
+        }
     }
     command_spam(env.level.entities.player_mut(id)?, global, uuid)
 }
@@ -1099,7 +1131,7 @@ pub fn run_command_on_level(
         level,
         global,
         world,
-        others: Vec::new(),
+        others: OtherLevels::none(),
     };
     run_line(
         &mut env,
@@ -1129,11 +1161,13 @@ pub fn install_command_runner(
     level.set_loot_access(frame.loot_access());
 }
 
-/// A console command on the overworld; `execute in` continues at once in the `others` at
-/// hand (`MinecraftServer.handleConsoleInputs` runs between the ticks with every level).
+/// A console command on the overworld; `execute in` continues at once in the levels `others`
+/// lends (`MinecraftServer.handleConsoleInputs` runs between the ticks with every level).
+/// They are taken only while the command runs: its events before (`ServerCommandEvent`,
+/// `UnknownCommandEvent`) find the other worlds free.
 pub fn run_console_command(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
 ) {
@@ -1142,13 +1176,13 @@ pub fn run_console_command(
     run_server_command_at(world, others, global, line, SourceKind::Console, pos, None);
 }
 
-/// An RCON command (`DedicatedServer.runCommand`), run on the overworld with the `others`
-/// at hand: its feedback goes to `reply`. A command that answers later (`/soulshale` between
+/// An RCON command (`DedicatedServer.runCommand`), run on the overworld with the levels
+/// `others` lends ([`run_console_command`]): its feedback goes to `reply`. A command that answers later (`/soulshale` between
 /// the ticks or from a thread of its own) still holds its source: `reply` waits for it up to
 /// [`RCON_WAIT`] on a thread; what comes after that goes to the log.
 pub fn run_rcon_command(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
     out: source::RconOutput,
@@ -1216,7 +1250,7 @@ fn run_server_command(
     kind: SourceKind,
 ) {
     let pos = global.systems.game.spawn();
-    run_server_command_at(world, Vec::new(), global, line, kind, pos, None);
+    run_server_command_at(world, &NoOtherLevels, global, line, kind, pos, None);
 }
 
 /// A server command as the console at `pos` of the world (parity scenarios run theirs at the
@@ -1224,7 +1258,7 @@ fn run_server_command(
 #[cfg(feature = "test-support")]
 pub fn run_console_command_at(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
     pos: soulshale_base::Vec3,
@@ -1243,7 +1277,7 @@ pub fn run_console_command_at(
 
 fn run_server_command_at(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
     kind: SourceKind,
@@ -1275,15 +1309,6 @@ fn run_server_command_at(
     if let Some(out) = &source.feedback {
         source.callback = engine::Callback::Record(Arc::clone(out));
     }
-    let id = world.id();
-    let (level, frame) = world.level_and_frame();
-    let mut env = Env {
-        frame,
-        level,
-        global,
-        world: id,
-        others,
-    };
     match global.systems.commands().parse_command(command, &source) {
         Ok(parsed) => {
             let line = engine::Line {
@@ -1291,8 +1316,22 @@ fn run_server_command_at(
                 signed: None,
                 prepared: None,
             };
-            run_line(&mut env, line, source);
-            drop(env);
+            let id = world.id();
+            let mut run = Some((line, source));
+            others.with_levels(&mut |others| {
+                let Some((line, source)) = run.take() else {
+                    return;
+                };
+                let (level, frame) = world.level_and_frame();
+                let mut env = Env {
+                    frame,
+                    level,
+                    global,
+                    world: id,
+                    others,
+                };
+                run_line(&mut env, line, source);
+            });
             world.pair_added();
         }
         Err(e) => {
@@ -1308,10 +1347,11 @@ fn run_server_command_at(
                         .next()
                         .is_none()
                 };
-                command_failed(&source, global, &e, command, unknown);
+                let at = Some((world.level(), world.id()));
+                command_failed(&source, at, global, &e, command, unknown);
                 return;
             }
-            log::warn!("{}", frame.console_text(&error_message(&e)));
+            log::warn!("{}", world.frame().console_text(&error_message(&e)));
             if let Some(context) = e.context() {
                 log::warn!(
                     "{}{}{}<--[HERE]",

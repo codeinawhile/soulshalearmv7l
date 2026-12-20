@@ -6,6 +6,7 @@
 use soulshale_abi::entities::prop;
 use soulshale_abi::{Key, Location, Uuid, Value, Vec3, WorldHandle, value_tag};
 use soulshale_game::entities::Entities;
+use soulshale_game::hooks::Place;
 use soulshale_game::presence::{PLAYER_PROPS, PlayerValues};
 use soulshale_plugin_host::api::{self, EntitiesRead, Error, Owned, Result, Subject, keys};
 use soulshale_world::entity::{EntityFlags, EntityId};
@@ -116,6 +117,49 @@ pub(crate) fn visit(
     }
 }
 
+/// Runs `visitor` with the world `world` as it publishes itself to every thread: read-only,
+/// only its spawn `spawn` ([`crate::world_slots::WorldSlot::publish_spawn`]).
+pub(crate) fn visit_world(
+    world: WorldHandle,
+    spawn: Place,
+    visitor: &mut dyn FnMut(&mut dyn api::World),
+) {
+    visitor(&mut Published { world, spawn });
+}
+
+/// A world as it publishes itself to every thread: what Paper reads of a world from any thread
+/// without its lock; everything else belongs to the world's owner.
+struct Published {
+    world: WorldHandle,
+    spawn: Place,
+}
+
+impl Owned for Published {
+    fn handle(&self) -> WorldHandle {
+        self.world
+    }
+
+    fn owns(&self, subject: &Subject) -> bool {
+        matches!(*subject, Subject::World(w) if (w.index, w.generation) == (self.world.index, self.world.generation))
+    }
+
+    fn missing_write(&self) -> Error {
+        Error::wrong_owner()
+    }
+}
+
+impl api::WorldsRead for Published {
+    fn spawn(&self, _world: WorldHandle) -> Result<Location> {
+        let [x, y, z] = self.spawn.pos;
+        Ok(Location {
+            world: self.world,
+            pos: Vec3 { x, y, z },
+            yaw: self.spawn.yaw,
+            pitch: self.spawn.pitch,
+        })
+    }
+}
+
 /// A player of another world as its world ended its last tick: read-only; what it does not
 /// hold belongs to the player's own world.
 struct LastTick {
@@ -217,6 +261,34 @@ impl api::StructuresRead for LastTick {}
 impl api::StructuresWrite for LastTick {}
 impl api::WorldsRead for LastTick {}
 impl api::WorldsWrite for LastTick {}
+
+impl EntitiesRead for Published {}
+impl api::AdvancementsRead for Published {}
+impl api::AiRead for Published {}
+impl api::AiWrite for Published {}
+impl api::BlocksRead for Published {}
+impl api::BlocksWrite for Published {}
+impl api::BossBarsRead for Published {}
+impl api::BossBarsWrite for Published {}
+impl api::ChunksRead for Published {}
+impl api::ChunksWrite for Published {}
+impl api::CommandsWrite for Published {}
+impl api::EntitiesWrite for Published {}
+impl api::InventoriesRead for Published {}
+impl api::InventoriesWrite for Published {}
+impl api::MenuTargetsRead for Published {}
+impl api::MenuTargetsWrite for Published {}
+impl api::MenuStorageWrite for Published {}
+impl api::LootRead for Published {}
+impl api::PlayersRead for Published {}
+impl api::PlayersWrite for Published {}
+impl api::RaidsRead for Published {}
+impl api::RaidsWrite for Published {}
+impl api::RecipesRead for Published {}
+impl api::RecipesWrite for Published {}
+impl api::StructuresRead for Published {}
+impl api::StructuresWrite for Published {}
+impl api::WorldsWrite for Published {}
 
 #[cfg(test)]
 mod tests {

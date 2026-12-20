@@ -37,6 +37,7 @@ soulshale-storage.workspace = true
 soulshale-plugin-bridge.workspace = true
 soulshale-plugin-host.workspace = true
 soulshale-abi.workspace = true
+soulshale-handover.workspace = true
 soulshale-platform.workspace = true
 flate2.workspace = true
 jiff.workspace = true

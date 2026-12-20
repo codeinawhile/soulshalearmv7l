@@ -113,6 +113,10 @@ fn attach_world(
             watch.register(Arc::clone(&heartbeat));
             let thread =
                 spawn_world_thread(world, compute, budget, global, sender.clone(), heartbeat)?;
+            let tasks = thread.sender.clone();
+            crate::plugins::wake_owner_with(global, id, move |t| {
+                drop(tasks.send(WorldMsg::Task(t)));
+            });
             let route = Route::World(thread.sender.clone());
             put(threads, id, thread);
             route
@@ -134,6 +138,10 @@ fn attach_world(
                     }),
                 ));
             }));
+            let tasks = sender.clone();
+            crate::plugins::wake_owner_with(global, id, move |t| {
+                drop(tasks.send(ServerMsg::WorldTask(id, t)));
+            });
             put(worlds, id, world);
             Route::Server
         }
@@ -971,6 +979,7 @@ impl Server {
         }
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {
+                let _owned = crate::plugins::own_worlds(&self.global, worlds.iter().flatten());
                 for (index, outbox) in outboxes.iter_mut().enumerate() {
                     let (before, rest) = worlds.split_at_mut(index);
                     let Some((world, after)) = rest.split_first_mut() else {
@@ -979,6 +988,9 @@ impl Server {
                     let Some(world) = world else {
                         continue;
                     };
+                    // The other worlds wait for their turn: the tick and this thread's plugin
+                    // calls reach them, one use at a time.
+                    let others = crate::world::idle::IdleWorlds::new(before, after);
                     let mut ctx = TickContext::new(
                         world.id(),
                         tick,
@@ -990,8 +1002,8 @@ impl Server {
                         &self.frame,
                         outbox,
                     )
-                    .with_others(before, after);
-                    world.tick(&mut ctx);
+                    .with_others(&others);
+                    crate::world::idle::with_registered(&others, || world.tick(&mut ctx));
                 }
             }
             Worlds::Parallel(threads) => {
@@ -1236,11 +1248,11 @@ impl Server {
     /// parallel mode.
     fn run_in_world(&mut self, id: WorldId, task: WorldTask) {
         match &mut self.worlds {
-            Worlds::Sequential(worlds) => match worlds.get_mut(id.index()).and_then(Option::as_mut)
-            {
-                Some(world) => task(world),
-                None => log::warn!("Task for unknown world {} dropped", id.0),
-            },
+            Worlds::Sequential(worlds) => {
+                if crate::world::idle::run_on(&self.global, worlds, id.index(), task).is_none() {
+                    log::warn!("Task for unknown world {} dropped", id.0);
+                }
+            }
             Worlds::Parallel(threads) => match threads.get(id.index()).and_then(Option::as_ref) {
                 Some(thread) => {
                     if thread.sender.send(WorldMsg::Task(task)).is_err() {

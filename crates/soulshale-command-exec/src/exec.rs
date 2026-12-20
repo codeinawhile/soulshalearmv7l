@@ -127,7 +127,12 @@ pub fn enforce_game_mode(
     target: &Target,
     mode: GameMode,
 ) -> bool {
-    if target.game_mode == mode || !frame.game_mode_change(target.uuid, target.game_mode, mode) {
+    if target.game_mode == mode {
+        return false;
+    }
+    // A target of this level: its handlers read the player there.
+    let at = target.entity.is_some().then_some((&*level, target.world));
+    if !frame.game_mode_change(at, target.uuid, target.game_mode, mode) {
         return false;
     }
     apply_approved_game_mode(level, global, frame, target, mode)
@@ -738,11 +743,13 @@ fn move_now(
     pos: Vec3,
     rotation: Option<(f32, f32)>,
 ) -> bool {
-    if target.is_player() || target.world == world || !env.has(world) {
+    // The destination must take the entity once it left its world: a level in use now (the
+    // command runs inside a plugin call on it) moves it on the destination's thread instead.
+    if target.is_player() || target.world == world || env.level_of(world).is_none() {
         return false;
     }
     let frame = env.frame;
-    let Some(level) = env.level_of(target.world) else {
+    let Some(mut level) = env.level_of(target.world) else {
         return false;
     };
     let Some(id) = super::select::find_uuid(&level.entities, target.uuid) else {
@@ -753,14 +760,28 @@ fn move_now(
     };
     let (y_rot, x_rot) = rotation.unwrap_or((rot.y_rot, rot.x_rot));
     let nbt = frame.take_entity(
-        level,
+        &mut level,
         id,
         pos,
         soulshale_base::math::wrap_degrees_f(y_rot),
         soulshale_base::math::wrap_degrees_f(x_rot),
     );
-    if let (Some(nbt), Some(level)) = (nbt, env.level_of(world)) {
-        frame.load_moved(level, nbt);
+    // The level the entity left is lent again before the one it arrives in fires its spawn
+    // event.
+    drop(level);
+    let Some(nbt) = nbt else {
+        return true;
+    };
+    match env.level_of(world) {
+        Some(mut level) => frame.load_moved(&mut level, nbt),
+        // Never lost: should the destination be in use after all, it takes the entity on its
+        // thread.
+        None => {
+            frame.run_in_world(world, move |w| {
+                let frame = w.frame().arc();
+                frame.load_moved(w.level_mut(), nbt);
+            });
+        }
     }
     true
 }

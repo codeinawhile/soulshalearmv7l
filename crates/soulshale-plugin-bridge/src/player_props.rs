@@ -78,7 +78,7 @@ pub(super) fn env<'a>(
         world,
         level,
         global,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     }
 }
 

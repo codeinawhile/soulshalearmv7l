@@ -129,7 +129,7 @@ impl GeneratorProvider {
         let info = gen_world(world, &biomes);
         let spec = self.spec;
         let mut instance = std::ptr::null_mut();
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the plugin's function and user data live as long as its library; the
             // record and output are valid for the call.
             unsafe { (spec.create)(spec.user, &raw const info, &raw mut instance) }
@@ -148,7 +148,7 @@ impl GeneratorProvider {
             built_in: 0,
             plugin: 0,
         };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the record is valid for the call.
             unsafe { (spec.steps)(instance, &raw mut mask) }
         });
@@ -340,7 +340,7 @@ impl GeneratorInstance {
                 }
             }
         };
-        let s = self.plugin.call_provider(|| match marks {
+        let s = generating(&self.plugin, || match marks {
             Some(marks) => {
                 let (s, marked) = marking(records, || call(records));
                 if s == status::OK {
@@ -422,7 +422,7 @@ impl GeneratorInstance {
             state: std::ptr::from_mut(&mut rules).cast(),
             push: push_feature_rule,
         };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the sink and its state are valid for
             // the call.
             unsafe { features(self.instance.0, &raw const sink) }
@@ -461,7 +461,7 @@ impl GeneratorInstance {
         if self.broken.load(Ordering::Acquire) {
             return false;
         }
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the array is valid for the call.
             unsafe {
                 factors(
@@ -499,7 +499,7 @@ impl GeneratorInstance {
             state: std::ptr::from_mut(&mut wanted).cast(),
             push: crate::density::push_density,
         };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the sink and its state are valid for
             // the call.
             unsafe { densities(self.instance.0, &raw const sink) }
@@ -542,7 +542,7 @@ impl GeneratorInstance {
             return None;
         }
         let mut pos = abi::BlockPos { x: 0, y: 0, z: 0 };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; `pos` is valid for the call.
             unsafe { spawn(self.instance.0, &raw mut pos) }
         });
@@ -581,7 +581,7 @@ impl GeneratorInstance {
             return false;
         }
         let len = positions.len().min(out.len());
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the arrays are valid for the call.
             unsafe {
                 biomes(
@@ -614,7 +614,7 @@ impl Drop for GeneratorInstance {
                 .retain(|f| f.world != *world);
         }
         let destroy = self.spec.destroy;
-        self.plugin.call_provider(|| {
+        generating(&self.plugin, || {
             // SAFETY: the instance comes from `create` and is destroyed once.
             unsafe { destroy(self.instance.0) };
             status::OK
@@ -837,6 +837,13 @@ fn marking(
     let s = call();
     let marked = MARKING.replace(outer).map(|c| c.marked).unwrap_or_default();
     (s, marked)
+}
+
+/// Calls a plugin's generation code as a generator thread: a synchronous chunk load of the
+/// world it generates for declines its calls on that world instead of waiting for it
+/// ([`soulshale_handover::as_generator`]).
+pub(crate) fn generating(plugin: &Plugin, f: impl FnOnce() -> abi::Status) -> abi::Status {
+    soulshale_handover::as_generator(|| plugin.call_provider(f))
 }
 
 /// `soulshale.slots.mark_post_processing`: adds the `positions` inside the area of `chunk`, a

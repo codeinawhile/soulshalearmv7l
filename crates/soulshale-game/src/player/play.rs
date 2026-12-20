@@ -228,6 +228,20 @@ pub(crate) struct PacketMotion<'a> {
 }
 
 impl<'a> PlayContext<'a> {
+    /// `CRAFT_PREPARE` of the player's 2 × 2 crafting result computed since the last flush,
+    /// its handlers reading the player's world ([`Self::hook_world`]).
+    pub fn craft_prepare_event(&mut self) {
+        let new = self.inventory.craft_prepared(
+            Some(self.data),
+            self.hooks,
+            self.hook_world(),
+            self.actor.uuid,
+        );
+        if let Some(new) = new {
+            self.inventory.set_craft_prepared(new);
+        }
+    }
+
     /// What plugins may read during the hooks of this player's action: the level and the
     /// player's own inventory (out of the level while its packets are handled).
     pub fn hook_world(&self) -> crate::hooks::HookWorld<'_> {
@@ -373,10 +387,22 @@ impl<'a> PlayContext<'a> {
     /// container listener of a menu closed by the client).
     pub fn slot_changes(&mut self) {
         let kind = crate::hooks::EventKind::InventorySlotChange;
-        if let Some(advancements) = self.advancements.as_deref_mut()
-            && self.hooks.wants(kind)
-        {
-            advancements.check_inventory(self.inventory, Some((self.hooks, self.actor.uuid)));
+        if self.advancements.is_some() && self.hooks.wants(kind) {
+            let mut changes = match self.advancements.as_deref_mut() {
+                Some(advancements) => advancements.inventory_changes(self.inventory),
+                None => return,
+            };
+            let world = self.hook_world();
+            crate::advancements::fire_slot_changes(
+                self.hooks,
+                world,
+                self.actor.uuid,
+                self.inventory,
+                &mut changes,
+            );
+            if let Some(advancements) = self.advancements.as_deref_mut() {
+                advancements.inventory_changed(self.inventory, &changes);
+            }
         }
     }
 

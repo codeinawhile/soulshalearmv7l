@@ -69,6 +69,39 @@ impl ServerWorld {
         lap!(self, Plugins);
     }
 
+    /// A phase boundary: the plugin writes queued in the phase that a step's level could not
+    /// make (they need the world's ports) apply here with the whole world, then the threads
+    /// that wait for the world get it (`docs/architecture/plugin-world-access.md`). In
+    /// sequential mode the other worlds, which do not tick now, serve theirs as well.
+    pub(super) fn plugin_phase_end(&mut self, ctx: &mut TickContext<'_>) {
+        // Without queued writes or waiting threads one relaxed load; no slot without plugins.
+        if self.level.plugin_phase_due()
+            && let Some(slot) = crate::plugins::world_slot(ctx.global, self.id)
+        {
+            let frame = Arc::clone(&self.frame);
+            slot.safe_point(&mut crate::plugins::PluginWorld(self, &*frame), true, None);
+        }
+        let (global, time) = (ctx.global, ctx.global.world.level.game_time());
+        ctx.each_other_world(|other| other.serve_plugin_calls(global, Some(time)));
+    }
+
+    /// Lends this world whole to the threads that wait for it (H): between ticks, and in the
+    /// stretches of a tick without a phase boundary. `time`: the game time of another world's
+    /// tick, which this world runs on then (`DerivedLevelData`).
+    pub(crate) fn serve_plugin_calls(&mut self, global: &crate::global::Global, time: Option<i64>) {
+        let Some(slot) =
+            crate::plugins::world_slot(global, self.id).filter(|s| s.handover.pending())
+        else {
+            return;
+        };
+        if let Some(time) = time {
+            self.level.set_game_time(time);
+        }
+        let frame = Arc::clone(&self.frame);
+        slot.handover
+            .serve(&mut crate::plugins::PluginWorld(self, &*frame), true);
+    }
+
     /// The plugins' `PLAYERS_MOVED` of the players that moved since `before`.
     fn players_moved(&mut self, ctx: &TickContext<'_>, before: Option<Vec<(u128, [f64; 3])>>) {
         let Some(before) = before else {
@@ -95,7 +128,7 @@ impl ServerWorld {
     fn handle_player_packets(&mut self, ctx: &mut TickContext<'_>, resume: bool) {
         // Vanilla handles every world's packets between ticks: on the time before the overworld
         // advances it, also where the overworld's tick already moved this level onto the new
-        // time (`TickContext::other_levels`).
+        // time (`TickContext::with_other_levels`).
         self.level.set_game_time(ctx.packet_time);
         self.players.handle_packets(
             &mut self.level,
@@ -118,7 +151,7 @@ impl ServerWorld {
             level: &mut self.level,
             global: &ctx.global.parts(),
             world: self.id,
-            others: Vec::new(),
+            others: soulshale_command_exec::OtherLevels::none(),
         });
     }
 
@@ -258,13 +291,15 @@ impl ServerWorld {
         if self.id.0 == 0 && ctx.runs_normally {
             // `ServerFunctionManager.tick`: the data pack functions run as the server in the
             // overworld before the clocks and the worlds tick.
-            crate::commands::tick_functions(
-                &mut self.level,
-                &ctx.global.parts(),
-                &**ctx.frame,
-                self.id,
-                ctx.other_levels().collect(),
-            );
+            ctx.with_other_levels(|others| {
+                crate::commands::tick_functions(
+                    &mut self.level,
+                    &ctx.global.parts(),
+                    &**ctx.frame,
+                    self.id,
+                    others,
+                );
+            });
             lap!(self, Functions);
         }
         self.send_time_sync(ctx);
@@ -303,18 +338,19 @@ impl ServerWorld {
             // have advanced it yet when another world gets here.
             level.set_game_time(ctx.level_time());
             if self.id.0 == 0 {
-                crate::commands::tick_scheduled(
-                    level,
-                    &ctx.global.parts(),
-                    &**ctx.frame,
-                    self.id,
-                    ctx.other_levels().collect(),
-                );
+                ctx.with_other_levels(|others| {
+                    crate::commands::tick_scheduled(
+                        level,
+                        &ctx.global.parts(),
+                        &**ctx.frame,
+                        self.id,
+                        others,
+                    );
+                });
             }
             lap!(self, WorldState);
             // Command blocks run here: `execute in` continues in the other world at once.
-            self.lent
-                .with(ctx.other_levels(), || self.level.run_scheduled_ticks());
+            ctx.lend_other_levels(&self.lent, || self.level.run_scheduled_ticks());
             lap!(self, BlockTicks);
             // `raids.tick`.
             self.mobs.tick_raids(
@@ -416,7 +452,7 @@ impl ServerWorld {
                 let lent = Arc::clone(&self.lent);
                 // What the walk adds pairs after it (`Entities::pause_pairing`).
                 self.level.entities.pause_pairing(true);
-                lent.with(ctx.other_levels(), || self.tick_entities(global, frame));
+                ctx.lend_other_levels(&lent, || self.tick_entities(global, frame));
                 self.level.entities.pause_pairing(false);
             }
             self.entity_travel(ctx);
@@ -439,7 +475,7 @@ impl ServerWorld {
                 level: &mut self.level,
                 global: &ctx.global.parts(),
                 world: self.id,
-                others: Vec::new(),
+                others: soulshale_command_exec::OtherLevels::none(),
             });
             self.mobs.apply_magic_hurts(
                 &mut self.level,

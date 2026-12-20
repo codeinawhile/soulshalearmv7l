@@ -116,8 +116,7 @@ pub(super) fn set_clock(global: &dyn PluginFrame, clock: Key, info: &ClockInfo) 
 
 /// `StructureManager.getStructureWithPieceAt` for one structure, from the structure starts
 /// of the loaded chunks.
-pub(super) fn structure_at(w: &PluginWorld<'_>, pos: AbiPos, structure: &str) -> Result<bool> {
-    let level = w.0.level();
+pub(super) fn structure_at(level: &Level, pos: AbiPos, structure: &str) -> Result<bool> {
     let pos = at(pos);
     let name = level
         .generation

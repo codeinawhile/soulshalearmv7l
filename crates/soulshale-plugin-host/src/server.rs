@@ -28,6 +28,46 @@ pub trait ServerHost: api::Server {
     ) -> Result<(), soulshale_abi::Status> {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
+    /// How a thread reaches a world it does not own (way H); `None` while the server offers
+    /// none (such calls answer `WRONG_OWNER`).
+    fn handover(&self) -> Option<&dyn Handover> {
+        None
+    }
+}
+
+/// Hands a world to a thread that does not own it: way H of
+/// [plugin world access](../../../docs/architecture/plugin-world-access.md). The calling
+/// thread waits; the world's current owner serves it at its next safe point, or at once while
+/// it waits itself, so no wait can close a cycle.
+pub trait Handover: Send + Sync {
+    /// Runs `f` once on world `index`, handed to this thread by its owner at the owner's next
+    /// safe point: the whole world, or the view of the step the owner is in (whose writes that
+    /// need the world's ports answer `WRONG_OWNER`). `whole`: only the whole world will do.
+    /// `f` gets whether the world it got is whole. Runs `f` at once when this thread holds
+    /// the world. [`Refused::Closed`] when no such world is loaded; the other reasons when the
+    /// owner cannot lend it now without waiting for this thread.
+    ///
+    /// [`Refused::Closed`]: soulshale_handover::Refused::Closed
+    fn with_world(
+        &self,
+        index: u32,
+        whole: bool,
+        f: &mut dyn FnMut(&mut dyn api::World, bool),
+    ) -> Result<(), soulshale_handover::Refused>;
+    /// The index of the loaded world that holds `entity` now, when the server knows it without
+    /// asking the worlds (an online player); `None` otherwise. The gate then asks the worlds
+    /// themselves ([`Handover::worlds`]) and makes the call in the same handover.
+    fn entity_world(&self, entity: u128) -> Option<u32>;
+    /// The indices of the loaded worlds.
+    fn worlds(&self, out: &mut dyn FnMut(u32));
+    /// Runs `f` while this thread holds `world`, its own: the waits inside `f` (for another
+    /// world, a plugin's lock) lend it to the threads that wait for it, so no wait cycle can
+    /// form.
+    fn hold(&self, world: &mut dyn api::World, f: &mut dyn FnMut());
+    /// Runs `visitor` with what the world of `subject` publishes for every thread (its spawn),
+    /// read-only: the answer of a read whose owner cannot lend the world now, as Paper reads
+    /// that data from any thread. Nothing runs when the server keeps nothing of `subject`.
+    fn published(&self, _subject: &api::Subject, _visitor: &mut dyn FnMut(&mut dyn api::World)) {}
 }
 
 impl dyn ServerHost {

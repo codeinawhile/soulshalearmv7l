@@ -110,17 +110,36 @@ impl CommandFrame for Frame {
         self.global.plugin.plugins.wants(kind)
     }
 
-    fn fire_event(&self, world: WorldId, event: &mut soulshale_game::hooks::Event) {
-        crate::plugins::fire_detached(&self.global, world, event);
+    fn fire_event(
+        &self,
+        world: WorldId,
+        level: Option<&Level>,
+        event: &mut soulshale_game::hooks::Event,
+    ) {
+        let Some(level) = level else {
+            return crate::plugins::fire_detached(&self.global, world, event);
+        };
+        let wanted = soulshale_plugin_bridge::game_codes::abi_kind(event.kind);
+        if self.global.plugin.plugins.wants(wanted) {
+            let hooks = crate::plugins::hooks_of_world(&self.global, world);
+            let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+            hooks.event_in(Some(&mut view), event);
+        }
     }
 
     fn game_mode_change(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: u128,
         from: soulshale_config::GameMode,
         to: soulshale_config::GameMode,
     ) -> bool {
-        crate::plugins::game_mode_change(self, None, player, from, to)
+        let Some((level, world)) = at else {
+            return crate::plugins::game_mode_change(self, None, player, from, to);
+        };
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+        crate::plugins::game_mode_change(self, Some(&mut view), player, from, to)
     }
 
     fn player_kick(&self, world: WorldId, player: u128, reason: Component) -> Option<Component> {
@@ -130,11 +149,17 @@ impl CommandFrame for Frame {
 
     fn unknown_command(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: Option<u128>,
         command: &str,
         message: &Component,
     ) -> UnknownCommand {
-        crate::plugins::unknown_command(self, player, command, message)
+        let Some((level, world)) = at else {
+            return crate::plugins::unknown_command(self, None, player, command, message);
+        };
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(soulshale_game::hooks::HookWorld::of(level));
+        crate::plugins::unknown_command(self, Some(&mut view), player, command, message)
     }
 
     fn server_command<'a>(

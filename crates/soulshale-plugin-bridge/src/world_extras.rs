@@ -99,20 +99,27 @@ pub(super) fn locate_structure(
     radius: i32,
     skip_known: bool,
 ) -> Result<StructureHit> {
+    let tags = w.1.parts().systems.game.tags();
+    locate_structure_in(w.0.level(), &tags, from, structure, radius, skip_known)
+}
+
+/// [`locate_structure`] in `level` with the registry tags `tags`: a read, which a hook view
+/// serves.
+pub(super) fn locate_structure_in(
+    level: &soulshale_game::level::Level,
+    tags: &soulshale_command_exec::systems::RegistryTags,
+    from: AbiPos,
+    structure: &str,
+    radius: i32,
+    skip_known: bool,
+) -> Result<StructureHit> {
     if radius < 0 || from.x.unsigned_abs() >= 30_000_000 || from.z.unsigned_abs() >= 30_000_000 {
         return Err(Error::invalid("invalid search"));
     }
-    let tags = w.1.parts().systems.game.tags();
     let origin = soulshale_base::BlockPos::new(from.x, from.y, from.z);
-    let (pos, name) = soulshale_command_exec::plugin_locate(
-        w.0.level(),
-        &tags,
-        structure,
-        origin,
-        radius,
-        skip_known,
-    )
-    .ok_or_else(|| Error::not_found("no such structure nearby"))?;
+    let (pos, name) =
+        soulshale_command_exec::plugin_locate(level, tags, structure, origin, radius, skip_known)
+            .ok_or_else(|| Error::not_found("no such structure nearby"))?;
     Ok(StructureHit {
         size: soulshale_abi::size_of::<StructureHit>(),
         pos: AbiPos {

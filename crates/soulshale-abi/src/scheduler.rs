@@ -49,7 +49,7 @@ decl! {
 
 interface! {
     /// Tasks on owners.
-    pub interface Scheduler = "soulshale.scheduler" (1, 1), export soulshale_scheduler {
+    pub interface Scheduler = "soulshale.scheduler" (1, 2), export soulshale_scheduler {
         /// Schedules a task; writes its id. From any thread. [`status::INVALID_ARGUMENT`] for
         /// an unknown owner kind or flag, or [`task_flag::BETWEEN_TICKS`] on a task it does not
         /// allow.
@@ -60,6 +60,13 @@ interface! {
         fn current(ctx: Ctx) -> Owner [host];
         /// The owner of an entity now: a task on it may touch the entity.
         fn of_entity(plugin: PluginId, entity: Uuid) -> Owner [global];
+        /// Since 1.2. The context of the calling thread for plugin code that runs outside
+        /// every callback (its own threads and executors, network threads, async events).
+        /// Owner-bound calls through it reach the subject's world through its owner, which
+        /// hands the world over at its next safe point while the thread waits. The context
+        /// stays valid on this thread until the thread ends; a second call answers the same
+        /// one. Inside a callback, use the callback's context.
+        fn thread_ctx(plugin: PluginId) -> Ctx [host];
     }
 }
 

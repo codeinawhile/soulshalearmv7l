@@ -7,7 +7,14 @@ version shows its section.
 
 ### Plugins
 
-- Bundles the Open Bukkit Layer 0.1.45.
+- Bundles the Open Bukkit Layer 0.1.46.
+- Plugins can change the world from every event, from other worlds, from asynchronous tasks
+  and from their own threads wherever Paper allows it, instead of failing with "not allowed
+  from this thread or task". Changes from events that fire while a world ticks take effect
+  right after the current step; where Paper refuses a call off the main thread, Soulshale
+  refuses it the same way. Worlds still tick in parallel.
+- After the server stops, plugins get "not found" for worlds and players and empty lists,
+  like on Paper.
 
 ## 0.1.0-beta.35
 

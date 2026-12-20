@@ -717,3 +717,105 @@ fn shift_click_into_a_chest_follows_its_plugin_max_stack() {
     assert_eq!(inv.items[0].count, 3);
     assert_eq!(drops, [] as [crate::state::inventory::Drop; 0]);
 }
+
+/// `PrepareAnvilEvent` lends the anvil's menu, as the other prepare events: its handlers read
+/// the inputs through the event's view (Paper's `getInventory().getContents()`).
+#[test]
+fn anvil_prepare_lends_its_menu() {
+    struct Reads(std::sync::Mutex<Vec<crate::item::ItemStack>>);
+    impl GameHooks for Reads {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::AnvilPrepare
+        }
+
+        fn event_lent(&self, _: HookWorld<'_>, _: &mut Event, _: u128, lent: &mut dyn LentMenu) {
+            let first = super::MenuSlots::item(lent.slots(), 0).clone();
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(first);
+        }
+    }
+    let data = super::tests::install_data();
+    let mut level = level_with(CHEST, blocks::ANVIL.default_state());
+    let mut inv = PlayerInventory::default();
+    open(
+        &mut inv,
+        &mut level,
+        request(MenuKind::Anvil, Storage::Local, CHEST, blocks::ANVIL),
+    );
+    let hooks = std::sync::Arc::new(Reads(std::sync::Mutex::default()));
+    level.set_hooks(hooks.clone());
+    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+        view.menu.state.carried = stack("diamond_sword", 1);
+        super::click(
+            Some(&data),
+            view,
+            0,
+            0,
+            ContainerInput::Pickup,
+            super::tests::SURVIVAL,
+            &mut Vec::new(),
+        );
+    });
+    let seen = hooks
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        seen.iter()
+            .any(|s| s.item == stack("diamond_sword", 1).item),
+        "the handler reads the anvil's input: {seen:?}"
+    );
+}
+
+/// Bukkit's `InventoryOpenEvent` fires on the new menu: what its handler writes into an
+/// anvil's input applies at once, and the anvil prepares its result inside that write (Paper's
+/// `slotsChanged`), before the open event ends.
+#[test]
+fn open_event_writes_into_the_new_menu() {
+    struct OnOpen(
+        std::sync::Mutex<Vec<&'static str>>,
+        std::sync::Arc<soulshale_gamedata::GameData>,
+    );
+    impl GameHooks for OnOpen {
+        fn wants(&self, kind: EventKind) -> bool {
+            matches!(kind, EventKind::InventoryOpen | EventKind::AnvilPrepare)
+        }
+
+        fn event_lent(&self, _: HookWorld<'_>, ev: &mut Event, _: u128, lent: &mut dyn LentMenu) {
+            let log = |s| {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(s);
+            };
+            if ev.kind == EventKind::AnvilPrepare {
+                log("prepare");
+                return;
+            }
+            log("open");
+            lent.slots_mut()
+                .set_item(Some(&self.1), 0, stack("diamond_sword", 1));
+            log("open ends");
+        }
+    }
+    let data = super::tests::install_data();
+    let mut level = level_with(CHEST, blocks::ANVIL.default_state());
+    let hooks = std::sync::Arc::new(OnOpen(std::sync::Mutex::default(), data));
+    level.set_hooks(hooks.clone());
+    let mut inv = PlayerInventory::default();
+    open(
+        &mut inv,
+        &mut level,
+        request(MenuKind::Anvil, Storage::Local, CHEST, blocks::ANVIL),
+    );
+    let seen = hooks
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(seen, ["open", "prepare", "open ends"]);
+    let menu = inv.container.as_deref().expect("the anvil is open");
+    assert_eq!(menu.local[0].item, stack("diamond_sword", 1).item);
+}

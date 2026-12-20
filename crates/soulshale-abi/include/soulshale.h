@@ -83,6 +83,7 @@ typedef struct SoulHarvestBlockEvent SoulHarvestBlockEvent;
 typedef struct SoulItemFrameChangeEvent SoulItemFrameChangeEvent;
 typedef struct SoulCookieEvent SoulCookieEvent;
 typedef struct SoulPermissionsEvent SoulPermissionsEvent;
+typedef struct SoulTrackEntityEvent SoulTrackEntityEvent;
 typedef struct SoulPickItemEvent SoulPickItemEvent;
 typedef struct SoulEntityDamageEvent SoulEntityDamageEvent;
 typedef struct SoulEntityDeathEvent SoulEntityDeathEvent;
@@ -3008,6 +3009,41 @@ struct SoulPermissionsEvent {
      * One of `permission_change`.
      */
     uint32_t change;
+};
+
+/**
+ * `PLAYER_TRACK_ENTITY` and `PLAYER_UNTRACK_ENTITY`. Since 1.37.
+ */
+struct SoulTrackEntityEvent {
+    /**
+     * Header; cancellable for `PLAYER_TRACK_ENTITY`.
+     */
+    SoulEventHeader header;
+    /**
+     * The player.
+     */
+    SoulUuid player;
+    /**
+     * The entity.
+     */
+    SoulUuid entity;
+    /**
+     * Its type.
+     */
+    SoulKey kind;
+    /**
+     * `PLAYER_UNTRACK_ENTITY`: the entity left its world (removed, unloaded) and reads
+     * of it fail; `at` is where it was last.
+     */
+    SoulBool removed;
+    /**
+     * Where the entity is, or was last.
+     */
+    SoulLocation at;
+    /**
+     * Its network id (`Entity.getEntityId`), for a removed entity too.
+     */
+    int32_t network_id;
 };
 
 /**
@@ -12122,7 +12158,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 36
+#define SOUL_EVENTS_MINOR 37
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -14596,7 +14632,7 @@ struct SoulAdvancements {
 /* Tier: core. */
 #define SOUL_SCHEDULER_NAME "soulshale.scheduler"
 #define SOUL_SCHEDULER_MAJOR 1
-#define SOUL_SCHEDULER_MINOR 1
+#define SOUL_SCHEDULER_MINOR 2
 struct SoulScheduler {
     uint32_t size;
     uint16_t major;
@@ -14619,6 +14655,15 @@ struct SoulScheduler {
      * The owner of an entity now: a task on it may touch the entity.
      */
     SoulStatus (*of_entity)(SoulPluginId plugin, SoulUuid entity, SoulOwner *out);
+    /**
+     * Since 1.2. The context of the calling thread for plugin code that runs outside
+     * every callback (its own threads and executors, network threads, async events).
+     * Owner-bound calls through it reach the subject's world through its owner, which
+     * hands the world over at its next safe point while the thread waits. The context
+     * stays valid on this thread until the thread ends; a second call answers the same
+     * one. Inside a callback, use the callback's context.
+     */
+    SoulStatus (*thread_ctx)(SoulPluginId plugin, SoulContext **out);
 };
 
 /**
@@ -15810,6 +15855,8 @@ struct SoulServices {
 #define SOUL_EVENT_PLAYER_CUSTOM_CLICK 290u
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_CRITERION_REVOKE 321u
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_REVOKE 322u
+#define SOUL_EVENT_PLAYER_TRACK_ENTITY 323u
+#define SOUL_EVENT_PLAYER_UNTRACK_ENTITY 324u
 #define SOUL_EVENT_PLAYER_FOOD_LEVEL_CHANGE 291u
 #define SOUL_EVENT_PLAYER_BUCKET 292u
 #define SOUL_EVENT_PLAYER_LOCALE_CHANGE 293u

@@ -175,7 +175,7 @@ pub struct GameSystems {
     pub level_dir: PathBuf,
     spawn: CheckedMutex<Vec3>,
     /// Tags of the static and dynamic registries: registry → tag → entries.
-    tags: CheckedRwLock<Arc<RegistryTags>>,
+    tags: SharedTags,
     scheduled: CheckedMutex<TimerQueue>,
     /// The server's random sequences, shared with every world's loot.
     random_sequences: SharedRandomSequences,
@@ -188,6 +188,35 @@ pub struct GameSystems {
 
 /// Registry tags: registry name → tag id → resolved entry ids.
 pub type RegistryTags = soulshale_datapack::Tags;
+
+/// The registry tags as `/reload` replaces them, shared with those that read them later (the
+/// plugins' hook views): a read takes the snapshot current then.
+#[derive(Clone)]
+pub struct SharedTags(Arc<CheckedRwLock<Arc<RegistryTags>>>);
+
+impl SharedTags {
+    fn new() -> SharedTags {
+        SharedTags(Arc::new(CheckedRwLock::new(
+            "systems.tags",
+            Arc::new(RegistryTags::new()),
+        )))
+    }
+
+    /// The current tags.
+    pub fn current(&self) -> Arc<RegistryTags> {
+        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn set(&self, tags: Arc<RegistryTags>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = tags;
+    }
+}
+
+impl std::fmt::Debug for SharedTags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedTags").finish_non_exhaustive()
+    }
+}
 
 impl std::fmt::Debug for GameSystems {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -225,7 +254,7 @@ impl GameSystems {
             function_level,
             level_dir,
             spawn: CheckedMutex::new("systems.spawn", Vec3::ZERO),
-            tags: CheckedRwLock::new("systems.tags", Arc::new(RegistryTags::new())),
+            tags: SharedTags::new(),
             scheduled: CheckedMutex::new("systems.scheduled", TimerQueue::default()),
             random_sequences,
             stopwatches: CheckedMutex::new("systems.stopwatches", Stopwatches::default()),
@@ -278,12 +307,17 @@ impl GameSystems {
 
     /// The registry tags.
     pub fn tags(&self) -> Arc<RegistryTags> {
-        Arc::clone(&self.tags.read().unwrap_or_else(PoisonError::into_inner))
+        self.tags.current()
+    }
+
+    /// The registry tags as `/reload` replaces them, for readers outside the systems.
+    pub fn shared_tags(&self) -> SharedTags {
+        self.tags.clone()
     }
 
     /// Replaces the registry tags.
     pub fn set_tags(&self, tags: Arc<RegistryTags>) {
-        *self.tags.write().unwrap_or_else(PoisonError::into_inner) = tags;
+        self.tags.set(tags);
     }
 
     /// Whether `entry` is in `#tag` of `registry`.

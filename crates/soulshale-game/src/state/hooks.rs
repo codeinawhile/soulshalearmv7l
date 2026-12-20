@@ -29,6 +29,21 @@ pub struct HookWorld<'a, C: WorldTypes = World> {
     /// The acting player's attribute modifiers, out of the level with it while its own packets
     /// are handled: plugins read its attributes from here.
     pub attributes: Option<LentAttributes<'a, C>>,
+    /// The entity of the event while the site holds its current values outside the store (its
+    /// tick writes them back afterwards): plugins read its place and motion from here.
+    pub held: Option<&'a HeldEntity>,
+}
+
+/// The current place and motion of an entity a hook site holds outside the store during its
+/// event ([`HookWorld::held`]); the store has the values from before the site's step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldEntity {
+    /// Its UUID.
+    pub uuid: u128,
+    /// Its position.
+    pub pos: soulshale_base::Vec3,
+    /// Its motion.
+    pub velocity: soulshale_base::Vec3,
 }
 
 impl<C: WorldTypes> Copy for HookWorld<'_, C> {}
@@ -46,6 +61,7 @@ impl<C: WorldTypes> Default for HookWorld<'_, C> {
             entities: None,
             player: None,
             attributes: None,
+            held: None,
         }
     }
 }
@@ -237,6 +253,24 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         false
     }
 
+    /// The flag the level's apply points check ([`crate::level::Level::plugin_safe_point`]):
+    /// set while plugin writes wait for the world. Asked once when the hooks are installed.
+    fn safe_point_flag(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
+
+    /// The flag the world's phase boundaries check ([`crate::level::Level::plugin_phase_due`]):
+    /// set while plugin writes wait for the whole world. Asked once when the hooks are installed.
+    fn phase_flag(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
+
+    /// An apply point of the world (`docs/architecture/plugin-world-access.md`): a step ended
+    /// and `level` is the whole level again, writable; the writes plugins queued during the
+    /// step apply now, except those to `held`, an entity the step still holds out of the level
+    /// (the player whose packets are handled).
+    fn safe_point(&self, _level: &mut C::Level, _held: Option<u128>) {}
+
     /// Fires an event of the generic kinds; the handlers' changes are written back.
     fn event(&self, _world: HookWorld<'_, C>, _event: &mut Event) {}
 
@@ -311,6 +345,19 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
     /// of the tick, so the next one sees the change.
     fn deferred_writes(&self) -> u64 {
         0
+    }
+
+    /// Paper's `PlayerAdvancementDoneEvent` of `player` completing `advancement`, whose chat
+    /// announcement is `message` (JSON, empty for none): the announcement a handler set
+    /// instead, `None` when none did.
+    fn advancement_done(
+        &self,
+        _world: HookWorld<'_, C>,
+        _player: u128,
+        _advancement: &str,
+        _message: &str,
+    ) -> Option<crate::event::NewText> {
+        None
     }
 
     /// Fires `event` when a plugin listens to its kind: whether it goes on (not cancelled).
@@ -579,6 +626,7 @@ impl<C: WorldTypes> LentLevel<'_, C> {
             entities: Some(C::entities(self.level)),
             player: self.player,
             attributes: self.attributes,
+            held: None,
         }
     }
 }

@@ -137,6 +137,7 @@ impl Server {
             let Some((Some(world), after)) = rest.split_first_mut() else {
                 continue;
             };
+            let others = crate::world::idle::IdleWorlds::new(before, after);
             let mut ctx = TickContext::new(
                 world.id(),
                 tick,
@@ -148,8 +149,10 @@ impl Server {
                 &self.frame,
                 outbox,
             )
-            .with_others(before, after);
-            world.handle_packets_between_ticks(&mut ctx);
+            .with_others(&others);
+            crate::world::idle::with_registered(&others, || {
+                world.handle_packets_between_ticks(&mut ctx);
+            });
         }
         for (target, op) in outboxes.into_iter().flatten() {
             self.run_in_world(target, op);

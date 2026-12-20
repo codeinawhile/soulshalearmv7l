@@ -22,9 +22,12 @@
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
-# 4: the levels a world lends to its command blocks while they run (`LentLevels`),
-# moved from soulshale-server with command execution.
-"crates/soulshale-command-exec" = 4
+# 3: the lender of the other worlds' levels that a world's command blocks reach while they run
+# (`LentLevels`): its erased lifetime, its use under the lock and sending it with the lock.
+"crates/soulshale-command-exec" = 3
+# 9: lending a world's `&mut` to another thread (way H, `lend.rs`, with the soundness argument
+# in its module docs): the cast back of a frame's address and the reads of live frames.
+"crates/soulshale-handover" = 9
 # 15: + `pread`/`pwrite` of the WASI backend (positional file IO; std's WASI `FileExt` is
 # unstable).
 # 20: + the process inheritance (`process::inherit`) and the close-on-exec marks of a player
@@ -86,7 +89,9 @@
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
-"crates/soulshale-server" = 2
+# 3: + the read of the ticking thread's waiting worlds that its plugin calls reach
+# (`world/idle.rs`, registered for the scope of the tick).
+"crates/soulshale-server" = 3
 "crates/soulshale-world" = 2
 "crates/soulshale-worldgen" = 2
 "examples/service" = 6

@@ -268,19 +268,27 @@ pub fn inside_veto_of<'a>(
     })
 }
 
-/// [`inside_veto`] of the item entity `id` of `entities`, for its tick, which takes them:
-/// the handlers read `level`'s blocks.
+/// [`inside_veto`] of the item entity `id` of `entities` for its tick, which keeps the item's
+/// data apart and its place and motion in locals until it ends: the veto gets them
+/// ([`HookWorld::held`]), the handlers read `level`'s blocks and `entities`.
 pub fn item_inside_veto<'a>(
     level: &'a crate::state::Level,
-    entities: &crate::state::Entities,
+    entities: &'a crate::state::Entities,
     id: soulshale_world::entity::EntityId,
-) -> Option<impl Fn(&crate::state::motion::Cell) -> bool + 'a> {
+) -> Option<impl Fn(Vec3, Vec3, &crate::state::motion::Cell) -> bool + 'a> {
     let hooks = entities.hooks_for(kind_of(action::INSIDE_BLOCK))?;
     let uuid = entities.store.get(id)?.uuid();
-    let world = HookWorld::of(level);
-    Some(move |cell: &crate::state::motion::Cell| {
-        inside_allowed(&*hooks, world, uuid, names::registry::ITEM, cell.pos)
-    })
+    Some(
+        move |pos: Vec3, velocity: Vec3, cell: &crate::state::motion::Cell| {
+            let held = crate::hooks::HeldEntity {
+                uuid,
+                pos,
+                velocity,
+            };
+            let world = HookWorld::split(level, entities).with_held(&held);
+            inside_allowed(&*hooks, world, uuid, names::registry::ITEM, cell.pos)
+        },
+    )
 }
 
 /// [`veto_portals`] of the entity `id` of `entities`, lent out of `level`.
@@ -727,6 +735,18 @@ pub fn removed_from_world(
     cause: u32,
 ) {
     fire(entities, action::REMOVE_FROM_WORLD, id, |a| a.cause(cause));
+}
+
+/// Bukkit's `EntityRemoveEvent` once more for `cause` of the entity `uuid` (of type `kind`)
+/// that a plugin removed already: Paper fires it on every `setRemoved`, also of an entity
+/// that is gone (a picked up item a pickup handler removed, `ItemEntity.playerTouch`).
+pub fn removed_again(entities: &crate::state::Entities, uuid: u128, kind: &str, cause: u32) {
+    let action = action::REMOVE_FROM_WORLD;
+    if let Some(hooks) = entities.hooks_for(kind_of(action)) {
+        Action::new(action, uuid, kind)
+            .cause(cause)
+            .fire(&*hooks, HookWorld::entities(entities));
+    }
 }
 
 /// Paper's `PlayerAttackEntityCooldownResetEvent` of the player `player` attacking `target`

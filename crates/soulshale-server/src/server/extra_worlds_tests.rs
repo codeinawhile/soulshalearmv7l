@@ -1020,6 +1020,9 @@ fn event_views_read_the_current_spawn_of_each_world() {
 #[path = "extra_worlds_tests/plugin_transfers.rs"]
 mod plugin_transfers;
 
+#[path = "extra_worlds_tests/idle_worlds.rs"]
+mod idle_worlds;
+
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
     use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};
@@ -1154,6 +1157,9 @@ fn load_test_can_read_each_tick_before_the_next_one() {
 
 #[path = "extra_worlds_tests/console.rs"]
 mod console;
+
+#[path = "extra_worlds_tests/tracking.rs"]
+mod tracking;
 
 /// With the worlds ticking in parallel, another world can get to its tick before the overworld
 /// advanced the shared game time: it still runs on the advanced time, like after the overworld in

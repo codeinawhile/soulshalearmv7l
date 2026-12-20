@@ -32,7 +32,10 @@ pub use view::{
 
 use std::collections::BTreeMap;
 
-pub use progress::{Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements};
+pub use progress::{
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate,
+    PlayerAdvancements, SlotChange, fire_slot_changes,
+};
 use serde_json::Value;
 use soulshale_protocol::packets::play::clientbound::{AdvancementDisplay, AdvancementEntry};
 use soulshale_protocol::text::{Color, Component, HoverEvent, NamedColor};

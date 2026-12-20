@@ -490,7 +490,8 @@ pub fn changed_event(t: &mut Tick<'_, '_>) {
         return;
     };
     let (uuid, name) = (e.uuid(), e.kind().name());
-    crate::inventory_events::equipment_changed(hooks.as_ref(), uuid, name, &changes);
+    let world = crate::hooks::HookWorld::split(t.level, t.ents);
+    crate::inventory_events::equipment_changed(hooks.as_ref(), world, uuid, name, &changes);
 }
 
 /// `spawnAtLocation(stack, yOffset)`: an item entity at the mob with the default motion, the

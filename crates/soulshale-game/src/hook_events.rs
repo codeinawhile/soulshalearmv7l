@@ -460,3 +460,64 @@ pub fn entity_drop_item(
     hooks.event(world, &mut ev);
     !ev.cancelled
 }
+
+/// Where a tracked entity is (or was last), for [`track_entity`] and [`untrack_entity`].
+#[derive(Clone, Copy, Debug)]
+pub struct Tracked {
+    /// Its UUID.
+    pub uuid: u128,
+    /// Its network id.
+    pub network_id: i32,
+    /// Its type.
+    pub kind: soulshale_data::entity::EntityTypeId,
+    /// Its position.
+    pub pos: soulshale_base::Vec3,
+    /// Its yaw and pitch in degrees.
+    pub rot: (f32, f32),
+}
+
+impl Tracked {
+    fn event(self, kind: EventKind, player: u128) -> Event {
+        Event {
+            entity: player,
+            entity_type: names::entity_type::PLAYER.to_owned(),
+            other: self.uuid,
+            other_type: self.kind.name().to_owned(),
+            value: i64::from(self.network_id),
+            from: crate::event::Place {
+                world: None,
+                pos: [self.pos.x, self.pos.y, self.pos.z],
+                yaw: self.rot.0,
+                pitch: self.rot.1,
+            },
+            ..Event::new(kind)
+        }
+    }
+}
+
+/// Paper's `PlayerTrackEntityEvent` (`ChunkMap.TrackedEntity.updatePlayer`): `player` is about
+/// to be sent the spawn of `entity`; whether it goes out (not cancelled). The caller asked
+/// [`GameHooks::wants`] for `PlayerTrackEntity` first.
+pub fn track_entity(
+    hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
+    player: u128,
+    entity: Tracked,
+) -> bool {
+    hooks.cancellable(world, entity.event(EventKind::PlayerTrackEntity, player))
+}
+
+/// Paper's `PlayerUntrackEntityEvent` (`Entity.stopSeenByPlayer`): `player` stopped seeing
+/// `entity`; `removed` when the entity left its world, so plugins read it as gone with its last
+/// place. The caller asked [`GameHooks::wants`] for `PlayerUntrackEntity` first.
+pub fn untrack_entity(
+    hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
+    player: u128,
+    entity: Tracked,
+    removed: bool,
+) {
+    let mut event = entity.event(EventKind::PlayerUntrackEntity, player);
+    event.flags = u32::from(removed);
+    hooks.event(world, &mut event);
+}

@@ -109,7 +109,7 @@ impl PluginDensity {
             max: 0.0,
             axes: ALL_AXES,
         };
-        let s = plugin.call_provider(|| {
+        let s = crate::generator::generating(&plugin, || {
             // SAFETY: the plugin's function and user data live as long as its library; the
             // world record and the output are valid for the call.
             unsafe { (spec.0.create)(spec.0.user, world, &raw mut out) }
@@ -182,7 +182,7 @@ impl PluginDensity {
             return false;
         }
         let spec = self.spec;
-        let s = self.plugin.call_provider(|| {
+        let s = crate::generator::generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the grid and the array are valid for
             // the call.
             unsafe {
@@ -209,7 +209,7 @@ impl PluginDensity {
 impl Drop for PluginDensity {
     fn drop(&mut self) {
         let destroy = self.spec.0.destroy;
-        self.plugin.call_provider(|| {
+        crate::generator::generating(&self.plugin, || {
             // SAFETY: the instance comes from `create` and is destroyed once.
             unsafe { destroy(self.instance.0) };
             status::OK

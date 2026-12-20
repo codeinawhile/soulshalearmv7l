@@ -122,6 +122,7 @@ impl Inner {
             child_loading: AtomicBool::new(true),
             removed: AtomicBool::new(false),
             writes: std::sync::atomic::AtomicU64::new(0),
+            gate: crate::api::route::Counts::default(),
             keeps_awake: AtomicBool::new(false),
             manifest,
         }));

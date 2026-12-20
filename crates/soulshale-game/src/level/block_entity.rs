@@ -874,6 +874,7 @@ impl Level {
             timer.record(pos, mark, || {
                 BlockCost::BlockEntity(state.block().info().block_entity)
             });
+            self.plugin_safe_point();
         }
         true
     }

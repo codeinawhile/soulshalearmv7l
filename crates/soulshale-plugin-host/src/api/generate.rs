@@ -447,30 +447,172 @@ macro_rules! shim {
                     // SAFETY: the plugin's arguments are valid for the call.
                     let $p = $crate::api::generate::conv!($pt $(< $pa >)?, $p)?;
                 )*
-                $crate::api::generate::shim!(@owner [$g $r $w $h] [$($owner)*] $first out $f ($($p),*) [$($rty $(< $rarg >)?)?])
+                $crate::api::generate::shim!(@owner [$g $r $w $h] [$($owner)*] $first out $f ($($p),*) [$($rty $(< $rarg >)?)?] { $([$pt $(< $pa >)?])* })
             })
         }
     };
 
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [global] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [global] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::global($first, CHANGES, |server, caller| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::Server as $g>::$f] (server, caller) $out $args $ret)
         })
     };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [read ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident set ($entity:ident,$prop:ident,$value:ident) [] $types:tt) => {
+        $crate::api::entities::set_property($first, $entity, $prop, $value)
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn ($world:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::spawn_or_draft($first, $world, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn_prepared ($world:ident,$draft:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::spawn_prepared_or_draft($first, $world, $draft, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident drop_slot ($player:ident,$slot:ident,$expected:ident,$count:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::drop_slot_or_draft($first, $player, $slot, $expected, $count, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident AiWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn_npc ($world:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::ai::spawn_npc_or_draft($first, $world, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident dispense ($world:ident,$pos:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::dispense_or_queue($first, $world, $pos)
+            .and_then(|dispenses| $crate::api::generate::Deliver::deliver(dispenses, $out))
+    };
+    (@owner [$g:ident $r:ident WorldsWrite $h:ident] [write ($s:ident)] $first:ident $out:ident strike_lightning ($world:ident,$pos:ident,$flags:ident) $ret:tt $types:tt) => {
+        $crate::api::worlds::strike_lightning_or_draft($first, $world, $pos, $flags)
+            .and_then(|bolt| $crate::api::generate::Deliver::deliver(bolt, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident destroy ($world:ident,$pos:ident,$tool:ident,$breaker:ident,$flags:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::destroy_or_queue($first, $world, $pos, $tool, $breaker, $flags)
+            .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident set ($world:ident,$pos:ident,$state:ident,$mode:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::set_or_queue($first, $world, $pos, $state, $mode)
+            .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident get ($entity:ident,$prop:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (entity_prop($first, $entity, $prop)) EntitiesRead ($s) get ($entity, $prop) $ret)
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident location ($entity:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (entity_location($first, $entity)) EntitiesRead ($s) location ($entity) $ret)
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident velocity ($entity:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (entity_velocity($first, $entity)) EntitiesRead ($s) velocity ($entity) $ret)
+    };
+    (@owner [$g:ident BlocksRead $w:ident $h:ident] [read ($sw:ident, $sp:ident)] $first:ident $out:ident get ($world:ident,$pos:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (block($first, $world, $pos)) BlocksRead ($sw, $sp) get ($world, $pos) $ret)
+    };
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slot ($holder:ident,$slot:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (slot($first, $holder, $slot)) InventoriesRead ($s) slot ($holder, $slot) $ret)
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident data ($entity:ident,$key:ident) $ret:tt $types:tt) => {{
+        let aspect = $crate::api::write_behind::Aspect::Data($entity.to_u128(), $key.to_owned());
+        $crate::api::generate::each($out, |sink| {
+            match $crate::api::write_behind::overlay::data($first, $crate::api::Subject::Entity($entity), &aspect, sink) {
+                Some(result) => result,
+                None => $crate::api::read($first, $crate::api::Subject::Entity($entity), |world| {
+                    <dyn $crate::api::WorldRead as EntitiesRead>::data(world, $entity, $key, sink)
+                }),
+            }
+        })
+    }};
+    (@owner [$g:ident BlocksRead $w:ident $h:ident] [read ($sw:ident, $sp:ident)] $first:ident $out:ident data ($world:ident,$pos:ident,$key:ident) $ret:tt $types:tt) => {{
+        let aspect = $crate::api::write_behind::Aspect::BlockData(($pos.x, $pos.y, $pos.z), $key.to_owned());
+        $crate::api::generate::each($out, |sink| {
+            match $crate::api::write_behind::overlay::data($first, $crate::api::Subject::Block($world, $pos), &aspect, sink) {
+                Some(result) => result,
+                None => $crate::api::read($first, $crate::api::Subject::Block($world, $pos), |world| {
+                    <dyn $crate::api::WorldRead as BlocksRead>::data(world, $world, $pos, $key, sink)
+                }),
+            }
+        })
+    }};
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slots ($holder:ident,$first_slot:ident,$slots:ident) [] $types:tt) => {
+        $crate::api::read($first, $crate::api::Subject::from($holder), |world| {
+            <dyn $crate::api::WorldRead as InventoriesRead>::slots(world, $holder, $first_slot, &mut *$slots)
+        })
+        .and_then(|()| $crate::api::write_behind::overlay::patch_slots($first, $holder, $first_slot, $slots))
+    };
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slot_contents ($holder:ident,$first_slot:ident,$slots:ident) [] $types:tt) => {
+        $crate::api::read($first, $crate::api::Subject::from($holder), |world| {
+            <dyn $crate::api::WorldRead as InventoriesRead>::slot_contents(world, $holder, $first_slot, &mut *$slots)
+        })
+        .and_then(|()| $crate::api::write_behind::overlay::patch_contents($first, $holder, $first_slot, $slots))
+    };
+    (@overlaid $first:ident $out:ident ($($seen:tt)*) $r:ident ($($s:ident),+) $f:ident $args:tt $ret:tt) => {
+        match $crate::api::write_behind::overlay::$($seen)* {
+            Some(result) => result.and_then(|value| $crate::api::generate::Deliver::deliver(value, $out)),
+            None => $crate::api::read($first, $crate::api::Subject::from(($($s),+)), |world| {
+                $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
+            }),
+        }
+    };
+    // Writes whose answer the Bukkit layer does not read (their Bukkit methods are void):
+    // queued, they answer `true` (the call is taken).
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident damage $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken EntitiesWrite ($($s),+) $first $out damage $args $types)
+    };
+    (@owner [$g:ident $r:ident AiWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident attack $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken AiWrite ($($s),+) $first $out attack $args $types)
+    };
+    (@owner [$g:ident $r:ident RaidsWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident set_bad_omen $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken RaidsWrite ($($s),+) $first $out set_bad_omen $args $types)
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident stop_jukebox $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken BlocksWrite ($($s),+) $first $out stop_jukebox $args $types)
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident add_bee $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken BlocksWrite ($($s),+) $first $out add_bee $args $types)
+    };
+    (@taken $w:ident ($($s:ident),+) $first:ident $out:ident $f:ident ($($p:ident),*) { $([$($ty:tt)*])* }) => {
+        $crate::api::write_or_queue(
+            $first,
+            $crate::api::Subject::from(($($s),+)),
+            |world| <dyn $crate::api::World as $w>::$f(world, $($p),*),
+            |args, _| {
+                let _ = &args;
+                $( let $p = $crate::api::write_behind::keep::keep!(args, [$($ty)*], $p)?; )*
+                let write: $crate::api::write_behind::QueuedWrite = Box::new(move |world: &mut dyn $crate::api::World| {
+                    <dyn $crate::api::World as $w>::$f(world, $($crate::api::write_behind::keep::lend!([$($ty)*], $p)),*).map(drop)
+                });
+                Ok((true, (None, Vec::new(), write)))
+            },
+            |answer| $crate::api::generate::Deliver::deliver(answer, $out),
+        )
+    };
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident ($($p:ident),*) [] { $([$($ty:tt)*])* }) => {
+        $crate::api::write_or_queue(
+            $first,
+            $crate::api::Subject::from(($($s),+)),
+            |world| <dyn $crate::api::World as $w>::$f(world, $($p),*),
+            |args, _| {
+                let _ = &args;
+                let seen = $crate::api::write_behind::overlay::seen!(args, $w $f ($($p),*))?;
+                let take = $crate::api::write_behind::take!($w $f ($($p),*));
+                $( let $p = $crate::api::write_behind::keep::keep!(args, [$($ty)*], $p)?; )*
+                // A write with an `InOut` record is never queued (`keep!` refuses it).
+                #[allow(unreachable_code, reason = "a write with an `InOut` record is not queued")]
+                let write: $crate::api::write_behind::QueuedWrite = Box::new(move |world: &mut dyn $crate::api::World| {
+                    <dyn $crate::api::World as $w>::$f(world, $($crate::api::write_behind::keep::lend!([$($ty)*], $p)),*)
+                });
+                Ok(((), (take, seen, write)))
+            },
+            Ok,
+        )
+    };
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [read ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::read($first, $crate::api::Subject::from(($($s),+)), |world| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
         })
     };
-    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident set ($entity:ident,$prop:ident,$value:ident) []) => {
-        $crate::api::entities::set_property($first, $entity, $prop, $value)
-    };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::write($first, $crate::api::Subject::from(($($s),+)), |world| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::World as $w>::$f] (world) $out $args $ret)
         })
     };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [host] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [host] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::generate::shim!(@host $h $first $first $out $f $args $ret)
     };
     (@host $h:ident plugin $first:ident $out:ident $f:ident $args:tt $ret:tt) => {

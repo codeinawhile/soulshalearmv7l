@@ -276,7 +276,7 @@ impl Server {
     }
 
     /// Tells plugins that an extra world was loaded ([`soulshale_abi::events::event::WORLD_LOAD`]).
-    pub(crate) fn announce_world(&self, id: WorldId) {
+    pub(crate) fn announce_world(&mut self, id: WorldId) {
         let dims = &self.global.world.dimensions;
         let (Some(key), Some(name)) = (dims.name(id), dims.folder(id)) else {
             return;
@@ -286,7 +286,11 @@ impl Server {
             text: name.to_owned(),
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldLoad)
         };
-        crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        let global = Arc::clone(&self.global);
+        // Its callbacks reach the new world at once: this thread holds it while they run (H).
+        lent::LentWorlds::new(self).holding(id, &mut || {
+            crate::plugins::hooks_of_world(&global, id).event(&mut ev);
+        });
     }
 
     /// Builds the extra world `id` stored in `place` (chunks in the folder of the dimension
@@ -412,7 +416,7 @@ impl Server {
             generator,
             keep_without_generator: false,
         };
-        let mut world = self.factory.build(
+        let world = self.factory.build(
             &self.global,
             &self.frame,
             &self.config,
@@ -421,9 +425,11 @@ impl Server {
             &build,
             players,
         )?;
-        world.level_mut().own_spawn = saved_spawn
-            .as_ref()
-            .map(soulshale_server_state::level::spawn_place);
+        world.level().own_spawn.set(
+            saved_spawn
+                .as_ref()
+                .map(soulshale_server_state::level::spawn_place),
+        );
         // Commit the choice only after the generator loaded. A new world saves it with spawn.
         if store {
             let data = level_data

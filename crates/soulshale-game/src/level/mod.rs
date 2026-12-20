@@ -77,6 +77,7 @@ use crate::block::weather::Climate;
 use crate::block::{self, Behaviours};
 use crate::state::Entities;
 
+pub use crate::state::level::OwnSpawn;
 pub use block_entity::{BlockEntities, BlockEntity};
 pub use neighbors::NeighborUpdater;
 
@@ -205,7 +206,49 @@ impl Level {
     /// Installs the plugin hooks of this world (only when plugins are loaded).
     pub fn set_hooks(&mut self, hooks: Arc<dyn crate::hooks::GameHooks + Send>) {
         self.entities.set_hooks(Arc::clone(&hooks));
+        self.safe_point_due = hooks.safe_point_flag();
+        self.phase_due = hooks.phase_flag();
         self.hooks = Some(hooks);
+    }
+
+    /// An apply point of plugin writes (`docs/architecture/plugin-world-access.md`): called
+    /// after each step of the world (a scheduled tick with its updates, a block event, a block
+    /// entity, a random tick, an entity's tick) where no borrow of the step is alive. The
+    /// writes plugins queued during the step apply here; without them it is one relaxed load.
+    #[inline]
+    pub fn plugin_safe_point(&mut self) {
+        self.plugin_safe_point_holding(None);
+    }
+
+    /// [`Self::plugin_safe_point`] while the step still holds `held` out of the level (the
+    /// player whose packets are handled): writes to it wait for the next one.
+    #[inline]
+    pub fn plugin_safe_point_holding(&mut self, held: Option<u128>) {
+        if self.plugin_safe_point_due()
+            && let Some(hooks) = self.hooks.clone()
+        {
+            hooks.safe_point(self, held);
+        }
+    }
+
+    /// Whether [`Self::plugin_safe_point`] has work: for apply points that first have to put
+    /// back what the step took out of the level.
+    #[inline]
+    pub fn plugin_safe_point_due(&self) -> bool {
+        self.safe_point_due
+            .as_ref()
+            .is_some_and(|due| due.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Whether the world's phase boundary has plugin work: writes of its steps, or writes that
+    /// wait for the whole world. Without plugins one branch.
+    #[inline]
+    pub fn plugin_phase_due(&self) -> bool {
+        self.plugin_safe_point_due()
+            || self
+                .phase_due
+                .as_ref()
+                .is_some_and(|due| due.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The plugin hooks when a plugin listens to `kind` ([`crate::hooks::EventKind`]): without
@@ -283,7 +326,7 @@ impl Level {
             tree_features: None,
             block_entities: BlockEntities::default(),
             pushed_up_players: Vec::new(),
-            own_spawn: None,
+            own_spawn: crate::state::level::OwnSpawn::default(),
             border: border::WorldBorder::default(),
             forced: forced::ForcedChunks::default(),
             generation: None,
@@ -340,6 +383,8 @@ impl Level {
             command_runner: None,
             loot_access: None,
             hooks: None,
+            safe_point_due: None,
+            phase_due: None,
             plugin_writes: 0,
             poi_changes: Vec::new(),
         };

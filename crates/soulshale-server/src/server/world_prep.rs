@@ -59,7 +59,10 @@ impl WorldPrep {
                 yaw,
                 pitch: 0.0,
             };
-            world.level_mut().own_spawn = Some(soulshale_server_state::level::spawn_place(&spawn));
+            world
+                .level()
+                .own_spawn
+                .set(Some(soulshale_server_state::level::spawn_place(&spawn)));
             if let Some(defaults) = &new.paper_defaults {
                 crate::worlds::write_level_overrides(&self.folder.path, defaults, &spawn)
                     .map_err(|e| StartError::io(&self.folder.path, &e))?;
@@ -70,7 +73,7 @@ impl WorldPrep {
             data.write(&self.folder.path)
                 .map_err(|e| StartError::io(&self.folder.path, &e))?;
         }
-        world.extra_spawn = world.level().own_spawn.map(|submitted| {
+        world.extra_spawn = world.level().own_spawn.get().map(|submitted| {
             Box::new(crate::worlds::ExtraSpawn {
                 folder: self.folder,
                 submitted,

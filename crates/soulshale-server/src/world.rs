@@ -53,6 +53,7 @@ const EMPTY_WORLD_RELEASE_TICKS: u64 = 60 * 20;
 
 mod entity_phase;
 mod entry;
+pub(crate) mod idle;
 mod initial_spawn;
 mod joining;
 mod joint_input;
@@ -67,6 +68,8 @@ mod refresh;
 pub(crate) mod remote_kill;
 mod save;
 mod tickets;
+mod track_events;
+pub(crate) use track_events::{untrack_seen, untrack_viewers};
 mod tracker_overload;
 mod travel;
 mod viewers;
@@ -807,10 +810,13 @@ impl ServerWorld {
             self.phase.start();
             let started = self.tick_network_in(ctx);
             self.tick_actions(ctx);
+            self.plugin_phase_end(ctx);
             (started, Duration::ZERO)
         };
         self.tick_level_state(ctx);
+        self.plugin_phase_end(ctx);
         self.tick_chunk_source(ctx);
+        self.plugin_phase_end(ctx);
         // The packets of chunks that just became ready are encoded on the workers meanwhile.
         self.packets.preencode(
             self.level
@@ -822,6 +828,7 @@ impl ServerWorld {
             ctx.compute,
         );
         self.tick_entity_phase(ctx);
+        self.plugin_phase_end(ctx);
         self.level.chunks.end_tick();
         let (light, ready) = self.updates.light_and_ready();
         self.level.chunks.take_light_changes(light);
@@ -835,6 +842,8 @@ impl ServerWorld {
         self.updates
             .broadcast(&mut self.level, ctx.global, ctx.frame, self.id);
         lap!(self, Chunks);
+        // No phase boundary until the chunks are sent: the waiting threads get the world here.
+        self.serve_plugin_calls(ctx.global, None);
         self.players
             .tick_progress(&mut self.level, ctx.global, ctx.frame, self.id, ctx.compute);
         // Entities added or removed since `ChunkMap.tick` pair at once (`addEntity`).
@@ -842,6 +851,7 @@ impl ServerWorld {
         // `ChunkMap.sendEntityChanges`: what the entities did this tick.
         self.send_entity_changes(ctx.compute, ctx.global);
         lap!(self, Tracking);
+        self.serve_plugin_calls(ctx.global, None);
         // `sendNextChunks` runs after `ChunkMap.tick`: entities in the chunks sent now are
         // still pending for this tick's tracking and become visible from the next one.
         self.level
@@ -857,6 +867,7 @@ impl ServerWorld {
         self.packets.mark_sent(&mut self.level.chunks);
         lap!(self, ChunkSending);
         self.tick_player_ticks(ctx);
+        self.plugin_phase_end(ctx);
         self.players
             .set_waypoint_interval(self.rules.crowd.waypoint_interval);
         self.players.tick_connections(
@@ -870,6 +881,7 @@ impl ServerWorld {
             },
             ctx.compute,
         );
+        self.plugin_phase_end(ctx);
         crate::scoreboard::flush(&ctx.global.parts());
         self.pair_entities(ctx.compute, ctx.global, ctx.frame);
         self.check_tracked();
@@ -1258,14 +1270,9 @@ pub struct TickContext<'a> {
     /// The server's handle and operator tools.
     pub frame: &'a std::sync::Arc<crate::frame::Frame>,
     /// The other worlds, when they are accessible right now (sequential mode).
-    others: Option<OtherWorlds<'a>>,
+    others: Option<&'a idle::IdleWorlds<'a>>,
     /// Cross-world work that runs after the world phase.
     outbox: &'a mut Vec<(WorldId, WorldTask)>,
-}
-
-struct OtherWorlds<'a> {
-    before: &'a mut [Option<ServerWorld>],
-    after: &'a mut [Option<ServerWorld>],
 }
 
 impl fmt::Debug for TickContext<'_> {
@@ -1314,27 +1321,47 @@ impl<'a> TickContext<'a> {
         self.packet_time + i64::from(self.runs_normally)
     }
 
-    /// Gives the context direct access to the other worlds (sequential mode). `before` holds
-    /// the worlds with lower ids, `after` those with higher ids (`None` where unloaded).
-    pub(crate) fn with_others(
-        mut self,
-        before: &'a mut [Option<ServerWorld>],
-        after: &'a mut [Option<ServerWorld>],
-    ) -> Self {
-        self.others = Some(OtherWorlds { before, after });
+    /// Gives the context direct access to the other worlds (sequential mode), which plugin
+    /// calls of this thread reach as well, one use at a time.
+    pub(crate) fn with_others(mut self, others: &'a idle::IdleWorlds<'a>) -> Self {
+        self.others = Some(others);
         self
     }
 
-    /// The levels of the other worlds by world index, with `None` at this world's index, when
-    /// they are at hand (sequential mode); nothing otherwise. They run on the overworld's
-    /// time (`DerivedLevelData`), also those that tick after this one.
-    pub(crate) fn other_levels(&mut self) -> impl Iterator<Item = Option<&mut Level>> {
-        let time = self.global.world.level.game_time();
-        self.others.iter_mut().flat_map(move |others| {
-            let before = others.before.iter_mut().map(move |w| level_at(w, time));
-            let after = others.after.iter_mut().map(move |w| level_at(w, time));
-            before.chain(std::iter::once(None)).chain(after)
-        })
+    /// Runs `f` with the levels of the other worlds by world index, each lent for one access
+    /// at a time, when they are at hand (sequential mode); with none otherwise. They run on
+    /// the overworld's time (`DerivedLevelData`), also those that tick after this one.
+    pub(crate) fn with_other_levels<R>(
+        &self,
+        f: impl FnOnce(soulshale_command_exec::OtherLevels<'_>) -> R,
+    ) -> R {
+        match self.others {
+            Some(others) => f(soulshale_command_exec::OtherLevels::new(&LentOthers(
+                others,
+                self.global,
+            ))),
+            None => f(soulshale_command_exec::OtherLevels::none()),
+        }
+    }
+
+    /// The other worlds' levels lent to this world's command blocks while `f` runs, one
+    /// command at a time ([`soulshale_command_exec::LentLevels`]).
+    pub(crate) fn lend_other_levels<R>(
+        &self,
+        lent: &soulshale_command_exec::LentLevels,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        match self.others {
+            Some(others) => lent.with(&LentOthers(others, self.global), f),
+            None => f(),
+        }
+    }
+
+    /// Runs `f` on each other world when they are at hand (sequential mode).
+    pub(crate) fn each_other_world(&self, f: impl FnMut(&mut ServerWorld)) {
+        if let Some(others) = self.others {
+            others.each(f);
+        }
     }
 
     /// Runs `op` on another world after the world phase of this tick, in both modes: for what
@@ -1356,38 +1383,46 @@ impl<'a> TickContext<'a> {
         target: WorldId,
         op: impl FnOnce(&mut ServerWorld) + Send + 'static,
     ) {
-        let current = self.world.index();
-        let index = target.index();
-        let world = self.others.as_mut().and_then(|others| {
-            if index < current {
-                others.before.get_mut(index)
-            } else {
-                index
-                    .checked_sub(current + 1)
-                    .and_then(|i| others.after.get_mut(i))
-            }
-            .and_then(Option::as_mut)
-        });
-        match world {
-            Some(world) => {
+        let mut op = Some(op);
+        if let Some(others) = self.others {
+            let time = self.global.world.level.game_time();
+            others.with(target.index(), |world| {
                 // All worlds read the overworld's time (`DerivedLevelData`): a world that
                 // ticks after this one this tick already runs on it.
-                world
-                    .level
-                    .set_game_time(self.global.world.level.game_time());
-                op(world);
-            }
-            None => self.outbox.push((target, Box::new(op))),
+                world.level.set_game_time(time);
+                if let Some(op) = op.take() {
+                    op(world);
+                }
+            });
+        }
+        if let Some(op) = op {
+            self.outbox.push((target, Box::new(op)));
         }
     }
 }
 
-/// The level of another world on the overworld's time (`DerivedLevelData`).
-fn level_at(world: &mut Option<ServerWorld>, time: i64) -> Option<&mut Level> {
-    world.as_mut().map(|w| {
-        w.level.set_game_time(time);
-        &mut w.level
-    })
+/// The other worlds' levels as commands, command blocks and the console reach them: each lent
+/// for one access at a time, on the overworld's time.
+pub(crate) struct LentOthers<'i, 'a>(pub(crate) &'i idle::IdleWorlds<'a>, pub(crate) &'i Global);
+
+impl soulshale_command_exec::LevelSource for LentOthers<'_, '_> {
+    fn with_levels(&self, f: &mut dyn FnMut(soulshale_command_exec::OtherLevels<'_>)) {
+        f(soulshale_command_exec::OtherLevels::new(self));
+    }
+}
+
+impl soulshale_command_exec::LevelSlots for LentOthers<'_, '_> {
+    fn has(&self, index: usize) -> bool {
+        self.0.has(index)
+    }
+
+    fn level(&self, index: usize) -> Option<std::cell::RefMut<'_, Level>> {
+        self.0.level(index, self.1.world.level.game_time())
+    }
+
+    fn world_count(&self) -> usize {
+        self.0.len()
+    }
 }
 
 /// The counters of the world access rules (`docs/architecture/world-access.md`).

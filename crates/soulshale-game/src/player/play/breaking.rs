@@ -473,6 +473,20 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
     fn discover(&mut self, key: &str, unlock: bool) -> Option<bool> {
         let sink = self.motion.as_ref()?.sink;
         let ctx = &mut *self.ctx;
+        let found = if unlock && ctx.hooks.wants(crate::hooks::EventKind::RecipeDiscover) {
+            let known = ctx.recipe_book.as_deref()?;
+            let (hooks, uuid) = (ctx.hooks, ctx.actor.uuid);
+            Some(crate::player::recipe_discoveries(
+                hooks,
+                ctx.hook_world(),
+                uuid,
+                known,
+                ctx.data,
+                &[key],
+            ))
+        } else {
+            None
+        };
         let book = ctx.recipe_book.as_deref_mut()?;
         let advancements = ctx.advancements.as_deref_mut()?;
         let changed = if unlock {
@@ -481,7 +495,7 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
                 advancements,
                 sink,
                 ctx.data,
-                Some((ctx.hooks, ctx.actor.uuid)),
+                found.as_ref(),
                 &[key],
             )
         } else {

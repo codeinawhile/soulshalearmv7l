@@ -691,9 +691,21 @@ impl WorldPlayers {
         // `PlayerInventorySlotChangeEvent`) before `detectEquipmentUpdates`.
         let slot_change = soulshale_game::hooks::EventKind::InventorySlotChange;
         if soulshale_game::hooks::GameHooks::wants(&hooks, slot_change) {
-            player
-                .advancements
-                .check_inventory(&player.inventory, Some((&hooks, player_uuid)));
+            let world = soulshale_game::hooks::HookWorld::of(&*level.level);
+            let attributes = soulshale_game::player::lent_attributes(
+                player_uuid,
+                player.game_mode,
+                &player.survival,
+                &player.inventory,
+                &player.connection,
+            );
+            soulshale_game::player::check_inventory_lent(
+                &mut player.advancements,
+                &player.inventory,
+                (player_uuid, attributes),
+                &hooks,
+                world,
+            );
         }
         let ctx = MoveContext {
             no_wrong_move_check: matches!(

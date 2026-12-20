@@ -24,8 +24,8 @@ use crate::state::Entities;
 use crate::state::Level;
 
 pub use crate::state::hooks::{
-    BlockPlaced, DamageWorld, GameHooks, HookWorld, InteractBlock, LentAttributes, LentConnection,
-    LentLevel, LentMenu, LentPlay, LentStats, LentWrites, PluginGoal,
+    BlockPlaced, DamageWorld, GameHooks, HeldEntity, HookWorld, InteractBlock, LentAttributes,
+    LentConnection, LentLevel, LentMenu, LentPlay, LentStats, LentWrites, PluginGoal,
 };
 
 impl LentStats for std::cell::RefCell<&mut crate::stats::StatsCounter> {
@@ -63,6 +63,7 @@ impl<'a> HookWorld<'a> {
         entities: None,
         player: None,
         attributes: None,
+        held: None,
     };
 
     /// A whole level.
@@ -72,6 +73,7 @@ impl<'a> HookWorld<'a> {
             entities: Some(&level.entities),
             player: None,
             attributes: None,
+            held: None,
         }
     }
 
@@ -82,6 +84,7 @@ impl<'a> HookWorld<'a> {
             entities: Some(entities),
             player: None,
             attributes: None,
+            held: None,
         }
     }
 
@@ -92,6 +95,7 @@ impl<'a> HookWorld<'a> {
             entities: Some(entities),
             player: None,
             attributes: None,
+            held: None,
         }
     }
 }
@@ -105,6 +109,13 @@ impl<'a> HookWorld<'a> {
         inventory: &'a crate::state::inventory::PlayerInventory,
     ) -> Self {
         self.player = Some((uuid, inventory));
+        self
+    }
+
+    /// With the current values of the entity the site holds outside the store.
+    #[must_use]
+    pub fn with_held(mut self, held: &'a HeldEntity) -> Self {
+        self.held = Some(held);
         self
     }
 
@@ -169,3 +180,37 @@ impl std::fmt::Debug for HookWorld<'_> {
 pub struct NoHooks;
 
 impl GameHooks for NoHooks {}
+
+/// The plugin events of an award fired through `hooks` with `world`, the view their handlers
+/// read (`AwardEvents` of the advancements).
+#[derive(Clone, Copy)]
+#[allow(
+    missing_debug_implementations,
+    reason = "the hooks are a trait object without Debug"
+)]
+pub struct AwardIn<'a>(pub &'a dyn GameHooks, pub HookWorld<'a>);
+
+impl crate::state::advancements::progress::AwardWorld for AwardIn<'_> {
+    fn criterion_grant(&self, player: u128, advancement: &str, criterion: &str) -> bool {
+        self.0.cancellable(
+            self.1,
+            Event {
+                entity: player,
+                entity_type: soulshale_data::names::entity_type::PLAYER.to_owned(),
+                key: advancement.to_owned(),
+                text: criterion.to_owned(),
+                ..Event::new(EventKind::PlayerAdvancementCriterion)
+            },
+        )
+    }
+
+    fn advancement_done(
+        &self,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<crate::event::NewText> {
+        self.0
+            .advancement_done(self.1, player, advancement, message)
+    }
+}

@@ -44,6 +44,7 @@ pub(super) fn dismount_to(
             entities: Some(ents),
             player: None,
             attributes: None,
+            held: None,
         };
         let Some(place) = Game::teleport_event(
             Some(hooks),

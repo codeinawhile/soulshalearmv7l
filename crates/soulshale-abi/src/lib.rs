@@ -757,7 +757,7 @@ decl! {
     }
 }
 
-output_by_pointer!(WorldHandle, Location, Value, Owner);
+output_by_pointer!(WorldHandle, Location, Value, Owner, Ctx);
 
 impl WorldHandle {
     /// No world.

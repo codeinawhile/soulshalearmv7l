@@ -1,0 +1,883 @@
+//! Lending a world's `&mut` to another thread: the slot and its requests, the holds a thread
+//! lends from, and the leases of callers. The one module of the crate with `unsafe`.
+//!
+//! # Soundness
+//!
+//! A lend is a scoped borrow handed to another thread for a while.
+//!
+//! 1. **The lender keeps the borrow alive and does not use it.** A world is lent only from a
+//!    [`Frame`]: [`Slot::hold`] (and [`Slot::serve`], which is a hold) moves the caller's
+//!    `&mut` world into a local of its own stack frame and records the local's address. The
+//!    closure the hold runs cannot reach the world (it is mutably borrowed by the call), so
+//!    from then on the world is used only through that address. The frame is registered in
+//!    this thread's stack of holds ([`HOLDS`]) and unregistered before it ends, also on
+//!    unwind. Only its own thread reads that stack.
+//! 2. **One user at a time.** A frame lends only while it is not `busy` and sets `busy` for
+//!    the lend, and for a call of its own thread on it ([`Slot::call`] on a held world). A lend
+//!    publishes the address in the request, then the lease as an offer (IDLE, epoch 0) and the
+//!    phase LENT (Release), and the lender does not return from [`lend_to`] (so the frame stays
+//!    alive and unused) until the lease is DONE or REVOKED. The caller dereferences the address
+//!    only while the lease is `IN_CALL`, which it enters by a CAS IDLE → `IN_CALL` (Acquire, after
+//!    its Acquire load of LENT) and leaves by a Release store of IDLE or DONE. The lender ends a
+//!    lend only by a CAS IDLE → REVOKED or by seeing DONE (both Acquire), so the two never
+//!    overlap and every write of one happens before the other's next access.
+//!
+//! 3. **No borrow escapes.** The caller's call gets `&'x mut L::World<'x>` for a lifetime
+//!    `'x` the call is generic over (`for<'x>`), so it can neither keep the reference nor
+//!    store a borrow of its own into the world; the world's real lifetime outlives the lend.
+//!    The address is cast back to `&mut L::World` only by the [`Slot`] of the same `Core`, so
+//!    with the same `L`.
+//! 4. **Panics.** A call that panics leaves `IN_CALL` through a guard before unwinding further,
+//!    so the lender gets its world back as after a return.
+//!
+//! # Liveness
+//!
+//! A thread that waits for a world lends what it holds meanwhile, so two threads can lend to
+//! each other at once, each then waiting for its world to come back and unable to take the
+//! world offered to it. An offer nobody took yet is therefore withdrawn when its caller is
+//! itself lending and the lender's doorbell has the higher rank; the caller then posts its
+//! request again. In every cycle of such lends the thread with the highest rank withdraws
+//! and the one that lends to it keeps its offer, so that thread takes it and the cycle ends.
+//! A thread that starts lending rings the lender of the world it waits for, so that lender
+//! sees it at once. An offer is never withdrawn on time alone: a caller is woken by the offer
+//! and may take its time to run.
+//!
+//! The protocol is model-checked with loom (`RUSTFLAGS="--cfg loom" cargo test -p
+//! soulshale-handover --release`) and the thread tests run under Miri.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::marker::PhantomData;
+
+use crate::bell::{self, Check, Doorbell, Target};
+use crate::sync::{
+    Arc, AtomicBool, AtomicPtr, AtomicU8, AtomicU64, Duration, Mutex, Ordering, lock, now,
+};
+use crate::{IDLE_LEASE, Lend, Refused, Wait};
+
+/// The state of a world's slot shared by its owner and its callers.
+#[derive(Debug)]
+pub(crate) struct Core {
+    /// The world's name, for the wait chains.
+    pub(crate) name: String,
+    /// Whether requests wait: the owner's one relaxed load at a safe point.
+    pending: AtomicBool,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    queue: VecDeque<Arc<Request>>,
+    /// The doorbells of the threads holding the world in a hold, innermost last.
+    holders: Vec<Arc<Doorbell>>,
+    /// The doorbells of the threads owning the world outside of holds ([`Slot::own`]).
+    owners: Vec<Arc<Doorbell>>,
+    /// Wakes the owner when no hold has the world (a world thread between ticks).
+    waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// Raised by every request: the flag the owner's safe points check ([`Slot::raise`]).
+    flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    closed: bool,
+}
+
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("queue", &self.queue.len())
+            .field("holders", &self.holders.len())
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Core {
+    /// The thread holding the world in its innermost hold.
+    pub(crate) fn holder(&self) -> Option<Arc<Doorbell>> {
+        lock(&self.state).holders.last().cloned()
+    }
+
+    /// Queues `request` and wakes the world's holder or owner.
+    fn post(&self, request: &Arc<Request>) -> Result<(), Refused> {
+        let mut state = lock(&self.state);
+        if state.closed {
+            return Err(Refused::Closed);
+        }
+        state.queue.push_back(Arc::clone(request));
+        let first = state.queue.len() == 1;
+        self.pending.store(true, Ordering::Relaxed);
+        if let Some(flag) = &state.flag {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let holder = state.holders.last().cloned();
+        let owner = state.owners.last().cloned();
+        // One wake-up serves the whole queue.
+        let waker = state.waker.clone().filter(|_| first);
+        drop(state);
+        if let Some(holder) = holder {
+            holder.ring();
+            return Ok(());
+        }
+        // The owner may be in a wait (it declines what it cannot serve) or between ticks.
+        if let Some(owner) = owner {
+            owner.ring();
+        }
+        if let Some(waker) = waker {
+            waker();
+        }
+        Ok(())
+    }
+
+    /// The first queued request `take` accepts.
+    fn next(&self, take: impl Fn(&Request) -> bool) -> Option<Arc<Request>> {
+        let mut state = lock(&self.state);
+        let at = state.queue.iter().position(|r| take(r))?;
+        let request = state.queue.remove(at);
+        if state.queue.is_empty() {
+            self.pending.store(false, Ordering::Relaxed);
+        }
+        request
+    }
+}
+
+/// [`Request::phase`]: the caller waits.
+const WAITING: u8 = 0;
+/// The world is lent to the caller.
+const LENT: u8 = 1;
+/// The owner waits for the caller's plugin lock and cannot lend what it needs
+/// ([`Refused::LockHolder`]).
+const DECLINED: u8 = 2;
+/// The slot was closed ([`Refused::Closed`]).
+const CLOSED: u8 = 3;
+
+/// The owner waits for a chunk load the calling generator makes ([`Refused::Generator`]).
+const DECLINED_LOAD: u8 = 4;
+/// The owner waits for the caller through a chain of waits and cannot lend what it needs
+/// ([`Refused::Cycle`]).
+const DECLINED_CYCLE: u8 = 5;
+
+/// [`Request::lease`], low bits: the caller is inside a call on the world.
+const IN_CALL: u64 = 0;
+/// The caller is between calls; the lender may revoke. With epoch 0 an offer not taken yet.
+const IDLE: u64 = 1;
+/// The lender took the world back.
+const REVOKED: u64 = 2;
+/// The caller handed the world back.
+const DONE: u64 = 3;
+
+fn lease_state(word: u64) -> u64 {
+    word & 3
+}
+
+fn lease_word(epoch: u64, state: u64) -> u64 {
+    (epoch << 2) | state
+}
+
+/// A caller's request, and its lease once lent.
+#[derive(Debug)]
+struct Request {
+    core: Arc<Core>,
+    phase: AtomicU8,
+    /// The lease: epoch (counts calls) and state.
+    lease: AtomicU64,
+    /// The address of the lender's `&mut` world while lent ([`Frame::world`]).
+    world: AtomicPtr<()>,
+    /// Whether the lender lent the whole world ([`Frame::whole`]), set before LENT.
+    lent_whole: AtomicBool,
+    /// The lender's doorbell, set before LENT.
+    lender: Mutex<Option<Arc<Doorbell>>>,
+    caller: Arc<Doorbell>,
+    /// Whether the caller is a generator thread ([`as_generator`]).
+    generator: bool,
+    /// Whether the call needs the whole world, not a view of a step ([`Slot::call`]).
+    whole: bool,
+}
+
+impl Request {
+    fn lender(&self) -> Option<Arc<Doorbell>> {
+        lock(&self.lender).clone()
+    }
+
+    /// Enters `IN_CALL` again under a lease; `Err` with the state found otherwise.
+    fn resume(&self) -> Result<(), u64> {
+        let word = self.lease.load(Ordering::Relaxed);
+        if lease_state(word) != IDLE {
+            return Err(lease_state(word));
+        }
+        self.lease
+            .compare_exchange(
+                word,
+                lease_word(word >> 2, IN_CALL),
+                Ordering::Acquire,
+                Ordering::Relaxed,
+            )
+            .map(drop)
+            .map_err(lease_state)
+    }
+
+    /// Ends a lease that is between calls; the lender serves on.
+    fn finish(&self) {
+        let word = self.lease.load(Ordering::Relaxed);
+        if lease_state(word) == IDLE
+            && self
+                .lease
+                .compare_exchange(
+                    word,
+                    lease_word(0, DONE),
+                    Ordering::Release,
+                    Ordering::Relaxed,
+                )
+                .is_ok()
+            && let Some(lender) = self.lender()
+        {
+            lender.ring();
+        }
+    }
+}
+
+/// Leaves `IN_CALL` when a call on a lent world ends, also by a panic.
+struct EndCall<'a>(&'a Request);
+
+impl Drop for EndCall<'_> {
+    fn drop(&mut self) {
+        // Only the caller writes the lease while it is IN_CALL.
+        let epoch = self.0.lease.load(Ordering::Relaxed) >> 2;
+        self.0
+            .lease
+            .store(lease_word(epoch + 1, IDLE), Ordering::Release);
+        if let Some(lender) = self.0.lender() {
+            lender.ring();
+        }
+    }
+}
+
+/// A world a thread holds for a scope and may lend from its waits.
+struct Frame {
+    core: Arc<Core>,
+    /// The address of the hold's `&mut L::World` local (module docs, point 1).
+    world: *mut (),
+    /// Whether it is the whole world, not a view of a step ([`Slot::hold`]).
+    whole: bool,
+    busy: Cell<bool>,
+    /// The request the world is lent to now ([`lend_to`]).
+    lent: RefCell<Option<Arc<Request>>>,
+}
+
+impl Frame {
+    /// Whether this thread can lend the world soon without waiting for anyone: the frame is
+    /// free, or lent to a caller between its calls, whose lease the lender takes back when
+    /// another request waits ([`lend_to`]).
+    fn lends_soon(&self) -> bool {
+        !self.busy.get()
+            || self
+                .lent
+                .borrow()
+                .as_ref()
+                .is_some_and(|request| lease_state(request.lease.load(Ordering::Acquire)) == IDLE)
+    }
+}
+
+/// Clears [`Frame::busy`] (and [`Frame::lent`]) when a use of the frame ends, also by a panic.
+struct Busy<'a>(&'a Frame);
+
+impl<'a> Busy<'a> {
+    fn set(frame: &'a Frame) -> Busy<'a> {
+        frame.busy.set(true);
+        Busy(frame)
+    }
+
+    /// [`Busy::set`] for a lend of the frame's world to `request`.
+    fn lend(frame: &'a Frame, request: &Arc<Request>) -> Busy<'a> {
+        *frame.lent.borrow_mut() = Some(Arc::clone(request));
+        Busy::set(frame)
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.busy.set(false);
+        self.0.lent.borrow_mut().take();
+    }
+}
+
+/// This thread's state of holds and leases.
+#[derive(Default)]
+struct Local {
+    /// The frames of this thread's live holds, innermost last (module docs, point 1).
+    holds: RefCell<Vec<*const Frame>>,
+    /// The leases this thread has on worlds of other threads.
+    leases: RefCell<Vec<Arc<Request>>>,
+    /// The worlds this thread owns without holding them in a frame ([`Slot::own`]).
+    owned: RefCell<Vec<Arc<Core>>>,
+    /// The request this thread waits for ([`Slot::call`]), whose lender a lend of this thread
+    /// rings (crate docs of `lend`, liveness).
+    waiting: RefCell<Option<Arc<Request>>>,
+    generator: Cell<bool>,
+    /// Whether this thread runs a part of a parallel tick phase ([`as_part`]).
+    part: Cell<bool>,
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        // A thread that ends hands its leases back.
+        for lease in self.leases.get_mut().drain(..) {
+            lease.finish();
+        }
+    }
+}
+
+#[cfg(not(loom))]
+std::thread_local! {
+    static HOLDS: Local = Local::default();
+}
+
+#[cfg(loom)]
+loom::thread_local! {
+    static HOLDS: Local = Local::default();
+}
+
+/// Runs `f` with this thread's state, or not at all while the thread ends.
+fn local<R>(f: impl FnOnce(&Local) -> R) -> Option<R> {
+    HOLDS.try_with(f).ok()
+}
+
+/// The innermost frame of `core` this thread holds.
+fn held(core: &Arc<Core>) -> Option<*const Frame> {
+    local(|l| {
+        l.holds.borrow().iter().rev().copied().find(|&frame| {
+            // SAFETY: a registered frame is alive (module docs, point 1).
+            let frame = unsafe { &*frame };
+            Arc::ptr_eq(&frame.core, core)
+        })
+    })
+    .flatten()
+}
+
+/// Lends the worlds this thread holds to the threads that wait for them, and declines the
+/// requests a wait cannot serve without waiting for them forever: those for a world this
+/// thread owns but cannot lend them now (no free frame, or only the view of a step for a call
+/// that needs the whole world), from the thread it waits for (`waiting_for`, the holder of a
+/// lock), from a thread it waits for through a chain of waits ([`bell::waited_for`]) or, in a
+/// synchronous chunk load, from generator threads. Returns whether it answered any request.
+pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
+    let mut served = false;
+    let count = local(|l| l.holds.borrow().len()).unwrap_or(0);
+    for i in (0..count).rev() {
+        let Some(frame) = local(|l| l.holds.borrow().get(i).copied()).flatten() else {
+            continue;
+        };
+        // SAFETY: a registered frame is alive (module docs, point 1).
+        let frame = unsafe { &*frame };
+        if !frame.busy.get() && frame.core.pending.load(Ordering::Relaxed) {
+            served |= serve_frame(frame);
+        }
+    }
+    let owned: Vec<Arc<Core>> = local(|l| {
+        let owned = l.owned.borrow();
+        owned
+            .iter()
+            .filter(|core| core.pending.load(Ordering::Relaxed))
+            .cloned()
+            .collect()
+    })
+    .unwrap_or_default();
+    let chunks = wait == Wait::ChunkLoad;
+    // Walked once, outside the slots' locks, and only when a request waits that this thread
+    // cannot serve now.
+    let mut chain: Option<Vec<u64>> = None;
+    for core in owned {
+        // What a free frame of this thread lends of the world (whole or not), if any.
+        let lends = held(&core).and_then(|frame| {
+            // SAFETY: a registered frame is alive (module docs, point 1).
+            let frame = unsafe { &*frame };
+            frame.lends_soon().then_some(frame.whole)
+        });
+        if lends == Some(true) {
+            continue;
+        }
+        let chain = chain.get_or_insert_with(|| bell::waited_for(&bell::bell()));
+        let declines = |r: &Request| {
+            if !(lends.is_none() || r.whole) {
+                return None;
+            }
+            if chunks && r.generator {
+                Some(DECLINED_LOAD)
+            } else if Some(r.caller.rank) == waiting_for {
+                Some(DECLINED)
+            } else if chain.contains(&r.caller.rank) {
+                Some(DECLINED_CYCLE)
+            } else {
+                None
+            }
+        };
+        while let Some(request) = core.next(|r| declines(r).is_some()) {
+            answer(&request, declines(&request).unwrap_or(DECLINED_CYCLE));
+            served = true;
+        }
+    }
+    served
+}
+
+/// Answers a waiting request without a world.
+fn answer(request: &Request, phase: u8) {
+    request.phase.store(phase, Ordering::Release);
+    request.caller.ring();
+}
+
+/// Lends the frame's world to every request queued for it that it can serve, one after
+/// another (a view of a step serves no call that needs the whole world). Returns whether it
+/// lent it.
+fn serve_frame(frame: &Frame) -> bool {
+    let mut served = false;
+    while let Some(request) = frame.core.next(|r| frame.whole || !r.whole) {
+        lend_to(frame, &request);
+        served = true;
+    }
+    served
+}
+
+/// Lends the frame's world to `request` and waits until the lease ends, serving this
+/// thread's other holds meanwhile.
+fn lend_to(frame: &Frame, request: &Arc<Request>) {
+    let _busy = Busy::lend(frame, request);
+    let me = bell::bell();
+    let _lending = Lending::start(&me);
+    *lock(&request.lender) = Some(Arc::clone(&me));
+    request.world.store(frame.world, Ordering::Relaxed);
+    request.lent_whole.store(frame.whole, Ordering::Relaxed);
+    request.lease.store(lease_word(0, IDLE), Ordering::Relaxed);
+    // Publishes the address and the offer (module docs, point 2).
+    request.phase.store(LENT, Ordering::Release);
+    request.caller.ring();
+    let mut idle_since = None;
+    bell::wait_for(
+        Wait::Lent,
+        Some(Target::Thread(Arc::clone(&request.caller))),
+        None,
+        || {
+            let word = request.lease.load(Ordering::Acquire);
+            match lease_state(word) {
+                DONE | REVOKED => return Check::Done(()),
+                IDLE => {}
+                _ => {
+                    idle_since = None;
+                    return Check::Sleep(crate::REPORT_AFTER);
+                }
+            }
+            let revoke = if word >> 2 == 0 {
+                // An offer not taken yet (module docs, liveness).
+                request.caller.lending.load(Ordering::SeqCst) > 0 && me.rank > request.caller.rank
+            } else {
+                let at = now();
+                let since = match idle_since {
+                    Some((epoch, since)) if epoch == word >> 2 => since,
+                    _ => idle_since.insert((word >> 2, at)).1,
+                };
+                let idle = at.duration_since(since);
+                // Others wait, or the caller has been idle long enough: take the world back.
+                if idle < IDLE_LEASE && !frame.core.pending.load(Ordering::Relaxed) {
+                    return Check::Sleep(IDLE_LEASE.saturating_sub(idle));
+                }
+                true
+            };
+            if !revoke {
+                return Check::Sleep(crate::REPORT_AFTER);
+            }
+            match request.lease.compare_exchange(
+                word,
+                lease_word(word >> 2, REVOKED),
+                Ordering::Acquire,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => Check::Done(()),
+                Err(_) => Check::Sleep(Duration::ZERO),
+            }
+        },
+    );
+}
+
+/// Counts a lend of this thread while it waits for its world to come back, and rings the
+/// lender of the world this thread waits for, which may withdraw its offer now (module docs,
+/// liveness).
+struct Lending<'a>(&'a Doorbell);
+
+impl<'a> Lending<'a> {
+    fn start(me: &'a Doorbell) -> Lending<'a> {
+        me.lending.fetch_add(1, Ordering::SeqCst);
+        let lender = local(|l| l.waiting.borrow().as_ref().and_then(|r| r.lender())).flatten();
+        if let Some(lender) = lender {
+            lender.ring();
+        }
+        Lending(me)
+    }
+}
+
+impl Drop for Lending<'_> {
+    fn drop(&mut self) {
+        self.0.lending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Registers a frame on this thread and its holder on the slot; unregisters on drop.
+struct Registered<'a>(&'a Frame, Arc<Doorbell>);
+
+impl<'a> Registered<'a> {
+    fn new(frame: &'a Frame) -> Registered<'a> {
+        local(|l| l.holds.borrow_mut().push(std::ptr::from_ref(frame)));
+        let bell = bell::bell();
+        lock(&frame.core.state).holders.push(Arc::clone(&bell));
+        Registered(frame, bell)
+    }
+}
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        let waker = {
+            let mut state = lock(&self.0.core.state);
+            if let Some(at) = state.holders.iter().rposition(|b| Arc::ptr_eq(b, &self.1)) {
+                state.holders.remove(at);
+            }
+            // Requests the hold was rung for but did not serve (its wait ended first) go to
+            // the owner's next wake-up, as if nobody had held the world.
+            let left = state.holders.is_empty() && !state.queue.is_empty();
+            state.waker.clone().filter(|_| left)
+        };
+        if let Some(waker) = waker {
+            waker();
+        }
+        let me = std::ptr::from_ref(self.0);
+        local(|l| {
+            let mut holds = l.holds.borrow_mut();
+            if let Some(at) = holds.iter().rposition(|&f| std::ptr::eq(f, me)) {
+                holds.remove(at);
+            }
+        });
+    }
+}
+
+/// The world behind a frame's address, for the duration of one call.
+///
+/// # Safety
+///
+/// `world` is the [`Frame::world`] of a frame of a [`Slot<L>`] whose world this thread may use
+/// now: a frame of its own it marked `busy`, or a lend whose lease it holds `IN_CALL` (module
+/// docs, point 2). The reference must not outlive that.
+unsafe fn world_of<'x, L: Lend>(world: *mut ()) -> &'x mut L::World<'x> {
+    // SAFETY: guaranteed by the caller: the address of a live `&mut L::World` nobody else
+    // uses now; the shorter lifetime is the call's (module docs, point 3).
+    unsafe { &mut **world.cast::<&'x mut L::World<'x>>() }
+}
+
+/// The world handover slot of one world ([crate docs](crate)).
+pub struct Slot<L: Lend> {
+    core: Arc<Core>,
+    lend: PhantomData<fn(L)>,
+}
+
+impl<L: Lend> std::fmt::Debug for Slot<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Slot")
+            .field("world", &self.core.name)
+            .field("pending", &self.pending())
+            .finish()
+    }
+}
+
+impl<L: Lend> Slot<L> {
+    /// The slot of the world named `name` (for the wait chains).
+    pub fn new(name: impl Into<String>) -> Slot<L> {
+        Slot {
+            core: Arc::new(Core {
+                name: name.into(),
+                pending: AtomicBool::new(false),
+                state: Mutex::new(State::default()),
+            }),
+            lend: PhantomData,
+        }
+    }
+
+    /// Sets how a request wakes the owner while no hold has the world: a world thread between
+    /// ticks then calls [`Slot::serve`] with its whole world.
+    /// Requests that wait already wake it at once.
+    pub fn wake_with(&self, waker: impl Fn() + Send + Sync + 'static) {
+        let waker: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(waker);
+        let waiting = {
+            let mut state = lock(&self.core.state);
+            state.waker = Some(std::sync::Arc::clone(&waker));
+            !state.queue.is_empty() && state.holders.is_empty()
+        };
+        if waiting {
+            waker();
+        }
+    }
+
+    /// Sets the flag every request raises: the one the owner's safe points check before they
+    /// call [`Slot::serve`] (shared with the world's other work for its safe points).
+    pub fn raise(&self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        lock(&self.core.state).flag = Some(flag);
+    }
+
+    /// Whether a thread waits for the world (one relaxed load, for the owner's safe points).
+    #[inline]
+    pub fn pending(&self) -> bool {
+        self.core.pending.load(Ordering::Relaxed)
+    }
+
+    /// A safe point of the world's owner: lends `world` to the threads that wait for it, one
+    /// after another, and returns when all of them handed it back. One relaxed load when
+    /// nobody waits. `whole`: `world` is the whole world, not the view of a step, which does
+    /// not serve calls that need the whole world.
+    #[inline]
+    pub fn serve(&self, world: &mut L::World<'_>, whole: bool) {
+        if self.pending() {
+            self.serve_now(world, whole);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn serve_now(&self, world: &mut L::World<'_>, whole: bool) {
+        self.hold(world, whole, || {
+            if let Some(frame) = held(&self.core) {
+                // SAFETY: the frame of this hold, alive for its closure (module docs, point 1).
+                serve_frame(unsafe { &*frame });
+            }
+        });
+    }
+
+    /// Runs `f` while this thread holds `world` for the slot: the waits inside `f`
+    /// ([`owner_wait`](crate::owner_wait)) lend it to the threads that wait for it, and calls
+    /// of this thread on the slot use it at once. `whole` as for [`Slot::serve`].
+    pub fn hold<R>(&self, world: &mut L::World<'_>, whole: bool, f: impl FnOnce() -> R) -> R {
+        let mut world = world;
+        let frame = Frame {
+            core: Arc::clone(&self.core),
+            world: (&raw mut world).cast(),
+            whole,
+            busy: Cell::new(false),
+            lent: RefCell::new(None),
+        };
+        let _registered = Registered::new(&frame);
+        f()
+    }
+
+    /// Marks this thread as the world's owner until the guard drops, for a thread that has
+    /// the world but not in a [`Slot::hold`] (a world thread during its tick): calls of this
+    /// thread on the slot are refused instead of waiting for themselves, and its synchronous
+    /// chunk loads decline the world's generator threads ([`Refused::Generator`]).
+    pub fn own(&self) -> Owned {
+        local(|l| l.owned.borrow_mut().push(Arc::clone(&self.core)));
+        let bell = bell::bell();
+        lock(&self.core.state).owners.push(Arc::clone(&bell));
+        Owned {
+            core: Arc::clone(&self.core),
+            bell,
+            thread: PhantomData,
+        }
+    }
+
+    /// Runs `f` with the world from a thread that may not own it: at once when this thread
+    /// holds it or has a lease on it; otherwise it waits until the owner lends it (serving
+    /// what this thread holds meanwhile). The lease stays after the call ([crate docs](crate)).
+    /// `whole`: the call needs the whole world; it waits for a point that has it. `f` gets
+    /// whether the world it got is whole (`false`: the view of a step).
+    ///
+    /// A part of a parallel tick phase ([`as_part`]) is refused: its thread's owner waits for
+    /// it without serving, so it must not wait for a world.
+    pub fn call<R>(
+        &self,
+        whole: bool,
+        f: impl for<'x> FnOnce(&'x mut L::World<'x>, bool) -> R,
+    ) -> Result<R, Refused> {
+        if local(|l| l.part.get()) == Some(true) {
+            debug_assert!(
+                false,
+                "a part of a parallel tick phase asks for {}",
+                self.core.name
+            );
+            return Err(Refused::Reentrant);
+        }
+        if let Some(frame) = held(&self.core) {
+            // SAFETY: a registered frame is alive (module docs, point 1).
+            let frame = unsafe { &*frame };
+            if frame.busy.get() || (whole && !frame.whole) {
+                return Err(Refused::Reentrant);
+            }
+            let _busy = Busy::set(frame);
+            // SAFETY: a frame of this slot this thread marked busy (module docs, point 2).
+            return Ok(f(unsafe { world_of::<L>(frame.world) }, frame.whole));
+        }
+        if let Some(lease) = self.lease() {
+            if whole && !lease.lent_whole.load(Ordering::Relaxed) {
+                lease.finish();
+                drop_lease(&lease);
+            } else {
+                match lease.resume() {
+                    Ok(()) => return Ok(run::<L, R>(&lease, f)),
+                    Err(IN_CALL) => return Err(Refused::Reentrant),
+                    Err(_) => drop_lease(&lease),
+                }
+            }
+        }
+        if local(|l| l.owned.borrow().iter().any(|c| Arc::ptr_eq(c, &self.core))) == Some(true) {
+            return Err(Refused::Reentrant);
+        }
+        loop {
+            let request = self.request(whole);
+            self.core.post(&request)?;
+            let previous = local(|l| l.waiting.replace(Some(Arc::clone(&request)))).flatten();
+            let phase = bell::wait_for(
+                Wait::Handover,
+                Some(Target::World(Arc::clone(&self.core))),
+                None,
+                || match request.phase.load(Ordering::Acquire) {
+                    WAITING => Check::Sleep(crate::REPORT_AFTER),
+                    // Take the offer; a withdrawn one means asking again.
+                    LENT => Check::Done(request.resume().map_or(WAITING, |()| LENT)),
+                    phase => Check::Done(phase),
+                },
+            );
+            local(|l| l.waiting.replace(previous));
+            match phase {
+                LENT => {
+                    local(|l| l.leases.borrow_mut().push(Arc::clone(&request)));
+                    return Ok(run::<L, R>(&request, f));
+                }
+                DECLINED => return Err(Refused::LockHolder),
+                DECLINED_LOAD => return Err(Refused::Generator),
+                DECLINED_CYCLE => return Err(Refused::Cycle),
+                CLOSED => return Err(Refused::Closed),
+                _ => {}
+            }
+        }
+    }
+
+    /// A new request of this thread for the world.
+    fn request(&self, whole: bool) -> Arc<Request> {
+        Arc::new(Request {
+            core: Arc::clone(&self.core),
+            phase: AtomicU8::new(WAITING),
+            lease: AtomicU64::new(lease_word(0, IDLE)),
+            world: AtomicPtr::new(std::ptr::null_mut()),
+            lent_whole: AtomicBool::new(false),
+            lender: Mutex::new(None),
+            caller: bell::bell(),
+            generator: local(|l| l.generator.get()).unwrap_or(false),
+            whole,
+        })
+    }
+
+    /// This thread's lease on the slot.
+    fn lease(&self) -> Option<Arc<Request>> {
+        local(|l| {
+            l.leases
+                .borrow()
+                .iter()
+                .find(|r| Arc::ptr_eq(&r.core, &self.core))
+                .cloned()
+        })
+        .flatten()
+    }
+
+    /// Refuses every waiting and every later request ([`Refused::Closed`]): the world is
+    /// unloaded. The owner calls it while it has the world, so nothing is lent.
+    pub fn close(&self) {
+        let mut state = lock(&self.core.state);
+        state.closed = true;
+        let queue = std::mem::take(&mut state.queue);
+        self.core.pending.store(false, Ordering::Relaxed);
+        drop(state);
+        for request in queue {
+            answer(&request, CLOSED);
+        }
+    }
+}
+
+impl<L: Lend> Drop for Slot<L> {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Runs `f` on the world lent under `lease`, which this thread holds `IN_CALL`.
+fn run<L: Lend, R>(lease: &Request, f: impl for<'x> FnOnce(&'x mut L::World<'x>, bool) -> R) -> R {
+    let _end = EndCall(lease);
+    let world = lease.world.load(Ordering::Relaxed);
+    let whole = lease.lent_whole.load(Ordering::Relaxed);
+    // SAFETY: the lease is IN_CALL for this thread, entered with Acquire after the lender
+    // published the address (module docs, point 2); `L` is the slot's family (point 3).
+    f(unsafe { world_of::<L>(world) }, whole)
+}
+
+/// A thread's ownership of a world outside of holds ([`Slot::own`]); it stays on the thread.
+#[derive(Debug)]
+#[must_use = "the thread owns the world only while the guard lives"]
+pub struct Owned {
+    core: Arc<Core>,
+    bell: Arc<Doorbell>,
+    thread: PhantomData<*const ()>,
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        {
+            let mut state = lock(&self.core.state);
+            if let Some(at) = state
+                .owners
+                .iter()
+                .rposition(|b| Arc::ptr_eq(b, &self.bell))
+            {
+                state.owners.remove(at);
+            }
+        }
+        local(|l| {
+            let mut owned = l.owned.borrow_mut();
+            if let Some(at) = owned.iter().rposition(|c| Arc::ptr_eq(c, &self.core)) {
+                owned.remove(at);
+            }
+        });
+    }
+}
+
+/// Hands back every lease of this thread that is between calls: its callback ended, so the
+/// owners need not wait for the idle timeout ([`IDLE_LEASE`]).
+pub fn end_leases() {
+    let leases = local(|l| std::mem::take(&mut *l.leases.borrow_mut())).unwrap_or_default();
+    let mut kept = Vec::new();
+    for lease in leases {
+        lease.finish();
+        if lease_state(lease.lease.load(Ordering::Relaxed)) == IN_CALL {
+            kept.push(lease);
+        }
+    }
+    if !kept.is_empty() {
+        local(|l| l.leases.borrow_mut().extend(kept));
+    }
+}
+
+/// Runs `f` as a generator thread: a synchronous chunk load of a world's owner declines its
+/// requests for that world instead of waiting for it ([`Refused::Generator`]).
+pub fn as_generator<R>(f: impl FnOnce() -> R) -> R {
+    with_flag(|l| &l.generator, f)
+}
+
+/// Runs `f` as a part of a parallel tick phase: its calls on slots are refused (see
+/// [`Slot::call`]).
+pub fn as_part<R>(f: impl FnOnce() -> R) -> R {
+    with_flag(|l| &l.part, f)
+}
+
+/// Runs `f` with a flag of this thread set, then restores it, also on unwind.
+fn with_flag<R>(flag: fn(&Local) -> &Cell<bool>, f: impl FnOnce() -> R) -> R {
+    struct Restore(fn(&Local) -> &Cell<bool>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            local(|l| (self.0)(l).set(self.1));
+        }
+    }
+    let _restore = Restore(flag, local(|l| flag(l).replace(true)).unwrap_or(false));
+    f()
+}
+
+/// Forgets the lease this thread held on a world.
+fn drop_lease(lease: &Arc<Request>) {
+    local(|l| l.leases.borrow_mut().retain(|r| !Arc::ptr_eq(r, lease)));
+}

@@ -17,6 +17,9 @@ use crate::{Inner, Plugin};
 pub(crate) mod effects;
 pub mod generate;
 pub(crate) mod root;
+pub(crate) mod route;
+
+pub(crate) use route::{on_owner, on_owner_or_queue};
 
 pub mod advancements;
 pub mod ai;
@@ -52,6 +55,7 @@ pub mod structures;
 pub mod trim;
 pub mod worldgen;
 pub mod worlds;
+pub mod write_behind;
 
 pub use advancements::{AdvancementsGlobal, AdvancementsRead};
 pub use ai::{AiRead, AiWrite};
@@ -266,6 +270,41 @@ pub trait Owned {
     /// that holds only its own world reads of the others, as on Paper when the other world
     /// ticked before. Nothing runs when it cannot tell.
     fn last_tick(&self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {}
+    /// The queue of writes this world takes behind ([`write_behind`]): a view of a step that
+    /// lends the world read-only has it; a world lent whole, which writes at once, has none.
+    fn write_behind(&self) -> Option<&write_behind::WriteBehind> {
+        None
+    }
+    /// The stamp of what a taking write takes, as it is now (an entity's identity and
+    /// generation, a slot's contents, a block's state); `None` when this world cannot tell.
+    fn stamp(&self, _take: &write_behind::Take) -> Option<u64> {
+        None
+    }
+    /// The stamp of an item stack's contents, as [`Self::stamp`] gives a slot holding it;
+    /// `None` when this world cannot tell.
+    fn stack_stamp(&self, _stack: abi::ItemStack) -> Option<u64> {
+        None
+    }
+    /// The UUID of an entity a queued spawn adds, drawn now as the world draws a new entity's;
+    /// `None` when this world queues no spawn.
+    fn new_uuid(&self) -> Option<Uuid> {
+        None
+    }
+    /// The state a block of state `state` becomes when it is destroyed (the fluid it holds, as
+    /// a block); `None` when this world queues no destroy.
+    fn destroyed(&self, _state: abi::BlockState) -> Option<abi::BlockState> {
+        None
+    }
+    /// Whether a block of state `state` dispenses (a dispenser or dropper); `None` when this
+    /// world queues no dispense.
+    fn dispenses(&self, _state: abi::BlockState) -> Option<bool> {
+        None
+    }
+    /// `worlds.strike_lightning` of a queued strike, whose bolt gets the UUID the strike gave
+    /// out; `missing_write` where the world cannot strike.
+    fn strike_lightning_as(&mut self, _pos: abi::Vec3, _flags: u32, _uuid: Uuid) -> Result<Uuid> {
+        Err(self.missing_write())
+    }
 }
 
 macro_rules! super_traits {
@@ -392,107 +431,59 @@ pub(crate) fn host_ctx(
 pub(crate) fn read(
     raw: abi::Ctx,
     subject: Subject,
-    f: impl FnOnce(&dyn WorldRead) -> Result<()>,
-) -> Result<()> {
-    on_world(raw, subject, false, |world| f(world))
-}
-
-/// Runs a `[write]` function on the world that owns `subject`.
-pub(crate) fn write(
-    raw: abi::Ctx,
-    subject: Subject,
-    f: impl FnOnce(&mut dyn World) -> Result<()>,
-) -> Result<()> {
-    on_world(raw, subject, true, f)
-}
-
-/// Runs `f` on the world that owns `subject`; `write` counts the call as a `[write]` call of
-/// the plugin.
-fn on_world(
-    raw: abi::Ctx,
-    subject: Subject,
-    write: bool,
-    f: impl FnOnce(&mut dyn World) -> Result<()>,
+    mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
 ) -> Result<()> {
     with_context(raw, |ctx| {
-        if write {
-            ctx.plugin
-                .writes
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-        on_owner(ctx, &subject, write, f)
+        route::read_on_owner(ctx, &subject, |world| f(world))
     })
 }
 
-fn with_context(raw: abi::Ctx, f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()>) -> Result<()> {
-    // SAFETY: checked against the contexts of this thread's running callbacks.
-    let mut ctx = unsafe { ctx(raw) }.ok_or_else(Error::wrong_phase)?;
-    f(&mut ctx)
+/// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of
+/// the plugin. When the calling context's view of its own world cannot make it now, it waits
+/// for the world's next apply point ([`write_behind`]): `queue` copies its arguments and
+/// answers as the write will.
+pub(crate) fn write_or_queue<R>(
+    raw: abi::Ctx,
+    subject: Subject,
+    f: impl FnMut(&mut dyn World) -> Result<R>,
+    queue: impl FnOnce(&write_behind::keep::CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
+    out: impl FnOnce(R) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| {
+        ctx.plugin
+            .writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        on_owner_or_queue(ctx, &subject, f, queue).and_then(out)
+    })
 }
 
-/// Runs `f` on the world of a context that owns `subject`.
-pub(crate) fn on_owner<R>(
-    ctx: &mut CallCtx<'_, '_>,
-    subject: &Subject,
-    write: bool,
-    f: impl FnOnce(&mut dyn World) -> Result<R>,
-) -> Result<R> {
-    if let Some(world) = ctx.world.as_deref_mut() {
-        if world.owns(subject) {
-            return f(world);
-        }
-        if !matches!(subject, Subject::Entity(_))
-            && (write || !matches!(subject, Subject::World(_)))
-        {
-            return Err(Error::wrong_owner());
-        }
-        let mut call = Some(f);
-        let mut result = Err(Error::wrong_owner());
-        crate::context::visit_peer(subject, &mut |other| {
-            if other.owns(subject)
-                && let Some(call) = call.take()
-            {
-                result = call(other);
-            }
-        });
-        if !write && call.is_some() {
-            // The other world ticks: its state as it ended its last tick. What that view
-            // cannot answer belongs to its owner.
-            world.last_tick(subject, &mut |other| {
-                if let Some(call) = call.take() {
-                    result = call(other).map_err(|e| {
-                        if e.code == status::UNSUPPORTED {
-                            Error::wrong_owner()
-                        } else {
-                            e
-                        }
-                    });
-                }
-            });
-        }
-        return result;
+/// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of
+/// the plugin.
+pub(crate) fn write(
+    raw: abi::Ctx,
+    subject: Subject,
+    f: impl FnMut(&mut dyn World) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| {
+        ctx.plugin
+            .writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        on_owner(ctx, &subject, f)
+    })
+}
+
+/// Runs `f` with the context `raw` names: a running callback's, or this thread's outside every
+/// callback (`thread_ctx`); `WRONG_PHASE` for any other.
+pub(crate) fn with_context(
+    raw: abi::Ctx,
+    f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()>,
+) -> Result<()> {
+    // SAFETY: checked against the contexts of this thread's running callbacks.
+    if let Some(mut ctx) = unsafe { ctx(raw) } {
+        return f(&mut ctx);
     }
-    let worlds = ctx.worlds.as_deref_mut().ok_or_else(Error::wrong_owner)?;
-    let index = match *subject {
-        Subject::World(world) | Subject::Block(world, _) => world.index,
-        Subject::Any => 0,
-        Subject::Entity(entity) => worlds
-            .entity_world(entity.to_u128())
-            .ok_or_else(|| Error::not_found("no loaded world holds the entity"))?,
-    };
-    let mut f = Some(f);
-    let mut result = Err(Error::not_found("the world is not loaded"));
-    worlds.with_world(index, &mut |world| {
-        if let Some(f) = f.take() {
-            result = if world.owns(subject) {
-                f(world)
-            } else {
-                Err(Error::not_found("the world does not hold the subject"))
-            };
-        }
-        status::OK
-    });
-    result
+    let plugin = crate::context::thread_plugin(raw).ok_or_else(Error::wrong_phase)?;
+    f(&mut CallCtx::thread(&plugin))
 }
 
 /// A string field of a record a plugin passed; refused unless UTF-8.

@@ -525,7 +525,7 @@ impl Inner {
                 | event::VOICE_SPEAK
         );
         let locked = !ownerless || subscriber.flags & ev::subscribe_flag::CONCURRENT == 0;
-        plugin.call_event(kind, nested, locked, || {
+        plugin.call_event(kind, nested, locked, &mut ctx, |ctx| {
             // SAFETY: the plugin's handler and user data live as long as its library (the data
             // as long as this snapshot); the record and context are valid for the call.
             unsafe { (subscriber.callback)(subscriber.user.ptr(), ctx.as_raw(), header) }

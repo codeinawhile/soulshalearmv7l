@@ -95,6 +95,14 @@ decl! {
             /// Since 1.7. A done advancement was revoked from a player, after its last
             /// criterion ([`AdvancementEvent`](crate::events::AdvancementEvent)).
             PLAYER_ADVANCEMENT_REVOKE = 0x142,
+            /// Since 1.37. The tracker is about to show an entity to a player, before its spawn
+            /// goes out ([`TrackEntityEvent`](crate::events::TrackEntityEvent)); cancellable: the
+            /// player is not sent the spawn, the tracker counts it as shown all the same.
+            PLAYER_TRACK_ENTITY = 0x143,
+            /// Since 1.37. The tracker stopped showing an entity to a player: out of range, the
+            /// entity left its world (removed, unloaded) or the player its view
+            /// ([`TrackEntityEvent`](crate::events::TrackEntityEvent)).
+            PLAYER_UNTRACK_ENTITY = 0x144,
             /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
             /// Saturation effect, cake ([`FoodLevelEvent`](crate::events::FoodLevelEvent)); cancellable.
             PLAYER_FOOD_LEVEL_CHANGE = 0x123,
