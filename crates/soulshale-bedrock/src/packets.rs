@@ -344,6 +344,7 @@ pub mod meta {
     pub const CONTAINER_STRENGTH_MODIFIER: u32 = 46;
     pub const STRENGTH: u32 = 75;
     pub const STRENGTH_MAX: u32 = 76;
+    pub const FLAG_SITTING: u32 = 24;
     pub const FLAG_TAMED: u32 = 28;
     pub const FLAG_LEASHED: u32 = 30;
     pub const FLAG_CHESTED: u32 = 36;

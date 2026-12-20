@@ -10,6 +10,9 @@ use crate::packets::{self as bp, id, meta};
 use soulshale_protocol::packets::play::clientbound::{self as pcb};
 use soulshale_protocol::packets::play::serverbound::Hand;
 
+/// The Bedrock owner of a pet whose owner is not the own player: above every runtime id.
+const ABSENT_OWNER: i64 = 1 << 40;
+
 impl Session {
     /// The player part of [`Self::add_entity`]: `entity` (a player named `name`) is stored and
     /// added.
@@ -203,6 +206,10 @@ impl Session {
                     .float(meta::HEIGHT, size);
             }
             _ => {}
+        }
+        // Java sends no default variant; Bedrock's default differs for cats.
+        if let Some(p) = entity::Pet::of(java_name) {
+            m = m.int(meta::VARIANT, p.default_variant());
         }
         let body = bp::add_actor(
             self.version,
@@ -442,6 +449,7 @@ impl Session {
         if let Some(p) = data.pose {
             next.pose = p;
         }
+        merge_pet(&mut next, &data);
         if let Some(b) = data.sleeping_pos {
             next.bed = b;
         }
@@ -469,6 +477,9 @@ impl Session {
             || next.wool != e.wool
             || next.pose != e.pose
             || next.using != e.using
+            || next.tame != e.tame
+            || next.owner != e.owner
+            || next.collar != e.collar
             || bed_changed;
         if let Some(w) = &mut self.world {
             if let Some(ent) = w.entities.get_mut(&d.entity_id) {
@@ -481,6 +492,7 @@ impl Session {
             && data.fuse.is_none()
             && data.effect_color.is_none()
             && data.villager.is_none()
+            && data.variant.is_none()
             && data.frozen.is_none()
         {
             return;
@@ -517,6 +529,7 @@ impl Session {
             }
             return;
         }
+        let m = self.pet_data(m, &data, &next, java_name);
         let m = other_data(m, &data, &next, java_name, player);
         self.send(id::SET_ACTOR_DATA, &bp::set_actor_data(runtime, &m));
     }
@@ -549,11 +562,63 @@ impl Session {
             .is_some_and(|s| s.item == soulshale_data::item::ids::SHIELD.0)
     }
 
+    /// The variant, owner and collar of a wolf, cat or parrot. Bedrock draws the collar of a
+    /// tame pet only with an owner: the own player, else an id of no actor.
+    fn pet_data(
+        &self,
+        mut m: bp::Metadata,
+        data: &entity::Data,
+        next: &Entity,
+        java_name: &str,
+    ) -> bp::Metadata {
+        use soulshale_protocol::components_nbt::RegistryNames;
+        let Some(p) = entity::Pet::of(java_name) else {
+            return m;
+        };
+        if let Some(v) = data.variant {
+            let name = p.registry().and_then(|r| {
+                soulshale_protocol::item::InstalledRegistries
+                    .entry_name(r, usize::try_from(v).ok()?)
+            });
+            let bedrock = p
+                .bedrock_variant(name.as_deref().unwrap_or_default(), v)
+                .unwrap_or_else(|| p.default_variant());
+            m = m.int(meta::VARIANT, bedrock);
+        }
+        let tame = next.tame & entity::pet::TAME != 0;
+        let owner = match next.owner {
+            _ if !tame => 0,
+            Some(u) if u == self.uuid => i64::try_from(self.own_runtime()).unwrap_or(0),
+            _ => ABSENT_OWNER,
+        };
+        m = m.long(meta::OWNER, owner);
+        if tame && p.has_collar() {
+            m = m.byte(
+                meta::COLOR,
+                next.collar.unwrap_or(entity::pet::DEFAULT_COLLAR),
+            );
+        }
+        m
+    }
+
     /// The Bedrock flags of a known entity.
     pub(crate) fn actor_flags_of(&self, java: i32) -> Option<i64> {
         let e = self.world.as_ref()?.entities.get(&java)?;
         let tnt = java_type_name(e.java_type) == "minecraft:tnt";
         Some(actor_flags(e, e.kind == Kind::Player, tnt))
+    }
+}
+
+/// Takes the tame flags, owner and collar of a pet from `data`.
+fn merge_pet(next: &mut Entity, data: &entity::Data) {
+    if let Some(t) = data.tame {
+        next.tame = t;
+    }
+    if let Some(o) = data.owner {
+        next.owner = o;
+    }
+    if data.collar.is_some() {
+        next.collar = data.collar;
     }
 }
 

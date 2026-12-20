@@ -11,7 +11,7 @@ use soulshale_protocol::types::BlockPos;
 
 use super::{EYE, Entity, Session, f3, rid, uid};
 use crate::data::{Blocks, WATERLOGGED};
-use crate::entity::shared;
+use crate::entity::{pet, shared};
 use crate::num::f32_of;
 
 mod entities;
@@ -635,7 +635,8 @@ fn actor_flags(e: &Entity, player: bool, tnt: bool) -> i64 {
         (e.saddled, meta::FLAG_SADDLED),
         (e.wool & 0x10 != 0, meta::FLAG_SHEARED),
         (e.riding, meta::FLAG_RIDING),
-        (e.tamed, meta::FLAG_TAMED),
+        (e.tamed || e.tame & pet::TAME != 0, meta::FLAG_TAMED),
+        (e.tame & pet::SITTING != 0, meta::FLAG_SITTING),
         (e.chested, meta::FLAG_CHESTED),
         (e.leashed, meta::FLAG_LEASHED),
     ] {
