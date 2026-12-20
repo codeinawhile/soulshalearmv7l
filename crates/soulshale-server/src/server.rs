@@ -248,7 +248,8 @@ pub struct Server {
     generators_released: bool,
     /// `performance.sleep`.
     sleep: idle::Sleep,
-    /// The tick of the last server-list ping that built ahead what a join needs.
+    /// The empty tick (`empty_ticks`) of the last server-list ping that built ahead
+    /// what a join needs while the server was empty.
     last_join_hint: Option<u64>,
     /// [`Server::warm_up`] ran after the start.
     warmed_up: bool,
@@ -765,7 +766,7 @@ impl Server {
             .as_ref()
             .is_some_and(|net| net.network.take_join_hint())
         {
-            self.last_join_hint = Some(self.tick_count);
+            self.last_join_hint = Some(self.empty_ticks);
             self.warm_up();
         }
         self.take_logins();
