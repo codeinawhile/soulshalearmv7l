@@ -123,7 +123,8 @@ flowchart TD
   (`entities.damage`, `ai.attack`, `raids.set_bad_omen`, `blocks.stop_jukebox`,
   `blocks.add_bee`: void Bukkit methods) answer `true`; `blocks.dispense` answers whether the
   block is a dispenser or dropper (`Owned::dispenses`). Reads that are `[write]` only for the ABI
-  answer from the read-only view itself: `worlds.structure_at`, `lightning_target` with
+  answer from the read-only view itself: `worlds.structure_at`, `locate_structure` (with the
+  registry tags `/reload` replaces, `SharedTags`), `lightning_target` with
   `rod_only`, `respawn_position` while the chunks around are loaded. The other answering writes
   are not queued: their answer depends on state the view cannot tell before they run, or they
   change state to answer (a path search sets the mob's navigation target, the search for a

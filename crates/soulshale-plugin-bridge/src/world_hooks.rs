@@ -26,6 +26,7 @@ pub struct WorldHooks {
     weather: Arc<std::sync::Mutex<soulshale_game::survival::WeatherData>>,
     /// The world's slot: the world owns it through its hooks.
     slot: Arc<world_slots::WorldSlot>,
+    tags: soulshale_command_exec::systems::SharedTags,
 }
 
 impl WorldHooks {
@@ -44,6 +45,7 @@ impl WorldHooks {
                 state.dimensions.name(world).unwrap_or("?"),
                 generation,
             ),
+            tags: plugin.tags.clone(),
         }
     }
 
@@ -57,6 +59,7 @@ impl WorldHooks {
             spawn: &self.spawn,
             weather: &self.weather,
             slot: world_slots::SlotRef::Borrowed(&self.slot),
+            tags: &self.tags,
         }
     }
 }

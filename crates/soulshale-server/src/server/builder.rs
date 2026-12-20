@@ -953,6 +953,12 @@ fn new_global(
         .collect();
     let operator = crate::operator::OperatorState::load(dir, &extra_worlds);
     let journal = level.writer().journal().cloned();
+    let game_systems = crate::systems::GameSystems::new(
+        level_dir.to_path_buf(),
+        u8::try_from(config.properties.function_permission_level).unwrap_or(2),
+        Arc::clone(&random_sequences),
+    );
+    let tags = game_systems.shared_tags();
     let global = Arc::new_cyclic(|this| Global {
         roster: crate::global::Roster {
             players: PlayerList::new(max_players),
@@ -981,11 +987,7 @@ fn new_global(
             allow_flight: config.properties.allow_flight,
         },
         systems: crate::global::Systems {
-            game: crate::systems::GameSystems::new(
-                level_dir.to_path_buf(),
-                u8::try_from(config.properties.function_permission_level).unwrap_or(2),
-                Arc::clone(&random_sequences),
-            ),
+            game: game_systems,
             packs: parts
                 .data_packs
                 .with_loaded(parts.packs.cloned(), parts.harness),
@@ -1015,6 +1017,7 @@ fn new_global(
             parts.plugins,
             parts.packet_tap,
             journal,
+            tags,
         ),
         edge: crate::global::Edge {
             bedrock: std::sync::OnceLock::new(),

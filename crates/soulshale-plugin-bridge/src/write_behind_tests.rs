@@ -391,3 +391,30 @@ fn read_only_view_serves_world_reads() {
         (Some(false), Some(true))
     );
 }
+
+/// A structure search reads the level and the registry tags a hook view holds.
+#[test]
+fn read_only_view_locates_structures_with_the_tags() {
+    use soulshale_plugin_host::api::WorldsWrite;
+    let level = crate::test_level::flat_level();
+    let stacks = Stacks::default();
+    let tags = soulshale_command_exec::systems::GameSystems::new(
+        std::path::PathBuf::new(),
+        2,
+        Arc::new(std::sync::Mutex::new(
+            soulshale_game::random_sequences::RandomSequences::new(0),
+        )),
+    )
+    .shared_tags();
+    let mut view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let from = BlockPos { x: 0, y: -60, z: 0 };
+    let search = |view: &mut LevelView<'_>| {
+        view.locate_structure(WORLD, from, "minecraft:village_plains", 4, false)
+            .map_err(|e| e.code)
+            .err()
+    };
+    assert_eq!(search(&mut view), Some(status::WRONG_OWNER));
+    view.tags = Some(&tags);
+    // The flat test level generates no structures.
+    assert_eq!(search(&mut view), Some(status::NOT_FOUND));
+}
