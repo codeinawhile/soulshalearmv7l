@@ -1,4 +1,4 @@
-abi 1.36
+abi 1.37
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -38,6 +38,8 @@ const event::PLAYER_PLUGIN_MESSAGE: u32 = 289
 const event::PLAYER_CUSTOM_CLICK: u32 = 290
 const event::PLAYER_ADVANCEMENT_CRITERION_REVOKE: u32 = 321
 const event::PLAYER_ADVANCEMENT_REVOKE: u32 = 322
+const event::PLAYER_TRACK_ENTITY: u32 = 323
+const event::PLAYER_UNTRACK_ENTITY: u32 = 324
 const event::PLAYER_FOOD_LEVEL_CHANGE: u32 = 291
 const event::PLAYER_BUCKET: u32 = 292
 const event::PLAYER_LOCALE_CHANGE: u32 = 293
@@ -855,6 +857,14 @@ struct PermissionsEvent size=56 align=8
   player: Uuid @16
   node: Str @32
   change: u32 @48
+struct TrackEntityEvent size=104 align=8
+  header: EventHeader @0
+  player: Uuid @16
+  entity: Uuid @32
+  kind: Key @48
+  removed: Bool @52
+  at: Location @56
+  network_id: i32 @96
 struct PickItemEvent size=96 align=8
   header: EventHeader @0
   world: WorldHandle @12

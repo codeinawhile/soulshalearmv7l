@@ -67,6 +67,8 @@ mod refresh;
 pub(crate) mod remote_kill;
 mod save;
 mod tickets;
+mod track_events;
+pub(crate) use track_events::{untrack_seen, untrack_viewers};
 mod tracker_overload;
 mod travel;
 mod viewers;

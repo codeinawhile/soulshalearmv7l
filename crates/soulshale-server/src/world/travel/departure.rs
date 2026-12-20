@@ -610,6 +610,7 @@ impl ServerWorld {
         let mut seen = Vec::new();
         if !removed {
             self.survival.tracker.seen_of(id, &mut seen);
+            super::super::track_events::untrack_seen(&self.level, id, &seen);
         }
         if !seen.is_empty()
             && let Some(player) = self.level.entities.player(id)
