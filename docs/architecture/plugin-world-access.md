@@ -203,11 +203,11 @@ microseconds.
 
 | Hook kind (sweep rows) | Examples | Way |
 |---|---|---|
-| Block updates, redstone, scheduled ticks, pistons, explosions, game events (1, 2) | BlockRedstone, BlockPhysics, BlockPistonExtend, EntityExplode | W, applied after the scheduled tick or block event with its cascade |
+| Block updates, redstone, scheduled ticks, pistons, explosions, game events (1, 2) | BlockRedstone, BlockPhysics, BlockPistonExtend, EntityExplode | W, applied after the scheduled tick or block event with its cascade; dispensing lends the level (L) |
 | Growth, spread, fade, fluid flow (3) | BlockGrow, BlockSpread, BlockFromTo | Chunk plugin data L as today; everything else W |
 | Hopper and container moves, clicks, drags, crafts (4, 14) | InventoryMoveItem, InventoryClick | L as today |
-| Entity tick events (7, 8, 9, 11, 12) | EntityDamage, EntityTarget, ProjectileHit, EntityChangeBlock, EntityDeath, VehicleEnter, EntitySpawn | W after the entity's tick; L where entities are lent (`Split`); death drops and pickup move to L |
-| Player actions in packets (13, 15, 16) | PlayerInteract(Entity), BlockPlace, BlockBreak, PrepareAnvil, InventoryOpen | L where lent (#1836 for interact/attack); W after the packet everywhere else |
+| Entity tick events (7, 8, 9, 11, 12) | EntityDamage, EntityTarget, ProjectileHit, EntityChangeBlock, EntityDeath, VehicleEnter, EntitySpawn | W after the entity's tick; L where entities are lent (`Split`, `event_entities`: death drops, vehicle enter and exit, item pickup of mobs and players) |
+| Player actions in packets (13, 15, 16) | PlayerInteract(Entity), BlockPlace, BlockBreak, PrepareAnvil, InventoryOpen | L where lent (interaction with and attack on an entity lend the entities); W after the packet everywhere else |
 | Furnaces, brewing, beds (6, 18) | FurnaceSmelt, BrewingStand, PlayerBedEnter | W after the block entity or player step |
 | Portals, orbs, save (19) | EntityPortal, PlayerTeleport, WorldSave | W; travel itself as today |
 | Joint input, joins, chat, commands, plugin messages (20, 21, 22) | PlayerJoin, AsyncChatEvent, PlayerCommandPreprocess | L (all worlds) as today; own-view fallback W plus H |
