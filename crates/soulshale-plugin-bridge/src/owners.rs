@@ -89,7 +89,7 @@ impl ReadWorld for LevelView<'_> {
         self.damage
             .as_ref()
             .and_then(|d| d.read().entities)
-            .or(self.death_entities.as_deref())
+            .or(self.lent_entities.as_deref())
             .or(world.entities)
             .or(world.level.map(|l| &*l.entities))
             .or(self.lent_level().map(|l| &*l.entities))

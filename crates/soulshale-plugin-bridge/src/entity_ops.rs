@@ -110,8 +110,16 @@ pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> R
 /// `setDeltaMovement` with `hurtMarked`: the tracker sends the motion to everyone, the entity
 /// itself too.
 pub(super) fn set_velocity(w: &mut PluginWorld<'_>, entity: u128, v: [f64; 3]) -> Result<()> {
+    set_entity_velocity(w.0.entities_mut(), entity, v)
+}
+
+/// [`set_velocity`] on the live entities an event lends.
+pub(super) fn set_entity_velocity(
+    entities: &mut soulshale_game::entities::Entities,
+    entity: u128,
+    v: [f64; 3],
+) -> Result<()> {
     let velocity = position(v)?;
-    let entities = w.0.entities_mut();
     let id = any_entity(entities, entity)?;
     let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
     e.set_velocity(velocity);
