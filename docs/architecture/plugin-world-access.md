@@ -174,11 +174,12 @@ microseconds.
   fails when the table no longer matches it. One host function serves several Bukkit methods
   that Paper treats differently (`getChunkAt` and `loadChunk` both load a chunk), so a table by
   host function could not be exact.
-- Before worlds exist (`onLoad`, `STARTUP` plugins, server start) and after they are unloaded
-  (late threads at stop), owner-bound calls answer `NOT_FOUND` instead of `WRONG_PHASE`, and the
-  Layer turns it into Paper's answer (`null`, empty lists, `false`). `onEnable` and `onDisable`
-  run on the exclusive owner with every world. Shutdown disables plugins before the worlds
-  unload, as Paper does.
+- While plugins load (`onLoad`, `STARTUP` plugins) the server does not exist yet: the host
+  answers `WRONG_PHASE`, and the Layer, which knows it is loading plugins, gives Paper's answers
+  there (`null`, empty lists, `false`). Once the server stops (late threads), lookups of worlds
+  and players answer `NOT_FOUND` and their lists are empty, as on Paper. `onEnable` and
+  `onDisable` run on the exclusive owner with every world; shutdown disables plugins before the
+  worlds unload, as Paper does.
 
 ## 4. Every path: Paper, today, solution
 

@@ -30,9 +30,13 @@ use super::{
 use crate::PluginFrame;
 use soulshale_server_state::WorldId;
 
-/// The server's shared state while it runs.
+/// The server's shared state while it runs; `NOT_FOUND` while it starts or stops, when no
+/// world is loaded (Paper answers `null` there).
 fn global(services: &Services) -> Result<Arc<dyn PluginFrame>> {
-    services.frame.upgrade().ok_or_else(Error::wrong_phase)
+    services
+        .frame
+        .upgrade()
+        .ok_or_else(|| Error::not_found("no world is loaded"))
 }
 
 /// The world of a current handle; [`status::NOT_FOUND`] for a stale or unknown one.
@@ -171,7 +175,10 @@ impl WorldsGlobal for Services {
     }
 
     fn list(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&WorldHandle)) -> Result<()> {
-        let global = global(self)?;
+        // No world while the server starts or stops: an empty list, as on Paper.
+        let Some(global) = self.frame.upgrade() else {
+            return Ok(());
+        };
         for index in 0..global.parts().world.dimensions.len() {
             if let Some(handle) = u32::try_from(index)
                 .ok()

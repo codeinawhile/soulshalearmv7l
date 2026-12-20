@@ -129,7 +129,10 @@ fn handover<R>(
     let inner = crate::Inner::resolve(ctx.plugin.abi_id)
         .map(|(inner, _)| inner)
         .ok_or_else(Error::wrong_phase)?;
-    let server = inner.server().ok_or_else(Error::wrong_phase)?;
+    // No server yet (plugins load) or any more (stop): no world exists, as on Paper.
+    let server = inner
+        .server()
+        .ok_or_else(|| Error::not_found("no world is loaded"))?;
     let handover = server.handover().ok_or_else(Error::wrong_owner)?;
     let index = match *subject {
         Subject::Entity(entity) => handover
