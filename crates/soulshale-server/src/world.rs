@@ -1393,8 +1393,9 @@ impl<'a> TickContext<'a> {
     }
 }
 
-/// The other worlds' levels as command blocks reach them: lent for one command at a time.
-struct LentOthers<'i, 'a>(&'i idle::IdleWorlds<'a>, &'i Global);
+/// The other worlds' levels as command blocks and the console reach them: lent for one
+/// command at a time.
+pub(crate) struct LentOthers<'i, 'a>(pub(crate) &'i idle::IdleWorlds<'a>, pub(crate) &'i Global);
 
 impl soulshale_command_exec::LevelSource for LentOthers<'_, '_> {
     fn with_levels(&self, f: &mut dyn FnMut(soulshale_command_exec::OtherLevels<'_>)) {

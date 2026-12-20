@@ -30,12 +30,13 @@ impl<'a> IdleWorlds<'a> {
     ) -> Self {
         let before = before.iter_mut().map(Option::as_mut);
         let after = after.iter_mut().map(Option::as_mut);
+        IdleWorlds::of(before.chain(std::iter::once(None)).chain(after))
+    }
+
+    /// The worlds `worlds` by world index (`None` where this thread has none to hand out).
+    pub(crate) fn of(worlds: impl Iterator<Item = Option<&'a mut ServerWorld>>) -> Self {
         IdleWorlds {
-            worlds: before
-                .chain(std::iter::once(None))
-                .chain(after)
-                .map(|w| w.map(RefCell::new))
-                .collect(),
+            worlds: worlds.map(|w| w.map(RefCell::new)).collect(),
         }
     }
 

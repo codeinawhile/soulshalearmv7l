@@ -125,3 +125,47 @@ fn a_read_of_a_world_waiting_between_ticks_is_served_within_a_millisecond() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A console command's events (`ServerCommandEvent`, `UnknownCommandEvent`) run before the
+/// command takes the other worlds' levels: a plugin call from them reaches another world at
+/// once, in both modes, and the command still gets every level afterwards.
+#[test]
+fn a_console_command_event_reaches_the_other_worlds_before_the_command_takes_them() {
+    use soulshale_plugin_host::Handover;
+    use std::sync::{Arc, Mutex};
+
+    for parallel in [false, true] {
+        let name = if parallel {
+            "console-event-parallel"
+        } else {
+            "console-event-sequential"
+        };
+        let (dir, mut server) = start(
+            name,
+            &format!("[performance.tick]\nparallel-dimensions = {parallel}\n"),
+        );
+        server.step_once();
+        let global = server.global.clone();
+        // The worlds' plugin slots, which only exist with plugins: their hooks own them.
+        let _hooks: Vec<_> = (0..3)
+            .map(|i| crate::plugins::world_hooks(&global, WorldId(i)))
+            .collect();
+        let services = server.services();
+        let seen = Arc::new(Mutex::new(None));
+        let into = Arc::clone(&seen);
+        server.run_on_overworld(move |_overworld, others| {
+            // As a listener of the command's event: a call into the Nether.
+            let event = services.with_world(1, true, &mut |w, whole| {
+                assert!(whole && w.handle().index == 1);
+            });
+            let mut levels = 0;
+            others.with_levels(&mut |l| levels = l.iter().flatten().count());
+            *into.lock().expect("seen") = Some((event, levels));
+        });
+        let seen = seen.lock().expect("seen").take();
+        assert_eq!(seen, Some((Ok(()), 2)), "parallel dimensions: {parallel}");
+        server.step_once();
+        server.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

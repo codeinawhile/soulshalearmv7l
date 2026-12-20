@@ -274,6 +274,16 @@ pub trait LevelSource {
     fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>));
 }
 
+/// A [`LevelSource`] without other worlds at hand.
+#[derive(Debug)]
+pub struct NoOtherLevels;
+
+impl LevelSource for NoOtherLevels {
+    fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>)) {
+        f(Vec::new());
+    }
+}
+
 struct SourcePtr(std::ptr::NonNull<dyn LevelSource + 'static>);
 
 // SAFETY: a `SourcePtr` stands for a `&dyn LevelSource` that only the lending thread's
@@ -1154,11 +1164,13 @@ pub fn install_command_runner(
     level.set_loot_access(frame.loot_access());
 }
 
-/// A console command on the overworld; `execute in` continues at once in the `others` at
-/// hand (`MinecraftServer.handleConsoleInputs` runs between the ticks with every level).
+/// A console command on the overworld; `execute in` continues at once in the levels `others`
+/// lends (`MinecraftServer.handleConsoleInputs` runs between the ticks with every level).
+/// They are taken only while the command runs: its events before (`ServerCommandEvent`,
+/// `UnknownCommandEvent`) find the other worlds free.
 pub fn run_console_command(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
 ) {
@@ -1167,13 +1179,13 @@ pub fn run_console_command(
     run_server_command_at(world, others, global, line, SourceKind::Console, pos, None);
 }
 
-/// An RCON command (`DedicatedServer.runCommand`), run on the overworld with the `others`
-/// at hand: its feedback goes to `reply`. A command that answers later (`/soulshale` between
+/// An RCON command (`DedicatedServer.runCommand`), run on the overworld with the levels
+/// `others` lends ([`run_console_command`]): its feedback goes to `reply`. A command that answers later (`/soulshale` between
 /// the ticks or from a thread of its own) still holds its source: `reply` waits for it up to
 /// [`RCON_WAIT`] on a thread; what comes after that goes to the log.
 pub fn run_rcon_command(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
     out: source::RconOutput,
@@ -1241,7 +1253,7 @@ fn run_server_command(
     kind: SourceKind,
 ) {
     let pos = global.systems.game.spawn();
-    run_server_command_at(world, Vec::new(), global, line, kind, pos, None);
+    run_server_command_at(world, &NoOtherLevels, global, line, kind, pos, None);
 }
 
 /// A server command as the console at `pos` of the world (parity scenarios run theirs at the
@@ -1249,7 +1261,7 @@ fn run_server_command(
 #[cfg(feature = "test-support")]
 pub fn run_console_command_at(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
     pos: soulshale_base::Vec3,
@@ -1268,7 +1280,7 @@ pub fn run_console_command_at(
 
 fn run_server_command_at(
     world: &mut dyn WorldPorts,
-    others: OtherLevels<'_>,
+    others: &dyn LevelSource,
     global: &Parts<'_>,
     line: &str,
     kind: SourceKind,
@@ -1300,15 +1312,6 @@ fn run_server_command_at(
     if let Some(out) = &source.feedback {
         source.callback = engine::Callback::Record(Arc::clone(out));
     }
-    let id = world.id();
-    let (level, frame) = world.level_and_frame();
-    let mut env = Env {
-        frame,
-        level,
-        global,
-        world: id,
-        others,
-    };
     match global.systems.commands().parse_command(command, &source) {
         Ok(parsed) => {
             let line = engine::Line {
@@ -1316,8 +1319,22 @@ fn run_server_command_at(
                 signed: None,
                 prepared: None,
             };
-            run_line(&mut env, line, source);
-            drop(env);
+            let id = world.id();
+            let mut run = Some((line, source));
+            others.with_levels(&mut |others| {
+                let Some((line, source)) = run.take() else {
+                    return;
+                };
+                let (level, frame) = world.level_and_frame();
+                let mut env = Env {
+                    frame,
+                    level,
+                    global,
+                    world: id,
+                    others,
+                };
+                run_line(&mut env, line, source);
+            });
             world.pair_added();
         }
         Err(e) => {
@@ -1336,7 +1353,7 @@ fn run_server_command_at(
                 command_failed(&source, global, &e, command, unknown);
                 return;
             }
-            log::warn!("{}", frame.console_text(&error_message(&e)));
+            log::warn!("{}", world.frame().console_text(&error_message(&e)));
             if let Some(context) = e.context() {
                 log::warn!(
                     "{}{}{}<--[HERE]",
