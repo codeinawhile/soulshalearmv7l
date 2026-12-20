@@ -951,8 +951,16 @@ impl Level {
     /// entity at `pos` (the data commands, `setblock` and `fill` with block entity data,
     /// `clone`): the live one is rebuilt from `nbt`, a kind the world does not model keeps
     /// `nbt` as its stored data. `id`, `x`, `y` and `z` in `nbt` are ignored. Returns whether
-    /// the block has a block entity.
+    /// the block has a block entity. Stacks next to a loot table are not read, as in Vanilla
+    /// (`crate::block::chest_loot::without_stacks_next_to_table`).
     pub fn load_block_entity_nbt(&mut self, pos: BlockPos, nbt: &Compound) -> bool {
+        let nbt = crate::block::chest_loot::without_stacks_next_to_table(nbt);
+        self.load_block_entity_nbt_paper(pos, &nbt)
+    }
+
+    /// [`Self::load_block_entity_nbt`] for Paper's API (`BlockState.update`, data merges by a
+    /// plugin): stacks next to a loot table are read too, as Paper does.
+    pub fn load_block_entity_nbt_paper(&mut self, pos: BlockPos, nbt: &Compound) -> bool {
         let state = self.block(pos);
         let kind = state.block().info().block_entity;
         if kind == u16::MAX && !state.is(soulshale_data::block::ids::MOVING_PISTON) {

@@ -36,6 +36,19 @@ pub fn load(nbt: &Compound) -> (Option<String>, i64) {
     }
 }
 
+/// Vanilla's `tryLoadLootTable` on a live load (commands, placed block entity data, templates):
+/// the stacks next to a table are not read (`Items`, a decorated pot's or brushable block's
+/// `item`). Only a stored world keeps them, like Paper ([`load`]).
+pub fn without_stacks_next_to_table(nbt: &Compound) -> std::borrow::Cow<'_, Compound> {
+    if !matches!(nbt.get("LootTable"), Some(Tag::String(_))) {
+        return std::borrow::Cow::Borrowed(nbt);
+    }
+    let mut out = nbt.clone();
+    out.remove("Items");
+    out.remove("item");
+    std::borrow::Cow::Owned(out)
+}
+
 /// `trySaveLootTable`: whether there is a table (then only stacks that are there are saved,
 /// see [`load`]).
 pub fn save(table: Option<&str>, seed: i64, out: &mut Compound) -> bool {
