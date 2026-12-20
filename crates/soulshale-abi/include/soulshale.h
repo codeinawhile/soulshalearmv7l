@@ -12212,6 +12212,8 @@ struct SoulData {
      * (`{"crafting_remainder"}`: the item key, missing for none), `minecraft:block`
      * (`{"instrument"}`: the note block instrument of its default state, e.g. `"harp"`)
      * and `minecraft:data_component_type` (`{"persistent"}`: saved with item stacks).
+     * Servers newer than 0.1.0-beta.35 also `minecraft:potion` (`{"effects": [{"id",
+     * "duration", "amplifier", "ambient", "show_particles", "show_icon"}]}`).
      */
     SoulStatus (*registry_entry)(SoulPluginId plugin, SoulStr registry, SoulStr entry, SoulStrBuf *out);
     /**
