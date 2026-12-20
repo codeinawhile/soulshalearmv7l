@@ -284,3 +284,50 @@ fn a_plugin_call_into_a_level_a_command_uses_is_refused() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The level a command execution left for another world (`execute in`) answers the plugin
+/// calls of the events its commands fire there, as Paper's listeners reach every world, unless
+/// a command uses it at that moment.
+#[test]
+fn a_level_an_execution_left_answers_the_plugin_calls_of_its_events() {
+    use soulshale_command_exec::CommandFrame;
+    use soulshale_handover::Refused;
+    use soulshale_plugin_host::Handover;
+    use std::sync::{Arc, Mutex};
+
+    let (dir, mut server) = start("level-left", "");
+    server.step_once();
+    let global = server.global.clone();
+    let _hooks: Vec<_> = (0..3)
+        .map(|i| crate::plugins::world_hooks(&global, WorldId(i)))
+        .collect();
+    let services = server.services();
+    let frame = server.frame.clone();
+    let seen = Arc::new(Mutex::new(None));
+    let into = Arc::clone(&seen);
+    server.run_on_overworld(move |overworld, _others| {
+        let mut calls = vec![services.with_world(0, false, &mut |_, _| {})];
+        let left = std::cell::RefCell::new(overworld.level_mut());
+        frame.lend_left_level(WorldId(0), &left, &mut || {
+            calls.push(services.with_world(0, false, &mut |w, _| {
+                assert_eq!(w.handle().index, 0, "the overworld answers");
+            }));
+            let used = left.borrow_mut();
+            calls.push(services.with_world(0, false, &mut |_, _| {}));
+            drop(used);
+        });
+        *into.lock().expect("seen") = Some(calls);
+    });
+    let seen = seen.lock().expect("seen").take();
+    assert_eq!(
+        seen,
+        Some(vec![
+            Err(Refused::Reentrant),
+            Ok(()),
+            Err(Refused::Reentrant)
+        ])
+    );
+    server.step_once();
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

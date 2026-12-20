@@ -51,6 +51,19 @@ impl Handover for Services {
             if idle {
                 return result.unwrap_or(Err(Refused::Reentrant));
             }
+            // A level a command of this thread left for another world (`execute in`): lent
+            // whole without its ports, as to the commands it runs there.
+            let left = frame.with_left_level(id, &mut |level| {
+                let hooks = crate::Hooks::of_world(frame.plugin(), frame.parts().world, id);
+                let mut lent = soulshale_game::hooks::LentLevel::with_entities(level);
+                let mut view = hooks.lent_view(&mut lent);
+                slot.handover.hold(&mut view, false, || {
+                    result = Some(slot.handover.call(whole, |w, lent_whole| f(w, lent_whole)));
+                });
+            });
+            if left {
+                return result.unwrap_or(Err(Refused::Reentrant));
+            }
         }
         slot.handover
             .call(whole, |world, lent_whole| f(world, lent_whole))

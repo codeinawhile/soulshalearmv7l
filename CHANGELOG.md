@@ -31,6 +31,11 @@ version shows its section.
 
 ### Fixes
 
+- Plugins reach the other worlds from events that a console command's `execute in`, a container
+  menu of another world or a world created from a command fire, as on Paper: their listeners
+  read and change the players and blocks of the other worlds instead of failing with "this
+  thread holds the world in a use it cannot lend". During a click in a container menu of another
+  world, the clicking player's own world stays out of reach.
 - Plugins change blocks and block entities in `ChunkLoadEvent` and `ChunkPopulateEvent` at
   once, as on Paper: `BlockState.update` answers `true` there instead of failing.
 - A paused empty server releases its memory again after a server-list ping (such as the

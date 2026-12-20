@@ -185,6 +185,10 @@ pub trait PluginFrame: CommandFrame {
     /// world's owner can lend it (H).
     fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool;
 
+    /// Runs `f` on the level of `world` when a command execution of this thread left it for
+    /// another world (`execute in`) and no command uses it now; false otherwise.
+    fn with_left_level(&self, world: WorldId, f: &mut dyn FnMut(&mut Level)) -> bool;
+
     /// Runs `f` while this thread holds the worlds that wait for their turn while it ticks
     /// another one (sequential dimensions) whole, so that the waits inside `f` lend them to
     /// the threads that wait for them (H); just runs `f` otherwise.

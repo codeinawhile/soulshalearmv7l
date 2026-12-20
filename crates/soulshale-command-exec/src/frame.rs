@@ -94,6 +94,19 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Adds an entity [`CommandFrame::take_entity`] took to `level`.
     fn load_moved(&self, level: &mut Level, nbt: Compound);
 
+    /// Runs `f` while `level`, the level of `world` an execution left for another world
+    /// ([`Env::at`]), is lent to the plugin calls of the events `f` fires, whenever no command
+    /// uses it: they reach it at once, as the commands inside `f` do.
+    fn lend_left_level(
+        &self,
+        world: WorldId,
+        level: &std::cell::RefCell<&mut Level>,
+        f: &mut dyn FnMut(),
+    ) {
+        let _ = (world, level);
+        f();
+    }
+
     // --- The network edge: texts, settings, broadcasts to clients ---
 
     /// `Component.getString` in English, as the console and RCON show texts.

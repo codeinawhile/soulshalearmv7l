@@ -239,10 +239,15 @@ flowchart TD
   level only for each access (`OtherLevels`, `LevelSlots` in `soulshale-command-exec`), from
   the same `IdleWorlds` cells: the events a command fires reach every level it does not use at
   that moment. Console and RCON commands and world tasks between the ticks run the same way.
-  A world already in use (a command's access, `execute in`'s level and the one it left, a
-  hand-off) is not handed out again; a call into it is refused at once (`Reentrant`), as the
-  server thread owns all worlds there. Other threads' calls are served at each phase boundary
-  for every world and between ticks.
+  The level `execute in` left answers the plugin calls of the events its commands fire in the
+  other world (`CommandFrame::lend_left_level`, a view of the whole level without its ports,
+  as the commands it runs there use it) whenever no command uses it. A world already in use (a
+  command's access, `execute in`'s level, a hand-off) is not handed out again; a call into it
+  is refused at once (`Reentrant`), as the server thread owns all worlds there. Global phases
+  do the same: a remote menu's tick (`LentWorlds::tick_menus`) leaves the worlds it does not
+  use idle and its storage's world idle while the menu closes, and a world a global callback
+  opens fires its first events while the server thread holds the lent worlds. Other threads'
+  calls are served at each phase boundary for every world and between ticks.
 
 ```mermaid
 sequenceDiagram

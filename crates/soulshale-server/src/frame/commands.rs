@@ -77,6 +77,15 @@ impl CommandFrame for Frame {
         ServerWorld::load_moved(level, nbt);
     }
 
+    fn lend_left_level(
+        &self,
+        world: WorldId,
+        level: &std::cell::RefCell<&mut Level>,
+        f: &mut dyn FnMut(),
+    ) {
+        crate::world::idle::with_left_level(world.index(), level, f);
+    }
+
     fn english(&self, text: &Component) -> String {
         self.global.edge.english(text)
     }

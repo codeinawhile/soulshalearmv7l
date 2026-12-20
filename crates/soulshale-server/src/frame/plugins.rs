@@ -171,6 +171,15 @@ impl PluginFrame for Frame {
         .is_some()
     }
 
+    fn with_left_level(&self, world: WorldId, f: &mut dyn FnMut(&mut Level)) -> bool {
+        let time = self.global.world.level.game_time();
+        crate::world::idle::left_level(world.index(), |level| {
+            level.set_game_time(time);
+            f(level);
+        })
+        .is_some()
+    }
+
     fn hold_idle_worlds(&self, f: &mut dyn FnMut()) {
         let time = self.global.world.level.game_time();
         let held = crate::world::idle::with_idle_worlds(|mut worlds| {
