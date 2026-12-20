@@ -73,12 +73,23 @@ lane() {
 }
 # step <command>...: runs one command of a lane; the lane fails when any step failed (no step
 # stops the lane: every failure shows in one run). 75 stays 75 unless a check failed too.
+# A command (not a function of this script) that runs longer than TRAIN_STEP_TIMEOUT seconds
+# (default 2400) is stopped with everything it started and fails the lane: a test that hangs
+# where no harness times it (cargo test) ends the train with its name in the log instead of
+# holding every landing behind it.
+step_timeout=${TRAIN_STEP_TIMEOUT:-2400}
 step() {
-    local rc
+    local rc t=$SECONDS
     echo "== $*"
-    "$@"
+    if [ "$(type -t "$1")" = function ]; then
+        "$@"
+    else
+        timeout -k 30 "$step_timeout" "$@"
+    fi
     rc=$?
     [ $rc = 0 ] && return 0
+    [ $((SECONDS - t)) -ge "$step_timeout" ] \
+        && echo "!! step stopped after $step_timeout s (TRAIN_STEP_TIMEOUT), a test may hang: $*"
     echo "!! step failed (exit $rc): $*"
     if [ $rc = 75 ]; then
         [ "${lane_status:-0}" = 0 ] && lane_status=75
@@ -116,7 +127,9 @@ tests_lane() {
     local worlds=$!
     step cargo nextest run "${opt[@]}" --profile ci --no-tests=warn
     step cargo test "${opt[@]}" --doc
-    step cargo test "${opt[@]}" --benches
+    # Only the [[bench]] targets, as in ci.yml: --benches would run every library's unit tests
+    # a second time, in one process and with no time limit.
+    step cargo test "${opt[@]}" --bench '*'
     wait $worlds || { cat "$logs/worlds.log"; echo "!! the Vanilla worlds could not be generated"; }
     step light
     return $lane_status
