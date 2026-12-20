@@ -220,6 +220,12 @@ pub(crate) fn read_on_owner(
 
 /// [`read_on_owner`] once the context's own world did not answer.
 fn read_elsewhere(ctx: &mut CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>) -> Result<()> {
+    if ctx.world.is_none() && ctx.worlds.is_some() {
+        // The context holds every world: it lends the subject's at once, so nothing is asked
+        // of the peers or the last tick and no read waits to be timed.
+        let result = lent(ctx, subject, |w| f(w));
+        return or_published(ctx, subject, f, result);
+    }
     let handed = ctx.handed_worlds();
     if let Some(world) = ctx.world.as_deref_mut() {
         let mut result = None;
@@ -241,8 +247,7 @@ fn read_elsewhere(ctx: &mut CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>
             Some(result) => return result,
             None => {}
         }
-    }
-    if ctx.world.is_none() && ctx.worlds.is_none() {
+    } else {
         // An event without a world, inside a use that has the other worlds (a global phase).
         let mut result = None;
         crate::context::visit_peer(subject, &mut |other| {
@@ -255,12 +260,19 @@ fn read_elsewhere(ctx: &mut CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>
         }
     }
     let since = now();
-    let result = if ctx.world.is_none() && ctx.worlds.is_some() {
-        lent(ctx, subject, |w| f(w))
-    } else {
-        handover(ctx, subject, false, |w, _| f(w))
-    };
+    let result = handover(ctx, subject, false, |w, _| f(w));
     waited(ctx, subject, since);
+    or_published(ctx, subject, f, result)
+}
+
+/// The `result` of a read its owner could not make (`WRONG_OWNER`), answered from the player's
+/// last tick or what the subject's world publishes when they can.
+fn or_published(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
+    f: &mut Call<'_>,
+    result: Result<()>,
+) -> Result<()> {
     match result {
         Err(e) if e.code == status::WRONG_OWNER => last_tick(ctx, subject, f)
             .or_else(|| published(ctx, subject, f))
