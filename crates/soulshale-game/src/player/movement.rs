@@ -301,8 +301,11 @@ impl Movement {
         self.dropped_position_ticks = 0;
         self.changing_dimension = true;
         // Paper's `restartClientLoadTimerAfterRespawn` here: plugins hear of the client
-        // loading the new world again.
+        // loading the new world again, and the wait for a respawn ends. A player a plugin
+        // healed after death (its respawn request is refused while alive) gets its inputs
+        // back; without plugins only a dead player waits, and it sends none before respawning.
         self.load_event_timeout = CLIENT_LOADED_TIMEOUT;
+        self.waiting_for_respawn = false;
     }
 
     /// The player is a new one (`PlayerList.respawn`): not changing dimension.

@@ -581,6 +581,20 @@ fn dimension_change_restarts_only_the_plugins_wait_for_the_client() {
     assert_eq!(movement.take_loaded_event(), None);
 }
 
+/// A plugin heals a dead player before its respawn request arrives: the request is refused
+/// and the player waits for a respawn (no use, input or attack) until a change of dimension
+/// ends the wait, as in Paper.
+#[test]
+fn dimension_change_ends_the_wait_for_a_respawn() {
+    let (mut movement, _) = start();
+    movement.mark_client_unloaded();
+    assert!(!movement.has_client_loaded());
+    movement.tick_client_load_timeout();
+    assert!(!movement.has_client_loaded());
+    movement.start_changing_dimension();
+    assert!(movement.has_client_loaded());
+}
+
 fn start_body() -> Body {
     start().1
 }
