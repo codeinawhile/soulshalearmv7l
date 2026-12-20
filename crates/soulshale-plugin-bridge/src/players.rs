@@ -255,7 +255,7 @@ impl PlayersGlobal for Services {
             .running()
             .ok_or_else(|| Error::not_found("the player is not online"))?;
         let (world, game_mode, latency) =
-            self.with_entry(player, |p| (p.world, p.info.game_mode, p.info.latency))?;
+            self.with_entry(player, |p| (p.world, p.info.game_mode, p.latency_ms()))?;
         Ok(PlayerInfo {
             size: soulshale_abi::size_of::<PlayerInfo>(),
             world: super::owners::handle_of(&*global, u32::from(world.0))
