@@ -760,6 +760,23 @@ rules! {
                 range = [0, 1_048_576], restart = true, vanilla = 16_384;
             /// Threads of the Bedrock frontend.
             threads: u16 = "threads", Performance, range = [1, 64], restart = true, vanilla = 2;
+            /// Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients
+            /// on the same network under "Friends → LAN Games": answer NetherNet LAN discovery
+            /// on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is
+            /// verified as usual; joins through the list from private addresses (RFC 1918, IPv6
+            /// unique local and link-local) may come without one even with `online-mode`, and
+            /// such players get the offline UUID of their name instead of their XUID's (whitelist
+            /// and bans still apply). Anyone on the network can claim any name that way: never
+            /// forward the discovery port from the internet. Broadcasts do not cross Docker's
+            /// default bridge network: give the container its own address (macvlan) or the host
+            /// network. Off: the port is not bound.
+            lan_discovery: bool = "lan-discovery", Security, restart = true, vanilla = false;
+            /// Address and port of LAN discovery (`address:port`, or an address for port 7551).
+            /// Clients ask on port 7551 by broadcast, which a socket bound to one address does
+            /// not receive on Linux: several servers on one host need their own network
+            /// namespace each (Docker macvlan).
+            lan_discovery_bind: String = "lan-discovery-bind", Setting, restart = true,
+                vanilla = String::from("0.0.0.0:7551");
         }
         /// Play with friends without port forwarding (`/soulshale tunnel`): the server connects
         /// outward to a relay, and players join the address the relay gives it. Off costs

@@ -717,6 +717,7 @@ fn start_bedrock(
         identity_file: Some("bedrock-identity.key".into()),
         language,
         log_ips: p.log_ips,
+        lan_discovery: lan_discovery(b.lan_discovery, &b.lan_discovery_bind),
         ..soulshale_bedrock::BedrockConfig::default()
     };
     let frontend = soulshale_bedrock::Frontend::start_inherited(
@@ -729,6 +730,25 @@ fn start_bedrock(
     )
     .map_err(|e| StartError::Io(format!("cannot listen on UDP {bind} for Bedrock: {e}")))?;
     Ok((frontend, status))
+}
+
+/// `bedrock.lan-discovery-bind` when `bedrock.lan-discovery` is on (an address alone means port
+/// 7551); a warning and off for an invalid one.
+fn lan_discovery(on: bool, bind: &str) -> Option<std::net::SocketAddr> {
+    if !on {
+        return None;
+    }
+    let bind = bind.trim();
+    let parsed = bind.parse().ok().or_else(|| {
+        let ip: std::net::IpAddr = bind.trim_matches(['[', ']']).parse().ok()?;
+        Some(std::net::SocketAddr::new(ip, 7551))
+    });
+    if parsed.is_none() {
+        log::warn!(
+            "soulshale.toml bedrock.lan-discovery-bind: {bind:?} is not an address; LAN discovery is off"
+        );
+    }
+    parsed
 }
 
 /// `proxy.trusted-proxies`: the valid entries; a warning for each invalid one.

@@ -2884,6 +2884,26 @@
       "field_type": "text"
     },
     {
+      "name": "Bedrock: Lan Discovery",
+      "description": "Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients on the same network under \"Friends → LAN Games\": answer NetherNet LAN discovery on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is verified as usual; joins through the list from private addresses (RFC 1918, IPv6 unique local and link-local) may come without one even with `online-mode`, and such players get the offline UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never forward the discovery port from the internet. Broadcasts do not cross Docker's default bridge network: give the container its own address (macvlan) or the host network. Off: the port is not bound. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: bedrock.lan-discovery.",
+      "env_variable": "SOULSHALE_BEDROCK__LAN_DISCOVERY",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Bedrock: Lan Discovery Bind",
+      "description": "Address and port of LAN discovery (`address:port`, or an address for port 7551). Clients ask on port 7551 by broadcast, which a socket bound to one address does not receive on Linux: several servers on one host need their own network namespace each (Docker macvlan). Empty: soulshale.toml decides, else the profile (balanced profile: 0.0.0.0:7551). soulshale.toml: bedrock.lan-discovery-bind.",
+      "env_variable": "SOULSHALE_BEDROCK__LAN_DISCOVERY_BIND",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
       "name": "Plugins: Enabled",
       "description": "Load the plugins in `plugins/`. default: soulshale.toml decides, else the profile (balanced profile: true). soulshale.toml: plugins.enabled.",
       "env_variable": "SOULSHALE_PLUGINS__ENABLED",

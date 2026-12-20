@@ -44,6 +44,7 @@ mod entity;
 pub mod forms;
 mod io;
 mod items;
+mod lan;
 mod login;
 mod names;
 mod nbt;
@@ -129,6 +130,8 @@ pub struct BedrockConfig {
     pub packet_dump: Option<std::path::PathBuf>,
     /// `log-ips`: client addresses in the log.
     pub log_ips: bool,
+    /// Where to answer NetherNet LAN discovery (`None`: off, nothing is bound).
+    pub lan_discovery: Option<SocketAddr>,
 }
 
 impl Default for BedrockConfig {
@@ -157,6 +160,7 @@ impl Default for BedrockConfig {
             language: Arc::default(),
             packet_dump: dump::dir_from_env(),
             log_ips: true,
+            lan_discovery: None,
         }
     }
 }
@@ -252,6 +256,8 @@ pub struct Frontend {
         tokio::task::AbortHandle,
         Option<soulshale_platform::net::blocking::TcpListener>,
     )>,
+    /// The LAN discovery task (`bedrock.lan-discovery`).
+    lan: Option<tokio::task::AbortHandle>,
 }
 
 impl std::fmt::Debug for Frontend {
@@ -397,6 +403,16 @@ impl Frontend {
             ));
             (task.abort_handle(), copy)
         });
+        let lan = shared.config.lan_discovery.map(|bind| {
+            runtime
+                .spawn(lan::run(
+                    bind,
+                    Arc::clone(&shared),
+                    Arc::clone(&hub),
+                    Arc::clone(&socket),
+                ))
+                .abort_handle()
+        });
         runtime.spawn(listen(
             Arc::clone(&socket),
             Arc::clone(&shared),
@@ -409,6 +425,7 @@ impl Frontend {
             shared,
             socket,
             signaling,
+            lan,
             local_addr,
             forms: Forms(forms),
         })
@@ -430,6 +447,10 @@ impl Frontend {
     /// the players' connection attempts wait meanwhile.
     pub fn hand_over(&self) -> Option<soulshale_net::handover::BedrockSockets> {
         self.shared.restarting.store(true, Ordering::Release);
+        // The next process binds the discovery port (it retries while this one lets it go).
+        if let Some(lan) = &self.lan {
+            lan.abort();
+        }
         let signaling = self.signaling.as_ref().and_then(|(task, copy)| {
             task.abort();
             copy.as_ref().and_then(|l| l.try_clone().ok())
