@@ -323,7 +323,7 @@ fn writes_the_level_cannot_make_wait_for_the_phase() {
     let mut level = level_with(&[(PIG, names::entity_type::PIG)]);
     let stacks = Stacks::default();
     let slots = crate::world_slots::WorldSlots::default();
-    let slot = slots.open(soulshale_server_state::WorldId(0), 0);
+    let slot = slots.open(soulshale_server_state::WorldId(0), "overworld", 0);
     slot.writes.push(
         Subject::Entity(Uuid::from_u128(PIG)),
         None,

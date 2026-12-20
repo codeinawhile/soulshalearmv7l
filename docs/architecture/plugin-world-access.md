@@ -5,15 +5,15 @@ Crates: `soulshale-plugin-host` (`api::route`, `api::write_behind`, `context`), 
 
 ## 1. The problem it solves
 
-Plugin code reaches worlds, entities and players on many paths. Today the host answers a call
-only when the calling context owns the subject *and* the hook site lent it writable. Everything
-else fails: `WRONG_OWNER` ("not allowed from this thread or task") or `WRONG_PHASE` (status 7,
-"not possible in this phase"). Paper allows almost all of these calls, so plugins break one by
+Plugin code reaches worlds, entities and players on many paths. Before this design the host
+answered a call only when the calling context owned the subject *and* the hook site lent it
+writable. Everything else failed: `WRONG_OWNER` ("not allowed from this thread or task") or `WRONG_PHASE` (status 7,
+"not possible in this phase"). Paper allows almost all of these calls, so plugins broke one by
 one (#1829, #1832, #1833, #1836, Emotecraft `getTrackedBy`).
 
 The hook sites before this design:
 
-| How the site lends the world | Sites (about) | Writes today |
+| How the site lends the world | Sites (about) | Writes before |
 |---|---|---|
 | Read-only `HookWorld` (block updates, redstone, scheduled ticks, explosions, pistons, entity tick events, many player actions, portals) | 180 | `WRONG_OWNER` |
 | No world at all (`HookWorld::NONE`, detached events: furnaces, brewing, beds, world load/save, pre-login, pings) | 35 | `WRONG_OWNER` |
@@ -241,14 +241,14 @@ microseconds.
   `onDisable` run on the exclusive owner with every world; shutdown disables plugins before the
   worlds unload, as Paper does.
 
-## 4. Every path: Paper, today, solution
+## 4. Every path: Paper, before, solution
 
-| Path | Paper | Soulshale today | Solution |
+| Path | Paper | Soulshale before | Solution |
 |---|---|---|---|
 | Event listeners, own world | Main thread, everything at once | L at ~45 sites, `WRONG_OWNER` at ~270 | L where lent, W everywhere else |
-| Event listeners, other world (also teleport) | At once | `WRONG_OWNER` (only player values readable); joint input lends all worlds | H; teleport as today (end of phase) with the target visible at once |
+| Event listeners, other world (also teleport) | At once | `WRONG_OWNER` (only player values readable); joint input lends all worlds | H; teleport as before (end of phase) with the target visible at once. With `parallel-dimensions = false` (the `vanilla` profile) a call from inside one world's tick into another world still answers `WRONG_OWNER`: the tick loop holds the idle worlds |
 | Netty threads: plugin decoders, packet listeners (ProtocolLib, PacketEvents), Emotecraft `getTrackedBy` | Racy live reads and writes, `AsyncCatcher` refusals | Status 7 (no context) | H from the network thread; R as Paper |
-| Bukkit plugin messages | Main thread | Joint input (all worlds) or own read view | All worlds: as today. Own view: W plus H |
+| Bukkit plugin messages | Main thread | Joint input (all worlds) or own read view | All worlds: as before. Own view: W plus H |
 | Async events (`AsyncChatEvent`, `AsyncPlayerChatEvent`, `AsyncPlayerPreLoginEvent`, tab complete) | Async thread, racy, `AsyncCatcher` refusals | Chat: joint input or own read view. Pre-login: login thread without a world | H (W on the own view); R as Paper |
 | Scheduler `runTask`, `runTaskTimer`, entity and region tasks | Main thread, everything | Exclusive between ticks (all worlds) or the world's owner | Unchanged (already exact); a cross-world call from a world task uses H |
 | `runTaskAsynchronously`, plugin threads and executors | Racy, `AsyncCatcher` refusals | `onWorldAndWait` for ~30 calls (up to 1 tick each), other calls refused | H for every call, R as Paper |
@@ -264,13 +264,13 @@ microseconds.
 | Hook kind (sweep rows) | Examples | Way |
 |---|---|---|
 | Block updates, redstone, scheduled ticks, pistons, explosions, game events (1, 2) | BlockRedstone, BlockPhysics, BlockPistonExtend, EntityExplode | W, applied after the scheduled tick or block event with its cascade; dispensing lends the level (L) |
-| Growth, spread, fade, fluid flow (3) | BlockGrow, BlockSpread, BlockFromTo | Chunk plugin data L as today; everything else W |
-| Hopper and container moves, clicks, drags, crafts (4, 14) | InventoryMoveItem, InventoryClick | L as today |
+| Growth, spread, fade, fluid flow (3) | BlockGrow, BlockSpread, BlockFromTo | Chunk plugin data L as before; everything else W |
+| Hopper and container moves, clicks, drags, crafts (4, 14) | InventoryMoveItem, InventoryClick | L as before |
 | Entity tick events (7, 8, 9, 11, 12) | EntityDamage, EntityTarget, ProjectileHit, EntityChangeBlock, EntityDeath, VehicleEnter, EntitySpawn | W after the entity's tick; L where entities are lent (`Split`, `event_entities`: death drops, vehicle enter and exit, item pickup of mobs and players) |
 | Player actions in packets (13, 15, 16) | PlayerInteract(Entity), BlockPlace, BlockBreak, PrepareAnvil, InventoryOpen | L where lent (interaction with and attack on an entity lend the entities); W after the packet everywhere else |
 | Furnaces, brewing, beds (6, 18) | FurnaceSmelt, BrewingStand, PlayerBedEnter | W after the block entity or player step |
-| Portals, orbs, save (19) | EntityPortal, PlayerTeleport, WorldSave | W; travel itself as today |
-| Joint input, joins, chat, commands, plugin messages (20, 21, 22) | PlayerJoin, AsyncChatEvent, PlayerCommandPreprocess | L (all worlds) as today; own-view fallback W plus H |
+| Portals, orbs, save (19) | EntityPortal, PlayerTeleport, WorldSave | W; travel itself as before |
+| Joint input, joins, chat, commands, plugin messages (20, 21, 22) | PlayerJoin, AsyncChatEvent, PlayerCommandPreprocess | L (all worlds) as before; own-view fallback W plus H |
 | Detached and global events (17, 23) | WorldLoad, WeatherChange, ServerListPing, AsyncPlayerPreLogin | H (between ticks: immediate) |
 | Tracking (PlayerTrackEntityEvent, untrack) | #1832 | W after the tracking step, others H |
 | Network-thread plugin code (no event) | Emotecraft decoder, packet listeners | H |
