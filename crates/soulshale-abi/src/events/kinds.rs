@@ -816,6 +816,16 @@ decl! {
             /// only, which delivers each entry to all the plugin's stages; its later handlers get
             /// no batch, as if the first had taken the rest (`events.take_stages`).
             BATCH_ONCE = 16,
+            /// Since 1.42. The handler runs only where it may take the rest of its dispatch (no
+            /// other plugin's handler comes after it, as for `events.take_stages`) and takes it
+            /// at once: no handler after it runs, without a call to `take_stages`. Elsewhere the
+            /// host skips it. For a plugin subscribed once per priority: with a [`NOT_SOLE`]
+            /// handler at its first priority, exactly one of the two runs, and this one knows
+            /// that it runs every stage. Not with [`IGNORE_CANCELLED`], [`NOT_SOLE`] or [`BATCH`].
+            SOLE = 32,
+            /// Since 1.42. The handler runs only where a [`SOLE`] one would not: another plugin's
+            /// handler comes after it. Not with [`SOLE`].
+            NOT_SOLE = 64,
         }
     }
     structs {
