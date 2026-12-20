@@ -186,7 +186,7 @@ pub struct SpawnInput<'a> {
     /// Non-spectator players with their position.
     pub players: &'a [(EntityId, Vec3)],
     pub spawn_point: Option<BlockPos>,
-    /// `spawnEnemies`: monsters may spawn (difficulty and `spawn_monsters`).
+    /// `spawnEnemies`: the `spawn_monsters` game rule (`isSpawningMonsters`, no difficulty check).
     pub spawn_enemies: bool,
     pub difficulty: Difficulty,
     pub env: Environment,
