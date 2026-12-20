@@ -222,7 +222,7 @@ fn settle(
         level,
         global: &global.parts(),
         world,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     };
     crate::progress::settle_player(global, &mut env, dimension, player);
 }

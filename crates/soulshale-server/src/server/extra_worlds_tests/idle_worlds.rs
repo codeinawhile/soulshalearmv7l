@@ -159,7 +159,11 @@ fn a_console_command_event_reaches_the_other_worlds_before_the_command_takes_the
                 assert!(whole && w.handle().index == 1);
             });
             let mut levels = 0;
-            others.with_levels(&mut |l| levels = l.iter().flatten().count());
+            others.with_levels(&mut |l| {
+                levels = (0..l.world_count())
+                    .filter(|&i| l.level(i).is_some())
+                    .count();
+            });
             *into.lock().expect("seen") = Some((event, levels));
         });
         let seen = seen.lock().expect("seen").take();
@@ -168,4 +172,115 @@ fn a_console_command_event_reaches_the_other_worlds_before_the_command_takes_the
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+/// A console `tp` fires the player's teleport event while the command runs, which borrows the
+/// other worlds' levels only for each access: a listener reads another world at once, also
+/// the world the player goes to (`execute in`, the event before the move, as on Paper).
+#[test]
+fn a_teleport_listener_of_a_console_command_reads_the_other_worlds() {
+    use soulshale_game::hooks::{Event, EventKind, GameHooks, HookWorld};
+    use soulshale_handover::Refused;
+    use soulshale_plugin_host::Handover;
+    use std::sync::{Arc, Mutex};
+
+    struct Listener(crate::plugins::Services, Mutex<Vec<Result<u32, Refused>>>);
+
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::PlayerTeleport
+        }
+
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            if event.kind != EventKind::PlayerTeleport {
+                return;
+            }
+            // The Nether: the destination of the second command, another world for both.
+            let mut index = None;
+            let read = self
+                .0
+                .with_world(1, false, &mut |w, _| index = Some(w.handle().index));
+            let read = read.and_then(|()| index.ok_or(Refused::Closed));
+            self.1.lock().expect("reads").push(read);
+        }
+    }
+
+    let (dir, mut server) = start("teleport-listener", "");
+    let global = server.global.clone();
+    // The worlds' plugin slots, which only exist with plugins: their hooks own them.
+    let _hooks: Vec<_> = (0..3)
+        .map(|i| crate::plugins::world_hooks(&global, WorldId(i)))
+        .collect();
+    let uuid = 0x1846;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let listener = Arc::new(Listener(server.services(), Mutex::default()));
+    {
+        let Worlds::Sequential(worlds) = &mut server.worlds else {
+            unreachable!("sequential test server")
+        };
+        let level = worlds[0].as_mut().expect("the overworld").level_mut();
+        level.set_hooks(listener.clone());
+    }
+    for command in [
+        "tp Traveller 2 100 2",
+        "execute in minecraft:the_nether run tp Traveller 0 100 0",
+    ] {
+        server.handle().console(command.to_owned());
+        server.step_once();
+        server.step_once();
+    }
+    let reads = std::mem::take(&mut *listener.1.lock().expect("reads"));
+    assert_eq!(reads, vec![Ok(1), Ok(1)]);
+    assert_eq!(
+        server
+            .global
+            .roster
+            .players
+            .world_of(crate::player_list::Uuid(uuid)),
+        Some(WorldId(1)),
+        "the player went to the Nether"
+    );
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A plugin call into a level a command uses at that moment is refused as a call into the
+/// thread's own world in use (`Reentrant`): the level is never lent twice. Once the command's
+/// access ends, the same call reaches it.
+#[test]
+fn a_plugin_call_into_a_level_a_command_uses_is_refused() {
+    use soulshale_handover::Refused;
+    use soulshale_plugin_host::Handover;
+    use std::sync::{Arc, Mutex};
+
+    let (dir, mut server) = start("level-in-use", "");
+    server.step_once();
+    let global = server.global.clone();
+    let _hooks: Vec<_> = (0..3)
+        .map(|i| crate::plugins::world_hooks(&global, WorldId(i)))
+        .collect();
+    let services = server.services();
+    let seen = Arc::new(Mutex::new(None));
+    let into = Arc::clone(&seen);
+    server.run_on_overworld(move |_overworld, others| {
+        let mut calls = Vec::new();
+        others.with_levels(&mut |levels| {
+            let used = levels.level(1);
+            assert!(used.is_some(), "the Nether is at hand");
+            assert!(
+                levels.level(1).is_none(),
+                "a level in use is not lent again"
+            );
+            calls.push(services.with_world(1, false, &mut |_, _| {}));
+            drop(used);
+            calls.push(services.with_world(1, false, &mut |_, _| {}));
+        });
+        *into.lock().expect("seen") = Some(calls);
+    });
+    let seen = seen.lock().expect("seen").take();
+    assert_eq!(seen, Some(vec![Err(Refused::Reentrant), Ok(())]));
+    server.step_once();
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }

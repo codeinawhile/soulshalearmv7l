@@ -477,6 +477,37 @@ fn a_generator_read_of_a_world_waiting_for_its_chunk_is_answered_from_what_it_pu
     assert_eq!(plugin.gate.generator.load(Ordering::Relaxed), 1);
 }
 
+/// A callback that wrote into a world (through a handover) reads it again while the owner
+/// waits for this plugin's lock: what the world publishes is updated by the writes themselves
+/// (its spawn), so it still answers the read.
+#[test]
+fn a_read_after_a_write_into_a_world_waiting_for_the_lock_is_answered_from_what_it_published() {
+    let mut server = Server::default();
+    server.slots.push((OTHER.index, Slot::new("other")));
+    let (_host, plugin, server) = host_with(server);
+    let holder = thread_token();
+    let free = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (owned, owns) = std::sync::mpsc::channel();
+        let (server, free) = (&server, &free);
+        scope.spawn(move || {
+            let _owned = server.slots[0].1.own();
+            owned.send(()).expect("send");
+            owner_wait_for(Wait::PluginLock, Some(holder), || {
+                free.load(Ordering::Acquire).then_some(())
+            });
+        });
+        owns.recv().expect("owned");
+        let mut ctx = CallCtx::new(None, &plugin);
+        ctx.hand_into(OTHER.index);
+        let read = read_on_owner(&mut ctx, &Subject::World(OTHER), |_| Ok(()));
+        free.store(true, Ordering::Release);
+        assert!(read.is_ok(), "{read:?}");
+    });
+    assert_eq!(server.published.load(Ordering::Relaxed), 1);
+    assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 1);
+}
+
 /// A write that waits in a world's queue and changes nothing when it applies.
 #[allow(
     clippy::unnecessary_wraps,

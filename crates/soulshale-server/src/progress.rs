@@ -376,7 +376,7 @@ pub(crate) fn tick(
         level,
         global: &global.parts(),
         world,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     };
     // `PlayerAdvancements.award`: the rewards and the announcement of what completed
     // ([`flush`] sends the progress at the end of `ServerPlayer.tick`).
@@ -511,7 +511,7 @@ pub(crate) fn tick_location(
         level,
         global: &global.parts(),
         world,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     };
     for &id in &due {
         let completed = env

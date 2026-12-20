@@ -151,7 +151,7 @@ impl ServerWorld {
             level: &mut self.level,
             global: &ctx.global.parts(),
             world: self.id,
-            others: Vec::new(),
+            others: soulshale_command_exec::OtherLevels::none(),
         });
     }
 
@@ -475,7 +475,7 @@ impl ServerWorld {
                 level: &mut self.level,
                 global: &ctx.global.parts(),
                 world: self.id,
-                others: Vec::new(),
+                others: soulshale_command_exec::OtherLevels::none(),
             });
             self.mobs.apply_magic_hurts(
                 &mut self.level,

@@ -157,7 +157,12 @@ pub(crate) fn read_on_owner(
     let handed = ctx.handed_worlds();
     if let Some(world) = ctx.world.as_deref_mut() {
         if world.owns(subject) {
-            return f(world);
+            // What the view cannot make, its world's owner can (a callback of another thread
+            // than the owner's, such as a plugin message's on the network thread).
+            match f(world) {
+                Err(e) if e.code == status::UNSUPPORTED => {}
+                result => return result,
+            }
         }
         let mut result = None;
         crate::context::visit_peer(subject, &mut |other| {
@@ -200,7 +205,7 @@ pub(crate) fn read_on_owner(
     waited(ctx, subject, since);
     match result {
         Err(e) if e.code == status::WRONG_OWNER => last_tick(ctx, subject, &mut f)
-            .or_else(|| published(ctx, subject, handed, &mut f))
+            .or_else(|| published(ctx, subject, &mut f))
             .unwrap_or(Err(e)),
         result => result,
     }
@@ -208,17 +213,13 @@ pub(crate) fn read_on_owner(
 
 /// What the subject's world publishes for every thread ([`crate::Handover::published`]): the
 /// answer of a read its owner could not lend the world for. `None` when it publishes nothing
-/// that answers the read, or when the context wrote into that world (its later reads must see
-/// the write).
+/// that answers the read. A write into the world updates what it publishes as it applies (the
+/// spawn's shared cells), so the answer also holds after this callback wrote into the world.
 fn published(
     ctx: &CallCtx<'_, '_>,
     subject: &Subject,
-    handed: crate::context::Handed,
     f: &mut impl FnMut(&mut dyn World) -> Result<()>,
 ) -> Option<Result<()>> {
-    if index_of(subject).is_some_and(|index| handed.contains(index)) {
-        return None;
-    }
     let (inner, _) = crate::Inner::resolve(ctx.plugin.abi_id)?;
     let server = inner.server()?;
     let mut result = None;

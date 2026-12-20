@@ -67,7 +67,7 @@ fn on_entity(
 ) -> bool {
     let global = env.global;
     let dimension = global.world.dimensions.name_or_overworld(target.world);
-    if let Some((level, id)) = env.target_level(target) {
+    if let Some((mut level, id)) = env.target_level(target) {
         f(&mut level.entities, id, global, dimension);
         return true;
     }
@@ -268,7 +268,7 @@ fn effect_give(
             // The source's entity id only holds in its own world.
             let by = by.filter(|_| target.world == home);
             for instance in &instances {
-                let changed = if let Some((level, id)) = env.target_level(target) {
+                let changed = if let Some((mut level, id)) = env.target_level(target) {
                     add_queued_from(
                         level_data.as_deref(),
                         &mut level.entities,
@@ -338,7 +338,7 @@ fn remove_effects(
 /// `removeEffects`/`removeAllEffects` on one target (`only`: one effect, else all); whether it
 /// had it.
 fn clear_on(env: &mut Env<'_>, target: &Target, only: Option<MobEffect>) -> bool {
-    if let Some((level, id)) = env.target_level(target) {
+    if let Some((mut level, id)) = env.target_level(target) {
         remove_effects(&mut level.entities, id, only)
     } else {
         on_entity(env, target, move |entities, id, _, _| {
@@ -673,9 +673,9 @@ pub fn on_level(
     + 'static,
 ) {
     let (global, frame) = (env.global, env.frame);
-    if let Some(level) = env.level_of(world) {
+    if let Some(mut level) = env.level_of(world) {
         let dimension = global.world.dimensions.name_or_overworld(world);
-        f(level, global, frame, dimension);
+        f(&mut level, global, frame, dimension);
         return;
     }
     frame.run_in_world(world, move |w| {

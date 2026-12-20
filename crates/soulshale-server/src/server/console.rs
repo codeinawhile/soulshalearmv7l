@@ -84,6 +84,9 @@ impl Server {
         };
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {
+                // A plugin call into a level the command uses is refused at once, not posted
+                // to an owner nobody is.
+                let _owned = crate::plugins::own_worlds(&global, worlds.iter().flatten());
                 if let Some((Some(overworld), rest)) = worlds.split_first_mut() {
                     let others = crate::world::idle::IdleWorlds::of(
                         std::iter::once(None).chain(rest.iter_mut().map(Option::as_mut)),

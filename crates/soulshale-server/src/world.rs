@@ -1328,13 +1328,19 @@ impl<'a> TickContext<'a> {
         self
     }
 
-    /// Runs `f` with the levels of the other worlds by world index, with `None` at this
-    /// world's index, when they are at hand (sequential mode); with none otherwise. They run
-    /// on the overworld's time (`DerivedLevelData`), also those that tick after this one.
-    pub(crate) fn with_other_levels<R>(&self, f: impl FnOnce(Vec<Option<&mut Level>>) -> R) -> R {
+    /// Runs `f` with the levels of the other worlds by world index, each lent for one access
+    /// at a time, when they are at hand (sequential mode); with none otherwise. They run on
+    /// the overworld's time (`DerivedLevelData`), also those that tick after this one.
+    pub(crate) fn with_other_levels<R>(
+        &self,
+        f: impl FnOnce(soulshale_command_exec::OtherLevels<'_>) -> R,
+    ) -> R {
         match self.others {
-            Some(others) => others.with_levels(self.global.world.level.game_time(), f),
-            None => f(Vec::new()),
+            Some(others) => f(soulshale_command_exec::OtherLevels::new(&LentOthers(
+                others,
+                self.global,
+            ))),
+            None => f(soulshale_command_exec::OtherLevels::none()),
         }
     }
 
@@ -1395,13 +1401,27 @@ impl<'a> TickContext<'a> {
     }
 }
 
-/// The other worlds' levels as command blocks and the console reach them: lent for one
-/// command at a time.
+/// The other worlds' levels as commands, command blocks and the console reach them: each lent
+/// for one access at a time, on the overworld's time.
 pub(crate) struct LentOthers<'i, 'a>(pub(crate) &'i idle::IdleWorlds<'a>, pub(crate) &'i Global);
 
 impl soulshale_command_exec::LevelSource for LentOthers<'_, '_> {
     fn with_levels(&self, f: &mut dyn FnMut(soulshale_command_exec::OtherLevels<'_>)) {
-        self.0.with_levels(self.1.world.level.game_time(), f);
+        f(soulshale_command_exec::OtherLevels::new(self));
+    }
+}
+
+impl soulshale_command_exec::LevelSlots for LentOthers<'_, '_> {
+    fn has(&self, index: usize) -> bool {
+        self.0.has(index)
+    }
+
+    fn level(&self, index: usize) -> Option<std::cell::RefMut<'_, Level>> {
+        self.0.level(index, self.1.world.level.game_time())
+    }
+
+    fn world_count(&self) -> usize {
+        self.0.len()
     }
 }
 
