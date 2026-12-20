@@ -272,6 +272,7 @@ impl PluginGenerator {
                         min,
                         max,
                         axes: u8::try_from(density.axes()).unwrap_or(0b111),
+                        wraps: density.wraps(),
                         source: Arc::new(DensityFromPlugin(density)),
                     }
                 })

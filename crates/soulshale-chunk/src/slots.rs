@@ -912,6 +912,10 @@ pub struct PluginDensity {
     pub max: f32,
     /// The axes its value depends on: bit 1 X, 2 Y, 4 Z.
     pub axes: u8,
+    /// Whether it wraps what it replaces: its source gets the replaced function's values at
+    /// the points it samples and returns its own. Its values then lie within its bounds or the
+    /// replaced function's, and depend on the axes of both.
+    pub wraps: bool,
     /// Computes its values.
     pub source: Arc<dyn DensitySource>,
 }
@@ -920,8 +924,9 @@ pub struct PluginDensity {
 pub trait DensitySource: Send + Sync + std::fmt::Debug {
     /// Writes the values at `count` points per axis (X, Y, Z) from the block `min` in steps of
     /// `step` blocks to `out`, Y fastest, then X, then Z. Each value is a pure function of its
-    /// position. When the plugin fails, `out` holds anything and its world's generator fails
-    /// ([`ChunkGenerator::failed`]).
+    /// position (and, when it wraps ([`PluginDensity::wraps`]), of the replaced function's
+    /// value there, which `out` holds on entry). When the plugin fails, `out` holds anything
+    /// and its world's generator fails ([`ChunkGenerator::failed`]).
     fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]);
 }
 

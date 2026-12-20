@@ -122,8 +122,10 @@ decl! {
         pub type DensityDestroyFn = unsafe extern "C" fn(instance: *mut c_void);
         /// Since 1.8. Writes the values of a density function instance at the points of `grid`
         /// to `out` (one per point, in the grid's order). Each value is a pure function of the
-        /// position: the same point gives the same value in every call. Called from many world
-        /// generation threads at once; the grid and `out` are valid only during the call.
+        /// position: the same point gives the same value in every call. Since 1.13, an instance
+        /// that wraps what it replaces ([`density_flag::WRAP`]) finds the replaced function's
+        /// values at the points in `out` and its value may depend on them too. Called from many
+        /// world generation threads at once; the grid and `out` are valid only during the call.
         pub type DensitySampleFn = unsafe extern "C" fn(
             instance: *mut c_void,
             grid: *const DensityGrid,
@@ -219,6 +221,16 @@ decl! {
             Y = 2,
             /// Block Z.
             Z = 4,
+        }
+        /// Since 1.13. Flags of [`DensityInstance::flags`].
+        pub mod density_flag: u32 {
+            /// The instance wraps the named density function it replaces: `sample` finds that
+            /// function's values at the grid's points in `out` and writes its own in their place
+            /// (returning them unchanged keeps the built-in terrain block for block). Its values
+            /// lie within [`DensityInstance::min`] and [`DensityInstance::max`] or the replaced
+            /// function's bounds, and depend on [`DensityInstance::axes`] and the replaced
+            /// function's axes.
+            WRAP = 1,
         }
     }
     structs {
@@ -398,6 +410,9 @@ decl! {
             /// The axes its value depends on ([`density_axis`] bits): along the others it is
             /// sampled once per column or plane.
             pub axes: u32,
+            /// Since 1.13. Bits of [`density_flag`] (0 set by the host). Records that end before
+            /// this field have none.
+            pub flags: u32,
         }
         /// Since 1.8. A regular grid of block positions: `count_x × count_y × count_z` points from
         /// (`min_x`, `min_y`, `min_z`) in steps of `step_x`, `step_y`, `step_z` blocks. Values are
@@ -481,7 +496,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 12), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 13), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

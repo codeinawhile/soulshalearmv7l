@@ -204,13 +204,15 @@ impl NoiseGeneratorSettings {
 
     /// Makes the generator sample a plugin's `densities` instead of the named functions they
     /// replace: a field of the noise router here, a `worldgen/density_function` entry of
-    /// `packs` wherever a function the generator compiles references it. An error for an
-    /// unknown router field or entry, a target given twice or invalid bounds.
+    /// `packs` wherever a function the generator compiles references it. A density that wraps
+    /// ([`PluginDensity::wraps`]) gets the replaced function's values. An error for an unknown
+    /// router field or entry, a target given twice or invalid bounds.
     pub fn replace_densities(
         &mut self,
         packs: &LoadedPacks,
         densities: &[PluginDensity],
     ) -> Result<(), Error> {
+        let mut parser = DensityParser::new(packs);
         for (i, density) in densities.iter().enumerate() {
             let err = |what: &str| {
                 Error::new(format!(
@@ -229,7 +231,13 @@ impl NoiseGeneratorSettings {
                 density.axes,
             )
             .ok_or_else(|| err("invalid bounds"))?;
-            let function = DensityFunction::external(external);
+            let replace = |replaced: &DensityFunction| {
+                if density.wraps {
+                    DensityFunction::wrapping(external.clone(), replaced.clone())
+                } else {
+                    DensityFunction::external(external.clone())
+                }
+            };
             let router = &mut self.router;
             let field = match density.target.as_str() {
                 "temperature" => &mut router.temperature,
@@ -245,12 +253,13 @@ impl NoiseGeneratorSettings {
                         .registry(names::registry::WORLDGEN_DENSITY_FUNCTION)
                         .and_then(|r| r.get(id))
                         .ok_or_else(|| err("no such density function"))?;
-                    self.replaced.push((id.to_owned(), function));
+                    let entry = parser.entry(id)?;
+                    self.replaced.push((id.to_owned(), replace(&entry)));
                     continue;
                 }
                 _ => return Err(err("no such noise router field")),
             };
-            *field = function;
+            *field = replace(field);
         }
         Ok(())
     }

@@ -90,6 +90,24 @@ slots::Generator::named("lands").densities().register(|world| {
 // }
 ```
 
+A density function can also wrap the function it replaces instead of computing it anew
+(`Density::new(f, min, max).wrapping()`, `soulshale.slots` 1.13): `sample` then finds the
+replaced function's values at the grid's points in `out` and writes its own in their place.
+Returning them unchanged keeps the built-in terrain block for block; taking the minimum with
+its own value carves (`minecraft:overworld/caves/entrances`), the maximum fills
+(`minecraft:overworld/caves/pillars`), a factor scales noodle or spaghetti caves where the
+generator wants more or fewer of them. `min` and `max` then bound only the values it writes in
+place of its input: the server widens them by the replaced function's bounds and adds that
+function's axes to its own.
+
+```rust
+slots::density_function("caverns", |world| {
+    Ok(Density::new(Caverns::new(world.seed()), -1.0, -1.0).wrapping())
+})?;
+// In Caverns::sample: out[i] = out[i].min(self.carve(point)) where a cavern lies.
+// In Lands::densities: ("minecraft:overworld/caves/entrances".into(), "lands:caverns".into())
+```
+
 ### Feature rules
 
 A generator that keeps the server's features step can change how often it places single

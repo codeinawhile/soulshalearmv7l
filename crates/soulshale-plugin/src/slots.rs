@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use soulshale_abi::slots::{
     DensityFunctionSpec, DensityInstance, GenBlockEntity, GenChunk, GenDensity, GenFeatureRule,
     GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec, PlayerDataWorld, PopulatorSpec,
-    density_axis, generator_flag, player_record,
+    density_axis, density_flag, generator_flag, player_record,
 };
 use soulshale_abi::{self as abi, BlockPos, Status, Uuid, status};
 
@@ -753,8 +753,9 @@ impl DensityGrid {
 pub trait DensityFunction: Send + Sync + 'static {
     /// Writes its values at the points of `grid` to `out` (`grid.len()` entries, in the grid's
     /// order). Each value must be a pure function of the position and lie within the bounds
-    /// of its [`Density`]. Called from many world generation threads at once; an error stops
-    /// the world's generation.
+    /// of its [`Density`]. A density that wraps ([`Density::wrapping`]) finds the values of
+    /// the function it replaces in `out` and writes its own in their place. Called from many
+    /// world generation threads at once; an error stops the world's generation.
     fn sample(&self, grid: &DensityGrid, out: &mut [f32]) -> Result<()>;
 }
 
@@ -770,6 +771,8 @@ pub struct Density {
     /// The axes its value depends on ([`density_axis`] bits): along the others it is sampled
     /// once per column or plane.
     pub axes: u32,
+    /// Whether it wraps the function it replaces ([`Self::wrapping`]).
+    pub wraps: bool,
 }
 
 impl std::fmt::Debug for Density {
@@ -778,6 +781,7 @@ impl std::fmt::Debug for Density {
             .field("min", &self.min)
             .field("max", &self.max)
             .field("axes", &self.axes)
+            .field("wraps", &self.wraps)
             .finish_non_exhaustive()
     }
 }
@@ -790,6 +794,7 @@ impl Density {
             min,
             max,
             axes: density_axis::X | density_axis::Y | density_axis::Z,
+            wraps: false,
         }
     }
 
@@ -797,6 +802,17 @@ impl Density {
     #[must_use]
     pub fn columns(mut self) -> Self {
         self.axes &= !density_axis::Y;
+        self
+    }
+
+    /// It wraps the named density function it replaces ([`density_flag::WRAP`]): `sample` finds
+    /// that function's values in `out` and writes its own in their place, for example the
+    /// minimum of the value and its own to carve. `min` and `max` then bound only the values
+    /// it writes in place of its input: the built-in generator widens them by the replaced
+    /// function's bounds, and adds that function's axes to [`Self::axes`].
+    #[must_use]
+    pub fn wrapping(mut self) -> Self {
+        self.wraps = true;
         self
     }
 }
@@ -828,10 +844,23 @@ pub fn density_function(
                 return status::INVALID_ARGUMENT;
             };
             match f(&GenWorldView { raw: world }) {
+                // Hosts before `soulshale.slots` 1.13 cannot wrap.
+                Ok(density)
+                    if density.wraps && (out.size as usize) < size_of::<DensityInstance>() =>
+                {
+                    raw::log(
+                        abi::log_level::ERROR,
+                        "the server cannot wrap density functions (soulshale.slots 1.13)",
+                    );
+                    status::UNSUPPORTED
+                }
                 Ok(density) => {
                     out.min = density.min;
                     out.max = density.max;
                     out.axes = density.axes;
+                    if density.wraps {
+                        out.flags |= density_flag::WRAP;
+                    }
                     out.instance = Box::into_raw(Box::new(density.function)).cast();
                     status::OK
                 }

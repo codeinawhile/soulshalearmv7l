@@ -7,6 +7,10 @@
 //! Seed 914, chunks -2..2 × -2..2 of the overworld, `minecraft:overworld/continents` (a column
 //! function: climate, offset, factor, jaggedness) and `minecraft:overworld/sloped_cheese` (the
 //! 3D terrain density inside the final density) replaced.
+//!
+//! Plugin functions that wrap what they replace (`soulshale.slots` 1.13) get the replaced
+//! function's values: wrappers that return them unchanged give Vanilla's terrain block for
+//! block, a wrapper that lowers the cave entrances carves.
 
 mod common;
 
@@ -107,9 +111,71 @@ fn vanilla_density(
         min: range.min().max(-1e6),
         max: range.max().min(1e6),
         axes: function.domain_axes(),
+        wraps: false,
         source: Arc::clone(&source) as Arc<dyn DensitySource>,
     };
     (density, source)
+}
+
+/// A "plugin" density function that wraps what it replaces: it returns its input, or the
+/// input's minimum with `carve`.
+#[derive(Debug)]
+struct Wrapper {
+    carve: Option<f32>,
+    /// Calls.
+    calls: AtomicUsize,
+}
+
+impl DensitySource for Wrapper {
+    fn sample(&self, _: [i32; 3], _: [i32; 3], _: [i32; 3], out: &mut [f32]) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(carve) = self.carve {
+            for v in out.iter_mut() {
+                *v = v.min(carve);
+            }
+        }
+    }
+}
+
+/// A plugin density function wrapping `target` (see [`Wrapper`]), and its source.
+fn wrapper(target: &str, carve: Option<f32>) -> (PluginDensity, Arc<Wrapper>) {
+    let source = Arc::new(Wrapper {
+        carve,
+        calls: AtomicUsize::new(0),
+    });
+    let value = carve.unwrap_or(0.0);
+    let density = PluginDensity {
+        target: target.to_owned(),
+        function: format!("test:wrap_{}", target.replace([':', '/'], "_")),
+        min: value,
+        max: value,
+        axes: 0,
+        wraps: true,
+        source: Arc::clone(&source) as Arc<dyn DensitySource>,
+    };
+    (density, source)
+}
+
+/// The blocks that differ between two terrains (the first 20) and the solid blocks of each.
+fn compare(expected: &[ProtoChunk], actual: &[ProtoChunk]) -> (Vec<String>, u64, u64) {
+    let mut differing = Vec::new();
+    let (mut solid_expected, mut solid_actual) = (0u64, 0u64);
+    for (e, a) in expected.iter().zip(actual) {
+        let pos = e.pos();
+        for x in pos.min_block_x()..pos.min_block_x() + 16 {
+            for z in pos.min_block_z()..pos.min_block_z() + 16 {
+                for y in -64..320 {
+                    let (want, got) = (e.block(x, y, z), a.block(x, y, z));
+                    solid_expected += u64::from(!want.is_air() && want.fluid_state().is_empty());
+                    solid_actual += u64::from(!got.is_air() && got.fluid_state().is_empty());
+                    if want != got && differing.len() < 20 {
+                        differing.push(format!("{x} {y} {z}: {want:?} / plugin {got:?}"));
+                    }
+                }
+            }
+        }
+    }
+    (differing, solid_expected, solid_actual)
 }
 
 /// The terrain of the area.
@@ -194,4 +260,47 @@ fn unknown_targets_are_refused() {
     }
     let twice = [density("continents"), density("continents")];
     assert!(generator(&twice).is_err(), "a target replaced twice");
+}
+
+#[test]
+fn wrappers_returning_their_input_give_vanilla_terrain() {
+    let vanilla = generator(&[]).expect("vanilla generator");
+    let wrapped: Vec<(PluginDensity, Arc<Wrapper>)> = [
+        "minecraft:overworld/caves/entrances",
+        "minecraft:overworld/caves/pillars",
+        "minecraft:overworld/caves/noodle",
+        "minecraft:overworld/caves/spaghetti_2d",
+        "final_density",
+    ]
+    .iter()
+    .map(|target| wrapper(target, None))
+    .collect();
+    let densities: Vec<PluginDensity> = wrapped.iter().map(|(d, _)| d.clone()).collect();
+    let plugin = generator(&densities).expect("plugin generator");
+    let (differing, solid, _) = compare(&terrain(&vanilla), &terrain(&plugin));
+    assert!(solid > 0, "the area has terrain");
+    for (density, source) in &wrapped {
+        assert!(
+            source.calls.load(Ordering::Relaxed) > 0,
+            "{} is sampled",
+            density.target
+        );
+    }
+    assert!(
+        differing.is_empty(),
+        "terrain with wrapping density functions differs (first 20):\n{}",
+        differing.join("\n")
+    );
+}
+
+#[test]
+fn a_wrapper_lowering_the_cave_entrances_carves() {
+    let vanilla = generator(&[]).expect("vanilla generator");
+    let (entrances, _) = wrapper("minecraft:overworld/caves/entrances", Some(-1.0));
+    let plugin = generator(&[entrances]).expect("plugin generator");
+    let (_, solid, carved) = compare(&terrain(&vanilla), &terrain(&plugin));
+    assert!(
+        carved * 2 < solid,
+        "{carved} solid blocks left of Vanilla's {solid}"
+    );
 }

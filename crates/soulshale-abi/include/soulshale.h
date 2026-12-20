@@ -974,8 +974,10 @@ typedef void (*SoulDensityDestroyFn)(void *instance);
 /**
  * Since 1.8. Writes the values of a density function instance at the points of `grid`
  * to `out` (one per point, in the grid's order). Each value is a pure function of the
- * position: the same point gives the same value in every call. Called from many world
- * generation threads at once; the grid and `out` are valid only during the call.
+ * position: the same point gives the same value in every call. Since 1.13, an instance
+ * that wraps what it replaces (`density_flag::WRAP`) finds the replaced function's
+ * values at the points in `out` and its value may depend on them too. Called from many
+ * world generation threads at once; the grid and `out` are valid only during the call.
  */
 typedef SoulStatus (*SoulDensitySampleFn)(void *instance, const SoulDensityGrid *grid, SoulItemsMut_f32 out);
 
@@ -10598,6 +10600,11 @@ struct SoulDensityInstance {
      * sampled once per column or plane.
      */
     uint32_t axes;
+    /**
+     * Since 1.13. Bits of `density_flag` (0 set by the host). Records that end before
+     * this field have none.
+     */
+    uint32_t flags;
 };
 
 /**
@@ -14813,7 +14820,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 12
+#define SOUL_SLOTS_MINOR 13
 struct SoulSlots {
     uint32_t size;
     uint16_t major;
@@ -17682,6 +17689,11 @@ struct SoulServices {
 #define SOUL_DENSITY_AXIS_X 1u
 #define SOUL_DENSITY_AXIS_Y 2u
 #define SOUL_DENSITY_AXIS_Z 4u
+
+/**
+ * Since 1.13. Flags of `DensityInstance::flags`.
+ */
+#define SOUL_DENSITY_FLAG_WRAP 1u
 
 /**
  * Limits of hosting.

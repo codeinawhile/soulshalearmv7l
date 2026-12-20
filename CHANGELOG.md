@@ -15,6 +15,9 @@ version shows its section.
   refuses it the same way. Worlds still tick in parallel.
 - After the server stops, plugins get "not found" for worlds and players and empty lists,
   like on Paper.
+- World generators can wrap the server's own density functions instead of replacing them:
+  a plugin density function gets the values of the function it replaces and can carve, fill
+  or scale the built-in caves without recomputing them (plugin ABI 1.13).
 
 ## 0.1.0-beta.35
 
