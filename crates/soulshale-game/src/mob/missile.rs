@@ -151,6 +151,7 @@ impl MissileData {
             life: 0,
             touching_water: false,
             fluid_tracked: false,
+            fall_distance: 0.0,
             has_been_shot: false,
             item: crate::state::cut::Tracked::new(ItemStack::default()),
             acceleration: 0.1,

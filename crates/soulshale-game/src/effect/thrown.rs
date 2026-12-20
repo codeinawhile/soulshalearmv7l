@@ -88,6 +88,7 @@ pub fn spawn_shot(
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
+            fall_distance: 0.0,
         })),
     );
     ents.launched(level, id, None).then_some(id)
@@ -166,6 +167,7 @@ pub fn throw(
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
+            fall_distance: 0.0,
         })),
     );
     if !ents.launched(level, id, Some(thrower)) {
@@ -234,7 +236,8 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
     v = v * f64::from(if in_water { 0.8_f32 } else { 0.99_f32 });
     // `ProjectileUtil.getHitResultOnMoveVector`.
     let to = pos + v;
-    let block_hit = physics::clip(t.level as &dyn Blocks, pos, to);
+    let falling = thrown_mut(t.ents, id).is_some_and(|p| p.fall_distance > 2.5);
+    let block_hit = physics::clip_projectile(t.level as &dyn Blocks, pos, to, falling);
     let end = block_hit.map_or(to, |(_, p)| p);
     let m = margin(tick_count);
     let area = aabb.expand_towards(v.x, v.y, v.z).inflate(1.0, 1.0, 1.0);
@@ -520,6 +523,7 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
         left_owner: tag.get_bool_or("LeftOwner", false),
         tick_count: 0,
         has_been_shot: tag.get_bool_or("HasBeenShot", false),
+        fall_distance: 0.0,
     }
 }
 

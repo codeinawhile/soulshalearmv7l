@@ -113,5 +113,7 @@ pub(crate) mod thrown {
         pub tick_count: i32,
         /// `hasBeenShot`: the `PROJECTILE_SHOOT` game event was posted.
         pub has_been_shot: bool,
+        /// `fallDistance` (`applyEffectsFromBlocks`, not saved).
+        pub fall_distance: f64,
     }
 }

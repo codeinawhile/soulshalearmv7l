@@ -611,6 +611,7 @@ impl ScenarioWorld for GameWorld {
                 left_owner: false,
                 tick_count: 0,
                 has_been_shot: false,
+                fall_distance: 0.0,
             })),
         );
         Ok(())
