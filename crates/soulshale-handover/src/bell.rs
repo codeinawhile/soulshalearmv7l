@@ -219,6 +219,9 @@ struct Watch {
     holder: Option<u64>,
     since: Option<Instant>,
     reported: bool,
+    /// What the thread waited for before this wait (an outer wait this one is nested in, as a
+    /// lend in a wait for a world): it shows in the wait chains again when this one ends.
+    outer: Option<Waiting>,
 }
 
 impl Watch {
@@ -227,6 +230,7 @@ impl Watch {
     /// it before this thread first sleeps.
     fn new(wait: Wait, target: Option<Target>, holder: Option<u64>) -> Watch {
         let bell = bell();
+        let outer = lock(&bell.waiting).clone();
         if target.is_some() || holder.is_some() {
             *lock(&bell.waiting) = Some(Waiting {
                 wait,
@@ -241,6 +245,7 @@ impl Watch {
             holder,
             since: None,
             reported: false,
+            outer,
         }
     }
 
@@ -266,11 +271,11 @@ impl Drop for Watch {
     fn drop(&mut self) {
         let Some(since) = self.since else {
             if self.target.is_some() || self.holder.is_some() {
-                *lock(&self.bell.waiting) = None;
+                *lock(&self.bell.waiting) = self.outer.take();
             }
             return;
         };
-        *lock(&self.bell.waiting) = None;
+        *lock(&self.bell.waiting) = self.outer.take();
         let waited = now().duration_since(since);
         if waited >= LOG_AFTER {
             log::debug!(

@@ -257,9 +257,25 @@ struct Frame {
     /// Whether it is the whole world, not a view of a step ([`Slot::hold`]).
     whole: bool,
     busy: Cell<bool>,
+    /// The request the world is lent to now ([`lend_to`]).
+    lent: RefCell<Option<Arc<Request>>>,
 }
 
-/// Clears [`Frame::busy`] when a use of the frame ends, also by a panic.
+impl Frame {
+    /// Whether this thread can lend the world soon without waiting for anyone: the frame is
+    /// free, or lent to a caller between its calls, whose lease the lender takes back when
+    /// another request waits ([`lend_to`]).
+    fn lends_soon(&self) -> bool {
+        !self.busy.get()
+            || self
+                .lent
+                .borrow()
+                .as_ref()
+                .is_some_and(|request| lease_state(request.lease.load(Ordering::Acquire)) == IDLE)
+    }
+}
+
+/// Clears [`Frame::busy`] (and [`Frame::lent`]) when a use of the frame ends, also by a panic.
 struct Busy<'a>(&'a Frame);
 
 impl<'a> Busy<'a> {
@@ -267,11 +283,18 @@ impl<'a> Busy<'a> {
         frame.busy.set(true);
         Busy(frame)
     }
+
+    /// [`Busy::set`] for a lend of the frame's world to `request`.
+    fn lend(frame: &'a Frame, request: &Arc<Request>) -> Busy<'a> {
+        *frame.lent.borrow_mut() = Some(Arc::clone(request));
+        Busy::set(frame)
+    }
 }
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
         self.0.busy.set(false);
+        self.0.lent.borrow_mut().take();
     }
 }
 
@@ -365,7 +388,7 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
         let lends = held(&core).and_then(|frame| {
             // SAFETY: a registered frame is alive (module docs, point 1).
             let frame = unsafe { &*frame };
-            (!frame.busy.get()).then_some(frame.whole)
+            frame.lends_soon().then_some(frame.whole)
         });
         if lends == Some(true) {
             continue;
@@ -413,8 +436,8 @@ fn serve_frame(frame: &Frame) -> bool {
 
 /// Lends the frame's world to `request` and waits until the lease ends, serving this
 /// thread's other holds meanwhile.
-fn lend_to(frame: &Frame, request: &Request) {
-    let _busy = Busy::set(frame);
+fn lend_to(frame: &Frame, request: &Arc<Request>) {
+    let _busy = Busy::lend(frame, request);
     let me = bell::bell();
     let _lending = Lending::start(&me);
     *lock(&request.lender) = Some(Arc::clone(&me));
@@ -630,6 +653,7 @@ impl<L: Lend> Slot<L> {
             world: (&raw mut world).cast(),
             whole,
             busy: Cell::new(false),
+            lent: RefCell::new(None),
         };
         let _registered = Registered::new(&frame);
         f()

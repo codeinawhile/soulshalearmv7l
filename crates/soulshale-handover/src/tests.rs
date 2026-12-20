@@ -207,6 +207,56 @@ fn a_chain_of_three_owners_finishes() {
     }
 }
 
+/// Owners in a ring, each holding only the view of a step, ask the next one for its view and
+/// then for its whole world, over and over: lends nest in the waits, and a request that closes
+/// a cycle is declined at once, also after a nested lend ended inside the wait. No call waits
+/// until the wait is reported ([`crate::REPORT_AFTER`]).
+#[test]
+fn a_ring_of_owners_with_views_of_a_step_never_stalls() {
+    const ROUNDS: usize = 32;
+    let slots: Vec<_> = ["a", "b", "c"]
+        .into_iter()
+        .map(|n| Arc::new(Slot::<Log>::new(n)))
+        .collect();
+    let done = Arc::new([const { AtomicBool::new(false) }; 3]);
+    let threads: Vec<_> = (0..3)
+        .map(|i| {
+            let me = Arc::clone(&slots[i]);
+            let next = Arc::clone(&slots[(i + 1) % 3]);
+            let done = Arc::clone(&done);
+            spawn(move || {
+                let _owned = me.own();
+                let mut world = Vec::new();
+                let mut longest = std::time::Duration::ZERO;
+                me.hold(&mut world, false, || {
+                    for _ in 0..ROUNDS {
+                        for whole in [false, true] {
+                            let at = std::time::Instant::now();
+                            let result = next.call(whole, |w, _| w.push("call"));
+                            longest = longest.max(at.elapsed());
+                            assert!(matches!(result, Ok(()) | Err(Refused::Cycle)), "{result:?}");
+                        }
+                    }
+                    end_leases();
+                });
+                done[i].store(true, Ordering::Release);
+                while !done.iter().all(|d| d.load(Ordering::Acquire)) {
+                    me.serve(&mut world, true);
+                    std::thread::yield_now();
+                }
+                longest
+            })
+        })
+        .collect();
+    for thread in threads {
+        let longest = thread.join().expect("owner");
+        assert!(
+            longest < crate::REPORT_AFTER / 2,
+            "a call waited {longest:?}"
+        );
+    }
+}
+
 /// A lock whose waiters keep serving, as the plugin lock is.
 #[derive(Default)]
 struct TestLock {

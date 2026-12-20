@@ -168,7 +168,8 @@ pub(crate) fn read_on_owner(
             });
         }
         match result {
-            Some(Err(e)) if e.code == status::UNSUPPORTED => {}
+            // What the view or the published values cannot answer, the owner can.
+            Some(Err(e)) if matches!(e.code, status::UNSUPPORTED | status::WRONG_OWNER) => {}
             Some(result) => return result,
             None => {}
         }
