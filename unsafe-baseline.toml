@@ -25,6 +25,9 @@
 # 4: the levels a world lends to its command blocks while they run (`LentLevels`),
 # moved from soulshale-server with command execution.
 "crates/soulshale-command-exec" = 4
+# 9: lending a world's `&mut` to another thread (way H, `lend.rs`, with the soundness argument
+# in its module docs): the cast back of a frame's address and the reads of live frames.
+"crates/soulshale-handover" = 9
 # 15: + `pread`/`pwrite` of the WASI backend (positional file IO; std's WASI `FileExt` is
 # unstable).
 # 20: + the process inheritance (`process::inherit`) and the close-on-exec marks of a player

@@ -60,7 +60,7 @@ flowchart TB
     gamedata["Game data: soulshale-gamedata"]
     rules["Rules: soulshale-block, soulshale-item, soulshale-worldgen"]
     data["Data and formats: soulshale-world, soulshale-chunk, soulshale-light, soulshale-storage, soulshale-datafix, soulshale-protocol, soulshale-datapack, soulshale-config, soulshale-data, soulshale-command, soulshale-plugin-host"]
-    base["Foundation: soulshale-base, soulshale-platform, soulshale-macros, soulshale-nbt, soulshale-datagen, soulshale-abi, soulshale-plugin (SDK)"]
+    base["Foundation: soulshale-base, soulshale-platform, soulshale-macros, soulshale-nbt, soulshale-datagen, soulshale-abi, soulshale-plugin (SDK), soulshale-handover"]
     server --> edge
     server --> game
     game --> gamedata
@@ -123,6 +123,7 @@ change.
 | Crate | Depends on | Role and boundary |
 |---|---|---|
 | `soulshale-platform` | — | The one place of the core that talks to the operating system: clock, threads, limits, system random, files, sockets, HTTP, environment, the process (its id and program, programs it starts, the descriptors a restart hands over), libraries loaded at run time, fatal fault handlers, stack samples of running threads; the WASI build's allocator. Backends (`native`, `wasi`) chosen at compile time. |
+| `soulshale-handover` | `soulshale-platform` | Hands a world between owner threads without deadlock: the per-world request slot, lending a held world to a waiting caller, and `owner_wait` for every blocking wait of a world owner (with the chain report of long waits). Holds the only `unsafe` of this handover and its soundness argument. |
 | `soulshale-base` | `soulshale-platform` | Java-exact maths and random generators (`mth_next_int`), positions (`BlockPos`, `ChunkPos`, `SectionPos` with their packed longs; the protocol uses the same types), bounding boxes, slot maps, bit sets, the per-tick arena, ordered work (`order`). No Minecraft data. |
 | `soulshale-macros` | — | `#[derive(Packet)]`, the rule catalogue and behaviour tables. |
 | `soulshale-datagen` | — | Build-time generator: extracts Mojang's data from the server jar pinned in `data/vanilla/version.toml` into a per-machine cache and writes the tables of `soulshale-data`. |
