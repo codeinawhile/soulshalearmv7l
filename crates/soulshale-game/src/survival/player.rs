@@ -69,12 +69,12 @@ use client_travel::{handle_on_climbable, server_step, travel_motion};
 pub(crate) use freeze::freeze_for_ticks;
 use freeze::{player_can_freeze, tick_freezing};
 mod lend;
-pub(crate) use lend::event_world_if;
 pub use lend::{
     LendSpares, PlayerLend, event_world, forget_last_hurt_by_mob, left_world, lend_player, regain,
     with_player,
 };
-use lend::{apply_item_damage, exhaust_now, fire_stats, item_damage, lend_world};
+use lend::{apply_item_damage, exhaust_now, fire_stats, lend_world};
+pub(crate) use lend::{event_world_if, item_damage};
 mod body;
 use body::exhaustion_events;
 use body::hurt_armor;

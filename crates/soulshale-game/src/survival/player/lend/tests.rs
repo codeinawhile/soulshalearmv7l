@@ -28,6 +28,8 @@ const AT: Vec3 = Vec3::new(0.5, -60.0, 0.5);
 struct Witness {
     kind: Option<crate::hooks::EventKind>,
     player: u128,
+    /// Whether the player holds an item (else its main hand must read empty).
+    armed: bool,
     seen: Mutex<Vec<(crate::hooks::EventKind, bool)>>,
 }
 
@@ -45,7 +47,7 @@ impl Witness {
             e.player(id).is_some_and(|p| {
                 p.profile.name == NAME
                     && p.survival.health.is_finite()
-                    && p.inventory.selected_item().is_empty()
+                    && (self.armed || p.inventory.selected_item().is_empty())
             }) && at.is_some_and(|at| (at.x - AT.x).abs() < 8.0)
         });
         self.seen.lock().unwrap().push((kind, readable));
@@ -136,6 +138,7 @@ fn damage_path(kind: Option<crate::hooks::EventKind>) -> Vec<(crate::hooks::Even
     let hooks = Arc::new(Witness {
         kind,
         player: uuid,
+        armed: false,
         seen: Mutex::new(Vec::new()),
     });
     level.set_hooks(hooks.clone());
@@ -217,6 +220,7 @@ fn tick_path(
     let hooks = Arc::new(Witness {
         kind,
         player: uuid,
+        armed: false,
         seen: Mutex::new(Vec::new()),
     });
     level.set_hooks(hooks.clone());
@@ -293,6 +297,43 @@ fn every_tick_path_event_reads_the_ticking_player() {
         assert!(
             blind.is_empty(),
             "events of kind {kind:?} without the ticking player: {blind:?}"
+        );
+    }
+}
+
+/// A player's weapon losing its last durability in its own attack, while the entities are
+/// lent to the actions (`HookWorld` without them): its `PlayerItemDamageEvent` and
+/// `PlayerItemBreakEvent` read the attacker in the world, as on Paper.
+#[test]
+fn weapon_durability_events_read_the_attacker() {
+    let mut level = crate::level::tests::flat_level();
+    let id = crate::block::spawner_tests::add_player(&mut level, AT, GameMode::Survival);
+    let uuid = level.entities.store.get(id).map(|e| e.uuid()).unwrap();
+    if let Some(p) = level.entities.player_mut(id) {
+        p.profile.name = NAME.to_owned();
+        let sword = soulshale_data::registry::ITEM
+            .id("minecraft:wooden_sword")
+            .unwrap();
+        let mut stack = ItemStack::new(sword, 1);
+        let last = crate::item::max_damage(&stack) - 1;
+        crate::item::set_damage(&mut stack, last);
+        *p.inventory.selected_item_mut().unwrap() = stack;
+    }
+    let hooks = Arc::new(Witness {
+        kind: None,
+        player: uuid,
+        armed: true,
+        seen: Mutex::new(Vec::new()),
+    });
+    level.set_hooks(hooks.clone());
+    crate::level::mob_env::with_mob_env(&mut level, |_, ents, env, _| {
+        crate::mob::attack::hurt_equipment(ents, env, id, crate::item::EquipmentSlot::MainHand, 1);
+    });
+    let seen = std::mem::take(&mut *hooks.seen.lock().unwrap());
+    for kind in [EventKind::ItemDamage, EventKind::ItemBreak] {
+        assert!(
+            seen.contains(&(kind, true)),
+            "{kind:?} without the attacker: {seen:?}"
         );
     }
 }
