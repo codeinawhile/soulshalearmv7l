@@ -328,11 +328,12 @@ fn tick_player(
             })?;
             // `pushEntities` and `touch` at the end of the player's `aiStep`; the world picks
             // up items, arrows and orbs in the connection tick.
-            lent(env, |entities, env| {
+            let riptide = lent(env, |entities, env| {
                 soulshale_game::mob::player_ai_step_end(world, entities, env, cx, id, |_, _| {});
+                entities.plugin_riptide(id)
             });
             survival::with_player(env, id, |entity, data, env| {
-                tick_end(entity, data, env, result)
+                tick_end(entity, data, env, result, riptide)
             })?
         }
     };
@@ -349,9 +350,10 @@ fn tick_end(
     data: &mut soulshale_game::player::PlayerData,
     env: &mut Env<'_>,
     result: TickResult,
+    riptide: bool,
 ) -> TickResult {
     let before = entity.as_ref().pose();
-    let result = survival::do_tick_end(entity, data, env, result);
+    let result = survival::do_tick_end(entity, data, env, result, riptide);
     let pose = entity.as_ref().pose();
     let action = soulshale_game::gameplay_actions::action::POSE_CHANGE;
     if pose != before && soulshale_game::gameplay_actions::wants(env.hooks, action) {

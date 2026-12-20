@@ -12218,7 +12218,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 37
+#define SOUL_EVENTS_MINOR 38
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -16436,6 +16436,7 @@ struct SoulServices {
 #define SOUL_GAMEPLAY_ACTION_SLIME_CHANGE_DIRECTION 55u
 #define SOUL_GAMEPLAY_ACTION_PLAYER_NATURAL_SPAWN 56u
 #define SOUL_GAMEPLAY_ACTION_ENTITY_INTERACT 57u
+#define SOUL_GAMEPLAY_ACTION_ARROW_BODY_COUNT 58u
 
 /**
  * Since 1.10. Why a hanging entity breaks (`gameplay_action::HANGING_BREAK`),

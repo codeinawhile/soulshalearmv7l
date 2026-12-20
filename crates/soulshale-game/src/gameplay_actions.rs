@@ -814,6 +814,44 @@ pub fn player_pose_changed(
     }
 }
 
+/// Bukkit's `ArrowBodyCountChangeEvent` (`LivingEntity.setArrowCount`) of the living entity
+/// `uuid` (of type `kind`) whose stuck arrows are about to go from `old` to `new`: the count it
+/// gets, `None` when cancelled.
+pub fn arrow_body_count(
+    hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
+    (uuid, kind): (u128, &str),
+    old: i32,
+    new: i32,
+) -> Option<i32> {
+    if !wants(hooks, action::ARROW_BODY_COUNT) {
+        return Some(new);
+    }
+    let f = Action::new(action::ARROW_BODY_COUNT, uuid, kind)
+        .value(i64::from(new))
+        .extra(i64::from(old))
+        .fire(hooks, world);
+    (!f.cancelled).then(|| i32::try_from(f.value.max(0)).unwrap_or(i32::MAX))
+}
+
+/// [`arrow_body_count`] of the entity `id` of `entities` (`level` readable by the handlers).
+pub fn arrow_body_count_of(
+    level: &crate::state::Level,
+    entities: &crate::state::Entities,
+    id: soulshale_world::entity::EntityId,
+    old: i32,
+    new: i32,
+) -> Option<i32> {
+    let Some(hooks) = entities.hooks_for(kind_of(action::ARROW_BODY_COUNT)) else {
+        return Some(new);
+    };
+    let Some(e) = entities.store.get(id) else {
+        return Some(new);
+    };
+    let who = (e.uuid(), e.kind().name());
+    arrow_body_count(&*hooks, HookWorld::split(level, entities), who, old, new)
+}
+
 /// Paper's `EndermanEscapeEvent` of the enderman `id` about to teleport away for `reason`
 /// (`escape_reason`): whether it may.
 pub fn enderman_escape(

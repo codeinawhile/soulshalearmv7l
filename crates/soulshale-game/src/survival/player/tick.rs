@@ -80,7 +80,7 @@ pub fn do_tick(
         std::ops::ControlFlow::Break(result) => result,
         std::ops::ControlFlow::Continue(result) => {
             let result = do_tick_ai(entity, player, env, result, &[]);
-            do_tick_end(entity, player, env, result)
+            do_tick_end(entity, player, env, result, false)
         }
     }
 }
@@ -137,6 +137,27 @@ pub fn do_tick_base(
         }
     }
     Continue(base_tick_after_portal(entity, player, env))
+}
+
+/// The stuck arrows and stingers of `LivingEntity.tick`: a falling arrow goes through
+/// `setArrowCount` and its event (the world lent to it, [`event_world`]).
+fn tick_arrows(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_>) {
+    let mut changed = false;
+    if let Some(new) = player.survival.arrows.tick_arrows() {
+        let old = player.survival.arrows.count;
+        let kind =
+            crate::gameplay_actions::kind_of(crate::gameplay_actions::action::ARROW_BODY_COUNT);
+        let uuid = entity.as_ref().uuid();
+        let new = event_world_if(env, entity, player, kind, Some(new), |hooks, world| {
+            let who = (uuid, names::entity_type::PLAYER);
+            crate::gameplay_actions::arrow_body_count(hooks, world, who, old, new)
+        });
+        changed |= player.survival.arrows.set_arrows(new);
+    }
+    changed |= player.survival.arrows.tick_stingers();
+    if changed {
+        entity.mark_data_dirty();
+    }
 }
 
 /// The base tick of a player whose portal took it to another world (`TickResult::Portal`),
@@ -242,10 +263,8 @@ pub fn base_tick_after_portal(
         if s.hurt_time > 0 {
             s.hurt_time -= 1;
         }
-        if s.arrows.tick() {
-            entity.mark_data_dirty();
-        }
     }
+    tick_arrows(entity, player, env);
     if player.survival.is_dead_or_dying() {
         // `tickDeath`.
         let s = &mut player.survival;
@@ -457,11 +476,13 @@ pub fn do_tick_ai(
 }
 
 /// [`do_tick`] after `Player.aiStep`: the body turn, the food tick and the health packets.
+/// `plugin_riptide`: a plugin set the riptide flag (`setRiptiding`), which the pose follows.
 pub fn do_tick_end(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
     env: &mut Env<'_>,
     result: TickResult,
+    plugin_riptide: bool,
 ) -> TickResult {
     body::tick_head_turn(entity, &mut player.survival);
     Game::count_fall_fly_ticks(entity, player);
@@ -489,9 +510,10 @@ pub fn do_tick_end(
         // `noCollision(player, box)` in the player's context: powder snow after a fall.
         let fast_fall = player.survival.fall_distance > 2.5;
         let snow = super::travel::snow_collision(player.survival.fall_distance);
+        // `isAutoSpinAttack`: the living flag of a riptide spin or a plugin's `setRiptiding`.
         Game::update_player_pose(
             entity,
-            player.survival.spin_attack.is_some(),
+            player.survival.spin_attack.is_some() || plugin_riptide,
             player.survival.flying,
             exempt,
             crate::player_size::scale_of(&player.survival.effects.modifiers),

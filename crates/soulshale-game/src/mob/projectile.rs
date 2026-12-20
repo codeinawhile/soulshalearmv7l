@@ -434,12 +434,30 @@ pub fn outside_owner_range(ents: &Entities, owner: Option<EntityId>, probe: &Aab
 }
 
 impl StuckArrows {
-    /// The countdowns of `LivingEntity.tick`: one arrow, then one stinger falls out after
-    /// `20 * (30 - count)` ticks. Returns whether a count changed.
-    pub fn tick(&mut self) -> bool {
-        let arrows = Self::countdown(&mut self.count, &mut self.remove_time);
-        let stingers = Self::countdown(&mut self.stingers, &mut self.remove_stinger_time);
-        arrows || stingers
+    /// The arrows' countdown of `LivingEntity.tick`: one arrow falls out after
+    /// `20 * (30 - count)` ticks. Returns the count it is about to go to (`setArrowCount`,
+    /// [`Self::set_arrows`]); the count itself stays.
+    pub fn tick_arrows(&mut self) -> Option<i32> {
+        let mut count = self.count;
+        Self::countdown(&mut count, &mut self.remove_time).then_some(count)
+    }
+
+    /// The stingers' countdown of `LivingEntity.tick`, after the arrows'. Returns whether the
+    /// count changed.
+    pub fn tick_stingers(&mut self) -> bool {
+        Self::countdown(&mut self.stingers, &mut self.remove_stinger_time)
+    }
+
+    /// `setArrowCount` with what its event decided (`None`: cancelled). Returns whether the
+    /// count changed.
+    pub fn set_arrows(&mut self, count: Option<i32>) -> bool {
+        match count {
+            Some(count) if count != self.count => {
+                self.count = count;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Nothing stuck and no countdown a plugin set.
@@ -480,17 +498,29 @@ pub fn add_stinger(ents: &mut Entities, id: EntityId) {
     }
 }
 
-/// `setArrowCount(getArrowCount() + 1)` of a living entity.
-fn add_stuck_arrow(ents: &mut Entities, id: EntityId) {
-    if ents.mob(id).is_some() {
-        if let Some(kinds) = ents.kinds_of_mut(id) {
-            let a = kinds.stuck_arrows.entry(id).or_default();
-            a.count = a.count.saturating_add(1);
-        }
-    } else if let Some(p) = ents.player_mut(id) {
-        p.survival.arrows.count = p.survival.arrows.count.saturating_add(1);
+/// `setArrowCount(getArrowCount() + 1)` of a living entity, with Bukkit's
+/// `ArrowBodyCountChangeEvent`.
+fn add_stuck_arrow(level: &Level, ents: &mut Entities, id: EntityId) {
+    let old = if ents.mob(id).is_some() {
+        ents.kinds_of(id)
+            .and_then(|k| k.stuck_arrows.get(&id))
+            .map_or(0, |a| a.count)
+    } else if let Some(p) = ents.player(id) {
+        p.survival.arrows.count
     } else {
         return;
+    };
+    let new = old.saturating_add(1);
+    let new = crate::gameplay_actions::arrow_body_count_of(level, ents, id, old, new);
+    let Some(new) = new.filter(|&new| new != old) else {
+        return;
+    };
+    if ents.mob(id).is_some() {
+        if let Some(kinds) = ents.kinds_of_mut(id) {
+            kinds.stuck_arrows.entry(id).or_default().count = new;
+        }
+    } else if let Some(p) = ents.player_mut(id) {
+        p.survival.arrows.count = new;
     }
     if let Some(mut e) = ents.store.get_mut(id) {
         e.mark_data_dirty();

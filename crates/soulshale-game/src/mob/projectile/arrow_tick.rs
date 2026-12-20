@@ -793,7 +793,7 @@ fn hit_living(
     let velocity = *h.velocity;
     // `setArrowCount(+1)` of a non-piercing hit: the arrows stuck in the body.
     if h.a.pierce_level == 0 {
-        add_stuck_arrow(ents, target);
+        add_stuck_arrow(level, ents, target);
     }
     // `doKnockback`: Punch pushes along the arrow's flight.
     if knockback > 0.0 {

@@ -622,10 +622,11 @@ impl GameWorld {
                         mob::item_picked_up(level.game_data(), ents, id, thrower, &stack);
                     }
                 });
+                let riptide = ents.plugin_riptide(id);
                 let Some((mut entity, data)) = ents.player_entity_mut(id) else {
                     continue;
                 };
-                survival::do_tick_end(&mut entity, data, env, result);
+                survival::do_tick_end(&mut entity, data, env, result, riptide);
                 soulshale_game::player::apply_pending_teleports(ents, env, id);
             }
             soulshale_game::spear::tick_players(level, ents, env, cx);
