@@ -400,6 +400,7 @@ pub const USAGE: &str = "usage:
                        [--limits 4c8g|10c8g|3c6g|2c4g|1c1g] [--rule <key>=<value>]...
                        [--fresh-players] [--fresh-world] [--binary <file>]
                        [--plugin <dir> [--plugin-set <toml line>]...]...
+                       [--bukkit <jar>]... [--layer <dir>] [--scenario plugin-writes]
       Scaling benchmark: tools/loadbot bots against soulshale@30901 (deployed from this
       checkout) and the Paper reference paper-loadtest on 30900, both offline mode on the
       benchmark server (SOULSHALE_BENCH_HOST) and only running
@@ -431,7 +432,18 @@ pub const USAGE: &str = "usage:
       --plugin installs a plugin folder on soulshale@30901 for the run and removes it
       afterwards: plugin.toml, the library it names (from the folder, or built from the
       folder's crate, e.g. tools/packet-bench) and config.toml with each --plugin-set line set (e.g. --plugin-set 'mode = \"receiver\"').
-      Runs with --plugin or --binary are not kept in the results history. --fresh-players
+      --bukkit puts a Bukkit plugin jar into the plugins directory for the run (the server
+      sets up the released Open Bukkit Layer itself; --layer installs that layer build, the
+      files of plugins/openbukkit/, instead) and removes jars, layer and plugin data afterwards.
+      --scenario plugin-writes runs the layer's write-load plugin (--bukkit <layer
+      checkout>/build/dist/plugins/WriteLoad.jar, built by its scripts/build.sh) under
+      survival bots (default steps 50,100,200): it writes from move, interact, place, break and
+      damage events, a synchronous task, and an asynchronous task and an overworld listener
+      into the Nether; failed writes are counted, not fatal. Every step records `plugin`:
+      callbacks and writes per second, the share of failed writes (with the top messages) and
+      the callback time (mean, p50, p99, ms per second), per kind and in total; MSPT has its
+      stddev (tick jitter).
+      Runs with --plugin, --bukkit or --binary are not kept in the results history. --fresh-players
       deletes the players soulshale@30901 saved, so the bots start at the spawn and not where
       an earlier run (e.g. a bench spread scenario) left them. --fresh-world deletes the
       server's world first (a new world with the shared seed for every run).
@@ -490,7 +502,8 @@ pub const USAGE: &str = "usage:
       marked unreliable like an overloaded one. Comparisons use the median of the last 3
       reliable runs as their base.
   cargo xtask ab <A> <B> [--rounds <n>] [--until <pct> [--max-rounds <n>]] [--a-rule <k=v>]...
-                 [--b-rule <k=v>]... [--host <host>] -- loadtest <args> | bench <scenario>... <args>
+                 [--b-rule <k=v>]... [--a-layer <dir>] [--b-layer <dir>] [--host <host>]
+                 -- loadtest <args> | bench <scenario>... <args>
                  | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
                    [--chunky-working <n,...>] [--b-layer <dir>] [--trace]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
@@ -501,7 +514,10 @@ pub const USAGE: &str = "usage:
       revisions (built with release-fast in the worktree target/ab/tree on the build box through
       buildbox-run, here when the box is not available; cached per commit in target/ab/bin) or
       server binaries. --a-rule/--b-rule add a server rule to one side only (loadtest --rule),
-      so A and B may be the same build with different rules. --until <pct> is the stopping
+      so A and B may be the same build with different rules; --a-layer/--b-layer give one side
+      an Open Bukkit Layer build (loadtest --layer, for its --bukkit plugins). A loadtest with
+      --scenario plugin-writes also compares MSPT p99, the tick jitter and the plugin's callback
+      time, writes per second and failed writes. --until <pct> is the stopping
       rule: after --rounds rounds (default 2), one more round at a time until the 95 %
       confidence interval of every compared value (B vs A) is within ±<pct> % of A, at most
       --max-rounds (default 8). Waits for every machine's benchmark lock at once and holds the

@@ -26,6 +26,7 @@ pub(super) fn mspt(d: &Collected, target: Target, from: f64, to: f64) -> Value {
                 "p95": round(pct(&ticks, 95.0)),
                 "p99": round(pct(&ticks, 99.0)),
                 "max": round(ticks.last().copied()),
+                "stddev": round(stddev(&ticks)),
             })
         }
         Target::Paper | Target::Vanilla => {
@@ -139,4 +140,10 @@ pub(super) fn phase(d: &Collected, from: f64, to: f64, movement: &str, mspt: &Va
         "throttled_usec": delta(2),
         "cpu_stat": (!counters.is_empty()).then_some(counters),
     })
+}
+
+/// The standard deviation of the tick times (how much they vary from tick to tick).
+fn stddev(v: &[f64]) -> Option<f64> {
+    let m = mean(v)?;
+    Some((v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt())
 }
