@@ -4,7 +4,8 @@
 //! and on any source file longer than [`MAX_FILE_LINES`] lines. A rule that does not fit a place
 //! is switched off there with `#[allow(..., reason = "...")]`. It also holds the unsafe code of
 //! each crate against its recorded count ([`crate::unsafe_count`]) and the plugin host's locks
-//! ([`crate::host_locks`]), and the core's operating-system access through the platform layer
+//! ([`crate::host_locks`]), the blocking waits of world owners ([`crate::owner_waits`]), and
+//! the core's operating-system access through the platform layer
 //! ([`crate::platform_check`]), and the crate table of the architecture guide against the
 //! workspace ([`crate::crate_map`]), that no crate adds `minecraft:` by hand
 //! ([`crate::ident_check`]) or names a Vanilla registry entry by a string literal
@@ -74,6 +75,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         crate::unsafe_count::check(root),
         crate::platform_check::check(root),
         crate::host_locks::check(root),
+        crate::owner_waits::check(root),
         crate::crate_map::check(root),
         crate::ident_check::check(root),
         crate::names_check::check(root),
