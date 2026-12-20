@@ -169,6 +169,11 @@ source = "steelmc"
 anchor = "pub override_limiter: bool,"
 reason = "vanilla-data"
 [[clone]]
+path = "crates/soulshale-protocol/src/entity_data_value.rs"
+source = "steelmc"
+anchor = '"optional_living_entity_reference",'
+reason = "vanilla-data"
+[[clone]]
 path = "crates/soulshale-game/src/scoreboard.rs"
 source = "pumpkin"
 anchor = "(own_rule != CollisionRule::PushOtherTeams && their_rule != CollisionRule::PushOtherTeams)"
