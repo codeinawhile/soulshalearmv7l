@@ -845,18 +845,18 @@ fn profile_lines(report: &Report, file: Option<&Path>) -> Vec<Component> {
                 .map(|r| row_line_of(r, "spawn attempts")),
         );
     }
-    if !report.random_ticks.is_empty() {
+    if !report.block_work.is_empty() {
         lines.push(style::section(t(
-            "profile.random_ticks",
-            "Random ticks by block:",
+            "profile.block_work",
+            "Block work by kind:",
             vec![],
         )));
         lines.extend(
             report
-                .random_ticks
+                .block_work
                 .iter()
                 .take(5)
-                .map(|r| row_line_of(r, "random ticks")),
+                .map(|r| row_line_of(r, "calls")),
         );
     }
     if !report.chunks.is_empty() {
@@ -1330,7 +1330,8 @@ mod tests {
                 chunk: Some(("minecraft:overworld".into(), ChunkPos::new(1, 2))),
             }],
             plugins: Vec::new(),
-            random_ticks: Vec::new(),
+            block_work: Vec::new(),
+            unattributed: Vec::new(),
             spawning: vec![Row {
                 name: "ambient".into(),
                 millis_per_tick: 0.25,
