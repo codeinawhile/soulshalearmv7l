@@ -5,6 +5,12 @@ version shows its section.
 
 ## Unreleased
 
+### Plugins
+
+- Bundles the Open Bukkit Layer 0.1.45.
+
+## 0.1.0-beta.35
+
 ### Minecraft 26.4.1
 
 - Soulshale now runs Minecraft 26.4.1. Clients on 26.4 can still join.
@@ -20,7 +26,7 @@ version shows its section.
 
 ### Plugins
 
-- Bundles the Open Bukkit Layer 0.1.45.
+- Bundles the Open Bukkit Layer 0.1.46.
 - Scheduled plugin tasks can access player inventories across worlds.
   Asynchronous tasks can now read the latest item stack after a player joins.
   After a player reconnects, plugins can no longer use old inventory references to read
