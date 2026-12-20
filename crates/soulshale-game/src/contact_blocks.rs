@@ -767,26 +767,67 @@ pub fn swept_box(now: Aabb, last: Option<Aabb>) -> Aabb {
 
 /// The portal blocks inside `swept`, the box an entity covered on its way this tick.
 pub fn inside_portals(blocks: &dyn BlockAccess, swept: Aabb) -> InsidePortals {
-    use soulshale_data::block::ids;
+    use crate::state::portal::PortalKind;
     let b = portal_box(swept);
     let mut out = InsidePortals::default();
     for pos in cells(b) {
         let Some(state) = blocks.block_state(pos) else {
             continue;
         };
-        let block = state.block();
-        if block == ids::NETHER_PORTAL {
-            out.nether.get_or_insert(pos);
-        } else if block == ids::END_GATEWAY {
-            out.gateway.get_or_insert(pos);
-        } else if block == ids::END_PORTAL {
-            let y = f64::from(pos.y);
-            if b.min_y < y + 0.75 && b.max_y > y + 0.375 {
+        match portal_touched(state, pos, &b) {
+            Some(PortalKind::Nether) => {
+                out.nether.get_or_insert(pos);
+            }
+            Some(PortalKind::Gateway) => {
+                out.gateway.get_or_insert(pos);
+            }
+            Some(PortalKind::End) => {
                 out.end.get_or_insert(pos);
             }
+            None => {}
         }
     }
     out
+}
+
+/// Every portal block of `kind` inside `swept`, in the order of [`inside_portals`]: each one's
+/// `entityInside` runs (Bukkit's `EntityPortalEnterEvent` fires for each).
+pub fn portal_blocks(
+    blocks: &dyn BlockAccess,
+    swept: Aabb,
+    kind: crate::state::portal::PortalKind,
+) -> Vec<BlockPos> {
+    let b = portal_box(swept);
+    cells(b)
+        .filter(|&pos| {
+            blocks
+                .block_state(pos)
+                .is_some_and(|state| portal_touched(state, pos, &b) == Some(kind))
+        })
+        .collect()
+}
+
+/// The portal `state` at `pos` is for the box `b` touching its cell: nether portals and End
+/// gateways fill their block, End portals only the slab between 6 and 12 pixels.
+#[inline]
+fn portal_touched(
+    state: BlockState,
+    pos: BlockPos,
+    b: &Aabb,
+) -> Option<crate::state::portal::PortalKind> {
+    use crate::state::portal::PortalKind;
+    use soulshale_data::block::ids;
+    let block = state.block();
+    if block == ids::NETHER_PORTAL {
+        Some(PortalKind::Nether)
+    } else if block == ids::END_GATEWAY {
+        Some(PortalKind::Gateway)
+    } else if block == ids::END_PORTAL {
+        let y = f64::from(pos.y);
+        (b.min_y < y + 0.75 && b.max_y > y + 0.375).then_some(PortalKind::End)
+    } else {
+        None
+    }
 }
 
 /// `Entity.getTicksRequiredToFreeze`.

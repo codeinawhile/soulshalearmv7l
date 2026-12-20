@@ -64,7 +64,11 @@ impl ServerWorld {
         let entity = self.level.entities.store.get(id)?;
         let rot = entity.rot();
         let to = match &route {
-            Route::NetherPortal { scaled, .. } => *scaled,
+            // `getExitPortal`: the block of the scaled position, where the search starts.
+            Route::NetherPortal { scaled, .. } => {
+                let p = containing(*scaled);
+                Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z))
+            }
             Route::EndPlatform => {
                 let p = portal::END_SPAWN_POINT;
                 Vec3::new(f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5)
