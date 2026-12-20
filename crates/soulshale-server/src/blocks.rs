@@ -666,13 +666,17 @@ pub struct ItemScratch {
     solid: Vec<soulshale_base::Aabb>,
     near: Vec<EntityId>,
     gone: Vec<EntityId>,
+    /// The item whose merge and ageing wait for [`finish_item`], with its merge rate.
+    tail: Option<(EntityId, u32)>,
 }
 
 /// `ItemEntity.tick` of one item entity: movement, fluids, fire and lava, merging with its
 /// neighbours, despawning. Draws from the item's own random. `level` is the item's level
 /// (its entities are `entities`). Returns what fire, lava and water did to it: unless that
 /// [`is_none`](item_entity::Burn::is_none), the caller passes it to
-/// [`item_entity::burn_effects`] (game events, sounds, a destroyed item's removal).
+/// [`item_entity::burn_effects`] (game events, sounds, a destroyed item's removal) and then
+/// calls [`finish_item`]: Vanilla merges and ages the item only after it landed and touched
+/// the blocks (`applyEffectsFromBlocks`), so a merge must not remove it before those effects.
 pub fn tick_item(
     entities: &mut Entities,
     level: &Level,
@@ -694,6 +698,7 @@ pub fn tick_item(
         soulshale_game::mob::fluid_currents(level, fire.facts, aabb, eye)
     };
     scratch.gone.clear();
+    scratch.tail = None;
     item_entity::solid_boxes(entities, id, &mut scratch.solid);
     let friction = entities.friction(id);
     let (store, kinds) = entities.split_kinds();
@@ -780,6 +785,38 @@ pub fn tick_item(
     if burn.destroyed {
         return burn;
     }
+    if burn.is_none() {
+        merge_and_age(entities, id, merge, settings, scratch);
+    } else {
+        scratch.tail = Some((id, rate));
+    }
+    burn
+}
+
+/// The end of [`tick_item`] for an item whose tick had effects, after
+/// [`item_entity::burn_effects`]: the merge with its neighbours, then `age++` and the lifetime.
+pub fn finish_item(entities: &mut Entities, settings: ItemSettings, scratch: &mut ItemScratch) {
+    let Some((id, rate)) = scratch.tail.take() else {
+        return;
+    };
+    let Some(data) = entities.item(id) else {
+        return;
+    };
+    let merge = data.tick_count.is_multiple_of(rate) && data.is_mergable(settings.lifetime);
+    scratch.gone.clear();
+    merge_and_age(entities, id, merge, settings, scratch);
+}
+
+/// `ItemEntity.tick` after the move: `mergeWithNeighbours` when `merge`, then `age++` and the
+/// lifetime.
+fn merge_and_age(
+    entities: &mut Entities,
+    id: EntityId,
+    merge: bool,
+    settings: ItemSettings,
+    scratch: &mut ItemScratch,
+) {
+    let lifetime = settings.lifetime;
     if merge {
         merge_with_neighbours(
             entities,
@@ -801,7 +838,6 @@ pub fn tick_item(
     {
         despawn_item(entities, id);
     }
-    burn
 }
 
 /// [`item_entity::tick`] of the item `id` (kind row `row`) in `world` (its blocks, fluids and
