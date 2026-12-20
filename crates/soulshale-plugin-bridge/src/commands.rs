@@ -215,7 +215,7 @@ impl CommandsWrite for LevelView<'_> {
             world,
             frame,
             global: &parts,
-            others: Vec::new(),
+            others: soulshale_command_exec::OtherLevels::none(),
         };
         match dispatch::execute(
             &source,

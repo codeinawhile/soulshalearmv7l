@@ -1248,9 +1248,8 @@ impl Server {
     /// parallel mode.
     fn run_in_world(&mut self, id: WorldId, task: WorldTask) {
         match &mut self.worlds {
-            // The other worlds answer the plugin calls of the task's events meanwhile.
             Worlds::Sequential(worlds) => {
-                if lent::input::visit(worlds, id.index(), &self.global, task).is_none() {
+                if crate::world::idle::run_on(&self.global, worlds, id.index(), task).is_none() {
                     log::warn!("Task for unknown world {} dropped", id.0);
                 }
             }

@@ -221,9 +221,14 @@ flowchart TD
   their turn (`IdleWorlds`, `world/idle.rs`). The tick's own code (travel, command blocks, data
   pack functions) and the server thread's plugin calls use a waiting world at once, whole, one
   use at a time, and a lock wait of the server thread lends the waiting worlds whole to the
-  threads that wait for them. A world already in use (a command has the other levels, a
-  hand-off runs on it) is not handed out again; a call into it is refused (`Reentrant`). Other
-  threads' calls are served at each phase boundary for every world and between ticks.
+  threads that wait for them. Commands, command blocks and functions borrow another world's
+  level only for each access (`OtherLevels`, `LevelSlots` in `soulshale-command-exec`), from
+  the same `IdleWorlds` cells: the events a command fires reach every level it does not use at
+  that moment. Console and RCON commands and world tasks between the ticks run the same way.
+  A world already in use (a command's access, `execute in`'s level and the one it left, a
+  hand-off) is not handed out again; a call into it is refused at once (`Reentrant`), as the
+  server thread owns all worlds there. Other threads' calls are served at each phase boundary
+  for every world and between ticks.
 
 ```mermaid
 sequenceDiagram

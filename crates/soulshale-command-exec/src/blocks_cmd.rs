@@ -587,7 +587,7 @@ pub fn clone(
                 level,
                 global,
                 world: from_world,
-                others: Vec::new(),
+                others: crate::OtherLevels::none(),
             };
             collect(&mut env);
         });

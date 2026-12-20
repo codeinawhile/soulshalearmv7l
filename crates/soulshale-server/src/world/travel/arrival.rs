@@ -445,7 +445,7 @@ impl ServerWorld {
                 level: &mut self.level,
                 global: &global.parts(),
                 world: self.id,
-                others: Vec::new(),
+                others: soulshale_command_exec::OtherLevels::none(),
             };
             crate::progress::settle(global, &mut env, dimension);
             if let Some(player) = self.level.entities.player(id) {

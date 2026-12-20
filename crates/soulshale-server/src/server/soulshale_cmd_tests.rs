@@ -398,7 +398,7 @@ fn run_silent(world: &mut ServerWorld, global: &Global, line: &str, prepare: boo
         level,
         global: &parts,
         world: crate::world::WorldId(0),
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     };
     let mut engine = soulshale_command_exec::functions::new_engine(&parts);
     let line = Line {

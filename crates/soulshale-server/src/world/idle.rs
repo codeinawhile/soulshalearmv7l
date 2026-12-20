@@ -68,25 +68,44 @@ impl<'a> IdleWorlds<'a> {
             .collect())
     }
 
-    /// Runs `f` with the levels of these worlds as [`IdleWorlds::with_all`] hands them out,
-    /// on the game time `time` (`DerivedLevelData`).
-    pub(crate) fn with_levels<R>(
-        &self,
-        time: i64,
-        f: impl FnOnce(Vec<Option<&mut Level>>) -> R,
-    ) -> R {
-        self.with_all(|worlds| {
-            f(worlds
-                .into_iter()
-                .map(|w| {
-                    w.map(|w| {
-                        w.level.set_game_time(time);
-                        &mut w.level
-                    })
-                })
-                .collect())
-        })
+    /// Whether world `index` is one of these (in use or not).
+    pub(crate) fn has(&self, index: usize) -> bool {
+        self.worlds.get(index).is_some_and(Option::is_some)
     }
+
+    /// The number of world indices.
+    pub(crate) fn len(&self) -> usize {
+        self.worlds.len()
+    }
+
+    /// The level of world `index` for one access, on the game time `time`
+    /// (`DerivedLevelData`), when it is loaded, one of these and not in use: in use until the
+    /// guard drops.
+    pub(crate) fn level(&self, index: usize, time: i64) -> Option<RefMut<'_, Level>> {
+        let world = self.worlds.get(index)?.as_ref()?.try_borrow_mut().ok()?;
+        Some(RefMut::map(world, |w| {
+            w.level.set_game_time(time);
+            &mut w.level
+        }))
+    }
+}
+
+/// Runs `task` on world `index` of `worlds` (sequential mode, between or inside the ticks)
+/// with this thread owning them all and the others waiting for their turn: the plugin calls of
+/// the task's events reach those at once, and a call into a world in use is refused at once
+/// instead of waiting for an owner. `None` when the world is not loaded.
+pub(crate) fn run_on<R>(
+    global: &crate::global::Global,
+    worlds: &mut [Option<ServerWorld>],
+    index: usize,
+    task: impl FnOnce(&mut ServerWorld) -> R,
+) -> Option<R> {
+    let _owned = crate::plugins::own_worlds(global, worlds.iter().flatten());
+    let (before, rest) = worlds.split_at_mut_checked(index)?;
+    let (world, after) = rest.split_first_mut()?;
+    let world = world.as_mut()?;
+    let others = IdleWorlds::new(before, after);
+    Some(with_registered(&others, || task(world)))
 }
 
 thread_local! {

@@ -1308,7 +1308,7 @@ fn forward_remote(
                 level,
                 global: &global,
                 world,
-                others: Vec::new(),
+                others: crate::OtherLevels::none(),
             };
             engine.run(&mut env);
         });

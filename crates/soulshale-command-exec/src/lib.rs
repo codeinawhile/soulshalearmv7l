@@ -28,6 +28,7 @@ pub mod locate;
 pub mod loot_cmd;
 pub mod nbt_json;
 pub mod nbt_ops;
+mod others;
 pub mod pack_cmd;
 pub mod particle;
 pub mod player_data;
@@ -79,6 +80,7 @@ pub use entities_cmd::{dismount, hurt_any, kill_any, mount, mount_refusal};
 pub use exec::permission_event;
 pub use execute::{spawn_prepared, summon_for};
 pub use locate::{plugin_locate, plugin_locate_biome};
+pub use others::{LevelGuard, LevelRead, LevelSlots, OtherLevels};
 pub use particle::particle;
 pub use player_data::add_experience;
 pub use select::{find_uuid, local as local_target};
@@ -153,24 +155,18 @@ pub struct Env<'a> {
     pub others: OtherLevels<'a>,
 }
 
-/// The levels of the other worlds by world index, with `None` at the own world's index: what
-/// a world's tick sees of the others when the dimensions tick one after another (Vanilla's
-/// order). Empty when they are not at hand (parallel dimensions, work between the ticks):
-/// what leaves the world then runs there later.
-pub type OtherLevels<'a> = Vec<Option<&'a mut soulshale_game::level::Level>>;
-
-impl<'a> Env<'a> {
+impl Env<'_> {
     /// Whether `world` is this execution's world or one at hand.
     pub fn has(&self, world: WorldId) -> bool {
-        world == self.world || self.others.get(world.index()).is_some_and(Option::is_some)
+        world == self.world || self.others.has(world.index())
     }
 
-    /// The level of `world`, when it is this one or at hand.
-    pub fn level_of(&mut self, world: WorldId) -> Option<&mut soulshale_game::level::Level> {
+    /// The level of `world`, when it is this one or at hand and not in use.
+    pub fn level_of(&mut self, world: WorldId) -> Option<LevelGuard<'_>> {
         if world == self.world {
-            return Some(&mut *self.level);
+            return Some(LevelGuard::Own(&mut *self.level));
         }
-        self.others.get_mut(world.index())?.as_deref_mut()
+        self.others.level(world.index()).map(LevelGuard::Other)
     }
 
     /// A target's level and entity, when its world is this one or at hand (`clear`, `give` and
@@ -178,16 +174,13 @@ impl<'a> Env<'a> {
     pub fn target_level(
         &mut self,
         target: &select::Target,
-    ) -> Option<(
-        &mut soulshale_game::level::Level,
-        soulshale_world::entity::EntityId,
-    )> {
+    ) -> Option<(LevelGuard<'_>, soulshale_world::entity::EntityId)> {
         if let Some(id) = target.entity {
-            return Some((&mut *self.level, id));
+            return Some((LevelGuard::Own(&mut *self.level), id));
         }
-        let level = self.others.get_mut(target.world.index())?.as_deref_mut()?;
+        let level = self.others.level(target.world.index())?;
         let id = select::find_uuid(&level.entities, target.uuid)?;
-        Some((level, id))
+        Some((LevelGuard::Other(level), id))
     }
 
     /// Runs `f` on `target` as seen from its own world: there with its `entity` set when that
@@ -195,7 +188,7 @@ impl<'a> Env<'a> {
     pub fn at_target<R>(
         &mut self,
         target: &select::Target,
-        f: impl FnOnce(&mut Env<'a>, &select::Target) -> R,
+        f: impl FnOnce(&mut Env<'_>, &select::Target) -> R,
     ) -> R {
         if target.entity.is_none()
             && target.world != self.world
@@ -211,50 +204,50 @@ impl<'a> Env<'a> {
     }
 
     /// [`Self::level_of`] for reading.
-    pub fn level_ref(&self, world: WorldId) -> Option<&soulshale_game::level::Level> {
+    pub fn level_ref(&self, world: WorldId) -> Option<LevelRead<'_>> {
         if world == self.world {
-            return Some(&*self.level);
+            return Some(LevelRead::Own(&*self.level));
         }
-        self.others.get(world.index())?.as_deref()
+        self.others.level(world.index()).map(LevelRead::Other)
     }
 
-    /// The other levels at hand with their worlds.
-    pub fn other_levels(&self) -> impl Iterator<Item = (WorldId, &soulshale_game::level::Level)> {
-        self.others.iter().enumerate().filter_map(|(index, level)| {
-            Some((WorldId(u16::try_from(index).ok()?), &**level.as_ref()?))
+    /// The other levels at hand and not in use, with their worlds; each is borrowed until the
+    /// next one is taken.
+    pub fn other_levels(&self) -> impl Iterator<Item = (WorldId, LevelRead<'_>)> {
+        let others = self.others;
+        (0..others.world_count()).filter_map(move |index| {
+            let world = WorldId(u16::try_from(index).ok()?);
+            if world == self.world {
+                return None;
+            }
+            Some((world, LevelRead::Other(others.level(index)?)))
         })
     }
 
     /// Runs `f` as an execution on `world` with this world among its others (a source that
-    /// left its world, `execute in`), or here when `world` is not at hand.
-    #[allow(
-        clippy::mut_mut,
-        reason = "swaps which world the borrowed level points to, not the levels themselves"
-    )]
-    pub fn at<R>(&mut self, world: WorldId, f: impl FnOnce(&mut Env<'a>) -> R) -> R {
-        let home = self.world;
-        let other = if world != home && home.index() < self.others.len() {
-            self.others.get_mut(world.index()).and_then(Option::take)
-        } else {
-            None
-        };
-        let Some(other) = other else {
+    /// left its world, `execute in`), or here when `world` is not at hand or in use. The level
+    /// of `world` is borrowed until `f` returns; this world's level is lent like the others
+    /// meanwhile.
+    pub fn at<R>(&mut self, world: WorldId, f: impl FnOnce(&mut Env<'_>) -> R) -> R {
+        if world == self.world {
+            return f(self);
+        }
+        let Some(mut level) = self.others.level(world.index()) else {
             return f(self);
         };
-        let own = std::mem::replace(&mut self.level, other);
-        if let Some(slot) = self.others.get_mut(home.index()) {
-            *slot = Some(own);
-        }
-        self.world = world;
-        let result = f(self);
-        if let Some(own) = self.others.get_mut(home.index()).and_then(Option::take) {
-            let other = std::mem::replace(&mut self.level, own);
-            if let Some(slot) = self.others.get_mut(world.index()) {
-                *slot = Some(other);
-            }
-            self.world = home;
-        }
-        result
+        let left = others::LeftLevels {
+            left: self.world,
+            level: std::cell::RefCell::new(&mut *self.level),
+            rest: self.others,
+        };
+        let mut env = Env {
+            level: &mut level,
+            global: self.global,
+            frame: self.frame,
+            world,
+            others: OtherLevels::new(&left),
+        };
+        f(&mut env)
     }
 }
 
@@ -269,8 +262,8 @@ pub struct LentLevels(std::sync::Mutex<Option<SourcePtr>>);
 
 /// What lends the other worlds' levels to one command at a time ([`LentLevels`]).
 pub trait LevelSource {
-    /// Runs `f` with the other worlds' levels ([`OtherLevels`]), which nothing else uses
-    /// until `f` returns.
+    /// Runs `f` with the other worlds' levels ([`OtherLevels`]), each lent for one access
+    /// at a time.
     fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>));
 }
 
@@ -280,7 +273,7 @@ pub struct NoOtherLevels;
 
 impl LevelSource for NoOtherLevels {
     fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>)) {
-        f(Vec::new());
+        f(OtherLevels::none());
     }
 }
 
@@ -340,7 +333,7 @@ impl LentLevels {
         }
         let result = match (result, f) {
             (Some(result), _) => result,
-            (None, Some(f)) => f(Vec::new()),
+            (None, Some(f)) => f(OtherLevels::none()),
             (None, None) => unreachable!("the source ran the command"),
         };
         drop(slot);
@@ -503,7 +496,7 @@ pub fn resolve_book_stack(
         level,
         global,
         world,
-        others: Vec::new(),
+        others: OtherLevels::none(),
     };
     soulshale_game::book::resolve_for_item(stack, &mut |c| {
         text::resolve(&env, &source, c, None).ok()
@@ -572,7 +565,7 @@ pub fn resolve_book(
             level: &mut *level,
             global,
             world,
-            others: Vec::new(),
+            others: OtherLevels::none(),
         };
         soulshale_game::book::resolve_for_item(&mut stack, &mut |c| {
             text::resolve(&env, &source, c, None).ok()
@@ -994,7 +987,7 @@ pub fn finish_player_command(
         level,
         global,
         world,
-        others: Vec::new(),
+        others: OtherLevels::none(),
     };
     let unknown = parse.nodes().next().is_none();
     match parse.finish(&commands) {
@@ -1134,7 +1127,7 @@ pub fn run_command_on_level(
         level,
         global,
         world,
-        others: Vec::new(),
+        others: OtherLevels::none(),
     };
     run_line(
         &mut env,

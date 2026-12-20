@@ -329,7 +329,7 @@ impl WorldPlayers {
                 level: &mut *level,
                 global: &global.parts(),
                 world,
-                others: Vec::new(),
+                others: soulshale_command_exec::OtherLevels::none(),
             };
             crate::progress::inventory_listeners(global, &mut env, dimension_name, &takers);
             broadcast_inventories(level, Some(&takers));

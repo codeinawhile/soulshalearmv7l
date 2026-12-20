@@ -307,7 +307,7 @@ pub fn advancement(
                     level,
                     global: &global,
                     world,
-                    others: Vec::new(),
+                    others: crate::OtherLevels::none(),
                 };
                 perform_on(&mut env, id, action, &targets, criterion_index, show);
             });

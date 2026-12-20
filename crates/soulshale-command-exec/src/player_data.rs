@@ -169,8 +169,8 @@ pub fn experience(
                 add_experience(level, id, amount, levels);
             });
             true
-        } else if let Some((level, id)) = env.target_level(player) {
-            set_experience(level, id, amount, levels)
+        } else if let Some((mut level, id)) = env.target_level(player) {
+            set_experience(&mut level, id, amount, levels)
         } else {
             on_player(env, player, move |level, id| {
                 set_experience(level, id, amount, levels);
@@ -235,10 +235,10 @@ pub fn recipe(
     };
     for player in &players {
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let here = env.target_level(player).and_then(|(level, id)| {
+        let here = env.target_level(player).and_then(|(mut level, id)| {
             let data = level_data.as_deref();
             let given = if give { refs.clone() } else { Vec::new() };
-            with_recipe_events(level, id, data, &given, |p, found| {
+            with_recipe_events(&mut *level, id, data, &given, |p, found| {
                 apply(data, p, found, &refs)
             })
         });
