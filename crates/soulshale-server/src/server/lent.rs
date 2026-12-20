@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 
 use soulshale_abi::{Status, status};
+use soulshale_game::menu::remote::Ticked;
 use soulshale_handover::{Owned, PollingWait, Wait, Waker};
 use soulshale_plugin_host::{GlobalWorlds, WorldCreator};
 
@@ -212,13 +213,10 @@ impl<'a> LentWorlds<'a> {
             .dimensions
             .world(&key)
             .is_some_and(|w| self.global.world.dimensions.is_loaded(w));
-        let id = self
-            .server
-            .open_world_unannounced(&spec, create)
-            .map_err(|e| {
-                log::error!("Cannot load the world {}: {e}", spec.name);
-                status::ERROR
-            })?;
+        let id = self.open_holding_lent(&spec, create).map_err(|e| {
+            log::error!("Cannot load the world {}: {e}", spec.name);
+            status::ERROR
+        })?;
         if !was_loaded {
             let generation = self.global.world.dimensions.generation(id);
             let _ = self
@@ -239,6 +237,35 @@ impl<'a> LentWorlds<'a> {
 }
 
 impl LentWorlds<'_> {
+    /// Opens the world of `spec` while this thread holds the worlds the threads lent it
+    /// (parallel mode): the plugin calls of the new world's events (its generator's
+    /// `WorldInitEvent`, its spawn chunks' loads) reach them at once. Opening never uses them.
+    fn open_holding_lent(
+        &mut self,
+        spec: &crate::worlds::WorldSpec,
+        create: bool,
+    ) -> Result<WorldId, crate::server::StartError> {
+        let server = &mut *self.server;
+        if matches!(server.worlds, Worlds::Sequential(_)) {
+            return server.open_world_unannounced(spec, create);
+        }
+        let mut held: Vec<&mut ServerWorld> = self
+            .lent
+            .iter_mut()
+            .flatten()
+            .filter_map(LentWorld::world)
+            .collect();
+        let mut opened = None;
+        crate::plugins::hold_worlds(&self.global, &mut held, &mut || {
+            opened = Some(server.open_world_unannounced(spec, create));
+        });
+        opened.unwrap_or_else(|| {
+            Err(crate::server::StartError::Io(
+                "the world was not opened".into(),
+            ))
+        })
+    }
+
     /// The overworld and the other worlds by world index (`None` at the overworld's), once
     /// the threads lent them ([`GlobalWorlds::lend`]); `None` in sequential mode or without an
     /// overworld.
@@ -528,17 +555,22 @@ impl LentWorlds<'_> {
         crate::world::idle::IdleWorlds<'_>,
     )> {
         Self::link_pair(&self.global, home, target);
-        let mut worlds: Vec<Option<&mut ServerWorld>> = match &mut self.server.worlds {
+        let mut worlds = self.worlds_by_index();
+        let a = worlds.get_mut(home)?.take()?;
+        let b = worlds.get_mut(target)?.take()?;
+        Some((a, b, crate::world::idle::IdleWorlds::of(worlds.into_iter())))
+    }
+
+    /// The worlds this thread has, by world index.
+    fn worlds_by_index(&mut self) -> Vec<Option<&mut ServerWorld>> {
+        match &mut self.server.worlds {
             Worlds::Sequential(worlds) => worlds.iter_mut().map(Option::as_mut).collect(),
             Worlds::Parallel(_) => self
                 .lent
                 .iter_mut()
                 .map(|slot| slot.as_mut().and_then(LentWorld::world))
                 .collect(),
-        };
-        let a = worlds.get_mut(home)?.take()?;
-        let b = worlds.get_mut(target)?.take()?;
-        Some((a, b, crate::world::idle::IdleWorlds::of(worlds.into_iter())))
+        }
     }
 
     fn borrow_pair(
@@ -565,6 +597,9 @@ impl LentWorlds<'_> {
         }
     }
 
+    /// Ticks the remote menus (a viewer in one world, the storage in another) with the other
+    /// worlds idle meanwhile: the plugin calls of the menus' events reach every world the tick
+    /// does not use at once, the storage's world too while the menu closes.
     pub(super) fn tick_menus(&mut self) {
         self.lend();
         let mut menus = std::mem::take(&mut self.server.remote_menus);
@@ -578,23 +613,44 @@ impl LentWorlds<'_> {
                 .is_some_and(|h| h.generation == entry.target.generation);
             let home_id = entry.home.index as usize;
             let target_id = entry.target.index as usize;
-            let (home, target) = self.borrow_pair(home_id, target_id);
-            match (home.filter(|_| a), target.filter(|_| b)) {
-                (Some(home), Some(target)) => {
-                    let link = || Self::link_pair(&global, home_id, target_id);
-                    if entry
-                        .binding
-                        .tick_guarded(home.level_mut(), target.level_mut(), link)
-                    {
-                        return true;
-                    }
-                    entry.binding.release(target.level_mut());
-                }
-                (Some(home), None) => entry.binding.end(home.level_mut()),
-                (None, Some(target)) => entry.binding.release(target.level_mut()),
-                (None, None) => {}
+            if home_id == target_id {
+                return false;
             }
-            false
+            let mut worlds = self.worlds_by_index();
+            let home = worlds.get_mut(home_id).and_then(Option::take).filter(|_| a);
+            if !b && let Some(target) = worlds.get_mut(target_id) {
+                *target = None;
+            }
+            let others = crate::world::idle::IdleWorlds::of(worlds.into_iter());
+            let Some(home) = home else {
+                others.with(target_id, |target| {
+                    entry.binding.release(target.level_mut());
+                });
+                return false;
+            };
+            if !others.has(target_id) {
+                entry.binding.end(home.level_mut());
+                return false;
+            }
+            crate::world::idle::with_registered(&others, || {
+                let link = || Self::link_pair(&global, home_id, target_id);
+                let ticked = others.with(target_id, |target| {
+                    entry
+                        .binding
+                        .tick_input(home.level_mut(), target.level_mut(), link)
+                });
+                match ticked {
+                    Some(Ticked::Open) => return true,
+                    Some(Ticked::Close { by_client }) => {
+                        entry.binding.close_in(home.level_mut(), by_client);
+                    }
+                    Some(Ticked::Ended) | None => {}
+                }
+                others.with(target_id, |target| {
+                    entry.binding.release(target.level_mut());
+                });
+                false
+            })
         });
         self.server.remote_menus = menus;
     }

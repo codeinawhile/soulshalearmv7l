@@ -25,6 +25,20 @@ pub enum Owner {
     Entity(u128),
 }
 
+/// What a tick of a remote menu leaves to do ([`Binding::tick_input`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ticked {
+    /// The menu stays open.
+    Open,
+    /// The menu or its viewer is gone: nothing to close.
+    Ended,
+    /// The menu must close ([`Binding::close_in`]); `by_client` when its screen closed already.
+    Close {
+        /// The client closed the screen.
+        by_client: bool,
+    },
+}
+
 /// A binding in the global phase. It contains no copy of either inventory.
 #[derive(Debug)]
 pub struct Binding {
@@ -181,7 +195,7 @@ impl Binding {
 
     /// Closes the viewer's menu of this session; `by_client` when its screen closed already:
     /// no close packet back, and the close event names the player as the cause.
-    fn close_in(&self, home: &mut Level, by_client: bool) {
+    pub fn close_in(&self, home: &mut Level, by_client: bool) {
         if let Some(player) = home.entities.player_by_uuid(self.viewer)
             && super::open_container(home, player)
                 .is_some_and(|m| m.remote.is_some() && m.session == self.session)
@@ -212,22 +226,35 @@ impl Binding {
     /// Mark both owners before processing input, detaching storage or closing the menu.
     /// A broadcast alone does not move items between owners.
     pub fn tick_guarded(&self, home: &mut Level, target: &mut Level, link: impl FnOnce()) -> bool {
+        match self.tick_input(home, target, link) {
+            Ticked::Open => true,
+            Ticked::Ended => false,
+            Ticked::Close { by_client } => {
+                self.close_in(home, by_client);
+                false
+            }
+        }
+    }
+
+    /// [`Self::tick_guarded`] up to the close it leaves to the caller ([`Self::close_in`]),
+    /// which may lend `target` to the close event's plugin calls meanwhile.
+    pub fn tick_input(&self, home: &mut Level, target: &mut Level, link: impl FnOnce()) -> Ticked {
         let Some(player) = home.entities.player_by_uuid(self.viewer) else {
-            return false;
+            return Ticked::Ended;
         };
         let Some(pos) = home.entities.store.get(player).map(|p| p.pos()) else {
-            return false;
+            return Ticked::Ended;
         };
         let Some(p) = home.entities.player_mut(player) else {
-            return false;
+            return Ticked::Ended;
         };
         let sink = p.connection.sink.clone();
         let inv = &mut p.inventory;
         let Some(menu) = inv.container.as_mut().filter(|m| m.session == self.session) else {
-            return false;
+            return Ticked::Ended;
         };
         let Some(queue) = menu.remote.take() else {
-            return false;
+            return Ticked::Ended;
         };
         if menu.shared.is_none() && !(menu.kind == MenuKind::Beacon && menu.opened_on[0].is_none())
         {
@@ -299,10 +326,11 @@ impl Binding {
         for drop in drops {
             crate::block::drops::spawn_item(home, pos, drop.stack, Vec3::default(), 40, None);
         }
-        if !keep {
-            self.close_in(home, by_client);
+        if keep {
+            Ticked::Open
+        } else {
+            Ticked::Close { by_client }
         }
-        keep
     }
 
     fn apply(

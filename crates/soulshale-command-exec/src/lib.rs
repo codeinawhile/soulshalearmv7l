@@ -247,7 +247,20 @@ impl Env<'_> {
             world,
             others: OtherLevels::new(&left),
         };
-        f(&mut env)
+        // The plugin calls of the events `f` fires reach the level left as its commands do.
+        let mut f = Some(f);
+        let mut result = None;
+        self.frame
+            .lend_left_level(self.world, &left.level, &mut || {
+                if let Some(f) = f.take() {
+                    result = Some(f(&mut env));
+                }
+            });
+        match (result, f) {
+            (Some(result), _) => result,
+            (None, Some(f)) => f(&mut env),
+            (None, None) => unreachable!("lend_left_level ran f without a result"),
+        }
     }
 }
 

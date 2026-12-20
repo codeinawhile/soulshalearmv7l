@@ -111,30 +111,45 @@ pub(crate) fn run_on<R>(
 thread_local! {
     /// The idle worlds of the world this thread ticks now ([`with_registered`]).
     static REGISTERED: Cell<*const ()> = const { Cell::new(std::ptr::null()) };
+    /// The innermost level this thread's command executions left ([`with_left_level`]).
+    static LEFT: Cell<*const ()> = const { Cell::new(std::ptr::null()) };
+}
+
+/// A thread-local slot for the address of one value of one type at a time ([`register_in`]).
+type Scoped = std::thread::LocalKey<Cell<*const ()>>;
+
+/// Runs `f` with `value` registered on this thread in `key` ([`registered_in`]); the value
+/// registered before comes back when `f` ends, also on unwind.
+fn register_in<T, R>(key: &'static Scoped, value: &T, f: impl FnOnce() -> R) -> R {
+    struct Restore(&'static Scoped, *const ());
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    let _restore = Restore(key, key.replace(std::ptr::from_ref(value).cast()));
+    f()
+}
+
+/// Runs `f` with the value registered on this thread in `key` ([`register_in`]), if any.
+/// Each key holds values of one type only.
+fn registered_in<T, R>(key: &'static Scoped, f: impl FnOnce(Option<&T>) -> R) -> R {
+    let value = key.get().cast::<T>();
+    // SAFETY: `register_in` stores the address of a `T` that outlives its scope, on this
+    // thread only, and restores the value before when the scope ends (also on unwind); every
+    // use of `key` is of the same `T`, and `f` cannot keep the reference past this call.
+    f(unsafe { value.as_ref() })
 }
 
 /// Runs `f` (the tick of the world `idle` leaves out) with `idle` reachable from this
 /// thread's plugin calls ([`with_idle_world`]).
 pub(crate) fn with_registered<R>(idle: &IdleWorlds<'_>, f: impl FnOnce() -> R) -> R {
-    struct Restore(*const ());
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            REGISTERED.set(self.0);
-        }
-    }
-    let _restore = Restore(REGISTERED.replace(std::ptr::from_ref(idle).cast()));
-    f()
+    register_in(&REGISTERED, idle, f)
 }
 
 /// The idle worlds registered on this thread ([`with_registered`]).
 fn registered<R>(f: impl FnOnce(&IdleWorlds<'_>) -> R) -> Option<R> {
-    let idle = REGISTERED.get();
-    if idle.is_null() {
-        return None;
-    }
-    // SAFETY: registered by `with_registered` on this thread for a value that outlives its
-    // scope, and cleared when the scope ends; only this thread reads it.
-    Some(f(unsafe { &*idle.cast::<IdleWorlds<'_>>() }))
+    registered_in(&REGISTERED, |idle: Option<&IdleWorlds<'_>>| idle.map(f))
 }
 
 /// Runs `f` on world `index` when this thread ticks another world now and `index` waits for
@@ -148,4 +163,71 @@ pub(crate) fn with_idle_world<R>(index: usize, f: impl FnOnce(&mut ServerWorld) 
 /// in sequential mode now.
 pub(crate) fn with_idle_worlds<R>(f: impl FnOnce(Vec<&mut ServerWorld>) -> R) -> Option<R> {
     registered(|idle| idle.with_all(|worlds| f(worlds.into_iter().flatten().collect())))
+}
+
+/// A level a command execution left for another world ([`with_left_level`]), and those the
+/// executions around it left.
+struct Left<'r, 'e> {
+    /// Its world index.
+    index: usize,
+    /// The cell the execution's commands borrow it from.
+    level: &'r RefCell<&'e mut Level>,
+    outer: Option<&'r (dyn LeftLevels + 'r)>,
+}
+
+/// The levels command executions left ([`Left`]).
+trait LeftLevels {
+    /// Runs `f` on the level of world `index`, innermost first, when no command uses it;
+    /// whether it did.
+    fn with(&self, index: usize, f: &mut dyn FnMut(&mut Level)) -> bool;
+}
+
+impl LeftLevels for Left<'_, '_> {
+    fn with(&self, index: usize, f: &mut dyn FnMut(&mut Level)) -> bool {
+        if index != self.index {
+            return self.outer.is_some_and(|outer| outer.with(index, f));
+        }
+        match self.level.try_borrow_mut() {
+            Ok(mut level) => {
+                f(&mut level);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// Runs `f` with `level`, the level of world `index` a command execution left for another
+/// world (`execute in`), reachable from this thread's plugin calls ([`left_level`]) whenever
+/// the commands inside `f` do not use it.
+pub(crate) fn with_left_level<R>(
+    index: usize,
+    level: &RefCell<&mut Level>,
+    f: impl FnOnce() -> R,
+) -> R {
+    registered_in(&LEFT, |outer: Option<&Left<'_, '_>>| {
+        let left = Left {
+            index,
+            level,
+            outer: outer.map(|outer| outer as &dyn LeftLevels),
+        };
+        register_in(&LEFT, &left, f)
+    })
+}
+
+/// Runs `f` on the level of world `index` when an execution of this thread left it
+/// ([`with_left_level`]) and no command uses it now; `None` otherwise.
+pub(crate) fn left_level<R>(index: usize, f: impl FnOnce(&mut Level) -> R) -> Option<R> {
+    let mut f = Some(f);
+    let mut result = None;
+    registered_in(&LEFT, |left: Option<&Left<'_, '_>>| {
+        if let Some(left) = left {
+            left.with(index, &mut |level| {
+                if let Some(f) = f.take() {
+                    result = Some(f(level));
+                }
+            });
+        }
+    });
+    result
 }
