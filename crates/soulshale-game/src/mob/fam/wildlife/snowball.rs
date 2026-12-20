@@ -101,7 +101,8 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
     v = v * inertia;
     // `getHitResultOnMoveVector`: blocks first, then entities up to that point.
     let mut to = pos + v;
-    let block_hit = physics::clip(t.level as &dyn Blocks, pos, to);
+    let falling = t.ents.missile(t.id).is_some_and(|d| d.fall_distance > 2.5);
+    let block_hit = physics::clip_projectile(t.level as &dyn Blocks, pos, to, falling);
     if let Some((_, at)) = block_hit {
         to = at;
     }

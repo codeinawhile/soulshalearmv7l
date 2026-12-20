@@ -54,6 +54,8 @@ pub struct MissileData {
     /// Fluid contact after the last throwable move. A fresh throw starts in air.
     pub touching_water: bool,
     pub fluid_tracked: bool,
+    /// `fallDistance` of throwables (`applyEffectsFromBlocks`, not saved).
+    pub fall_distance: f64,
     /// The item it shows or carries (snowball, potion, trident, fireball item).
     pub item: crate::state::cut::Tracked<ItemStack>,
     /// `AbstractHurtingProjectile.accelerationPower`.

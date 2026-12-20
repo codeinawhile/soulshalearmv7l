@@ -267,6 +267,9 @@ pub enum SnowCollision {
 /// `PowderSnowBlock.FALLING_COLLISION_SHAPE` top: `0.9F`.
 const SNOW_FALLING_TOP: f64 = 0.899_999_976_158_142_1;
 
+/// `PowderSnowBlock.FALLING_COLLISION_SHAPE`.
+const SNOW_FALLING_SHAPE: Shape = &[[0.0, 0.0, 0.0, 1.0, SNOW_FALLING_TOP, 1.0]];
+
 /// `getLiquidCollisionShape` of the mobs that stand on lava (`Strider`): the lower half of a
 /// lava source.
 const LAVA_STABLE_TOP: f64 = 0.5;
@@ -1190,7 +1193,31 @@ pub fn clip(blocks: &dyn Blocks, from: Vec3, to: Vec3) -> Option<(BlockPos, Vec3
 /// `LivingEntity.hasLineOfSight`): collision shapes from its `EntityCollisionContext`, so the
 /// bottom plate of an unstable scaffolding stops it ([`context_shape`]).
 pub fn clip_as(blocks: &dyn Blocks, from: Vec3, to: Vec3, bottom: f64) -> Option<(BlockPos, Vec3)> {
-    clip_with(blocks, from, to, Fluids::None, Shapes::Entity(bottom))
+    clip_with(
+        blocks,
+        from,
+        to,
+        Fluids::None,
+        Shapes::Entity(bottom, false),
+    )
+}
+
+/// [`clip_as`] for a projectile at `from` (`getHitResultOnMoveVector`, the clip context holds
+/// the projectile): with `falling` (`fallDistance > 2.5`) powder snow stops it at the top of
+/// its falling shape (`PowderSnowBlock.getCollisionShape`).
+pub fn clip_projectile(
+    blocks: &dyn Blocks,
+    from: Vec3,
+    to: Vec3,
+    falling: bool,
+) -> Option<(BlockPos, Vec3)> {
+    clip_with(
+        blocks,
+        from,
+        to,
+        Fluids::None,
+        Shapes::Entity(from.y, falling),
+    )
 }
 
 /// `Level.clip` with `ClipContext.Block.VISUAL` and `Fluid.NONE`: glass, iron bars, powder
@@ -1238,8 +1265,9 @@ pub fn clip_outline_fluids(blocks: &dyn Blocks, from: Vec3, to: Vec3) -> Option<
 #[derive(Clone, Copy, PartialEq)]
 enum Shapes {
     Collider,
-    /// The collision shapes for an entity with its feet at this height.
-    Entity(f64),
+    /// The collision shapes for an entity with its feet at this height, falling fast enough
+    /// for powder snow to hold it.
+    Entity(f64, bool),
     Visual,
     Outline,
     /// A full block for `#fall_damage_resetting`, else nothing.
@@ -1284,7 +1312,10 @@ fn clip_with(
                 state.collision_shape(),
                 collision_offset(state, pos.x, pos.z),
             ),
-            Shapes::Entity(bottom) => (
+            Shapes::Entity(_, true) if state.block() == ids::POWDER_SNOW => {
+                (SNOW_FALLING_SHAPE, (0.0, 0.0))
+            }
+            Shapes::Entity(bottom, _) => (
                 context_shape(state, f64::from(pos.y), Some(bottom)),
                 collision_offset(state, pos.x, pos.z),
             ),

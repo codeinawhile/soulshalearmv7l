@@ -272,6 +272,7 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
                 left_owner: false,
                 tick_count: 0,
                 has_been_shot: false,
+                fall_distance: 0.0,
             },
         )),
     );

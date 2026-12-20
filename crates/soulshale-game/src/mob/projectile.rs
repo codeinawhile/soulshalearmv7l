@@ -557,6 +557,7 @@ pub use crate::state::mob::projectile::BubbleDrag;
 /// `None`, those in its box (`ThrowableProjectile.handleFirstTickBubbleColumn`). Each pushes the
 /// motion up or down, more on the column's top (`onAboveBubbleColumn`, with splash and bubble
 /// particles drawn from the level's `random`) than inside it (`onInsideBubbleColumn`).
+/// On the way it also keeps the throwable's `fallDistance` ([`update_fall`]).
 pub fn bubble_columns(
     level: &Level,
     ents: &mut Entities,
@@ -568,11 +569,14 @@ pub fn bubble_columns(
 ) {
     use soulshale_base::math::floor;
     use soulshale_data::block::ids::BUBBLE_COLUMN;
+    let fast_fall = fall_distance(ents, id).is_some_and(|f| *f > 2.5);
     let Some(e) = ents.store.get(id) else {
         return;
     };
     let (pos, dims, aabb) = (e.pos(), e.dims(), e.aabb());
     let mut v = e.velocity();
+    // `resetFallDistance` on the way: bubble columns, powder snow and cobwebs (`entityInside`).
+    let mut fall_reset = false;
     let bubble =
         |at: BlockPos, down: bool, v: &mut Vec3, random: &mut LegacyRandom, cx: &mut MobContext| {
             let above = level.block(BlockPos::new(at.x, at.y + 1, at.z));
@@ -600,10 +604,11 @@ pub fn bubble_columns(
                 blocks: &view,
                 facts: None,
                 dims,
-                fast_fall: false,
+                fast_fall,
             };
             walker.walk(&way, |cell| {
                 if cell.in_block && cell.precise && cell.state.block() == BUBBLE_COLUMN {
+                    fall_reset = true;
                     bubble(cell.pos, drag_down(cell.state), &mut v, random, cx);
                 } else if cell.in_block
                     && cell.state.block() == soulshale_data::block::ids::HONEY_BLOCK
@@ -612,10 +617,16 @@ pub fn bubble_columns(
                 } else if cell.in_block
                     && cell.state.block() == soulshale_data::block::ids::POWDER_SNOW
                 {
+                    fall_reset = true;
                     snowflakes(random, cx, pos, v, cell.pos.y);
+                } else if cell.in_block && cell.state.block() == soulshale_data::block::ids::COBWEB
+                {
+                    fall_reset = true;
                 }
                 true
             });
+            // `onInsideBlock`: the centre passes a `#fall_damage_resetting` block.
+            fall_reset |= super::physics::passes_fall_resetting(level, from, pos);
         }
         None => {
             // `findBlocksIn(getBoundingBox())`: Y, then Z, then X.
@@ -625,6 +636,7 @@ pub fn bubble_columns(
                         let at = BlockPos::new(x, y, z);
                         let state = level.block(at);
                         if state.block() == BUBBLE_COLUMN {
+                            fall_reset = true;
                             bubble(at, drag_down(state), &mut v, random, cx);
                         }
                     }
@@ -636,6 +648,61 @@ pub fn bubble_columns(
         && let Some(mut entity) = ents.store.get_mut(id)
     {
         entity.set_velocity(v);
+    }
+    update_fall(
+        level,
+        ents,
+        id,
+        from.map(|from| (from, pos.y - from.y)),
+        fall_reset,
+    );
+}
+
+/// `fallDistance` of a throwable (a missile or a thrown potion).
+fn fall_distance(ents: &mut Entities, id: EntityId) -> Option<&mut f64> {
+    if ents.missile(id).is_some() {
+        return ents.missile_mut(id).map(|d| &mut d.fall_distance);
+    }
+    match ents.special_mut(id)? {
+        crate::mob::boss::special::SpecialData::ThrownPotion(p) => Some(&mut p.fall_distance),
+        _ => None,
+    }
+}
+
+/// `applyEffectsFromBlocks`' `updateFallDistanceAndCheckFallDamage` of a throwable that moved
+/// `from` by `fall_y` (`None`: it did not move): a reset on the way ends the fall before this
+/// move adds to it; water the last `baseTick` saw ends it (`getFallDistanceMultiplier`).
+/// Throwables never stand on the ground, so they never land.
+fn update_fall(
+    level: &Level,
+    ents: &mut Entities,
+    id: EntityId,
+    moved: Option<(Vec3, f64)>,
+    reset: bool,
+) {
+    let water = match ents.missile(id) {
+        Some(d) => d.touching_water,
+        None => moved.is_some_and(|(from, _)| {
+            ents.store.get(id).is_some_and(|e| {
+                let p = e.pos();
+                let start = e.aabb().offset(from.x - p.x, from.y - p.y, from.z - p.z);
+                Game::touching_water(level, &start)
+            })
+        }),
+    };
+    let Some(fall) = fall_distance(ents, id) else {
+        return;
+    };
+    if reset {
+        *fall = 0.0;
+    }
+    if let Some((_, y)) = moved
+        && y < 0.0
+    {
+        *fall -= y;
+    }
+    if water {
+        *fall = 0.0;
     }
 }
 
