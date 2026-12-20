@@ -669,7 +669,11 @@ fn inventory_checks(data: Option<&soulshale_gamedata::GameData>, player: &mut Pl
 
 /// [`inventory_checks`] of the player `id` of `level` where plugins listen: Bukkit's events of
 /// recipe unlocks and inventory slot changes fire with the player in the level.
-fn inventory_checks_in(level: &mut Level, id: EntityId, data: Option<&soulshale_gamedata::GameData>) {
+fn inventory_checks_in(
+    level: &mut Level,
+    id: EntityId,
+    data: Option<&soulshale_gamedata::GameData>,
+) {
     let Some(player) = level.entities.player_mut(id) else {
         return;
     };
@@ -678,7 +682,9 @@ fn inventory_checks_in(level: &mut Level, id: EntityId, data: Option<&soulshale_
     for award in awards {
         let names = award.recipes();
         let recipes: Vec<&str> = names.iter().map(String::as_str).collect();
-        with_recipe_events(level, id, data, &recipes, |p, found| award.apply(data, p, found));
+        with_recipe_events(level, id, data, &recipes, |p, found| {
+            award.apply(data, p, found)
+        });
     }
     // `ResultSlot.checkTakeAchievements`.
     for crafted in crafts {
@@ -775,10 +781,21 @@ fn process_events(
                 level.game_time() ^ (entity.uuid() as i64),
             )),
         };
+        // The award events' world: the level with the lent player in it.
+        let uuid = entity.uuid();
+        let events = level.hooks().map(|hooks| {
+            let attributes = soulshale_game::player::lent_attributes(
+                uuid, *game_mode, survival, inventory, connection,
+            );
+            let world = soulshale_game::hooks::HookWorld::of(level)
+                .with_player(uuid, inventory)
+                .with_attributes(Some(attributes));
+            (&**hooks as &dyn soulshale_game::hooks::GameHooks, world)
+        });
         advancements.process(
             ctx.level.game_data(),
             extra,
-            &TriggerContext::new(&world, &view, inventory),
+            &TriggerContext::new(&world, &view, inventory).with_events(events),
         );
     }
 }
@@ -1016,16 +1033,27 @@ fn announcement(
 fn done_announcement(
     global: &Global,
     a: &soulshale_game::advancements::Advancement,
-    name: &str,
-    uuid: u128,
+    (name, uuid): (&str, u128),
+    events: soulshale_game::advancements::AwardEvents<'_>,
 ) -> Option<Component> {
     let message = announcement(global, a, name, uuid);
     let json = message.as_ref().map(Component::to_json_string);
-    match global
-        .plugin
-        .plugins
-        .advancement_done(uuid, &a.id, json.as_deref().unwrap_or(""))
-    {
+    let json = json.as_deref().unwrap_or("");
+    let text = match events {
+        Some((hooks, world)) => hooks
+            .advancement_done(world, uuid, &a.id, json)
+            .map(|t| match t {
+                soulshale_game::hooks::NewText::Plain(s) => {
+                    soulshale_plugin_host::NewText::Plain(s)
+                }
+                soulshale_game::hooks::NewText::Json(s) => soulshale_plugin_host::NewText::Json(s),
+            }),
+        None => global
+            .plugin
+            .plugins
+            .advancement_done(None, uuid, &a.id, json),
+    };
+    match text {
         None => message,
         Some(text) if crate::plugins::text_is_empty(&text) => None,
         Some(text) => Some(crate::plugins::new_component(&text)),
@@ -1040,9 +1068,9 @@ pub(crate) fn done_gate(
     name: String,
     uuid: u128,
 ) -> soulshale_game::advancements::DoneGate {
-    soulshale_game::advancements::DoneGate(std::sync::Arc::new(move |a| {
+    soulshale_game::advancements::DoneGate(std::sync::Arc::new(move |events, a| {
         let global = global.upgrade()?;
-        done_announcement(&global, a, &name, uuid)
+        done_announcement(&global, a, (&name, uuid), events)
     }))
 }
 
@@ -1072,7 +1100,8 @@ pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
             continue;
         };
         // The announcement the completion decided ([`done_gate`]), else decided now.
-        let message = announced.unwrap_or_else(|| done_announcement(global, a, &name, uuid));
+        let message =
+            announced.unwrap_or_else(|| done_announcement(global, a, (&name, uuid), None));
         let rewards = &a.rewards;
         crate::commands::add_experience(env.level, id, rewards.experience, false);
         give_loot(env, id, &rewards.loot);

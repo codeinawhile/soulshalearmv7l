@@ -741,7 +741,11 @@ pub fn tick_item(
             return burn;
         }
     }
-    let world = (&view as &dyn soulshale_game::mob::Blocks, &fluids as _, fire);
+    let world = (
+        &view as &dyn soulshale_game::mob::Blocks,
+        &fluids as _,
+        fire,
+    );
     let Some(ticked) = tick_data(entities, level, (id, row), input, scratch, world, &mut burn)
     else {
         return burn;

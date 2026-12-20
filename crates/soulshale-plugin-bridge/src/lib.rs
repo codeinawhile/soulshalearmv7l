@@ -204,10 +204,24 @@ pub fn load<T>(
 /// plugins (`PLAYER_ADVANCEMENT_CRITERION`) before a criterion is granted, when one listens.
 pub fn grant_gate(plugin: &PluginParts, player: u128) -> soulshale_game::advancements::GrantGate {
     let host = plugin.plugins.clone();
-    soulshale_game::advancements::GrantGate(Arc::new(move |advancement: &str, criterion: &str| {
+    soulshale_game::advancements::GrantGate(Arc::new(move |events, advancement, criterion| {
         let kind = soulshale_abi::events::event::PLAYER_ADVANCEMENT_CRITERION;
         if !host.wants(kind) {
             return true;
+        }
+        if let Some((hooks, world)) = events {
+            return hooks.cancellable(
+                world,
+                soulshale_game::hooks::Event {
+                    entity: player,
+                    entity_type: names::entity_type::PLAYER.to_owned(),
+                    key: advancement.to_owned(),
+                    text: criterion.to_owned(),
+                    ..soulshale_game::hooks::Event::new(
+                        soulshale_game::hooks::EventKind::PlayerAdvancementCriterion,
+                    )
+                },
+            );
         }
         let mut event = soulshale_plugin_host::GameEvent {
             kind,
@@ -904,6 +918,29 @@ impl GameHooks for Hooks<'_> {
         }
         let mut view = self.view(world);
         self.event_in(Some(&mut view), event);
+    }
+
+    fn advancement_done(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<soulshale_game::hooks::NewText> {
+        let kind = soulshale_abi::events::event::PLAYER_ADVANCEMENT_DONE;
+        if !self.host.wants(kind) {
+            return None;
+        }
+        let mut view = self.view(world);
+        Some(
+            match self
+                .host
+                .advancement_done(Some(&mut view), player, advancement, message)?
+            {
+                NewText::Plain(s) => soulshale_game::hooks::NewText::Plain(s),
+                NewText::Json(s) => soulshale_game::hooks::NewText::Json(s),
+            },
+        )
     }
 
     fn event_entities(

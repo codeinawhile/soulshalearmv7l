@@ -102,7 +102,15 @@ impl WorldPlayers {
             let chunks = player.connection.chunks.take_reported();
             let hooks = crate::plugins::hooks(global, dimension_name);
             let mut gear = player::EquipmentEvents::default();
-            equipment_updates(level.game_data(), &ctx, player, &me, network_id, &mut lists, &mut gear);
+            equipment_updates(
+                level.game_data(),
+                &ctx,
+                player,
+                &me,
+                network_id,
+                &mut lists,
+                &mut gear,
+            );
             if let Some(update) = soulshale_game::effect::player_speed_instance(network_id, player)
             {
                 lists.attributes.push((id, update));

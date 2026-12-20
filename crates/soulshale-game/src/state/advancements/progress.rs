@@ -11,7 +11,11 @@ use std::sync::Arc;
 pub struct GrantGate(pub Arc<GrantFn>);
 
 /// The function of a [`GrantGate`].
-pub type GrantFn = dyn Fn(&str, &str) -> bool + Send + Sync;
+pub type GrantFn = dyn Fn(AwardEvents<'_>, &str, &str) -> bool + Send + Sync;
+
+/// The hooks of the player's world and the view their handlers read (the world with the
+/// player in it) for the events of an award; `None` where the awarding code has neither.
+pub type AwardEvents<'a> = Option<(&'a dyn crate::hooks::GameHooks, crate::hooks::HookWorld<'a>)>;
 
 /// Called when an award completes an advancement, right after its criterion (Paper's
 /// `PlayerAdvancementDoneEvent` inside `PlayerAdvancements.award`): returns the chat
@@ -21,7 +25,10 @@ pub type GrantFn = dyn Fn(&str, &str) -> bool + Send + Sync;
 pub struct DoneGate(pub Arc<DoneFn>);
 
 /// The function of a [`DoneGate`].
-pub type DoneFn = dyn Fn(&crate::state::advancements::Advancement) -> Option<soulshale_protocol::text::Component>
+pub type DoneFn = dyn Fn(
+        AwardEvents<'_>,
+        &crate::state::advancements::Advancement,
+    ) -> Option<soulshale_protocol::text::Component>
     + Send
     + Sync;
 

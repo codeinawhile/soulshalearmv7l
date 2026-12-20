@@ -347,6 +347,19 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         0
     }
 
+    /// Paper's `PlayerAdvancementDoneEvent` of `player` completing `advancement`, whose chat
+    /// announcement is `message` (JSON, empty for none): the announcement a handler set
+    /// instead, `None` when none did.
+    fn advancement_done(
+        &self,
+        _world: HookWorld<'_, C>,
+        _player: u128,
+        _advancement: &str,
+        _message: &str,
+    ) -> Option<crate::event::NewText> {
+        None
+    }
+
     /// Fires `event` when a plugin listens to its kind: whether it goes on (not cancelled).
     fn cancellable(&self, world: HookWorld<'_, C>, mut event: Event) -> bool {
         if !self.wants(event.kind) {

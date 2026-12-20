@@ -104,6 +104,17 @@ impl GameHooks for WorldHooks {
         self.hooks().event_entities(level, entities, event);
     }
 
+    fn advancement_done(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<soulshale_game::hooks::NewText> {
+        self.hooks()
+            .advancement_done(world, player, advancement, message)
+    }
+
     fn event_spawn(
         &self,
         world: HookWorld<'_>,

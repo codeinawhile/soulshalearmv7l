@@ -226,7 +226,13 @@ impl PlayerData {
     /// Its attributes, survival data and connection fields for the view of an event while it
     /// is out of its world ([`crate::hooks::HookWorld::attributes`]).
     pub fn lent_attributes(&self, uuid: u128) -> crate::hooks::LentAttributes<'_> {
-        lent_attributes(uuid, self.game_mode, &self.survival, &self.inventory, &self.connection)
+        lent_attributes(
+            uuid,
+            self.game_mode,
+            &self.survival,
+            &self.inventory,
+            &self.connection,
+        )
     }
 
     /// Whether an equipment slot's stack changed since the last [`Self::equipment_changes`].
@@ -315,7 +321,12 @@ impl EquipmentEvents {
     }
 
     /// Fires them for the player `uuid`, its handlers reading `world`.
-    pub fn fire(&self, hooks: &dyn crate::hooks::GameHooks, world: crate::hooks::HookWorld<'_>, uuid: u128) {
+    pub fn fire(
+        &self,
+        hooks: &dyn crate::hooks::GameHooks,
+        world: crate::hooks::HookWorld<'_>,
+        uuid: u128,
+    ) {
         let kind = crate::hooks::EventKind::ArmorChange;
         for (slot, old, now) in &self.armor {
             crate::inventory_events::slot_change(hooks, world, kind, uuid, *slot, old, now);
@@ -395,7 +406,8 @@ pub fn recipe_discoveries(
         if known.contains(id) || !book.contains(id) || found.0.contains_key(id) {
             continue;
         }
-        let notify = crate::inventory_events::recipe_discover(hooks, world, uuid, id, book.notifies(id));
+        let notify =
+            crate::inventory_events::recipe_discover(hooks, world, uuid, id, book.notifies(id));
         found.0.insert(Box::from(id), notify);
     }
     found
@@ -469,7 +481,14 @@ fn discoveries_of<W: EventWorld + ?Sized>(
     let (data, uuid) = (game_data?, entities.store.get(id)?.uuid());
     let known = &entities.player(id)?.recipe_book;
     let hooks = plain_hooks(&*hooks);
-    Some(recipe_discoveries(hooks, world.hook_world(), uuid, known, data, recipes))
+    Some(recipe_discoveries(
+        hooks,
+        world.hook_world(),
+        uuid,
+        known,
+        data,
+        recipes,
+    ))
 }
 
 /// `check_inventory` of the player `id` of `world`; where a plugin listens, Paper's
