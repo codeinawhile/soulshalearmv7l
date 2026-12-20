@@ -61,6 +61,8 @@ mod entity_gaps;
 mod entity_objects;
 mod entity_ops;
 mod entity_props;
+#[cfg(test)]
+mod event_entity_writes_tests;
 mod frame;
 pub mod game_codes;
 mod goals;
@@ -540,8 +542,10 @@ pub struct LevelView<'a> {
     peers: Option<&'a mut Level>,
     /// The entity's plugin data lent exclusively for its spawn or quit event.
     entity_data: Option<(u128, &'a mut soulshale_nbt::Compound)>,
-    /// The death event permits removal without lending other damage-event writes.
-    death_entities: Option<&'a mut Entities>,
+    /// The live entities an event lends whole ([`GameHooks::event_entities`]: a player's
+    /// interaction or attack, a death, getting on or off a vehicle): the event's entity writes
+    /// apply to them at once, and only these events may remove entities.
+    lent_entities: Option<&'a mut Entities>,
     /// The mob whose plugin goal runs, lent to the goal's call: its world reads through it,
     /// and the AI functions on the mob itself write through it ([`goals::MobTick`]).
     tick: Option<&'a mut (dyn goals::MobTick + 'a)>,
@@ -571,7 +575,7 @@ impl<'a> LevelView<'a> {
             damage: None,
             peers: None,
             entity_data: None,
-            death_entities: None,
+            lent_entities: None,
             tick: None,
             lent: None,
             picker: None,
@@ -1105,7 +1109,7 @@ impl GameHooks for Hooks<'_> {
             view.picker = Some(event.player);
             view.damage = Some(soulshale_game::hooks::DamageWorld::Split(level, entities));
         } else {
-            view.death_entities = Some(entities);
+            view.lent_entities = Some(entities);
         }
         self.event_in(Some(&mut view), event);
     }

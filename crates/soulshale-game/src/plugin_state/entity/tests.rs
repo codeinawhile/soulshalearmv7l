@@ -531,3 +531,41 @@ fn dismount_listener_removes_seat_once() {
         );
     });
 }
+
+/// A pickup listener that removes the item (a plugin that takes it itself): the mob gets
+/// nothing, so the item exists nowhere twice.
+#[test]
+fn pickup_listener_that_removes_the_item_leaves_the_mob_empty_handed() {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::state::Entities;
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityPickupItem
+        }
+
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            let item = entities.store.by_uuid(event.other).expect("item");
+            assert!(entities.remove_by_plugin(item));
+        }
+    }
+
+    let mut level = flat_level();
+    let zombie = load(
+        &mut level,
+        r#"{id:"minecraft:zombie",Pos:[4.5d,0d,4.5d],CanPickUpLoot:1b}"#,
+    );
+    let item = load(
+        &mut level,
+        r#"{id:"minecraft:item",Pos:[4.5d,0d,4.5d],PickupDelay:0s,Item:{id:"minecraft:iron_sword",count:1}}"#,
+    );
+    level.set_hooks(std::sync::Arc::new(Listener));
+    with_tick(&mut level, zombie, 0, |t| {
+        let rules = crate::mob::equipment::PickupRules::default();
+        crate::mob::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));
+    });
+    assert!(!level.entities.store.contains(item));
+    let held = &level.entities.mob(zombie).expect("zombie").equipment.items;
+    assert!(held.iter().all(crate::item::ItemStack::is_empty));
+}
