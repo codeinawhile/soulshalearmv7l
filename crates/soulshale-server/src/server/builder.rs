@@ -1100,10 +1100,13 @@ fn start_net(
         global.roster.chat.enforce_secure,
         Arc::clone(&global.edge.language),
         Arc::clone(&global.plugin.packet_tap),
-        match config.server.threads.network {
-            0 => budget.limits().default_network_threads(),
-            n => usize::from(n),
-        },
+        (
+            match config.server.threads.network {
+                0 => budget.limits().default_network_threads(),
+                n => usize::from(n),
+            },
+            budget.auto_compression_level(soulshale_net::NetConfig::default().compression_level),
+        ),
         (
             budget.thread_release().is_some().then(|| {
                 // Weak: the budget keeps the network's idle waker (a runtime handle), so a

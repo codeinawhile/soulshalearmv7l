@@ -36,6 +36,8 @@ use soulshale_platform::thread::ThreadClass;
 
 /// Below this many cores, background work runs only in the tick's spare time.
 const SCARCE_CORES: f64 = 2.0;
+/// [`Budget::auto_compression_level`] on weak hardware.
+const CHEAP_COMPRESSION_LEVEL: i32 = 2;
 /// The accounting period of the CPU quota (the kernel's default `cpu.max` period).
 const PERIOD: Duration = Duration::from_millis(100);
 /// What the allocator holds, in bytes; `None` where it does not tell (`soulshale memory`).
@@ -290,6 +292,8 @@ pub struct Budget {
     keep_rebuildable: AtomicBool,
     /// Idle releases keep the program's pages ([`Budget::keep_program`]).
     keep_program: AtomicBool,
+    /// [`Budget::cheap_compression`].
+    cheap_compression: AtomicBool,
     /// `performance.memory.huge-pages`.
     huge_pages: huge_pages::HugePageState,
 }
@@ -340,6 +344,7 @@ impl Budget {
             idle_wakers: Mutex::new(Vec::new()),
             keep_rebuildable: AtomicBool::new(false),
             keep_program: AtomicBool::new(false),
+            cheap_compression: AtomicBool::new(false),
             huge_pages: huge_pages::HugePageState::default(),
         }
     }
@@ -360,6 +365,23 @@ impl Budget {
     /// Whether [`Budget::keep_rebuildable`] is on.
     pub fn keeps_rebuildable(&self) -> bool {
         self.keep_rebuildable.load(Ordering::Relaxed)
+    }
+
+    /// Weak hardware with `network.compression-level = "auto"`: packets get the cheaper
+    /// level 2 instead of 4; a slow link still gets its slower levels, as far as this CPU
+    /// compresses well ahead of the link.
+    pub fn use_cheap_compression(&self) {
+        self.cheap_compression.store(true, Ordering::Relaxed);
+    }
+
+    /// The level `network.compression-level = "auto"` starts from: 2 with
+    /// [`Budget::use_cheap_compression`], else `default`.
+    pub fn auto_compression_level(&self, default: i32) -> i32 {
+        if self.cheap_compression.load(Ordering::Relaxed) {
+            CHEAP_COMPRESSION_LEVEL
+        } else {
+            default
+        }
     }
 
     /// A small memory tier in a cgroup that counts the program's pages: the releases of an

@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use soulshale_config::{Config, HardwareClass, Profile, toml};
+use soulshale_config::{AutoOr, Config, HardwareClass, Profile, toml};
 
 use crate::budget::{Budget, Limits, MemoryPlan};
 
@@ -83,6 +83,9 @@ impl Hardware {
             config.server.threads.compute_nice,
             config.server.threads.compute_idle,
         );
+        if hardware.cheap_compression(config) {
+            budget.use_cheap_compression();
+        }
         hardware.log(config, &changes, &budget.describe());
         let on = config.server.hardware.fixed_savings;
         let fixed = fixed_savings(config, on);
@@ -148,8 +151,24 @@ impl Hardware {
         let mut changes = Vec::new();
         if self.class == HardwareClass::Weak && adapts(config) {
             changes = apply(config, weak_changes(&self.plan));
+            if self.cheap_compression(config) {
+                changes.push(
+                    "network.compression-level \"auto\" from level 2 instead of 4".to_owned(),
+                );
+            }
         }
         changes
+    }
+
+    /// Whether `network.compression-level = "auto"` starts from the cheaper level
+    /// ([`Budget::use_cheap_compression`]): weak hardware, a profile that adapts and the
+    /// operator left the key unset. It stays `"auto"`: a slow link still gets the slower
+    /// levels its connection measures room for.
+    fn cheap_compression(&self, config: &Config) -> bool {
+        self.class == HardwareClass::Weak
+            && adapts(config)
+            && !config.is_explicit("network.compression-level")
+            && matches!(config.server.network.compression_level, AutoOr::Auto)
     }
 
     /// Logs the class, the measurement and the `budget` the server runs under in one line.
@@ -249,14 +268,14 @@ fn classify(score: u32, cores: f64, memory: Option<u64>) -> HardwareClass {
 /// A change of one default: the current value to the new one (`None` keeps it).
 type Change = Box<dyn Fn(&toml::Value) -> Option<toml::Value>>;
 
-/// The defaults weak hardware changes. Nothing is capped while the server has headroom: only
-/// the cheaper packet compression is static, the rest turns on the load-based regulator
+/// The defaults weak hardware changes. Nothing is capped while the server has headroom: the
+/// cheaper packet compression ([`Hardware::cheap_compression`]) keeps measuring per
+/// connection, the rest turns on the load-based regulator
 /// (`performance.overload`), which sheds work only while ticks are slow or memory is short and
 /// gives it back once they are not. A memory tier without packet recompression
 /// ([`MemoryPlan::packet_recompression`]) turns it off.
 fn weak_changes(plan: &MemoryPlan) -> Vec<(&'static str, Change)> {
     let mut changes: Vec<(&'static str, Change)> = vec![
-        ("network.compression-level", or_cap(4, 2)),
         ("performance.overload.tick-millis", or_set(45)),
         ("performance.overload.memory-percent", or_set(85)),
         // Small memory: pressure may take the view distance further down (and back up when

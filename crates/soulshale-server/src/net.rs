@@ -441,7 +441,7 @@ impl NetState {
         enforces_secure_chat: bool,
         language: Arc<soulshale_protocol::text::Language>,
         tap: Arc<soulshale_protocol::tap::PacketTap>,
-        io_threads: usize,
+        (io_threads, auto_level): (usize, i32),
         (on_idle, status_hook): (
             Option<soulshale_net::IdleHook>,
             Option<Arc<dyn soulshale_net::StatusHook>>,
@@ -463,10 +463,10 @@ impl NetState {
             std::net::SocketAddr::from(([127, 0, 0, 1], 0))
         };
         let security = &config.server.security;
-        // `network.compression-level`: `auto` needs a second network thread, so a slower
-        // level holds up no other connection.
+        // `network.compression-level`: `auto` (from `auto_level`) needs a second network
+        // thread, so a slower level holds up no other connection.
         let (compression_level, auto_compression) = match config.server.network.compression_level {
-            AutoOr::Auto => (NetConfig::default().compression_level, io_threads > 1),
+            AutoOr::Auto => (auto_level, io_threads > 1),
             AutoOr::Value(level) => (i32::from(level), false),
         };
         // Bedrock on the Java port: TCP belongs to the Java listener, which hands the Bedrock

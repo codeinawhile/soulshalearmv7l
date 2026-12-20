@@ -276,9 +276,12 @@ rules! {
             /// Chunks per tick a player gets at least while chunks are ready for it, whatever its
             /// client asks for. The Vanilla client counts the time its chunks spend on the
             /// network as its own work, so behind a slow link it asks for only about a seventh
-            /// of what the link carries and the view fills that much slower. The server still
-            /// sends no faster than the connection drains. A slow client gets up to this many
-            /// chunks per tick to process, as from Vanilla before its first answer. `0` (the
+            /// of what the link carries and the view fills that much slower. Only as much of
+            /// this holds as the connection carries without a queue: a batch the client
+            /// confirms more than 100 ms later than its quickest halves it, each batch in
+            /// time raises it by one again, so keep-alives and movement never wait long behind
+            /// chunks (a fast link keeps all of it). A slow client gets up to this many chunks
+            /// per tick to process, as from Vanilla before its first answer. `0` (the
             /// `vanilla` profile) sends only what the client asks for.
             min_rate: u8 = "min-chunks-per-tick", Performance, range = [0, 64], vanilla = 0,
                 balanced = 9, spigot = 9, performance = 9;
