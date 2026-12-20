@@ -1303,7 +1303,7 @@ fn damage_and_death_read_live_player_distances() {
             _: &str,
             _: &str,
             amount: f32,
-            _: f32,
+            _: &soulshale_game::hooks::DamageReductions,
             _: Option<u128>,
             _: Option<u128>,
         ) -> Option<f32> {

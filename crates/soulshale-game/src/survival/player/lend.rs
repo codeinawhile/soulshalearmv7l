@@ -518,4 +518,6 @@ fn find_elsewhere(
 }
 
 #[cfg(test)]
+mod reductions_tests;
+#[cfg(test)]
 mod tests;

@@ -24,8 +24,9 @@ use crate::state::Entities;
 use crate::state::Level;
 
 pub use crate::state::hooks::{
-    BlockPlaced, DamageWorld, GameHooks, HeldEntity, HookWorld, InteractBlock, LentAttributes,
-    LentConnection, LentLevel, LentMenu, LentPlay, LentStats, LentWrites, PluginGoal,
+    BlockPlaced, DamageReductions, DamageWorld, GameHooks, HeldEntity, HookWorld, InteractBlock,
+    LentAttributes, LentConnection, LentLevel, LentMenu, LentPlay, LentStats, LentWrites,
+    PluginGoal,
 };
 
 impl LentStats for std::cell::RefCell<&mut crate::stats::StatsCounter> {

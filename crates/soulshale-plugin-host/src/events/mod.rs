@@ -426,8 +426,8 @@ impl PluginHost {
         );
     }
 
-    /// An entity is about to take `amount` damage (`protection`: its enchantments' damage
-    /// protection against it). Returns the damage to apply, `None` when a plugin cancelled it.
+    /// An entity is about to take `amount` damage, which `reductions` reduce afterwards.
+    /// Returns the damage to apply, `None` when a plugin cancelled it.
     #[allow(clippy::too_many_arguments, reason = "one parameter per field")]
     pub fn entity_damage(
         &self,
@@ -437,7 +437,7 @@ impl PluginHost {
         entity_type: &str,
         damage_type: &str,
         amount: f32,
-        protection: f32,
+        reductions: &DamageReductions,
         attacker: Option<u128>,
         direct: Option<u128>,
     ) -> Option<f32> {
@@ -463,7 +463,12 @@ impl PluginHost {
                         amount: amount.get(),
                         attacker: uuid(attacker),
                         direct: uuid(direct),
-                        protection,
+                        protection: reductions.protection,
+                        armor: reductions.armor,
+                        toughness: reductions.toughness,
+                        resistance: reductions.resistance,
+                        absorption: reductions.absorption,
+                        helmet: u32::from(reductions.helmet),
                     }
                 );
                 amount.set(r.amount);
@@ -546,6 +551,24 @@ impl PluginHost {
 }
 
 use crate::api::events::convert::Conv;
+
+/// What reduces an entity's damage after `ENTITY_DAMAGE`, as it is when the event fires (the
+/// record's modifier inputs).
+#[derive(Clone, Copy, Debug)]
+pub struct DamageReductions {
+    /// Its enchantments' damage protection against the hit.
+    pub protection: f32,
+    /// Its armour.
+    pub armor: f32,
+    /// Its armour toughness.
+    pub toughness: f32,
+    /// The amplifier of its Resistance effect, -1 for none.
+    pub resistance: i32,
+    /// Its absorption.
+    pub absorption: f32,
+    /// It wears something on its head.
+    pub helmet: bool,
+}
 
 /// How a player places a block (`BLOCK_PLACE`).
 #[derive(Clone, Copy, Debug)]

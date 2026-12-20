@@ -68,7 +68,7 @@ impl GameHooks for Witness {
         _entity_type: &str,
         _damage_type: &str,
         amount: f32,
-        _protection: f32,
+        _reductions: &crate::hooks::DamageReductions,
         _attacker: Option<u128>,
         _direct: Option<u128>,
     ) -> Option<f32> {

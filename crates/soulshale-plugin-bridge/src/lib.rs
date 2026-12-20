@@ -1059,7 +1059,7 @@ impl GameHooks for Hooks<'_> {
         entity_type: &str,
         damage_type: &str,
         amount: f32,
-        protection: f32,
+        reductions: &soulshale_game::hooks::DamageReductions,
         attacker: Option<u128>,
         direct: Option<u128>,
     ) -> Option<f32> {
@@ -1068,6 +1068,15 @@ impl GameHooks for Hooks<'_> {
         }
         let mut view = self.view(HookWorld::default());
         view.damage = Some(world);
+        let r = reductions;
+        let reductions = soulshale_plugin_host::DamageReductions {
+            protection: r.protection,
+            armor: r.armor,
+            toughness: r.toughness,
+            resistance: r.resistance,
+            absorption: r.absorption,
+            helmet: r.helmet,
+        };
         self.host.entity_damage(
             Some(&mut view),
             self.world,
@@ -1075,7 +1084,7 @@ impl GameHooks for Hooks<'_> {
             entity_type,
             damage_type,
             amount,
-            protection,
+            &reductions,
             attacker,
             direct,
         )
