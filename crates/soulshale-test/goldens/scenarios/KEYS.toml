@@ -311,6 +311,7 @@ fuzz_30893_explosion_crouching_player = "19730c70f90267b5270f6a74f8f6a86f59e5ac0
 fuzz_31091_brittle_ice_flow = "290bd704b2ffd88b99345433eb6b1ec7c1c61d2a"
 fuzz_31093_mining_in_lava = "feb494f153ef9842bf5fb2bd6a4f4435fc75eeea"
 fuzz_36343_removed_killer_loot = "2f5722e00a780f1e0414d853cb2ba67cfedf8bf7"
+fuzz_39822_villager_pushed_by_player = "6c76b12f56b6af2f49443a2affebe36af8a47376"
 fuzz_berry_bush_path_damage = "1913333db3b3d03ed9ea4b89e6699a10de38b56c"
 fuzz_cart_minecraft_minecart_motion = "bccd20db628c21b79cc890c15464864f1524b99e"
 fuzz_creeper_explosion_drops = "c2ec641835eadc520a4be04746d3d6eb86e55267"
