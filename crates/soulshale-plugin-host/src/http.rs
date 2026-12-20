@@ -151,7 +151,9 @@ impl Inner {
             return false;
         };
         let mut ctx = CallCtx::new(None, &plugin);
-        let answer = plugin.call("an HTTP handler", || {
+        // Without a serialized plugin's lock, as Netty's threads run on Paper: a request does
+        // not wait for the plugin's calls on the server thread.
+        let answer = plugin.call_unlocked("an HTTP handler", || {
             // SAFETY: the handler and its user data live as long as this call holds it; the
             // event and context are valid for the call.
             unsafe { (handler.run)(handler.user.ptr(), ctx.as_raw(), event) }

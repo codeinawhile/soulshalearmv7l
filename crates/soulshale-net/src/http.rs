@@ -8,7 +8,7 @@
 //! without Bedrock's `NetherNet` on the port) the game port does not look at a connection's
 //! first bytes at all.
 //!
-//! A connection that starts with `GET ` or `POST` has its head read (at most
+//! A connection that starts with `GET `, `HEAD` or `POST` has its head read (at most
 //! [`MAX_HEAD`] bytes within the handshake timeout, else 431 or closed) while it still counts
 //! as a pending Java connection. The head goes to the handlers in turn; the first that takes it
 //! owns the connection: it no longer counts as pending, but against the total and a small

@@ -895,7 +895,7 @@ fn start(
     });
 }
 
-/// Whether a connection starts with `GET ` or `POST`, without reading it. No Minecraft
+/// Whether a connection starts with `GET `, `HEAD` or `POST`, without reading it. No Minecraft
 /// connection does: its second byte would be packet id 0x45 or 0x4f of the handshake (0x00) or
 /// of the legacy ping (0xfe). A client that sends nothing in time is left to the Minecraft
 /// timeouts.
@@ -907,8 +907,8 @@ async fn starts_with_http(
         let mut head = [0u8; 2];
         loop {
             match socket.peek(&mut head).await {
-                Ok(n) if n >= 2 => return matches!(&head, b"GE" | b"PO"),
-                Ok(1) if matches!(head[0], b'G' | b'P') => {
+                Ok(n) if n >= 2 => return matches!(&head, b"GE" | b"HE" | b"PO"),
+                Ok(1) if matches!(head[0], b'G' | b'H' | b'P') => {
                     // The second byte is still on its way.
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
@@ -964,8 +964,9 @@ mod tests {
     /// What a client sends first, and whether the game port hands it to [`NetConfig::http`].
     #[tokio::test]
     async fn http_is_told_apart_from_minecraft() {
-        let cases: [(&[u8], bool); 5] = [
+        let cases: [(&[u8], bool); 6] = [
             (b"GET /v1/join HTTP/1.1\r\n", true),
+            (b"HEAD /pack.zip HTTP/1.1\r\n", true),
             (b"POST /v1/join/1 HTTP/1.1\r\n", true),
             // A handshake of length 71 ('G') and the legacy ping.
             (&[0x47, 0x00, 0xff, 0x05], false),

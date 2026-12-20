@@ -248,7 +248,9 @@ decl! {
             pub size: u32,
             /// The handler. It runs on network threads, for many connections at once, with a
             /// context that owns no world; the events of one connection come one at a time and
-            /// in order. It may block: other connections go on meanwhile.
+            /// in order. It may block: other connections go on meanwhile. Like a packet listener
+            /// with [`packet_listen::CONCURRENT`] it runs without a `serialized` plugin's lock:
+            /// the handler and what it touches must be thread-safe.
             pub run: HttpFn,
             /// Frees `user` once the handler is removed and no call is running; no event
             /// follows.
