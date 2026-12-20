@@ -9,17 +9,28 @@ use std::sync::Arc;
 
 pub(in crate::server) trait Slot {
     fn world(&mut self) -> Option<&mut ServerWorld>;
+
+    /// Whether it has a world now.
+    fn has(&self) -> bool;
 }
 
 impl Slot for Option<ServerWorld> {
     fn world(&mut self) -> Option<&mut ServerWorld> {
         self.as_mut()
     }
+
+    fn has(&self) -> bool {
+        self.is_some()
+    }
 }
 
 impl Slot for Option<LentWorld> {
     fn world(&mut self) -> Option<&mut ServerWorld> {
         self.as_mut()?.world()
+    }
+
+    fn has(&self) -> bool {
+        self.as_ref().is_some_and(|lent| lent.world.is_some())
     }
 }
 
@@ -53,6 +64,16 @@ impl<S: Slot> PlayerWorlds for Others<'_, S> {
                 visitor(&mut whole);
                 return;
             }
+        }
+    }
+
+    fn has(&self, index: u32) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        match index.checked_sub(self.before.len() + 1) {
+            Some(after) => self.after.get(after).is_some_and(Slot::has),
+            None => self.before.get(index).is_some_and(Slot::has),
         }
     }
 }

@@ -13,7 +13,6 @@ use crate::actions::{
 
 use soulshale_base::Vec3;
 use soulshale_base::random::{LegacyRandom, RandomSource};
-use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::clientbound::DamageEvent;
 use soulshale_world::entity::{EntityFlags, EntityId};
 
@@ -639,16 +638,16 @@ fn apply_hit(
             .direct
             .and_then(|c| ents.store.get(c))
             .map_or(-1, |c| c.network_id().0);
-        env.out.push(Effect::Tracking {
+        env.out.push(Effect::Damage {
             entity: target,
             with_self: false,
-            packet: SharedPacket::of(&DamageEvent {
+            packet: DamageEvent {
                 entity_id: network_id,
                 source_type: i32::from(kind.0),
                 source_cause_id: cause_id,
                 source_direct_id: direct_id,
                 source_position: None,
-            }),
+            },
         });
         if let Some(mut e) = ents.store.get_mut(target)
             && !types.is(kind, tag::NO_IMPACT)

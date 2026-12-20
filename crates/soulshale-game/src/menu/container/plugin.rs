@@ -462,20 +462,38 @@ pub fn craft_prepare_now(
     hooks: &dyn crate::hooks::GameHooks,
     uuid: u128,
 ) {
+    let Some(container) = level
+        .entities
+        .player(player)
+        .map(|p| p.inventory.container.is_some())
+    else {
+        return;
+    };
     // The result goes out with it, so the player's tick does not ask the plugins again.
-    with_player(level, player, |inv, level, _, pos, _, sink| {
-        if inv.container.is_some() {
+    if container {
+        with_player(level, player, |inv, level, _, pos, _, sink| {
             // The crafting table's handlers ran when the plugin's change computed the result.
             with_view(inv, level, pos, None, None, |view| {
                 if view.menu.kind == MenuKind::Crafting && !view.menu.plugin {
                     view.flush_result_updates(sink);
                 }
             });
-        } else {
-            inv.craft_prepare_event(level.game_data(), hooks, uuid);
-            inv.flush_result_updates(sink);
-        }
+        });
+        return;
+    }
+    // The handlers of the 2 × 2 grid read the level with the player in it, as in its tick.
+    let world = crate::hooks::HookWorld::of(level);
+    let prepared = level.entities.player(player).and_then(|p| {
+        p.inventory
+            .craft_prepared(level.game_data(), hooks, world, uuid)
     });
+    if let Some(p) = level.entities.player_mut(player) {
+        if let Some(new) = prepared {
+            p.inventory.set_craft_prepared(new);
+        }
+        let sink = Arc::clone(&p.connection.sink);
+        p.inventory.flush_result_updates(sink.as_ref());
+    }
 }
 
 /// The stack in a slot of a player's open menu (its inventory menu when no container is

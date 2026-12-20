@@ -29,11 +29,11 @@ impl ServerWorld {
         let hooks = std::sync::Arc::clone(hooks);
         let world = HookWorld::of(&self.level);
         let store = &self.level.entities.store;
-        let tracker = &*self.survival.tracker;
+        let seen = self.level.entities.seen_by();
         let mut withheld = Vec::new();
         let dead = &mut self.survival.untracked_dead;
         for (index, message) in self.entity_updates.messages().iter().enumerate() {
-            let viewers = self.entity_updates.viewers_of(message, tracker);
+            let viewers = self.entity_updates.viewers_of(message, seen);
             match message.update {
                 EntityUpdate::Spawn {
                     kind,
@@ -80,7 +80,7 @@ impl ServerWorld {
         }
         for (index, viewer) in withheld {
             self.entity_updates
-                .withhold(index, viewer, &*self.survival.tracker);
+                .withhold(index, viewer, self.level.entities.seen_by());
         }
     }
 }

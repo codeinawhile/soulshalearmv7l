@@ -3,7 +3,7 @@
 use soulshale_base::Vec3;
 use soulshale_data::block::BlockState;
 use soulshale_protocol::SharedPacket;
-use soulshale_protocol::packets::play::clientbound::{Sound, SoundEvent, SoundSource};
+use soulshale_protocol::packets::play::clientbound::{DamageEvent, Sound, SoundEvent, SoundSource};
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::EntityId;
 use std::sync::Arc;
@@ -59,6 +59,14 @@ pub enum Effect {
         entity: EntityId,
         with_self: bool,
         packet: Arc<SharedPacket>,
+    },
+    /// A hit's `damage_event` (`broadcastDamageEvent`) as an [`Effect::Tracking`] at the same
+    /// place in the order: encoded at the delivery, and only when someone receives it. The
+    /// fields are the hit's.
+    Damage {
+        entity: EntityId,
+        with_self: bool,
+        packet: DamageEvent,
     },
     /// [`Effect::Tracking`] of an entity that leaves the world before the delivery (the break
     /// particles of a thrown item right before its discard): to the players that track it at

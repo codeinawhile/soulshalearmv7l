@@ -772,7 +772,10 @@ impl WorldSurvival {
         level.output().dragon_events.append(&mut cx.dragon_events);
         // To the trackers with the world's next delivery.
         level.tracking_effects.extend(out.extract_if(.., |e| {
-            matches!(e, Effect::Tracking { .. } | Effect::TrackingAt { .. })
+            matches!(
+                e,
+                Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. }
+            )
         }));
         kills::award_now(level, global, frame, dimension, out);
         let seeds = level.seeds.clone();

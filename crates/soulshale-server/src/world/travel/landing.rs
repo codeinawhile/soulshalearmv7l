@@ -90,7 +90,11 @@ impl ServerWorld {
             to,
             ..Event::new(EventKind::PlayerTeleport)
         };
-        hooks.event(HookWorld::of(&self.level), &mut ev);
+        // The player is in no world until it lands: plugins read its inventory from here and
+        // the rest from what its world published last.
+        let world =
+            HookWorld::of(&self.level).with_player(traveller.uuid, &traveller.data.inventory);
+        hooks.event(world, &mut ev);
         if ev.cancelled {
             return false;
         }

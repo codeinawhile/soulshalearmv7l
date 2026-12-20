@@ -428,6 +428,11 @@ impl WorldPorts for ServerWorld {
         (level, &**frame)
     }
 
+    fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
+        let frame = Arc::clone(ServerWorld::frame(self));
+        crate::plugins::holding(&frame.global, self, || f(&*frame));
+    }
+
     fn set_spawn(&mut self, at: Vec3, yaw: f32) {
         self.players.level.spawn = (at, yaw);
     }

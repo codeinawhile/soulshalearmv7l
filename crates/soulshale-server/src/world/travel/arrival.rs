@@ -127,7 +127,8 @@ impl ServerWorld {
     }
 
     /// Synchronous command travel between worlds already lent to a plugin task. Finish all
-    /// fallible preparation before removing the player from its world.
+    /// fallible preparation before removing the player from its world. While one of the two
+    /// worlds fires events, the other waits held, so their plugin calls reach it (H).
     pub(crate) fn move_player_now(
         &mut self,
         global: &Global,
@@ -157,13 +158,15 @@ impl ServerWorld {
             ..Place::looking(pos, to.yaw, to.pitch)
         };
         if let Some(hooks) = self.level.hooks_for(EventKind::PlayerTeleport) {
-            place = player::teleport_event(
-                Some(&*hooks),
-                HookWorld::of(&self.level),
-                id,
-                soulshale_abi::events::teleport_cause::PLUGIN,
-                place,
-            )
+            place = crate::plugins::holding(global, target, || {
+                player::teleport_event(
+                    Some(&*hooks),
+                    HookWorld::of(&self.level),
+                    id,
+                    soulshale_abi::events::teleport_cause::PLUGIN,
+                    place,
+                )
+            })
             .ok_or(status::DENIED)?;
         }
         if place.world != Some(to.world.index) || !placement::valid_destination(place.vec()) {
@@ -176,22 +179,27 @@ impl ServerWorld {
             keep_rotation: false,
         };
         let (center, radius) = super::arrival_area(&route).ok_or(status::ERROR)?;
-        for x in center.x - radius..=center.x + radius {
-            for z in center.z - radius..=center.z + radius {
-                target.level.load_chunk(ChunkPos::new(x, z));
+        crate::plugins::holding(global, self, || {
+            for x in center.x - radius..=center.x + radius {
+                for z in center.z - radius..=center.z + radius {
+                    target.level.load_chunk(ChunkPos::new(x, z));
+                }
             }
-        }
+        });
         if !target.area_loaded(center, radius) {
             return Err(status::NOT_LOADED);
         }
-        let mut traveller = self
-            .take_player(id, route, target.id)
-            .ok_or(status::NOT_FOUND)?;
+        let target_id = target.id;
+        let mut traveller =
+            crate::plugins::holding(global, target, || self.take_player(id, route, target_id))
+                .ok_or(status::NOT_FOUND)?;
         traveller.data.connection.movement.floating.reset_ticks();
         traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
         global.roster.players.set_world(Uuid(uuid), target.id);
         let frame = std::sync::Arc::clone(&target.frame);
-        if let Some(back) = target.place(global, &frame, traveller) {
+        let back =
+            crate::plugins::holding(global, self, || target.place(global, &frame, traveller));
+        if let Some(back) = back {
             global.roster.players.set_world(Uuid(uuid), self.id);
             self.place_back(back);
             return Err(status::ERROR);
@@ -330,6 +338,7 @@ impl ServerWorld {
             spawn_route,
         );
         let view = traveller.data.chunk_view;
+        traveller.data.connection.presence.set_transit(false);
         let Traveller {
             sprinting,
             uuid,
@@ -794,16 +803,8 @@ impl ServerWorld {
                 frame,
                 &self.dimension,
             );
-            self.players.touch_after_portal(
-                &mut self.level,
-                global,
-                frame,
-                self.id,
-                &crate::players::WorldBlocks {
-                    tracker: &*self.survival.tracker,
-                },
-                id,
-            );
+            self.players
+                .touch_after_portal(&mut self.level, global, frame, self.id, id);
         }
     }
 
@@ -823,6 +824,7 @@ impl ServerWorld {
             sent_data,
             ..
         } = traveller;
+        data.connection.presence.set_transit(false);
         let id = self.level.entities.spawn_player_as(
             network_id,
             uuid,
@@ -862,7 +864,7 @@ impl ServerWorld {
                 traveller.width,
                 traveller.height,
                 traveller.data.game_mode == GameMode::Spectator,
-                traveller.uuid,
+                (traveller.uuid, Some(&traveller.data.inventory)),
             ),
             Route::EndPlatform => {
                 let spawn = portal::END_SPAWN_POINT;
@@ -987,7 +989,8 @@ impl ServerWorld {
     }
 
     /// `NetherPortalBlock.getExitPortal` in this world: the closest portal to `approx`, else a
-    /// new one (not for spectators); the landing in it (`createDimensionTransition`).
+    /// new one (not for spectators); the landing in it (`createDimensionTransition`). `entity`
+    /// is the traveller's UUID with a player's inventory, readable while a portal is built.
     #[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
     pub(super) fn nether_landing(
         &mut self,
@@ -998,7 +1001,7 @@ impl ServerWorld {
         width: f32,
         height: f32,
         spectator: bool,
-        entity: u128,
+        entity: (u128, Option<&soulshale_game::inventory::PlayerInventory>),
     ) -> Option<Landing> {
         let level = &mut self.level;
         // `getExitPortal`.
@@ -1017,8 +1020,15 @@ impl ServerWorld {
                 .dimensions
                 .facts(self.id)
                 .map_or(256, |t| t.logical_height);
-            let created =
-                portal::create_portal_by(level, approx, entry.axis, logical_height, entity);
+            let (entity, inventory) = entity;
+            let created = portal::create_portal_by(
+                level,
+                approx,
+                entry.axis,
+                logical_height,
+                entity,
+                inventory,
+            );
             let Some(created) = created else {
                 log::error!("Unable to create a portal, likely target out of worldborder");
                 return None;
