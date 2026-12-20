@@ -58,6 +58,10 @@ impl ServerHost for Services {
             .is_some_and(|g| g.parts().roster.access.op_level(player).is_some())
     }
 
+    fn handover(&self) -> Option<&dyn soulshale_plugin_host::Handover> {
+        Some(self)
+    }
+
     fn player_world(&self, player: u128) -> Option<u32> {
         let global = self.frame.upgrade()?;
         let players = global.parts().roster.players.snapshot();

@@ -7,7 +7,7 @@ pub(crate) use soulshale_plugin_bridge::*;
 use std::sync::Arc;
 
 use crate::global::Global;
-use crate::world::WorldId;
+use crate::world::{ServerWorld, WorldId, WorldTask};
 
 /// Priority of plugin background jobs in the compute pool (after urgent world work).
 const BACKGROUND_PRIORITY: u32 = 1 << 20;
@@ -53,4 +53,61 @@ pub(crate) fn fire_detached(
     event: &mut soulshale_game::hooks::Event,
 ) {
     soulshale_plugin_bridge::fire_detached(&global.plugin, &global.world, world, event);
+}
+
+/// The plugin slot of a loaded world; `None` without plugins.
+pub(crate) fn world_slot(global: &Global, world: WorldId) -> Option<Arc<world_slots::WorldSlot>> {
+    let generation = global.world.dimensions.generation(world)?;
+    global.plugin.worlds.get(world, generation)
+}
+
+/// Sets how the owner of `world` learns between its ticks that threads wait for the world
+/// (H): `queue` puts a task on the owner, which lends the world whole.
+pub(crate) fn wake_owner_with(
+    global: &Arc<Global>,
+    world: WorldId,
+    queue: impl Fn(WorldTask) + Send + Sync + 'static,
+) {
+    let Some(slot) = world_slot(global, world) else {
+        return;
+    };
+    let global = Arc::downgrade(global);
+    slot.handover.wake_with(move || {
+        let global = global.clone();
+        queue(Box::new(move |w: &mut ServerWorld| {
+            if let Some(global) = global.upgrade() {
+                w.serve_plugin_calls(&global, None);
+            }
+        }));
+    });
+}
+
+/// Marks this thread as the owner of `worlds` until the guards drop ([`soulshale_handover::Slot::own`]).
+pub(crate) fn own_worlds<'a>(
+    global: &Global,
+    worlds: impl Iterator<Item = &'a ServerWorld>,
+) -> Vec<soulshale_handover::Owned> {
+    worlds
+        .filter_map(|w| world_slot(global, w.id()))
+        .map(|slot| slot.handover.own())
+        .collect()
+}
+
+/// Runs `f` while this thread holds `worlds` whole: the waits inside `f` lend them to the
+/// threads that wait for them (H).
+pub(crate) fn hold_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &mut dyn FnMut()) {
+    let Some((first, rest)) = worlds.split_first_mut() else {
+        return f();
+    };
+    match world_slot(global, first.id()) {
+        Some(slot) => {
+            let frame = Arc::clone(first.frame());
+            let world: &mut ServerWorld = first;
+            slot.handover
+                .hold(&mut PluginWorld(world, &*frame), true, || {
+                    hold_worlds(global, rest, f);
+                });
+        }
+        None => hold_worlds(global, rest, f),
+    }
 }

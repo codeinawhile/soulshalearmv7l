@@ -20,7 +20,7 @@ use crate::context::CallCtx;
 pub(crate) fn on_owner<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
-    f: impl FnOnce(&mut dyn World) -> Result<R>,
+    mut f: impl FnMut(&mut dyn World) -> Result<R>,
 ) -> Result<R> {
     if let Some(world) = ctx.world.as_deref_mut() {
         if world.owns(subject) {
@@ -45,7 +45,7 @@ pub(crate) fn on_owner<R>(
 pub(crate) fn on_owner_or_queue<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
-    f: impl FnOnce(&mut dyn World) -> Result<R>,
+    mut f: impl FnMut(&mut dyn World) -> Result<R>,
     queue: impl FnOnce(&CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
 ) -> Result<R> {
     let draft = ctx
@@ -160,13 +160,15 @@ fn lent<R>(
     result
 }
 
-/// A subject whose world this thread does not hold: its owner hands the world over (H).
-/// `WRONG_OWNER` while the server offers no handover.
+/// A subject whose world this thread does not hold: its owner hands the world over (H). A
+/// call the view of a step cannot make (`WRONG_OWNER`: it needs the world's ports, and the
+/// view wrote nothing) runs once more on the whole world. `WRONG_OWNER` while the server
+/// offers no handover.
 fn handover<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
     write: bool,
-    f: impl FnOnce(&mut dyn World) -> Result<R>,
+    mut f: impl FnMut(&mut dyn World) -> Result<R>,
 ) -> Result<R> {
     let inner = crate::Inner::resolve(ctx.plugin.abi_id)
         .map(|(inner, _)| inner)
@@ -176,25 +178,45 @@ fn handover<R>(
         .server()
         .ok_or_else(|| Error::not_found("no world is loaded"))?;
     let handover = server.handover().ok_or_else(Error::wrong_owner)?;
-    let index = match *subject {
-        Subject::Entity(entity) => handover
-            .entity_world(entity.to_u128())
-            .ok_or_else(|| Error::not_found("no loaded world holds the entity"))?,
-        _ => index_of(subject).unwrap_or(0),
-    };
-    let mut f = Some(f);
     let mut result = Err(Error::not_found("the world is not loaded"));
-    handover
-        .with_world(index, &mut |world| {
-            if let Some(f) = f.take() {
-                result = if world.owns(subject) {
-                    f(world)
-                } else {
-                    Err(Error::not_found("the world does not hold the subject"))
-                };
+    let mut whole = false;
+    // Finding an entity's world asks the worlds too, so it waits inside the hold below.
+    let mut call = || -> Result<()> {
+        let index = match *subject {
+            Subject::Entity(entity) => handover
+                .entity_world(entity.to_u128())
+                .ok_or_else(|| Error::not_found("no loaded world holds the entity"))?,
+            _ => index_of(subject).unwrap_or(0),
+        };
+        loop {
+            let mut step = false;
+            handover
+                .with_world(index, whole, &mut |world, lent_whole| {
+                    step = !lent_whole;
+                    result = if world.owns(subject) {
+                        f(world)
+                    } else {
+                        Err(Error::not_found("the world does not hold the subject"))
+                    };
+                })
+                .map_err(Error::code)?;
+            match &result {
+                Err(e) if step && e.code == status::WRONG_OWNER => whole = true,
+                _ => return Ok(()),
             }
-        })
-        .map_err(Error::code)?;
+        }
+    };
+    // While it waits, this thread lends its own world to whoever waits for it: the other
+    // world's owner may be one of them.
+    let handed = match ctx.world.as_deref_mut() {
+        Some(own) => {
+            let mut handed = Ok(());
+            handover.hold(own, &mut || handed = call());
+            handed
+        }
+        None => call(),
+    };
+    handed?;
     ctx.handed |= write;
     result
 }
@@ -206,3 +228,7 @@ fn index_of(subject: &Subject) -> Option<u32> {
         Subject::Entity(_) | Subject::Any => None,
     }
 }
+
+#[cfg(test)]
+#[path = "route_tests.rs"]
+mod tests;

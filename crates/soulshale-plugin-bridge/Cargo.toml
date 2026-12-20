@@ -12,6 +12,7 @@ homepage.workspace = true
 
 [dependencies]
 soulshale-gamedata.workspace = true
+soulshale-handover.workspace = true
 soulshale-item.workspace = true
 soulshale-block.workspace = true
 soulshale-abi.workspace = true

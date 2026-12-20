@@ -425,7 +425,7 @@ pub(crate) fn read(
 pub(crate) fn write_or_queue<R>(
     raw: abi::Ctx,
     subject: Subject,
-    f: impl FnOnce(&mut dyn World) -> Result<R>,
+    f: impl FnMut(&mut dyn World) -> Result<R>,
     queue: impl FnOnce(&write_behind::keep::CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
     out: impl FnOnce(R) -> Result<()>,
 ) -> Result<()> {
@@ -442,7 +442,7 @@ pub(crate) fn write_or_queue<R>(
 pub(crate) fn write(
     raw: abi::Ctx,
     subject: Subject,
-    f: impl FnOnce(&mut dyn World) -> Result<()>,
+    f: impl FnMut(&mut dyn World) -> Result<()>,
 ) -> Result<()> {
     with_context(raw, |ctx| {
         ctx.plugin

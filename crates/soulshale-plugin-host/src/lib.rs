@@ -221,6 +221,12 @@ pub trait GlobalWorlds {
 
     /// The index of the loaded world that holds an entity (after [`GlobalWorlds::lend`]).
     fn entity_world(&mut self, entity: u128) -> Option<u32>;
+
+    /// Runs `f` while this thread holds the worlds lent to it: the waits inside `f` lend them
+    /// to the threads that wait for them ([`Handover::hold`]).
+    fn hold(&mut self, f: &mut dyn FnMut()) {
+        f();
+    }
 }
 
 /// No worlds: a host without a game (tests, tools).
@@ -356,7 +362,7 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter(what, None, true, f)
+        self.enter(what, None, true, (), |()| f())
     }
 
     /// [`Plugin::call`] without the lock of a serialized plugin (a listener it registered with
@@ -366,22 +372,23 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter(what, None, false, f)
+        self.enter(what, None, false, (), |()| f())
     }
 
-    /// [`Plugin::call`] of an event handler of `kind`; it may nest into a call of the plugin
-    /// running on this thread when subscribed with [`abi::subscribe_flag::NESTED`].
+    /// [`Plugin::call_in`] of an event handler of `kind`; it may nest into a call of the
+    /// plugin running on this thread when subscribed with [`abi::subscribe_flag::NESTED`].
     pub(crate) fn call_event(
         &self,
         kind: u32,
         nested: bool,
         locked: bool,
-        f: impl FnOnce() -> Status,
+        ctx: &mut context::CallCtx<'_, '_>,
+        f: impl FnOnce(&mut context::CallCtx<'_, '_>) -> Status,
     ) -> Status {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter("an event handler", Some((kind, nested)), locked, f)
+        self.enter("an event handler", Some((kind, nested)), locked, ctx, f)
     }
 
     /// [`Plugin::call`] of a pure query (the permission provider's check): it may nest into a
@@ -390,36 +397,56 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter(what, Some((u32::MAX, true)), true, f)
+        self.enter(what, Some((u32::MAX, true)), true, (), |()| f())
     }
 
-    /// [`Plugin::call`] of one of its commands: it may nest into a call of the plugin running on
-    /// this thread, which ran the command line itself (`commands.run`, Paper's synchronous
-    /// `dispatchCommand`, e.g. `execute as @a run <its command>`).
-    pub(crate) fn call_command(&self, f: impl FnOnce() -> Status) -> Status {
+    /// [`Plugin::call_in`] of one of its commands: it may nest into a call of the plugin
+    /// running on this thread, which ran the command line itself (`commands.run`, Paper's
+    /// synchronous `dispatchCommand`, e.g. `execute as @a run <its command>`).
+    pub(crate) fn call_command(
+        &self,
+        ctx: &mut context::CallCtx<'_, '_>,
+        f: impl FnOnce(&mut context::CallCtx<'_, '_>) -> Status,
+    ) -> Status {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter("a command", Some((u32::MAX, true)), true, f)
+        self.enter("a command", Some((u32::MAX, true)), true, ctx, f)
     }
 
     /// [`Plugin::call`] also for a disabled plugin (cleanup: `disable`, dropping user data).
     pub(crate) fn call_always(&self, what: &str, f: impl FnOnce() -> Status) -> Status {
-        self.enter(what, None, true, f)
+        self.enter(what, None, true, (), |()| f())
     }
 
     /// [`Plugin::call_always`] of the plugin's `drop` for its user data, also nested into a call
     /// of the plugin on this thread that removed what held the data (a refused drop would leak).
     pub(crate) fn call_drop(&self, what: &str, f: impl FnOnce() -> Status) -> Status {
-        self.enter(what, Some((u32::MAX, true)), true, f)
+        self.enter(what, Some((u32::MAX, true)), true, (), |()| f())
     }
 
-    fn enter(
+    /// [`Plugin::call`] with the context `ctx` the call gets: while the call waits for the
+    /// plugin's lock, the worlds of the context are lent to the threads that wait for them
+    /// ([`context::Held`]), so a thread holding the lock and waiting for one of them goes on.
+    pub(crate) fn call_in(
+        &self,
+        ctx: &mut context::CallCtx<'_, '_>,
+        what: &str,
+        f: impl FnOnce(&mut context::CallCtx<'_, '_>) -> Status,
+    ) -> Status {
+        if !self.takes_calls() {
+            return status::DISABLED;
+        }
+        self.enter(what, None, true, ctx, f)
+    }
+
+    fn enter<H: context::Held>(
         &self,
         what: &str,
         event: Option<(u32, bool)>,
         locked: bool,
-        f: impl FnOnce() -> Status,
+        mut held: H,
+        f: impl FnOnce(H) -> Status,
     ) -> Status {
         lockcheck::assert_free(self.id(), what);
         let nested = event.is_some_and(|(_, n)| n);
@@ -428,14 +455,14 @@ impl Plugin {
             Err(refused) => return self.refuse(refused, what, event),
         };
         let serial = self.serialized.as_ref().filter(|_| locked);
-        let _lock = match serial.map(SerialLock::lock) {
+        let _lock = match serial.map(|serial| serial.lock(&mut held)) {
             Some(None) => return self.refuse(crash::Refused::Deadlock, what, event),
             lock => lock,
         };
         let result = if self.timing.is_on() {
-            self.timing.time(f)
+            self.timing.time(|| f(held))
         } else {
-            f()
+            f(held)
         };
         if result == status::PANICKED && self.enabled.swap(false, Ordering::AcqRel) {
             log::error!(

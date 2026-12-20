@@ -109,6 +109,36 @@ impl Drop for CallCtx<'_, '_> {
     }
 }
 
+/// What a call into a plugin holds while it waits for the plugin's lock ([`Plugin::call_in`]):
+/// nothing, or the context the call gets, whose worlds the wait lends to the threads that wait
+/// for them.
+///
+/// [`Plugin::call_in`]: crate::Plugin::call_in
+pub(crate) trait Held {
+    /// Runs `wait` while this thread holds what `self` has.
+    fn hold(&mut self, wait: &mut dyn FnMut());
+}
+
+impl Held for () {
+    fn hold(&mut self, wait: &mut dyn FnMut()) {
+        wait();
+    }
+}
+
+impl Held for &mut CallCtx<'_, '_> {
+    fn hold(&mut self, wait: &mut dyn FnMut()) {
+        if let Some(worlds) = self.worlds.as_deref_mut() {
+            return worlds.hold(wait);
+        }
+        let inner = crate::Inner::resolve(self.plugin.abi_id).map(|(inner, _)| inner);
+        let handover = inner.as_ref().and_then(|i| i.server()?.handover());
+        match (self.world.as_deref_mut(), handover) {
+            (Some(world), Some(handover)) => handover.hold(world, wait),
+            _ => wait(),
+        }
+    }
+}
+
 /// A thread's context for plugin code outside every callback ([`thread_ctx`]): only the
 /// plugin it names. Each host call through it runs with a [`CallCtx::thread`] of its own.
 struct ThreadCtx {

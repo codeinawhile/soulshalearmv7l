@@ -8,10 +8,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
 
+use soulshale_handover::Slot;
 use soulshale_plugin_host::api::World;
 use soulshale_plugin_host::api::write_behind::WriteBehind;
 use soulshale_plugin_host::lockcheck::CheckedRwLock;
 use soulshale_server_state::WorldId;
+
+use crate::handover::PluginWorlds;
 
 /// The plugin state of one loaded world.
 #[derive(Debug)]
@@ -19,17 +22,22 @@ pub struct WorldSlot {
     generation: u32,
     /// The writes plugins queued for the world's next apply point (W).
     pub writes: WriteBehind,
+    /// The threads that wait for the world, lent to them at its safe points (H).
+    pub handover: Slot<PluginWorlds>,
     /// Set while the world's apply points have work: the level checks it after each step
     /// ([`soulshale_game::level::Level::plugin_safe_point`]).
     due: Arc<AtomicBool>,
 }
 
 impl WorldSlot {
-    fn new(generation: u32) -> WorldSlot {
+    fn new(name: &str, generation: u32) -> WorldSlot {
         let due = Arc::new(AtomicBool::new(false));
+        let handover = Slot::new(name);
+        handover.raise(Arc::clone(&due));
         WorldSlot {
             generation,
             writes: WriteBehind::new(Arc::clone(&due)),
+            handover,
             due,
         }
     }
@@ -41,13 +49,23 @@ impl WorldSlot {
 
     /// An apply point of the world: `world` is the world, writable; `whole` when it is the
     /// whole world with its ports (a phase boundary), not only the level of a step; `held` an
-    /// entity the step still holds out of the world (its writes wait).
+    /// entity the step still holds out of the world (its writes wait). The queued writes
+    /// apply, then the threads that wait for the world get it in turn, unless the step holds
+    /// an entity out of it: they wait for the next apply point.
     pub fn safe_point(&self, world: &mut dyn World, whole: bool, held: Option<u128>) {
-        // Writes a step's level could not make wait for the whole world without the flag.
-        if !self.due.swap(false, Ordering::Relaxed) && !(whole && self.writes.is_pending()) {
+        // Writes a step's level could not make, and callers that need the whole world, wait
+        // for the whole world without the flag.
+        if !self.due.swap(false, Ordering::Relaxed)
+            && !(whole && (self.writes.is_pending() || self.handover.pending()))
+        {
             return;
         }
         self.writes.apply(world, whole, held);
+        if held.is_none() {
+            self.handover.serve(world, whole);
+        } else if self.handover.pending() {
+            self.due.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -56,9 +74,10 @@ impl WorldSlot {
 pub struct WorldSlots(CheckedRwLock<Vec<Weak<WorldSlot>>>);
 
 impl WorldSlots {
-    /// The slot of a world that is being loaded with this generation; its hooks own it.
-    pub fn open(&self, world: WorldId, generation: u32) -> Arc<WorldSlot> {
-        let slot = Arc::new(WorldSlot::new(generation));
+    /// The slot of the world `name` that is being loaded with this generation; its hooks own
+    /// it.
+    pub fn open(&self, world: WorldId, name: &str, generation: u32) -> Arc<WorldSlot> {
+        let slot = Arc::new(WorldSlot::new(name, generation));
         let mut slots = self.0.write().unwrap_or_else(PoisonError::into_inner);
         let index = usize::from(world.0);
         if slots.len() <= index {

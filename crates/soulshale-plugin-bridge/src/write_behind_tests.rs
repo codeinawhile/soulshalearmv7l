@@ -6,16 +6,17 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use soulshale_abi::entities::SpawnSpec;
 use soulshale_abi::inventories::{Holder, holder};
-use soulshale_abi::{BlockPos, Uuid, Vec3, WorldHandle, item_stack, status};
+use soulshale_abi::{BlockPos, Location, Str, Uuid, Vec3, WorldHandle, item_stack, status};
 use soulshale_data::block::BlockId;
 use soulshale_data::names;
-use soulshale_game::hooks::HookWorld;
+use soulshale_game::hooks::{DamageWorld, HookWorld};
 use soulshale_game::level::Level;
 use soulshale_nbt::Tag;
 use soulshale_plugin_host::api::write_behind::{Aspect, QueuedWrite, Seen, Take, WriteBehind};
 use soulshale_plugin_host::api::{
-    BlocksWrite, EntitiesWrite, InventoriesRead, InventoriesWrite, Owned, Subject,
+    BlocksWrite, EntitiesWrite, InventoriesRead, InventoriesWrite, Owned, Subject, keys,
 };
 
 use crate::LevelView;
@@ -94,6 +95,55 @@ fn read_only_view_refuses_writes_whole() {
         before
     );
     assert_eq!(level.entities.store.ids().count(), count);
+}
+
+/// The view of an apply point (the level lent with its entities, as a handover of a step lends
+/// it) refuses a write that needs the world's ports before it changes anything: the handover
+/// then runs the write once on the whole world.
+#[test]
+fn step_view_refuses_port_writes_whole() {
+    let mut level = level_with(&[(PIG, names::entity_type::PIG)]);
+    let count = level.entities.store.ids().count();
+    let stacks = Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Level(&mut level));
+    let zombie = SpawnSpec {
+        size: u32::try_from(size_of::<SpawnSpec>()).expect("size"),
+        kind: keys::intern(names::entity_type::ZOMBIE).expect("key"),
+        pos: Vec3 {
+            x: 0.5,
+            y: -59.0,
+            z: 0.5,
+        },
+        yaw: 0.0,
+        pitch: 0.0,
+        nbt: Str::new(""),
+    };
+    let elsewhere = Location {
+        world: WorldHandle {
+            index: 0,
+            generation: 0,
+        },
+        pos: Vec3 {
+            x: 40.5,
+            y: -59.0,
+            z: 40.5,
+        },
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    let pig = Uuid::from_u128(PIG);
+    let refused = [
+        EntitiesWrite::spawn(&mut view, WORLD, &zombie).map(drop),
+        EntitiesWrite::teleport(&mut view, pig, &elsewhere).map(drop),
+    ];
+    for result in refused {
+        assert_eq!(result.map_err(|e| e.code), Err(status::WRONG_OWNER));
+    }
+    assert_eq!(level.entities.store.ids().count(), count);
+    let id = level.entities.store.by_uuid(PIG).expect("pig");
+    let pos = level.entities.store.get(id).expect("pig").pos();
+    assert_eq!((pos.x, pos.z), (0.5, 0.5));
 }
 
 /// Queued writes apply in the order the handlers made them; until then reads see the last
