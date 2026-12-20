@@ -147,3 +147,50 @@ fn a_player_leaving_its_world_untracks_what_it_saw() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A player between worlds is in none: the world it travels to reads it from what its old
+/// world published last (on Paper it is still there), and live again once it landed.
+#[test]
+fn a_player_between_worlds_reads_from_what_its_world_published_last() {
+    use soulshale_game::presence::{PLAYER_PROPS, PlayerValues, PlayersElsewhere as _};
+
+    let (dir, mut server) = start("transit-values", "");
+    let uuid = 0x1875;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let global = server.global.clone();
+    let (world, presence) = global
+        .roster
+        .players
+        .presence(crate::player_list::Uuid(uuid))
+        .unwrap();
+    let published = PlayerValues {
+        world: 0,
+        generation: 1,
+        pos: soulshale_base::Vec3::new(1.5, -60.0, 2.5),
+        rot: (0.0, 0.0),
+        velocity: soulshale_base::Vec3::ZERO,
+        props: [0.0; PLAYER_PROPS],
+    };
+    presence.publish_values(1, published);
+    let here = crate::world_elsewhere::WorldElsewhere::new(&global, world);
+    here.set_tick(2);
+    assert_eq!(here.values(uuid), None, "a player of this world reads live");
+    presence.set_transit(true);
+    assert_eq!(
+        here.values(uuid),
+        Some((published, true)),
+        "it is in no world"
+    );
+    let nether = server
+        .global
+        .world
+        .dimensions
+        .world("minecraft:the_nether")
+        .unwrap();
+    server.run_console_command("execute in minecraft:the_nether run tp Traveller 0 100 0");
+    server.step_until_held(nether, uuid);
+    assert!(!presence.in_transit(), "it landed");
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

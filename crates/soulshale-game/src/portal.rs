@@ -930,7 +930,7 @@ pub fn create_portal(
     axis: HorizontalAxis,
     logical_height: i32,
 ) -> Option<FoundRectangle> {
-    create_portal_by(level, origin, axis, logical_height, 0)
+    create_portal_by(level, origin, axis, logical_height, 0, None)
 }
 
 /// The blocks `PortalForcer.createPortal` sets for an exit at `corner` (with its platform when
@@ -984,12 +984,14 @@ fn exit_portal_blocks(
 
 /// [`create_portal`] for the travel of `entity` (0 for none), which plugins may cancel
 /// (`PORTAL_CREATE`, Bukkit's `PortalCreateEvent`): then nothing is built and `None` returned.
+/// A travelling player's `inventory`, out of every world, is readable during the event.
 pub fn create_portal_by(
     level: &mut Level,
     origin: BlockPos,
     axis: HorizontalAxis,
     logical_height: i32,
     entity: u128,
+    inventory: Option<&crate::state::inventory::PlayerInventory>,
 ) -> Option<FoundRectangle> {
     let direction = axis.positive();
     let [dx, _, dz] = direction.normal();
@@ -1068,7 +1070,12 @@ pub fn create_portal_by(
             text: crate::block::portal::blocks_text(&blocks),
             ..crate::hooks::Event::new(crate::hooks::EventKind::PortalCreate)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        let world = crate::hooks::HookWorld::of(level);
+        let world = match inventory {
+            Some(inventory) => world.with_player(entity, inventory),
+            None => world,
+        };
+        hooks.event(world, &mut ev);
         if ev.cancelled {
             return None;
         }

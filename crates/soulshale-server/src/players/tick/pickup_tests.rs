@@ -69,7 +69,7 @@ fn packet(item_id: i32, player_id: i32, amount: i32) -> Vec<u8> {
     })
 }
 
-fn collect(level: &mut Level, tracker: &ChunkTracker, hooks: Option<&(dyn GameHooks + Send)>) {
+fn collect(level: &mut Level, hooks: Option<&(dyn GameHooks + Send)>) {
     let mut players = level.entities.lend_players();
     let mut lists = TickLists::default();
     let ids: Vec<EntityId> = players.iter().map(|(id, _)| id).collect();
@@ -87,13 +87,14 @@ fn collect(level: &mut Level, tracker: &ChunkTracker, hooks: Option<&(dyn GameHo
     }
     level.entities.restore_players(players);
     for take in lists.taken {
-        take.deliver(&mut level.entities, &WorldBlocks { tracker });
+        take.deliver(&mut level.entities);
     }
 }
 
-fn track(tracker: &mut ChunkTracker, level: &Level, viewers: &[Viewer]) -> TrackerOutput {
+fn track(tracker: &mut ChunkTracker, level: &mut Level, viewers: &[Viewer]) -> TrackerOutput {
+    let (view, seen) = level.entities.tracking_parts();
     let input = TrackerInput {
-        entities: &level.entities.store,
+        entities: view.store,
         viewers,
         chunk_pending: &|_, _| false,
         moved_viewers: &[],
@@ -103,8 +104,8 @@ fn track(tracker: &mut ChunkTracker, level: &Level, viewers: &[Viewer]) -> Track
         fork: &inline_fork,
     };
     let mut out = TrackerOutput::default();
-    tracker.update(&input, &mut out);
-    tracker.send_changes(&input, &mut out);
+    tracker.update(&input, seen, &mut out);
+    tracker.send_changes(&input, seen, &mut out);
     out
 }
 
@@ -162,7 +163,7 @@ fn check_pickup(profile: Profile) {
     };
     let stat = Stat::of(StatType::PickedUp, OAK_LOG.0);
     let first = spawn(&mut level, 3);
-    track(&mut tracker, &level, &viewers);
+    track(&mut tracker, &mut level, &viewers);
     level.entities.store.clear_changes();
     level
         .entities
@@ -179,7 +180,7 @@ fn check_pickup(profile: Profile) {
     });
     // The inventory listener takes the level's hooks.
     level.set_hooks(hooks.clone());
-    collect(&mut level, &tracker, Some(&*hooks));
+    collect(&mut level, Some(&*hooks));
     assert!(hooks.slots.lock().unwrap().is_empty());
     assert_eq!(*level.entities.item(first).unwrap().stack, logs(6));
     assert_eq!(
@@ -190,7 +191,7 @@ fn check_pickup(profile: Profile) {
     hooks
         .cancel
         .store(false, std::sync::atomic::Ordering::Relaxed);
-    collect(&mut level, &tracker, Some(&*hooks));
+    collect(&mut level, Some(&*hooks));
     assert_eq!(*hooks.slots.lock().unwrap(), [36]);
     assert_eq!(*level.entities.item(first).unwrap().stack, logs(1));
     assert_eq!(
@@ -214,18 +215,18 @@ fn check_pickup(profile: Profile) {
         report,
         "{profile}"
     );
-    let out = track(&mut tracker, &level, &viewers);
+    let out = track(&mut tracker, &mut level, &viewers);
     let data = out
         .messages()
         .iter()
         .find(|m| m.entity == first && matches!(m.update, EntityUpdate::Data));
     assert_eq!(data.is_some(), report, "{profile}");
     if let Some(data) = data {
-        let recipients = out.viewers_of(data, &tracker);
+        let recipients = out.viewers_of(data, level.entities.seen_by());
         assert!(recipients.contains(&a) && recipients.contains(&b));
     }
     level.entities.player_mut(b).unwrap().inventory.items[0] = logs(63);
-    collect(&mut level, &tracker, None);
+    collect(&mut level, None);
     assert!(level.entities.item(first).is_none());
     assert_eq!(
         level.entities.player(b).unwrap().inventory.items[0],
@@ -233,11 +234,11 @@ fn check_pickup(profile: Profile) {
     );
 
     let second = spawn(&mut level, 4);
-    track(&mut tracker, &level, &viewers);
+    track(&mut tracker, &mut level, &viewers);
     for id in [a, b] {
         level.entities.player_mut(id).unwrap().inventory.items[0] = logs(61);
     }
-    collect(&mut level, &tracker, None);
+    collect(&mut level, None);
     assert!(level.entities.item(second).is_none());
     for id in [a, b] {
         assert_eq!(
@@ -375,13 +376,8 @@ fn removed_pickup(hooks: &Arc<dyn GameHooks + Send>) -> (Level, EntityId) {
         0.0,
         ItemData::new(logs(6), 0, None, 0),
     );
-    let tracker = ChunkTracker::new(TrackerSettings::new(
-        4,
-        100,
-        &WorldRules::for_profile(Profile::Vanilla).tracking,
-    ));
     level.set_hooks(Arc::clone(hooks));
-    collect(&mut level, &tracker, Some(&**hooks));
+    collect(&mut level, Some(&**hooks));
     assert!(level.entities.item(item).is_none());
     (level, player)
 }

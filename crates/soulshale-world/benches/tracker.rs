@@ -10,7 +10,8 @@ use soulshale_config::{Profile, RuleSet, WorldRules};
 use soulshale_data::entity::ids;
 use soulshale_world::entity::{EntityId, EntityStore, NetworkId, NewEntity};
 use soulshale_world::tracking::{
-    ChunkTracker, EntityTracker, TrackerInput, TrackerOutput, TrackerSettings, Viewer, inline_fork,
+    ChunkTracker, EntityTracker, SeenBy, TrackerInput, TrackerOutput, TrackerSettings, Viewer,
+    inline_fork,
 };
 
 /// A small deterministic generator.
@@ -69,9 +70,9 @@ fn bench(c: &mut Bench, name: &str, profile: Profile, players: u16, mobs: u16, h
         })
         .collect();
     let pending = |_: EntityId, _: ChunkPos| false;
-    let mut tracker = ChunkTracker::new(settings);
+    let mut tracker = (ChunkTracker::new(settings), SeenBy::default());
     let mut out = TrackerOutput::default();
-    let run = |tracker: &mut ChunkTracker,
+    let run = |(tracker, seen): &mut (ChunkTracker, SeenBy),
                store: &EntityStore,
                moved: &[EntityId],
                out: &mut TrackerOutput| {
@@ -86,7 +87,7 @@ fn bench(c: &mut Bench, name: &str, profile: Profile, players: u16, mobs: u16, h
             fork: &inline_fork,
         };
         out.clear();
-        tracker.update(&input, out);
+        tracker.update(&input, seen, out);
     };
     run(&mut tracker, &store, &[], &mut out);
     store.clear_changes();

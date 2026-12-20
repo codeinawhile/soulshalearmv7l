@@ -197,6 +197,14 @@ impl Owned for LevelView<'_> {
             || owns(self, self.handle(), subject)
     }
 
+    fn owns_inventory_only(&self, subject: &Subject) -> bool {
+        // A player between worlds whose landing lends its inventory: these entities do not
+        // have it.
+        matches!(*subject, Subject::Entity(uuid) if self.player_inventory(uuid.to_u128()).is_some())
+            && self.entities().is_ok()
+            && !owns(self, self.handle(), subject)
+    }
+
     fn write_behind(&self) -> Option<&WriteBehind> {
         // Only a view of the world's own step: one that reads its entities.
         self.behind.filter(|_| self.entities().is_ok())

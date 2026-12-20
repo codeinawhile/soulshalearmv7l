@@ -363,8 +363,9 @@ impl WorldSurvival {
     /// tracking range whose view holds its chunk.
     fn tracking_rows(&self, entities: &Entities, entity: EntityId, pos: Vec3, out: &mut Vec<u32>) {
         out.clear();
-        let paired = if self.tracker.tracks(entity) {
-            Some(self.tracker.seen_by(entity))
+        let seen = entities.seen_by();
+        let paired = if seen.tracks(entity) {
+            Some(seen.get(entity))
         } else {
             entities.pair_now(entity)
         };

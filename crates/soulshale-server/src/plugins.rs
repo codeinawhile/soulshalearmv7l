@@ -93,6 +93,18 @@ pub(crate) fn own_worlds<'a>(
         .collect()
 }
 
+/// Runs `f` while this thread holds `world` whole and does not use it otherwise: the plugin
+/// calls of the events `f` fires elsewhere reach it at once, and the waits inside `f` lend it
+/// to the threads that wait for it (H).
+pub(crate) fn holding<R>(global: &Global, world: &mut ServerWorld, f: impl FnOnce() -> R) -> R {
+    let Some(slot) = world_slot(global, world.id()) else {
+        return f();
+    };
+    let frame = Arc::clone(world.frame());
+    slot.handover
+        .hold(&mut PluginWorld(world, &*frame), true, f)
+}
+
 /// Runs `f` while this thread holds `worlds` whole: the waits inside `f` lend them to the
 /// threads that wait for them (H).
 pub(crate) fn hold_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &mut dyn FnMut()) {

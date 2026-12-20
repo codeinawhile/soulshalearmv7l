@@ -274,7 +274,9 @@ impl ServerWorld {
                     "Your spawn area cannot be read. Please contact the server administrator.",
                 ));
                 if let Some(entry) = global.roster.players.remove(uuid) {
-                    crate::plugins::connection_close(&**frame, &entry);
+                    crate::plugins::holding(global, self, || {
+                        crate::plugins::connection_close(&**frame, &entry);
+                    });
                 }
             } else {
                 self.place_player(global, frame, arrival);

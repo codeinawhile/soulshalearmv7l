@@ -305,10 +305,10 @@ impl GlobalWorlds for LentWorlds<'_> {
             return Err(status::NOT_FOUND);
         }
         let global = Arc::clone(&self.global);
-        let (Some(a), Some(b)) = self.pair(home as usize, target.index as usize) else {
-            return Err(status::NOT_FOUND);
-        };
-        a.move_player_now(&global, player, b, to)
+        let (a, b, others) = self
+            .pair_and_idle(home as usize, target.index as usize)
+            .ok_or(status::NOT_FOUND)?;
+        crate::world::idle::with_registered(&others, || a.move_player_now(&global, player, b, to))
     }
 
     fn save_players_now(&mut self) -> Result<(), Status> {
@@ -514,6 +514,31 @@ impl LentWorlds<'_> {
     ) -> (Option<&mut ServerWorld>, Option<&mut ServerWorld>) {
         Self::link_pair(&self.global, home, target);
         self.borrow_pair(home, target)
+    }
+
+    /// [`Self::pair`] and the other worlds this thread has, idle meanwhile: the plugin calls of
+    /// the pair's events reach them at once.
+    fn pair_and_idle(
+        &mut self,
+        home: usize,
+        target: usize,
+    ) -> Option<(
+        &mut ServerWorld,
+        &mut ServerWorld,
+        crate::world::idle::IdleWorlds<'_>,
+    )> {
+        Self::link_pair(&self.global, home, target);
+        let mut worlds: Vec<Option<&mut ServerWorld>> = match &mut self.server.worlds {
+            Worlds::Sequential(worlds) => worlds.iter_mut().map(Option::as_mut).collect(),
+            Worlds::Parallel(_) => self
+                .lent
+                .iter_mut()
+                .map(|slot| slot.as_mut().and_then(LentWorld::world))
+                .collect(),
+        };
+        let a = worlds.get_mut(home)?.take()?;
+        let b = worlds.get_mut(target)?.take()?;
+        Some((a, b, crate::world::idle::IdleWorlds::of(worlds.into_iter())))
     }
 
     fn borrow_pair(
