@@ -56,15 +56,20 @@ fn stamp<W: ReadWorld + WorldRead + ?Sized>(
 fn stack_stamp(stacks: &crate::Stacks, handles: &[soulshale_abi::ItemStack]) -> Option<u64> {
     let mut stamp = Some(0u64);
     for &handle in handles {
-        let one = stacks
-            .with(handle, |s| {
-                soulshale_base::hash::FxBuildHasher.hash_one(&*s)
-            })
-            .ok();
+        let one = held_stack_stamp(stacks, handle);
         stamp = stamp.zip(one).map(|(a, b)| a.rotate_left(5) ^ b);
         let _ = stacks.release(handle);
     }
     stamp
+}
+
+/// The stamp of the stack of `handle`, which stays held: one slot's stamp ([`stack_stamp`]).
+fn held_stack_stamp(stacks: &crate::Stacks, handle: soulshale_abi::ItemStack) -> Option<u64> {
+    stacks
+        .with(handle, |s| {
+            soulshale_base::hash::FxBuildHasher.hash_one(&*s)
+        })
+        .ok()
 }
 
 /// The current handle of the world with index `index`; `None` for no such world.
@@ -107,6 +112,10 @@ impl Owned for PluginWorld<'_> {
 
     fn stamp(&self, take: &Take) -> Option<u64> {
         stamp(self, &self.1.plugin().item_stacks, take)
+    }
+
+    fn stack_stamp(&self, stack: soulshale_abi::ItemStack) -> Option<u64> {
+        held_stack_stamp(&self.1.plugin().item_stacks, stack)
     }
 
     fn strike_lightning_as(
@@ -191,6 +200,10 @@ impl Owned for LevelView<'_> {
 
     fn stamp(&self, take: &Take) -> Option<u64> {
         stamp(self, self.stacks, take)
+    }
+
+    fn stack_stamp(&self, stack: soulshale_abi::ItemStack) -> Option<u64> {
+        held_stack_stamp(self.stacks, stack)
     }
 
     fn dispenses(&self, state: soulshale_abi::BlockState) -> Option<bool> {

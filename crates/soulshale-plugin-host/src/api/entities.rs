@@ -28,7 +28,7 @@ pub(crate) fn set_property(raw: Ctx, entity: Uuid, prop: u32, value: &Value) -> 
     let queue = |args: &write_behind::keep::CallArgs,
                  _: &dyn super::World|
      -> super::Result<((), write_behind::Queued)> {
-        let seen = write_behind::overlay::seen_of_set(args, entity, prop, value)?;
+        let seen = write_behind::overlay::seen_of_set(entity, prop, value);
         let kept = write_behind::keep::Keep::keep(value, args)?;
         let write: write_behind::QueuedWrite = Box::new(move |world: &mut dyn super::World| {
             EntitiesWrite::set(world, entity, prop, &write_behind::keep::Keep::lend(&kept))

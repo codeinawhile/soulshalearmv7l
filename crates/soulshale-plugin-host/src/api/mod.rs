@@ -280,6 +280,11 @@ pub trait Owned {
     fn stamp(&self, _take: &write_behind::Take) -> Option<u64> {
         None
     }
+    /// The stamp of an item stack's contents, as [`Self::stamp`] gives a slot holding it;
+    /// `None` when this world cannot tell.
+    fn stack_stamp(&self, _stack: abi::ItemStack) -> Option<u64> {
+        None
+    }
     /// The UUID of an entity a queued spawn adds, drawn now as the world draws a new entity's;
     /// `None` when this world queues no spawn.
     fn new_uuid(&self) -> Option<Uuid> {

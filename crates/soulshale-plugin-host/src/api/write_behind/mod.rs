@@ -56,6 +56,10 @@ struct Write {
     callback: u64,
     /// What it takes and the stamp the subject had when the plugin made the write.
     take: Option<(Take, u64)>,
+    /// What it changes, with the stamp each had when the plugin made the write (`None` when a
+    /// queued write changed it before, or the world cannot tell): the game changing one later in
+    /// its step wins, as it would after the write on Paper.
+    guard: Vec<(Aspect, Option<u64>)>,
     apply: QueuedWrite,
 }
 
@@ -124,6 +128,17 @@ impl WriteBehind {
         seen: Vec<(Aspect, Seen)>,
         apply: QueuedWrite,
     ) {
+        self.push_guarded(subject, take, Vec::new(), seen, apply);
+    }
+
+    fn push_guarded(
+        &self,
+        subject: Subject,
+        take: Option<(Take, u64)>,
+        guard: Vec<(Aspect, Option<u64>)>,
+        seen: Vec<(Aspect, Seen)>,
+        apply: QueuedWrite,
+    ) {
         let (plugin, callback) = crate::context::calling_callback().unwrap_or((0, 0));
         let mut queue = self.lock();
         let seq = queue.next;
@@ -137,10 +152,55 @@ impl WriteBehind {
             plugin,
             callback,
             take,
+            guard,
             apply,
         });
         self.pending.store(true, Ordering::Relaxed);
         self.due.store(true, Ordering::Relaxed);
+    }
+
+    /// Queues a write the calling context's view of its own world, `world`, cannot make now (it
+    /// answered `WRONG_OWNER`). A write that changes nothing (each aspect it changes has its
+    /// value already, in the world or by a queued write) is not queued, as on Paper it changes
+    /// nothing. Else it is queued with the stamps of what it changes ([`Write::guard`]) and of
+    /// what it takes, unless a queued write changed that already. `WRONG_OWNER` stays the answer
+    /// when a take cannot be checked (the view cannot read it).
+    pub fn queue(
+        &self,
+        world: &dyn World,
+        subject: Subject,
+        (take, seen, write): Queued,
+    ) -> super::Result<()> {
+        let mut unchanged = !seen.is_empty();
+        let mut guard = Vec::with_capacity(seen.len());
+        for (aspect, value) in &seen {
+            let target = overlay::seen_stamp(world, value);
+            // An aspect a queued write changed has that write's value, and no stamp of the
+            // world's: that write's guard covers it.
+            let (now, base) = if let Some(queued) =
+                self.seen(aspect, |queued| overlay::seen_stamp(world, queued))
+            {
+                (queued, None)
+            } else {
+                let now = overlay::aspect_stamp(world, aspect);
+                (now, now)
+            };
+            unchanged &= target.is_some() && now == target;
+            guard.push((aspect.clone(), base));
+        }
+        if unchanged {
+            return Ok(());
+        }
+        let take = match take {
+            // A queued write before it took over the subject, or a queued spawn adds it.
+            Some(take) if !self.changed(&take.aspect()) && !self.is_draft(&subject) => {
+                let stamp = world.stamp(&take).ok_or_else(super::Error::wrong_owner)?;
+                Some((take, stamp))
+            }
+            _ => None,
+        };
+        self.push_guarded(subject, take, guard, seen, write);
+        Ok(())
     }
 
     /// What reads see of `aspect` until the queued writes apply; `None` when no queued write
@@ -229,15 +289,17 @@ fn apply_writes(
     held: Option<u128>,
 ) -> Option<Vec<Write>> {
     let mut failed: Vec<u64> = Vec::new();
+    // What the writes applied so far changed (their own changes are no game change), and what
+    // the game changed before a dropped write (later writes of it lose to the game as well).
+    let mut written = rustc_hash::FxHashSet::default();
+    let mut lost = rustc_hash::FxHashSet::default();
     let mut writes = writes.into_iter();
     while let Some(mut write) = writes.next() {
         if failed.contains(&write.callback) {
             continue;
         }
         if matches!(write.subject, Subject::Entity(e) if Some(e.to_u128()) == held) {
-            let mut rest = vec![write];
-            rest.extend(writes);
-            return Some(rest);
+            return Some(kept(write, writes, &*world, &written));
         }
         if let Some((take, stamp)) = &write.take
             && world.stamp(take) != Some(*stamp)
@@ -251,17 +313,24 @@ fn apply_writes(
             );
             continue;
         }
+        if let Some(aspect) = game_changed(&write.guard, &*world, &written, &lost) {
+            log::debug!(
+                "Plugin {}: the game changed {aspect:?} after the plugin's write in an event; \
+                 the write was dropped, the game's change stays",
+                plugin_name(write.plugin)
+            );
+            lost.extend(write.guard.iter().map(|(a, _)| a.clone()));
+            continue;
+        }
         let result = {
             let _calling = crate::context::Calling::new(write.plugin, write.callback);
             (write.apply)(world)
         };
         match result {
-            Ok(()) => {}
+            Ok(()) => written.extend(write.guard.iter().map(|(a, _)| a.clone())),
             Err(e) if e.code == abi::status::WRONG_OWNER && !whole => {
                 // Only a world with its ports makes it: it and every later write wait.
-                let mut rest = vec![write];
-                rest.extend(writes);
-                return Some(rest);
+                return Some(kept(write, writes, &*world, &written));
             }
             Err(e) => log::warn!(
                 "Plugin {}: a write made in an event failed at the end of the step: {}",
@@ -271,6 +340,44 @@ fn apply_writes(
         }
     }
     None
+}
+
+/// The writes that wait, from `first` on. What the applied writes changed (`written`) is
+/// their own change, not the game's: the waiting writes take it as their stamp.
+fn kept(
+    first: Write,
+    rest: impl Iterator<Item = Write>,
+    world: &dyn World,
+    written: &rustc_hash::FxHashSet<Aspect>,
+) -> Vec<Write> {
+    let mut kept: Vec<Write> = std::iter::once(first).chain(rest).collect();
+    if !written.is_empty() {
+        for (aspect, base) in kept.iter_mut().flat_map(|w| w.guard.iter_mut()) {
+            if base.is_some() && written.contains(aspect) {
+                *base = overlay::aspect_stamp(world, aspect);
+            }
+        }
+    }
+    kept
+}
+
+/// The first aspect of a write's `guard` the game changed since the write was made: its stamp
+/// differs now, unless a write applied before changed it (`written`), or the game changed it
+/// before an earlier write of it (`lost`). An aspect the world cannot stamp now counts as
+/// unchanged.
+fn game_changed<'a>(
+    guard: &'a [(Aspect, Option<u64>)],
+    world: &dyn World,
+    written: &rustc_hash::FxHashSet<Aspect>,
+    lost: &rustc_hash::FxHashSet<Aspect>,
+) -> Option<&'a Aspect> {
+    guard.iter().find_map(|(aspect, base)| {
+        let changed = lost.contains(aspect)
+            || (!written.contains(aspect)
+                && base.is_some()
+                && overlay::aspect_stamp(world, aspect).is_some_and(|now| Some(now) != *base));
+        changed.then_some(aspect)
+    })
 }
 
 /// The id of a plugin for a log line.
@@ -326,28 +433,7 @@ pub(crate) use take;
 
 /// What the queue function of a `[write]` call makes: what it takes, what reads see until it
 /// applies, and the write.
-pub(crate) type Queued = (Option<Take>, Vec<(Aspect, Seen)>, QueuedWrite);
-
-/// Queues a write the calling context's view of its own world cannot make now (it answered
-/// `WRONG_OWNER`): with the stamp of what it takes, unless a queued write changed that already.
-/// `WRONG_OWNER` stays the answer when a take cannot be checked (the view cannot read it).
-pub(crate) fn queue(
-    world: &dyn World,
-    behind: &WriteBehind,
-    subject: Subject,
-    (take, seen, write): Queued,
-) -> super::Result<()> {
-    let take = match take {
-        // A queued write before it took over the subject, or a queued spawn adds it.
-        Some(take) if !behind.changed(&take.aspect()) && !behind.is_draft(&subject) => {
-            let stamp = world.stamp(&take).ok_or_else(super::Error::wrong_owner)?;
-            Some((take, stamp))
-        }
-        _ => None,
-    };
-    behind.push(subject, take, seen, write);
-    Ok(())
-}
+pub type Queued = (Option<Take>, Vec<(Aspect, Seen)>, QueuedWrite);
 
 /// Runs a `[write]` function that adds an entity and answers its UUID, as
 /// [`crate::api::write_or_queue`]. Queued, the entity is a draft until its write applies:

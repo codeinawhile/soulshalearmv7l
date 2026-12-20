@@ -135,7 +135,7 @@ fn try_or_queue<R>(
     let args = CallArgs::new(server);
     let (answer, queued) = queue(&args, &*world)?;
     let behind = world.write_behind().ok_or_else(Error::wrong_owner)?;
-    write_behind::queue(&*world, behind, *subject, queued)?;
+    behind.queue(&*world, *subject, queued)?;
     Ok(answer)
 }
 

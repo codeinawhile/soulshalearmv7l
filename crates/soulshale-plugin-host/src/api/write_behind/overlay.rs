@@ -25,6 +25,24 @@ pub struct HolderKey {
     container: u64,
 }
 
+impl HolderKey {
+    /// The holder in the world `world`.
+    fn holder(&self, world: WorldHandle) -> Holder {
+        Holder {
+            size: abi::size_of::<Holder>(),
+            kind: self.kind,
+            entity: Uuid::from_u128(self.entity),
+            pos: BlockPos {
+                x: self.pos.0,
+                y: self.pos.1,
+                z: self.pos.2,
+            },
+            world,
+            container: self.container,
+        }
+    }
+}
+
 impl From<&Holder> for HolderKey {
     fn from(h: &Holder) -> HolderKey {
         HolderKey {
@@ -110,27 +128,20 @@ impl Overlay {
 }
 
 /// What a queued write changes, for the overlay: `(aspect, seen)` pairs from its arguments.
-pub(crate) fn seen_of_set(
-    args: &CallArgs,
-    entity: Uuid,
-    prop: u32,
-    value: &abi::Value,
-) -> Result<Vec<(Aspect, Seen)>> {
-    if value.tag == abi::value_tag::TEXT {
-        // Texts read back in the world's own form; reads after the write read the world.
-        return Ok(Vec::new());
-    }
-    Ok(vec![(
-        Aspect::Prop(entity.to_u128(), prop),
-        Seen::Value(value.keep(args)?),
-    )])
+pub fn seen_of_set(entity: Uuid, prop: u32, value: &abi::Value) -> Vec<(Aspect, Seen)> {
+    // Texts read back in the world's own form; reads after the write read the world.
+    KeptValue::plain(value).map_or_else(Vec::new, |kept| {
+        vec![(Aspect::Prop(entity.to_u128(), prop), Seen::Value(kept))]
+    })
 }
 
 /// Tells what the `[write]` call `$f` of trait `$w` with arguments `($p…)` changes, for reads
 /// of the same world until it applies (a `Result<Vec<(Aspect, Seen)>>`).
 macro_rules! seen {
     ($args:ident, EntitiesWrite set ($entity:ident, $prop:ident, $value:ident)) => {
-        $crate::api::write_behind::overlay::seen_of_set(&$args, $entity, $prop, $value)
+        Ok::<_, $crate::api::Error>($crate::api::write_behind::overlay::seen_of_set(
+            $entity, $prop, $value,
+        ))
     };
     ($args:ident, EntitiesWrite teleport ($entity:ident, $to:ident)) => {
         Ok::<_, $crate::api::Error>(vec![(
@@ -401,4 +412,92 @@ pub(crate) fn patch_contents(
         Some(Ok(()))
     })
     .unwrap_or(Ok(()))
+}
+
+/// The stamp of what `aspect` is now in `world`: a hash of the value its read answers; `None`
+/// when the world cannot tell (and for persistent data entries).
+pub(crate) fn aspect_stamp(world: &dyn api::World, aspect: &Aspect) -> Option<u64> {
+    use api::{BlocksRead, EntitiesRead, WorldRead};
+    let read: &dyn WorldRead = world;
+    match aspect {
+        Aspect::Prop(entity, prop) => EntitiesRead::get(read, Uuid::from_u128(*entity), *prop)
+            .ok()
+            .and_then(|v| value_stamp(&v)),
+        Aspect::Location(entity) => EntitiesRead::location(read, Uuid::from_u128(*entity))
+            .ok()
+            .map(|l| location_stamp(&l)),
+        Aspect::Velocity(entity) => EntitiesRead::velocity(read, Uuid::from_u128(*entity))
+            .ok()
+            .map(|v| vec3_stamp(&v)),
+        Aspect::Block(x, y, z) => {
+            let pos = BlockPos {
+                x: *x,
+                y: *y,
+                z: *z,
+            };
+            BlocksRead::get(read, world.handle(), pos)
+                .ok()
+                .map(u64::from)
+        }
+        Aspect::Slot(entity, name) => {
+            world.stamp(&super::Take::Slot(Uuid::from_u128(*entity), name.clone()))
+        }
+        Aspect::HolderSlot(key, slot) => {
+            world.stamp(&super::Take::Slots(key.holder(world.handle()), *slot, 1))
+        }
+        Aspect::Data(..) | Aspect::BlockData(..) => None,
+    }
+}
+
+/// The stamp [`aspect_stamp`] gives an aspect whose value is `seen`; `None` when `world` cannot
+/// tell.
+pub(crate) fn seen_stamp(world: &dyn api::World, seen: &Seen) -> Option<u64> {
+    match seen {
+        Seen::Value(kept) => value_stamp(&abi::Value::lend(kept)),
+        Seen::Location(location) => Some(location_stamp(location)),
+        Seen::Vec3(v) => Some(vec3_stamp(v)),
+        Seen::Block(state) => Some(u64::from(*state)),
+        Seen::Stack(stack) => world.stack_stamp(stack.handle()),
+        Seen::Removed | Seen::Data(_) | Seen::Content(..) => None,
+    }
+}
+
+fn hash(value: impl std::hash::Hash) -> u64 {
+    use std::hash::BuildHasher;
+    rustc_hash::FxBuildHasher.hash_one(value)
+}
+
+/// A property value by its kind; texts have none (they read back in the world's form).
+fn value_stamp(value: &abi::Value) -> Option<u64> {
+    use abi::value_tag;
+    let v = value.v;
+    match value.tag {
+        value_tag::NONE => Some(hash((value.tag, 0u64))),
+        value_tag::BOOL | value_tag::INT => Some(hash((value.tag, value.i))),
+        value_tag::FLOAT => Some(hash((value.tag, value.f.to_bits()))),
+        value_tag::VEC3 => Some(hash((
+            value.tag,
+            v.x.to_bits(),
+            v.y.to_bits(),
+            v.z.to_bits(),
+        ))),
+        value_tag::UUID => Some(hash((value.tag, value.uuid.to_u128()))),
+        value_tag::KEY => Some(hash((value.tag, value.key))),
+        _ => None,
+    }
+}
+
+fn location_stamp(l: &Location) -> u64 {
+    hash((
+        l.world.index,
+        l.pos.x.to_bits(),
+        l.pos.y.to_bits(),
+        l.pos.z.to_bits(),
+        l.yaw.to_bits(),
+        l.pitch.to_bits(),
+    ))
+}
+
+fn vec3_stamp(v: &Vec3) -> u64 {
+    hash((v.x.to_bits(), v.y.to_bits(), v.z.to_bits()))
 }

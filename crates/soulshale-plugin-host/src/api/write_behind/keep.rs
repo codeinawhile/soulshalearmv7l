@@ -200,15 +200,29 @@ pub struct KeptValue {
     text: String,
 }
 
+impl KeptValue {
+    /// The copy of a value that is not a text (which needs its call to copy); `None` for a text.
+    pub fn plain(value: &Value) -> Option<KeptValue> {
+        (value.tag != abi::value_tag::TEXT).then(|| KeptValue {
+            tag: value.tag,
+            i: value.i,
+            f: value.f,
+            v: value.v,
+            uuid: value.uuid,
+            key: value.key,
+            text: String::new(),
+        })
+    }
+}
+
 impl Keep for Value {
     type Kept = KeptValue;
 
     fn keep(&self, args: &CallArgs) -> Result<KeptValue> {
-        let text = if self.tag == abi::value_tag::TEXT {
-            args.str(self.text)?
-        } else {
-            String::new()
-        };
+        if let Some(plain) = KeptValue::plain(self) {
+            return Ok(plain);
+        }
+        let text = args.str(self.text)?;
         Ok(KeptValue {
             tag: self.tag,
             i: self.i,

@@ -129,6 +129,15 @@ flowchart TD
   are not queued: their answer depends on state the view cannot tell before they run, or they
   change state to answer (a path search sets the mob's navigation target, the search for a
   lightning target draws from the level's random, a respawn search loads chunks).
+- **The game's later change wins.** On Paper a write in an event comes before the rest of the
+  step, which may change the same thing again (a piston moves the block, water flows in, the
+  fire ticks count down). So a queued write keeps, for each aspect it changes, the stamp the
+  aspect had when the plugin made it (`WriteBehind::queue`, `overlay::aspect_stamp`). If the
+  game changed the aspect by the apply point, the write is dropped with a debug line, and so
+  are the later queued writes of that aspect in the same apply point. Changes of the writes
+  applied before in the same apply point do not count as the game's. A write whose aspects
+  already have its values (in the view, or by a queued write) is not queued at all, as on Paper
+  it changes nothing.
 - **Transfer guard (no dupes).** A taking write (`entities.remove`, `inventories.set_slot`,
   `set_slots`, `set_slot_contents`, `entities.drop_slot`, `blocks.destroy`) records a stamp of what it takes
   when it is queued: the entity's id with its generation, the slots' contents, the block's state. A take of

@@ -418,3 +418,103 @@ fn read_only_view_locates_structures_with_the_tags() {
     // The flat test level generates no structures.
     assert_eq!(search(&mut view), Some(status::NOT_FOUND));
 }
+
+/// A plugin's block write in an event within a step (a fluid spreading, a piston moving) loses
+/// to what the step changes afterwards, as on Paper the write comes first: a write of the state
+/// the block has is no write at all, and one the step overwrites before the apply point is
+/// dropped.
+#[test]
+fn block_writes_lose_to_the_step_after_them() {
+    use soulshale_plugin_host::api::write_behind::Queued;
+    let mut level = crate::test_level::flat_level();
+    let stacks = Stacks::default();
+    let pos = BlockPos { x: 2, y: -59, z: 2 };
+    let at = soulshale_base::BlockPos::new(2, -59, 2);
+    let state = |name: &str| BlockId::by_name(name).expect("block").default_state();
+    let id = |name: &str| u32::from(state(name).0);
+    let set = |s: u32| -> Queued {
+        (
+            None,
+            vec![(Aspect::block(pos), Seen::Block(s))],
+            Box::new(move |w| BlocksWrite::set(w, WORLD, pos, s, 1).map(drop)),
+        )
+    };
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let queue = |level: &Level, s: u32| {
+        let view = LevelView::new(HookWorld::of(level), 0, 0, &stacks);
+        behind
+            .queue(&view, Subject::Block(WORLD, pos), set(s))
+            .expect("queue");
+    };
+    let apply = |level: &mut Level| {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.level_mut = Some(level);
+        behind.apply(&mut view, false, None);
+    };
+    // `Block.setBlockData(same, false)` in the event: nothing is queued.
+    queue(&level, id("minecraft:air"));
+    assert!(!behind.is_pending());
+    // A change, and the fluid flows into the block within the step: the fluid stays.
+    queue(&level, id("minecraft:stone"));
+    assert!(behind.is_pending());
+    level.set_block(at, state("minecraft:water"), 3);
+    apply(&mut level);
+    assert_eq!(level.block(at), state("minecraft:water"));
+    assert!(!behind.is_pending());
+    // Without a change by the step, the write applies.
+    queue(&level, id("minecraft:stone"));
+    apply(&mut level);
+    assert_eq!(level.block(at), state("minecraft:stone"));
+}
+
+/// `setFireTicks(same)` while the entity burns is no write; a change of the fire ticks the
+/// burning overwrites before the apply point loses to it.
+#[test]
+fn fire_ticks_writes_lose_to_burning() {
+    use soulshale_abi::entities::prop;
+    use soulshale_plugin_host::api::EntitiesRead;
+    use soulshale_plugin_host::api::write_behind::Queued;
+    use soulshale_plugin_host::api::write_behind::keep::{Keep, KeptValue};
+    let mut level = level_with(&[(PIG, names::entity_type::PIG)]);
+    let stacks = Stacks::default();
+    let pig = Uuid::from_u128(PIG);
+    let fire = |level: &mut Level, ticks: i64| {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.lent_entities = Some(&mut level.entities);
+        let mut value = EntitiesRead::get(&view, pig, prop::FIRE_TICKS).expect("fire ticks");
+        value.i = ticks;
+        EntitiesWrite::set(&mut view, pig, prop::FIRE_TICKS, &value).expect("set fire ticks");
+        value
+    };
+    let ticks = |level: &Level| {
+        let view = LevelView::new(HookWorld::of(level), 0, 0, &stacks);
+        EntitiesRead::get(&view, pig, prop::FIRE_TICKS)
+            .expect("fire ticks")
+            .i
+    };
+    let set = |value: soulshale_abi::Value| -> Queued {
+        let seen = KeptValue::plain(&value).expect("a number");
+        let kept = KeptValue::plain(&value).expect("a number");
+        (
+            None,
+            vec![(Aspect::Prop(PIG, prop::FIRE_TICKS), Seen::Value(seen))],
+            Box::new(move |w| EntitiesWrite::set(w, pig, prop::FIRE_TICKS, &Keep::lend(&kept))),
+        )
+    };
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let burning = fire(&mut level, 50);
+    let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    behind
+        .queue(&view, Subject::Entity(pig), set(burning))
+        .expect("queue");
+    assert!(!behind.is_pending());
+    let more = soulshale_abi::Value { i: 100, ..burning };
+    behind
+        .queue(&view, Subject::Entity(pig), set(more))
+        .expect("queue");
+    assert!(behind.is_pending());
+    // The entity burns on within the step.
+    fire(&mut level, 49);
+    apply(&mut level, &stacks, &behind, None);
+    assert_eq!(ticks(&level), 49);
+}
