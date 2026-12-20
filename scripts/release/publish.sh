@@ -11,9 +11,11 @@
 # 2. Promotes the head to main (fast-forward only) and pushes the tag v<VERSION>+mc<MC> on that
 #    commit, which starts .github/workflows/release.yml.
 # 3. Waits for the release workflow and checks the GitHub release has its files.
+# 4. Starts the release update of soulshale.org for the tag, so the site does not wait for its next
+#    scheduled check (a failure only warns; the scheduled check still takes the release over).
 #
 # Nothing else is written: pages that show the version read the newest GitHub release by
-# themselves. scripts/release-guard.sh keeps release scripts to these two pushes.
+# themselves. scripts/release-guard.sh keeps release scripts to these two pushes and this start.
 #
 # Works only on origin refs: the local checkout is never touched, so a dirty or switched clone
 # does not matter. Needs git, cosign, unzip and an authenticated gh.
@@ -115,3 +117,6 @@ for f in "$name-linux-x86_64" "$name-linux-x86_64-gnu" "$name-linux-aarch64-gnu"
 done
 echo "release $TAG has all files"
 
+step "4. Site update"
+gh workflow run release.yml -R hthoene/soulshale-website --ref main -f tag="$TAG" \
+    || echo "warning: could not start the site update; its scheduled check takes $TAG over later" >&2
