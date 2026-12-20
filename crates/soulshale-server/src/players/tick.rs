@@ -1142,7 +1142,7 @@ fn pick_up_items(
         if let Some(hooks) = pickup_hooks {
             match pickup_event(hooks, level, (players, row), uuid, item_id) {
                 PickupEvent::Cancelled => continue,
-                PickupEvent::Removed(data) => removed = Some(data),
+                PickupEvent::Removed(data, uuid) => removed = Some((data, uuid)),
                 PickupEvent::Taken => {}
             }
         }
@@ -1153,10 +1153,10 @@ fn pick_up_items(
         if player.unseen() || player.survival.is_dead_or_dying() {
             return;
         }
-        let detached = removed.is_some();
+        let detached = removed.as_ref().map(|(_, uuid)| *uuid);
         let item = match removed.as_mut() {
             // A handler removed the item: Paper's `playerTouch` takes its stack all the same.
-            Some(data) => data,
+            Some((data, _)) => data,
             None => match level
                 .entities
                 .item_mut(item_id)
@@ -1169,7 +1169,7 @@ fn pick_up_items(
         let count = item.stack.count;
         if let Some(pickup) = item.pick_up(player, level.settings.report_partial_pickups, None) {
             // A removed item has no entity left to take or remove.
-            lists.taken.extend((!detached).then_some(TakenItem {
+            lists.taken.extend(detached.is_none().then_some(TakenItem {
                 item: item_id,
                 picker: id,
                 amount: pickup.amount,
@@ -1180,12 +1180,22 @@ fn pick_up_items(
             }
         }
         let added = item.stack.count != count;
+        let emptied = item.stack.is_empty();
         // The inventory listener notices the stack at once (Paper's
         // `PlayerInventorySlotChangeEvent`, its handlers reading the players in the level).
         if added && slot_hooks.is_some() {
             level.entities.restore_players(std::mem::take(players));
             soulshale_game::player::check_inventory_in(level, id);
             *players = level.entities.lend_players();
+        }
+        // Paper's `playerTouch` discards the emptied item again: one more `EntityRemoveEvent`.
+        if let Some(uuid) = detached.filter(|_| emptied) {
+            soulshale_game::gameplay_actions::removed_again(
+                &level.entities,
+                uuid,
+                names::entity_type::ITEM,
+                PICKED_UP,
+            );
         }
     }
 }
@@ -1201,9 +1211,9 @@ enum PickupEvent {
     Cancelled,
     /// The pickup goes on with the item as it is now (also when none fired).
     Taken,
-    /// A handler removed the item: the pickup goes on with the item's data as the handlers
-    /// left it, as Paper's `playerTouch` keeps the removed entity's stack.
-    Removed(Box<soulshale_game::item_entity::ItemData>),
+    /// A handler removed the item (its UUID): the pickup goes on with the item's data as the
+    /// handlers left it, as Paper's `playerTouch` keeps the removed entity's stack.
+    Removed(Box<soulshale_game::item_entity::ItemData>, u128),
 }
 
 /// Bukkit's `EntityPickupItemEvent` of the player at `row` and `item`, when the item is
@@ -1235,10 +1245,11 @@ fn pickup_event(
     if room <= 0 {
         return PickupEvent::Taken;
     }
+    let item_uuid = entity.uuid();
     let mut event = soulshale_game::hooks::Event {
         entity: uuid,
         entity_type: names::entity_type::PLAYER.to_owned(),
-        other: entity.uuid(),
+        other: item_uuid,
         other_type: names::entity_type::ITEM.to_owned(),
         item: soulshale_game::hooks::item_snbt(&data.stack),
         value: i64::from(room),
@@ -1258,7 +1269,7 @@ fn pickup_event(
     *players = level.entities.lend_players();
     match (event.cancelled, last.filter(|_| removed)) {
         (true, _) => PickupEvent::Cancelled,
-        (false, Some(last)) => PickupEvent::Removed(last),
+        (false, Some(last)) => PickupEvent::Removed(last, item_uuid),
         (false, None) => PickupEvent::Taken,
     }
 }

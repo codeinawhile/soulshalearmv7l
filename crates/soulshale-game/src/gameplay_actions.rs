@@ -737,6 +737,18 @@ pub fn removed_from_world(
     fire(entities, action::REMOVE_FROM_WORLD, id, |a| a.cause(cause));
 }
 
+/// Bukkit's `EntityRemoveEvent` once more for `cause` of the entity `uuid` (of type `kind`)
+/// that a plugin removed already: Paper fires it on every `setRemoved`, also of an entity
+/// that is gone (a picked up item a pickup handler removed, `ItemEntity.playerTouch`).
+pub fn removed_again(entities: &crate::state::Entities, uuid: u128, kind: &str, cause: u32) {
+    let action = action::REMOVE_FROM_WORLD;
+    if let Some(hooks) = entities.hooks_for(kind_of(action)) {
+        Action::new(action, uuid, kind)
+            .cause(cause)
+            .fire(&*hooks, HookWorld::entities(entities));
+    }
+}
+
 /// Paper's `PlayerAttackEntityCooldownResetEvent` of the player `player` attacking `target`
 /// with attack strength `strength`: whether its attack cooldown starts again.
 pub fn attack_cooldown_reset(

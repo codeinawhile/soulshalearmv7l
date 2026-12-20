@@ -294,11 +294,63 @@ fn pickup_handler_that_removes_the_item_still_gets_its_stack() {
     }
     // A handler that changes the amount before it removes the item: the player gets that.
     for (give, amount, expected) in [(false, None, 6), (true, None, 12), (false, Some(4), 4)] {
-        check_removed_pickup(&Remove { give, amount }, expected);
+        let hooks: Arc<dyn GameHooks + Send> = Arc::new(Remove { give, amount });
+        check_removed_pickup(&hooks, expected);
     }
 }
 
-fn check_removed_pickup(hooks: &(dyn GameHooks + Send), expected: i32) {
+/// Paper's `playerTouch` discards the item a pickup handler removed once more when it took
+/// it all: a second `EntityRemoveEvent`, of the cause `PICKUP`, after the plugin's.
+#[test]
+fn an_item_a_pickup_handler_removed_is_removed_again_by_the_pickup() {
+    #[derive(Default)]
+    struct Causes(Mutex<Vec<u32>>);
+    impl GameHooks for Causes {
+        fn wants(&self, kind: EventKind) -> bool {
+            matches!(
+                kind,
+                EventKind::EntityPickupItem | EventKind::EntityWorldChange
+            )
+        }
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            if event.kind == EventKind::EntityWorldChange {
+                self.0.lock().unwrap().push(event.cause);
+            }
+        }
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            if event.kind == EventKind::EntityPickupItem {
+                let item = entities.store.by_uuid(event.other).unwrap();
+                assert!(entities.remove_by_plugin(item));
+            } else {
+                self.event(HookWorld::entities(entities), event);
+            }
+        }
+    }
+    use soulshale_game::gameplay_actions::remove_cause::{PICKUP, PLUGIN};
+    let hooks = Arc::new(Causes::default());
+    let lent: Arc<dyn GameHooks + Send> = hooks.clone();
+    let (level, _) = removed_pickup(&lent);
+    assert_eq!(level.entities.store.len(), 1);
+    assert_eq!(*hooks.0.lock().unwrap(), [PLUGIN, PICKUP]);
+}
+
+fn check_removed_pickup(hooks: &Arc<dyn GameHooks + Send>, expected: i32) {
+    let (level, player) = removed_pickup(hooks);
+    let player = level.entities.player(player).unwrap();
+    let held: i32 = player.inventory.items.iter().map(|s| s.count).sum();
+    let logs = |count| ItemStack::new(OAK_LOG.0, count);
+    assert_eq!(
+        (player.inventory.items[0].clone(), held),
+        (logs(expected), expected)
+    );
+    let stat = Stat::of(StatType::PickedUp, OAK_LOG.0);
+    assert_eq!(player.stats.get(stat), expected.min(6));
+    assert_eq!(level.entities.store.len(), 1, "only the player is left");
+}
+
+/// A player and an item of six logs at the same place in a level with `hooks`, the player's
+/// items collected once: the level and the player.
+fn removed_pickup(hooks: &Arc<dyn GameHooks + Send>) -> (Level, EntityId) {
     let mut level = Level::new(
         crate::anti_xray::tests::flat_chunks(),
         LevelSettings::default(),
@@ -328,15 +380,8 @@ fn check_removed_pickup(hooks: &(dyn GameHooks + Send), expected: i32) {
         100,
         &WorldRules::for_profile(Profile::Vanilla).tracking,
     ));
-    collect(&mut level, &tracker, Some(hooks));
+    level.set_hooks(Arc::clone(hooks));
+    collect(&mut level, &tracker, Some(&**hooks));
     assert!(level.entities.item(item).is_none());
-    let player = level.entities.player(player).unwrap();
-    let held: i32 = player.inventory.items.iter().map(|s| s.count).sum();
-    assert_eq!(
-        (player.inventory.items[0].clone(), held),
-        (logs(expected), expected)
-    );
-    let stat = Stat::of(StatType::PickedUp, OAK_LOG.0);
-    assert_eq!(player.stats.get(stat), expected.min(6));
-    assert_eq!(level.entities.store.len(), 1, "only the player is left");
+    (level, player)
 }
