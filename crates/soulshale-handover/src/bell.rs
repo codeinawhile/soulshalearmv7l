@@ -260,7 +260,7 @@ impl Watch {
             });
             at
         });
-        if !self.reported && at.duration_since(since) >= REPORT_AFTER {
+        if !self.reported && self.wait.reported() && at.duration_since(since) >= REPORT_AFTER {
             self.reported = true;
             log::warn!("A thread waits longer than 1 s: {}", chain(&self.bell));
         }
