@@ -42,6 +42,23 @@
 //! sees it at once. An offer is never withdrawn on time alone: a caller is woken by the offer
 //! and may take its time to run.
 //!
+//! # Help
+//!
+//! A world's owner B that waits for a plugin's lock held by thread A, while A waits for B
+//! (directly or through others' waits) and B cannot serve it, hands its call to A instead of
+//! declining A's requests ([`offer`]): A runs it at its next wait, nested in its own call as a
+//! nested event, under the lock it holds. Meanwhile B waits without serving and its free
+//! frames and owned worlds are A's ([`run_helps`]):
+//!
+//! 5. **The waiter keeps the call and its frames alive and does not use them.** B publishes
+//!    the address of its `&mut dyn FnMut` and its free frames in a [`Help`] (under the
+//!    doorbell's mutex), takes the frames off its own stack of holds and does not return from
+//!    [`offer`] (so the closure and the frames stay alive and unused) until the help is
+//!    withdrawn by B's CAS OFFERED → WITHDRAWN or ended by A (RAN or `NOT_RUN`, Release). A uses
+//!    them only after its CAS OFFERED → RUNNING (Acquire) and until that store, so the two
+//!    never overlap and every write of one happens before the other's next access. Frames
+//!    busy for B (a call of B up its stack uses them) stay with B.
+//!
 //! The protocol is model-checked with loom (`RUSTFLAGS="--cfg loom" cargo test -p
 //! soulshale-handover --release`) and the thread tests run under Miri.
 
@@ -93,6 +110,12 @@ impl Core {
     /// The thread holding the world in its innermost hold.
     pub(crate) fn holder(&self) -> Option<Arc<Doorbell>> {
         lock(&self.state).holders.last().cloned()
+    }
+
+    /// [`Core::holder`], else the thread owning the world outside of holds.
+    pub(crate) fn holder_or_owner(&self) -> Option<Arc<Doorbell>> {
+        let state = lock(&self.state);
+        state.holders.last().or(state.owners.last()).cloned()
     }
 
     /// Queues `request` and wakes the world's holder or owner.
@@ -187,6 +210,8 @@ struct Request {
     caller: Arc<Doorbell>,
     /// Whether the caller is a generator thread ([`as_generator`]).
     generator: bool,
+    /// The chunk jobs the caller runs one of ([`as_job`]), 0 for none.
+    job: u64,
     /// Whether the call needs the whole world, not a view of a step ([`Slot::call`]).
     whole: bool,
 }
@@ -311,6 +336,8 @@ struct Local {
     /// rings (crate docs of `lend`, liveness).
     waiting: RefCell<Option<Arc<Request>>>,
     generator: Cell<bool>,
+    /// The chunk jobs this thread runs one of ([`as_job`]), 0 for none.
+    job: Cell<u64>,
     /// Whether this thread runs a part of a parallel tick phase ([`as_part`]).
     part: Cell<bool>,
 }
@@ -339,14 +366,23 @@ fn local<R>(f: impl FnOnce(&Local) -> R) -> Option<R> {
     HOLDS.try_with(f).ok()
 }
 
+/// A frame registered on a thread: in its holds, or in a help it took or offered. Every
+/// address this module reads a frame from is one; such a frame is alive while registered.
+fn registered<'a>(frame: *const Frame) -> &'a Frame {
+    // SAFETY: a registered frame is alive (module docs, points 1 and 5), and the callers use it
+    // only while it is registered.
+    unsafe { &*frame }
+}
+
 /// The innermost frame of `core` this thread holds.
 fn held(core: &Arc<Core>) -> Option<*const Frame> {
     local(|l| {
-        l.holds.borrow().iter().rev().copied().find(|&frame| {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            let frame = unsafe { &*frame };
-            Arc::ptr_eq(&frame.core, core)
-        })
+        l.holds
+            .borrow()
+            .iter()
+            .rev()
+            .copied()
+            .find(|&frame| Arc::ptr_eq(&registered(frame).core, core))
     })
     .flatten()
 }
@@ -356,16 +392,18 @@ fn held(core: &Arc<Core>) -> Option<*const Frame> {
 /// thread owns but cannot lend them now (no free frame, or only the view of a step for a call
 /// that needs the whole world), from the thread it waits for (`waiting_for`, the holder of a
 /// lock), from a thread it waits for through a chain of waits ([`bell::waited_for`]) or, in a
-/// synchronous chunk load, from generator threads. Returns whether it answered any request.
-pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
+/// synchronous chunk load, from the generator threads that run one of its chunk jobs (`jobs`,
+/// 0: any). A lock wait that hands its call to the lock's holder (`helps`) and a cycle a help
+/// ends decline nothing: they wait for the help (module docs, help). Returns whether it
+/// answered any request.
+pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>, jobs: u64, helps: bool) -> bool {
     let mut served = false;
     let count = local(|l| l.holds.borrow().len()).unwrap_or(0);
     for i in (0..count).rev() {
         let Some(frame) = local(|l| l.holds.borrow().get(i).copied()).flatten() else {
             continue;
         };
-        // SAFETY: a registered frame is alive (module docs, point 1).
-        let frame = unsafe { &*frame };
+        let frame = registered(frame);
         if !frame.busy.get() && frame.core.pending.load(Ordering::Relaxed) {
             served |= serve_frame(frame);
         }
@@ -382,12 +420,12 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
     let chunks = wait == Wait::ChunkLoad;
     // Walked once, outside the slots' locks, and only when a request waits that this thread
     // cannot serve now.
-    let mut chain: Option<Vec<u64>> = None;
+    let mut chain: Option<bell::Chain> = None;
+    let helped = Cell::new(false);
     for core in owned {
         // What a free frame of this thread lends of the world (whole or not), if any.
         let lends = held(&core).and_then(|frame| {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            let frame = unsafe { &*frame };
+            let frame = registered(frame);
             frame.lends_soon().then_some(frame.whole)
         });
         if lends == Some(true) {
@@ -398,19 +436,33 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
             if !(lends.is_none() || r.whole) {
                 return None;
             }
-            if chunks && r.generator {
+            if chunks && r.generator && (jobs == 0 || r.job == jobs) {
                 Some(DECLINED_LOAD)
-            } else if Some(r.caller.rank) == waiting_for {
+            } else if Some(r.caller.rank) == waiting_for && !helps {
                 Some(DECLINED)
-            } else if chain.contains(&r.caller.rank) {
-                Some(DECLINED_CYCLE)
             } else {
-                None
+                match chain.find(r.caller.rank) {
+                    Some(false) => Some(DECLINED_CYCLE),
+                    Some(true) => {
+                        helped.set(true);
+                        None
+                    }
+                    None => None,
+                }
             }
         };
         while let Some(request) = core.next(|r| declines(r).is_some()) {
             answer(&request, declines(&request).unwrap_or(DECLINED_CYCLE));
             served = true;
+        }
+    }
+    // A help ends the cycle: the lock waits on the way look again whether their holder waits
+    // for them.
+    if helped.get()
+        && let Some(chain) = &chain
+    {
+        for waiter in &chain.helped {
+            waiter.ring();
         }
     }
     served
@@ -427,7 +479,13 @@ fn answer(request: &Request, phase: u8) {
 /// lent it.
 fn serve_frame(frame: &Frame) -> bool {
     let mut served = false;
-    while let Some(request) = frame.core.next(|r| frame.whole || !r.whole) {
+    // Never this thread's own request: a call handed to it waits inside that request's wait
+    // (module docs, help).
+    let me = bell::bell();
+    while let Some(request) = frame
+        .core
+        .next(|r| (frame.whole || !r.whole) && !Arc::ptr_eq(&r.caller, &me))
+    {
         lend_to(frame, &request);
         served = true;
     }
@@ -696,8 +754,7 @@ impl<L: Lend> Slot<L> {
             return Err(Refused::Reentrant);
         }
         if let Some(frame) = held(&self.core) {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            let frame = unsafe { &*frame };
+            let frame = registered(frame);
             if frame.busy.get() || (whole && !frame.whole) {
                 return Err(Refused::Reentrant);
             }
@@ -722,19 +779,22 @@ impl<L: Lend> Slot<L> {
         }
         loop {
             let request = self.request(whole);
-            self.core.post(&request)?;
-            let previous = local(|l| l.waiting.replace(Some(Arc::clone(&request)))).flatten();
-            let phase = bell::wait_for(
+            // In the wait chains before the owner sees the request: it looks whether the
+            // holder of a lock it waits for waits for it (module docs, help).
+            let watch = bell::Watch::new(
                 Wait::Handover,
                 Some(Target::World(Arc::clone(&self.core))),
                 None,
-                || match request.phase.load(Ordering::Acquire) {
-                    WAITING => Check::Sleep(crate::REPORT_AFTER),
-                    // Take the offer; a withdrawn one means asking again.
-                    LENT => Check::Done(request.resume().map_or(WAITING, |()| LENT)),
-                    phase => Check::Done(phase),
-                },
+                None,
             );
+            self.core.post(&request)?;
+            let previous = local(|l| l.waiting.replace(Some(Arc::clone(&request)))).flatten();
+            let phase = bell::wait_watched(watch, || match request.phase.load(Ordering::Acquire) {
+                WAITING => Check::Sleep(crate::REPORT_AFTER),
+                // Take the offer; a withdrawn one means asking again.
+                LENT => Check::Done(request.resume().map_or(WAITING, |()| LENT)),
+                phase => Check::Done(phase),
+            });
             local(|l| l.waiting.replace(previous));
             match phase {
                 LENT => {
@@ -761,6 +821,7 @@ impl<L: Lend> Slot<L> {
             lender: Mutex::new(None),
             caller: bell::bell(),
             generator: local(|l| l.generator.get()).unwrap_or(false),
+            job: local(|l| l.job.get()).unwrap_or(0),
             whole,
         })
     }
@@ -880,4 +941,262 @@ fn with_flag<R>(flag: fn(&Local) -> &Cell<bool>, f: impl FnOnce() -> R) -> R {
 /// Forgets the lease this thread held on a world.
 fn drop_lease(lease: &Arc<Request>) {
     local(|l| l.leases.borrow_mut().retain(|r| !Arc::ptr_eq(r, lease)));
+}
+
+/// Runs `f` as a chunk job run with `jobs` (a key of the world's chunk system, not 0): a
+/// synchronous load that waits for these jobs ([`PollingWait::for_jobs`](crate::PollingWait))
+/// declines the calls of its generator code; other loads let it wait.
+pub fn as_job<R>(jobs: u64, f: impl FnOnce() -> R) -> R {
+    struct Restore(u64);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            local(|l| l.job.set(self.0));
+        }
+    }
+    let _restore = Restore(local(|l| l.job.replace(jobs)).unwrap_or(0));
+    f()
+}
+
+/// [`Help::state`]: offered, not taken yet.
+const OFFERED: u8 = 0;
+/// The holder runs the call.
+const RUNNING: u8 = 1;
+/// The holder ran it.
+const RAN: u8 = 2;
+/// The holder took it but no longer holds the lock: it did not run.
+const NOT_RUN: u8 = 3;
+/// The waiter took it back (the lock came free first).
+const WITHDRAWN: u8 = 4;
+
+/// A lock waiter's call handed to the lock's holder (module docs, help).
+#[derive(Debug)]
+pub(crate) struct Help {
+    state: AtomicU8,
+    /// The address of the waiter's `&mut dyn FnMut() -> bool` (module docs, point 5).
+    run: *mut (),
+    asker: Arc<Doorbell>,
+    /// The waiter's free frames, outermost first.
+    frames: Vec<*const Frame>,
+    /// The worlds the waiter owns outside of holds.
+    owned: Vec<Arc<Core>>,
+}
+
+// SAFETY: the addresses are used only by the thread that took the help, between its CAS to
+// RUNNING and its store of the end, while the waiter keeps them alive and unused (module
+// docs, point 5).
+unsafe impl Send for Help {}
+// SAFETY: as for `Send`; the other fields are shared state.
+unsafe impl Sync for Help {}
+
+/// Whether this thread, waiting for the lock of the thread of `helper`, should hand its call to
+/// it: requests wait for worlds this thread holds or owns, and `helper` waits for this thread.
+pub(crate) fn needs_help(helper: &Arc<Doorbell>) -> bool {
+    let pending = local(|l| {
+        let holds = l.holds.borrow();
+        holds
+            .iter()
+            .any(|&frame| registered(frame).core.pending.load(Ordering::Relaxed))
+            || l.owned
+                .borrow()
+                .iter()
+                .any(|core| core.pending.load(Ordering::Relaxed))
+    })
+    .unwrap_or(false);
+    pending && bell::reaches(helper, bell::bell().rank)
+}
+
+/// [`crate::offer_help`]: hands `run` to `helper` and waits without serving until it ran, did
+/// not run, or `ready` gave a value before it was taken.
+pub(crate) fn offer<R>(
+    helper: &Arc<Doorbell>,
+    mut ready: impl FnMut() -> Option<R>,
+    run: &mut dyn FnMut() -> bool,
+) -> crate::Helped<R> {
+    let me = bell::bell();
+    let mut run = run;
+    let (frames, owned) = Lent::take();
+    let help = Arc::new(Help {
+        state: AtomicU8::new(OFFERED),
+        run: (&raw mut run).cast(),
+        asker: Arc::clone(&me),
+        frames: frames.lent.clone(),
+        owned: owned.clone(),
+    });
+    lock(&helper.helps).push(Arc::clone(&help));
+    helper.asked.store(true, Ordering::Release);
+    helper.ring();
+    let mut got = None;
+    let watch = bell::Watch::new(
+        Wait::Lent,
+        Some(Target::Thread(Arc::clone(helper))),
+        None,
+        Some(Arc::clone(helper)),
+    );
+    let ran = bell::wait_quiet(watch, || match help.state.load(Ordering::Acquire) {
+        RAN => Check::Done(true),
+        NOT_RUN => Check::Done(false),
+        OFFERED => {
+            if got.is_none() {
+                got = ready();
+            }
+            if got.is_some()
+                && help
+                    .state
+                    .compare_exchange(OFFERED, WITHDRAWN, Ordering::Acquire, Ordering::Relaxed)
+                    .is_ok()
+            {
+                return Check::Done(false);
+            }
+            Check::Sleep(crate::REPORT_AFTER)
+        }
+        _ => Check::Sleep(crate::REPORT_AFTER),
+    });
+    lock(&helper.helps).retain(|h| !Arc::ptr_eq(h, &help));
+    drop((frames, owned));
+    crate::Helped { ran, ready: got }
+}
+
+/// The frames and owned worlds a lock waiter lends with its call while it waits: off this
+/// thread's stacks until dropped (module docs, point 5).
+struct Lent {
+    /// This thread's holds before, restored on drop.
+    holds: Vec<*const Frame>,
+    /// The free ones of them, lent.
+    lent: Vec<*const Frame>,
+}
+
+impl Lent {
+    fn take() -> (Lent, Owning) {
+        let holds = local(|l| l.holds.borrow().clone()).unwrap_or_default();
+        let (lent, kept): (Vec<_>, Vec<_>) = holds
+            .iter()
+            .copied()
+            .partition(|&frame| !registered(frame).busy.get());
+        local(|l| *l.holds.borrow_mut() = kept);
+        let owned = local(|l| std::mem::take(&mut *l.owned.borrow_mut())).unwrap_or_default();
+        (Lent { holds, lent }, Owning(owned))
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        local(|l| *l.holds.borrow_mut() = std::mem::take(&mut self.holds));
+    }
+}
+
+/// The worlds a lock waiter owns, off its list while it lends them with its call.
+struct Owning(Vec<Arc<Core>>);
+
+impl Owning {
+    fn clone(&self) -> Vec<Arc<Core>> {
+        self.0.clone()
+    }
+}
+
+impl Drop for Owning {
+    fn drop(&mut self) {
+        let owned = std::mem::take(&mut self.0);
+        local(|l| {
+            let mut list = l.owned.borrow_mut();
+            let nested = std::mem::replace(&mut *list, owned);
+            list.extend(nested);
+        });
+    }
+}
+
+/// Runs the calls lock waiters handed to this thread (`me`); whether it ran any.
+pub(crate) fn run_helps(me: &Arc<Doorbell>) -> bool {
+    if !me.asked.load(Ordering::Relaxed) || !me.asked.swap(false, Ordering::Acquire) {
+        return false;
+    }
+    let helps = std::mem::take(&mut *lock(&me.helps));
+    let mut ran = false;
+    for help in helps {
+        if help
+            .state
+            .compare_exchange(OFFERED, RUNNING, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            continue;
+        }
+        let end = HelpEnd(&help, Cell::new(RAN));
+        {
+            let _taken = Taken::new(&help, me);
+            // SAFETY: the waiter's closure, alive and unused until the end below (module docs,
+            // point 5).
+            let run = unsafe { &mut **help.run.cast::<&mut dyn FnMut() -> bool>() };
+            if !run() {
+                end.1.set(NOT_RUN);
+            }
+        }
+        drop(end);
+        ran = true;
+    }
+    ran
+}
+
+/// Ends a help that ran, also by a panic (then as run: it may have done part of it).
+struct HelpEnd<'a>(&'a Help, Cell<u8>);
+
+impl Drop for HelpEnd<'_> {
+    fn drop(&mut self) {
+        self.0.state.store(self.1.get(), Ordering::Release);
+        self.0.asker.ring();
+    }
+}
+
+/// The waiter's frames and owned worlds on this thread while it runs the waiter's call: its
+/// waits lend them and decline for them as the waiter would.
+struct Taken<'a> {
+    help: &'a Help,
+    me: &'a Arc<Doorbell>,
+}
+
+impl<'a> Taken<'a> {
+    fn new(help: &'a Help, me: &'a Arc<Doorbell>) -> Taken<'a> {
+        me.helping.fetch_add(1, Ordering::Relaxed);
+        for &frame in &help.frames {
+            let core = &registered(frame).core;
+            lock(&core.state).holders.push(Arc::clone(me));
+            local(|l| l.holds.borrow_mut().push(frame));
+        }
+        for core in &help.owned {
+            lock(&core.state).owners.push(Arc::clone(me));
+            local(|l| l.owned.borrow_mut().push(Arc::clone(core)));
+        }
+        Taken { help, me }
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        for core in &self.help.owned {
+            let mut state = lock(&core.state);
+            if let Some(at) = state.owners.iter().rposition(|b| Arc::ptr_eq(b, self.me)) {
+                state.owners.remove(at);
+            }
+            drop(state);
+            local(|l| {
+                let mut owned = l.owned.borrow_mut();
+                if let Some(at) = owned.iter().rposition(|c| Arc::ptr_eq(c, core)) {
+                    owned.remove(at);
+                }
+            });
+        }
+        for &frame in self.help.frames.iter().rev() {
+            let core = &registered(frame).core;
+            let mut state = lock(&core.state);
+            if let Some(at) = state.holders.iter().rposition(|b| Arc::ptr_eq(b, self.me)) {
+                state.holders.remove(at);
+            }
+            drop(state);
+            local(|l| {
+                let mut holds = l.holds.borrow_mut();
+                if let Some(at) = holds.iter().rposition(|&f| std::ptr::eq(f, frame)) {
+                    holds.remove(at);
+                }
+            });
+        }
+        self.me.helping.fetch_sub(1, Ordering::Relaxed);
+    }
 }

@@ -341,6 +341,20 @@ impl Entities {
         !ev.cancelled
     }
 
+    /// [`Entities::transforming`] into the mob `new`, made with the old one's data before the
+    /// event as Paper makes it: handlers read and write it, while the plugins' entity queries
+    /// leave it out until it is added ([`Entities::unadded`]). The caller removes it unannounced
+    /// when this returns `false` ([`Entities::despawn_unspawned`]), or adds it.
+    pub fn transforming_into(&mut self, id: EntityId, new: EntityId, reason: u32) -> bool {
+        let Some((kind, uuid)) = self.store.get(new).map(|e| (e.kind(), e.uuid())) else {
+            return true;
+        };
+        self.unadded = Some(new);
+        let go = self.transforming(id, kind, uuid, reason);
+        self.unadded = None;
+        go
+    }
+
     /// Adds a player entity.
     pub fn spawn_player(
         &mut self,

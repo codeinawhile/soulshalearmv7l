@@ -87,3 +87,102 @@ fn loom_two_owners_lend_to_each_other() {
         assert_eq!(other.join().expect("other"), 1);
     });
 }
+
+/// The plugin lock of [`loom_a_lock_waiter_hands_its_call_to_the_holder`].
+#[derive(Default)]
+struct Lock {
+    held: AtomicBool,
+    holder: loom::sync::atomic::AtomicU64,
+    waiters: Mutex<Vec<Waker>>,
+}
+
+impl Lock {
+    fn try_lock(&self) -> Option<()> {
+        self.waiters.lock().expect("waiters").push(waker());
+        self.held
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+            .then_some(())
+    }
+
+    fn unlock(&self) {
+        self.holder.store(0, Ordering::Release);
+        self.held.store(false, Ordering::Release);
+        for waiter in self.waiters.lock().expect("waiters").drain(..) {
+            waiter.wake();
+        }
+    }
+}
+
+/// Owner B waits for the lock of A, which waits for B's whole world while B owns it without a
+/// frame: B's call runs on A (once), then B lends its world to A.
+#[test]
+fn loom_a_lock_waiter_hands_its_call_to_the_holder() {
+    use crate::{LockWait, offer_help, owner_wait_or_help, thread_token};
+    model(|| {
+        let slot = Arc::new(Slot::<Num>::new("b"));
+        let lock = Arc::new(Lock::default());
+        let events = Arc::new(loom::sync::atomic::AtomicU32::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        lock.held.store(true, Ordering::Relaxed);
+        lock.holder.store(thread_token().get(), Ordering::Relaxed);
+        let holder = waker();
+        let wakers = Arc::new(Mutex::new(None));
+        let owner = {
+            let (slot, lock, events, done, wakers) = (
+                Arc::clone(&slot),
+                Arc::clone(&lock),
+                Arc::clone(&events),
+                Arc::clone(&done),
+                Arc::clone(&wakers),
+            );
+            loom::thread::spawn(move || {
+                *wakers.lock().expect("wakers") = Some(waker());
+                let owned = slot.own();
+                let mut ran_here = false;
+                loop {
+                    if let LockWait::Ready(()) =
+                        owner_wait_or_help(Wait::PluginLock, &holder, || lock.try_lock())
+                    {
+                        ran_here = true;
+                        break;
+                    }
+                    let mut run = || {
+                        if lock.holder.load(Ordering::Acquire) != thread_token().get() {
+                            return false;
+                        }
+                        events.fetch_add(1, Ordering::Relaxed);
+                        true
+                    };
+                    let helped = offer_help(&holder, || lock.try_lock(), &mut run);
+                    if helped.ran {
+                        break;
+                    }
+                    if helped.ready.is_some() {
+                        ran_here = true;
+                        break;
+                    }
+                }
+                if ran_here {
+                    events.fetch_add(1, Ordering::Relaxed);
+                    lock.unlock();
+                }
+                drop(owned);
+                let mut world = 0;
+                slot.hold(&mut world, true, || {
+                    owner_wait(Wait::Receive, || done.load(Ordering::Acquire).then_some(()));
+                });
+                world
+            })
+        };
+        slot.call(true, |w, _| *w += 10).expect("lent");
+        end_leases();
+        lock.unlock();
+        done.store(true, Ordering::Release);
+        if let Some(owner) = wakers.lock().expect("wakers").clone() {
+            owner.wake();
+        }
+        assert_eq!(owner.join().expect("owner"), 10);
+        assert_eq!(events.load(Ordering::Relaxed), 1);
+    });
+}

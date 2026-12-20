@@ -655,6 +655,44 @@ thread_local! {
     static OUT_WRITES: Cell<u64> = const { Cell::new(0) };
 }
 
+/// A handler's event state on its thread ([`take_stages`], the changes it made), which a call
+/// handed to the holder of the plugin's lock takes along (`Plugin::enter`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallState {
+    take: Take,
+    writes: u64,
+}
+
+impl CallState {
+    /// This thread's state, for a call it hands to another thread.
+    pub(crate) fn current() -> CallState {
+        CallState {
+            take: TAKE.get(),
+            writes: 0,
+        }
+    }
+
+    /// Takes over the state the call left on the other thread.
+    pub(crate) fn resume(self) {
+        TAKE.set(self.take);
+        OUT_WRITES.with(|w| w.set(w.get().wrapping_add(self.writes)));
+    }
+}
+
+/// Runs `f` with `state` as this thread's (a call another thread handed to it), and gives back
+/// the state `f` left; this thread's own state stays as it was.
+pub(crate) fn with_call_state<R>(state: CallState, f: impl FnOnce() -> R) -> (R, CallState) {
+    let take = TAKE.replace(state.take);
+    let writes = OUT_WRITES.get();
+    let result = f();
+    let after = CallState {
+        take: TAKE.replace(take),
+        writes: OUT_WRITES.get().wrapping_sub(writes),
+    };
+    OUT_WRITES.set(writes);
+    (result, after)
+}
+
 /// Notes a handler's change of an event record or write into an out record that changes the
 /// simulation.
 pub(crate) fn note_out_write() {

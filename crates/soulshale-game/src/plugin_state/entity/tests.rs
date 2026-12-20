@@ -569,3 +569,80 @@ fn pickup_listener_that_removes_the_item_leaves_the_mob_empty_handed() {
     let held = &level.entities.mob(zombie).expect("zombie").equipment.items;
     assert!(held.iter().all(crate::item::ItemStack::is_empty));
 }
+
+/// A transform event's new mob is made before the event (as Paper makes it) but not added:
+/// handlers find it with the old one's item while the plugins' entity queries leave it out.
+/// Cancelled, it goes without a trace and the old mob keeps its item; otherwise it is the
+/// only one left with it, with no item dropped either way.
+#[test]
+fn cancelled_transform_leaves_one_mob_with_its_item() {
+    use crate::hooks::{Event, EventKind, GameHooks, HookWorld};
+    use crate::item::{EquipmentSlot, ItemStack};
+    use soulshale_data::item::ids::DIAMOND_SWORD;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Listener(AtomicBool);
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityTransform
+        }
+
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            let ents = world.entities.expect("the converting mob's entities");
+            let new = ents
+                .store
+                .by_uuid(event.other)
+                .expect("the new mob is made");
+            assert_eq!(ents.unadded, Some(new));
+            let item = ents
+                .mob(new)
+                .expect("drowned")
+                .equipment
+                .get(EquipmentSlot::MainHand);
+            assert_eq!(item.item, DIAMOND_SWORD.0);
+            event.cancelled = self.0.load(Ordering::Relaxed);
+        }
+    }
+
+    let mut level = flat_level();
+    let id = zombie(&mut level, 1, Vec3::new(4.5, -60.0, 4.5));
+    let sword = ItemStack::new(DIAMOND_SWORD.0, 1);
+    let m = level.entities.mob_mut(id).expect("zombie");
+    m.equipment.set(EquipmentSlot::MainHand, sword.clone());
+    let hooks = std::sync::Arc::new(Listener(AtomicBool::new(true)));
+    level.set_hooks(hooks.clone());
+    let convert = |level: &mut Level| {
+        let mut new = None;
+        with_tick(level, id, 0, |t| {
+            new = crate::mob::fam::undead::convert_to(
+                t,
+                Kind::Drowned,
+                true,
+                true,
+                crate::hooks::codes::transform_reason::DROWNED,
+                |_| {},
+            );
+        });
+        new
+    };
+    assert_eq!(convert(&mut level), None);
+    assert_eq!(level.entities.unadded, None);
+    assert_eq!(level.entities.store.ids().count(), 1, "no new mob, no item");
+    let old = level.entities.mob(id).expect("the zombie stays");
+    assert!(!old.removed);
+    assert_eq!(old.equipment.get(EquipmentSlot::MainHand), &sword);
+
+    hooks.0.store(false, Ordering::Relaxed);
+    let new = convert(&mut level).expect("converted");
+    assert!(
+        level.entities.mob(id).is_none_or(|m| m.removed),
+        "the zombie goes"
+    );
+    let drowned = level.entities.mob(new).expect("the drowned is added");
+    assert_eq!(drowned.equipment.get(EquipmentSlot::MainHand), &sword);
+    assert_eq!(
+        level.entities.store.ids().count(),
+        2,
+        "the zombie until it is removed, no item"
+    );
+}

@@ -266,6 +266,14 @@ fn host() -> (PluginHost, Arc<Plugin>, Arc<Server>) {
 
 /// [`host`] with `server`.
 fn host_with(server: Server) -> (PluginHost, Arc<Plugin>, Arc<Server>) {
+    host_locked(server, None)
+}
+
+/// [`host_with`] with a serialized plugin when `serialized` is its lock.
+fn host_locked(
+    server: Server,
+    serialized: Option<SerialLock>,
+) -> (PluginHost, Arc<Plugin>, Arc<Server>) {
     let host = PluginHost::empty();
     let inner = &host.inner;
     let plugin = Arc::new(Plugin {
@@ -291,7 +299,7 @@ fn host_with(server: Server) -> (PluginHost, Arc<Plugin>, Arc<Server>) {
         sha256: String::new(),
         info: entry::Entry::child(0),
         tag: crash::Tag::new("gate", "0"),
-        serialized: None,
+        serialized,
         enabled: AtomicBool::new(true),
         config: CheckedMutex::new("host.config", None),
         refused: CheckedMutex::new("host.refused", std::collections::HashSet::new()),
@@ -1042,5 +1050,71 @@ fn a_lock_holder_finds_entities_through_the_views_of_worlds_waiting_for_it() {
         }
         drop(guard);
     });
+    assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 0);
+}
+
+/// A read only the whole world answers.
+fn whole_only(world: &mut dyn World) -> Result<()> {
+    if world.handle().generation == WHOLE {
+        Ok(())
+    } else {
+        Err(Error::unsupported())
+    }
+}
+
+/// A handler of a serialized plugin holds its lock and reads what only the whole world of
+/// another world answers, while that world's owner waits for the lock with no view it can
+/// lend: the waiting owner hands its handler to the lock's holder, which runs it nested in
+/// its own handler (as Paper nests events in a call); then the owner lends its whole world.
+/// Nothing is declined.
+#[test]
+fn a_world_waiting_for_the_plugin_lock_hands_its_handler_to_the_holder() {
+    let mut server = Server::default();
+    server.slots.push((OTHER.index, Slot::new("other")));
+    let (_host, plugin, server) = host_locked(server, Some(SerialLock::default()));
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let (holding, ran_on, done) = (
+        AtomicBool::new(false),
+        AtomicU64::new(0),
+        AtomicBool::new(false),
+    );
+    std::thread::scope(|scope| {
+        let (server, plugin, behind) = (&server, &plugin, &behind);
+        let (holding, ran_on, done) = (&holding, &ran_on, &done);
+        scope.spawn(move || {
+            let slot = server.slot(OTHER);
+            let owned = slot.own();
+            while !holding.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            let mut step = Turn::step(OTHER, behind);
+            let mut ctx = CallCtx::new(Some(&mut step), plugin);
+            let result = plugin.call_in(&mut ctx, "a handler", |_| {
+                ran_on.store(thread_token().get(), Ordering::Release);
+                status::OK
+            });
+            assert_eq!(result, status::OK);
+            drop(owned);
+            while !done.load(Ordering::Acquire) {
+                let mut whole = Turn {
+                    whole: true,
+                    ..Turn::step(OTHER, behind)
+                };
+                slot.serve(&mut whole, true);
+                std::thread::yield_now();
+            }
+        });
+        let mut ctx = CallCtx::thread(plugin);
+        let result = plugin.call_in(&mut ctx, "a handler", |ctx| {
+            holding.store(true, Ordering::Release);
+            let read = read_on_owner(ctx, &Subject::World(OTHER), whole_only);
+            assert!(read.is_ok(), "{read:?}");
+            status::OK
+        });
+        soulshale_handover::end_leases();
+        done.store(true, Ordering::Release);
+        assert_eq!(result, status::OK);
+    });
+    assert_eq!(ran_on.load(Ordering::Acquire), thread_token().get());
     assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 0);
 }

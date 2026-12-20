@@ -202,17 +202,31 @@ flowchart TD
   a parallel tick phase, a wait inside a host function) keeps the request queued; the owner
   answers it at its next safe point. A write that the view of the owner's step cannot make
   waits in that world's queue (W there) when the view keeps it, so a callback holding the plugin
-  lock writes into a world that waits for that lock. Three exceptions decline the call instead,
+  lock writes into a world that waits for that lock. Two exceptions decline the call instead,
   because waiting would close a cycle, each when no free frame of the world can make it: a
-  request from the thread the owner waits for (the plugin lock's holder, reason `lock_holder`),
-  a request from a thread that waits for the owner through a chain of waits (`cycle`), and a
-  request of plugin code in a generation job (generators, populators, structure events and
-  their transformers) to a world that waits for a chunk load (`generator`). The gate counts
+  request from a thread that waits for the owner through a chain of waits of worlds alone
+  (`cycle`), and a request of plugin code in a chunk job of the world to that world while it
+  waits for a synchronous chunk load (generators, populators, structure events and their
+  transformers, `generator`); generator code of another world's job waits for the owner's next
+  safe point, as the load does not wait for it. The gate counts
   declined calls by reason per plugin and warns at every power of two, with the reason, the
   plugin and the subject. A declined read is answered from what the world publishes for every
   thread when that answers it (its spawn, as Paper reads it from any thread); a callback that
   wrote into that world does not read it from there. A part of a parallel tick phase never
   asks for its own world (debug assertion, refused in release).
+- **Lock holders help.** An owner that waits for a plugin's lock while the lock's holder waits
+  for it (directly or through other threads' waits) and cannot serve the holder does not decline
+  the holder's call (reason `lock_holder`, left for waits without help). It hands its own call
+  into the plugin to the holder instead (`offer_help`): the holder runs it at its next wait,
+  nested in its own callback, under
+  the lock it holds, as Paper nests the events of an API call. Meanwhile the owner waits without
+  serving, and its free frames and owned worlds are the holder's to lend and decline for; then
+  the owner's step goes on and serves the holder's call at its next safe point. The handler's
+  event state (taking the rest of the dispatch, its changes) goes along and back. A thread that
+  would decline a request through such a lock wait, or through a thread running a handed call,
+  waits instead and wakes the lock waiter. Running the call on the holder rather than lending
+  the lock to the owner keeps the plugin's own monitors reentrant, as on Paper. Only with
+  contention: an uncontended lock runs no new code.
 - **Watchdog.** A wait over 1 ms is logged at debug level; a wait over 1 s reports the whole
   chain of waiting threads and the worlds they wait for. `cargo xtask lints` rejects a raw
   `Condvar`, `recv`, `join` or `listen` in world-thread crates outside `owner_wait` and a short
@@ -326,6 +340,7 @@ The build is judged with `cargo xtask ab` (`loadtest` plus `micro` on the tick l
 | Reads of own writes incomplete for rare aspects | Overlay per aspect, checked by the probe plugin (write, read back); any missing aspect is a visible test failure, not silent |
 | Network thread blocked while waiting for H | Bounded by the next safe point; logged when over 1 ms; only plugins that make such calls pay |
 | Nondeterministic landing point of cross-world writes with parallel dimensions | Documented under D2; the `vanilla` profile stays exact |
+| A world's event nested in a callback of another world that waits for it (lock holders help, §3.3) | The kind of nesting Paper plugins know from API calls; only with parallel dimensions and lock contention; the `vanilla` profile ticks dimensions in turn and never hands a call over |
 
 ## 8. Alternatives considered
 

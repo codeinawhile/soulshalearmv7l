@@ -28,6 +28,7 @@ mod context;
 mod density;
 pub use context::{PlayerWorlds, with_player_worlds};
 pub mod crash;
+mod enter;
 mod entity_views;
 mod entry;
 mod events;
@@ -441,39 +442,6 @@ impl Plugin {
             return status::DISABLED;
         }
         self.enter(what, None, true, ctx, f)
-    }
-
-    fn enter<H: context::Held>(
-        &self,
-        what: &str,
-        event: Option<(u32, bool)>,
-        locked: bool,
-        mut held: H,
-        f: impl FnOnce(H) -> Status,
-    ) -> Status {
-        lockcheck::assert_free(self.id(), what);
-        let nested = event.is_some_and(|(_, n)| n);
-        let _entered = match crash::enter(self.tag, nested) {
-            Ok(entered) => entered,
-            Err(refused) => return self.refuse(refused, what, event),
-        };
-        let serial = self.serialized.as_ref().filter(|_| locked);
-        let _lock = match serial.map(|serial| serial.lock(&mut held)) {
-            Some(None) => return self.refuse(crash::Refused::Deadlock, what, event),
-            lock => lock,
-        };
-        let result = if self.timing.is_on() {
-            self.timing.time(|| f(held))
-        } else {
-            f(held)
-        };
-        if result == status::PANICKED && self.enabled.swap(false, Ordering::AcqRel) {
-            log::error!(
-                "Plugin {} panicked in {what} and is disabled; the server keeps running",
-                self.id()
-            );
-        }
-        result
     }
 
     /// Drops a refused call, logged once per reason and event kind.

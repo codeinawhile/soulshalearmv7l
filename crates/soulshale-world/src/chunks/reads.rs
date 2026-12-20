@@ -287,7 +287,10 @@ impl Chunks {
             // An owner's wait: it declines the generators it waits for (H).
             waiting
                 .get_or_insert_with(|| {
-                    soulshale_handover::PollingWait::new(soulshale_handover::Wait::ChunkLoad)
+                    soulshale_handover::PollingWait::for_jobs(
+                        soulshale_handover::Wait::ChunkLoad,
+                        super::jobs_key(&self.slots),
+                    )
                 })
                 .serve();
             match self
