@@ -574,7 +574,9 @@ impl WorldMobs {
             });
         let difficulty = state.difficulty();
         let players: Vec<(EntityId, Vec3)> = live_players(&level.entities).collect();
-        let spawn_enemies = difficulty != Difficulty::Peaceful && rules.bool(Rule::SPAWN_MONSTERS);
+        // `isSpawningMonsters()` (`spawn_mobs` holds here): no difficulty check, the spawners
+        // draw the level random in peaceful too and fail on `canSpawn`/`isHarderThan`.
+        let spawn_enemies = rules.bool(Rule::SPAWN_MONSTERS);
         self.custom_spawners(
             level,
             &table,
