@@ -44,6 +44,8 @@ pub struct PluginParts {
     pub input_waiting: std::sync::atomic::AtomicBool,
     /// The slots of the loaded worlds (their queued plugin writes), by world id.
     pub worlds: crate::world_slots::WorldSlots,
+    /// The registry tags as `/reload` replaces them: hook views read them (a structure search).
+    pub tags: soulshale_command_exec::systems::SharedTags,
 }
 
 impl PluginParts {
@@ -53,6 +55,7 @@ impl PluginParts {
         plugins: soulshale_plugin_host::PluginHost,
         packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
         journal: Option<Arc<soulshale_storage::journal::Journal>>,
+        tags: soulshale_command_exec::systems::SharedTags,
     ) -> Self {
         Self {
             paused: std::sync::atomic::AtomicBool::new(false),
@@ -66,6 +69,7 @@ impl PluginParts {
             joint_input: std::sync::atomic::AtomicBool::new(false),
             input_waiting: std::sync::atomic::AtomicBool::new(false),
             worlds: crate::world_slots::WorldSlots::default(),
+            tags,
         }
     }
 }
@@ -96,6 +100,7 @@ impl<'a> crate::Hooks<'a> {
             slot: crate::world_slots::SlotRef::Found(
                 world.and_then(|w| plugin.worlds.get(w, generation)),
             ),
+            tags: &plugin.tags,
         }
     }
 }

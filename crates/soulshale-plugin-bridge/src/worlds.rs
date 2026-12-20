@@ -1002,6 +1002,19 @@ impl WorldsWrite for LevelView<'_> {
         super::world_queries::structure_at(self.level().map_err(Error::code)?, pos, structure)
     }
 
+    fn locate_structure(
+        &mut self,
+        _world: WorldHandle,
+        from: AbiPos,
+        structure: &str,
+        radius: i32,
+        skip_known: bool,
+    ) -> Result<StructureHit> {
+        let tags = self.tags.ok_or_else(Error::wrong_owner)?.current();
+        let level = self.level().map_err(Error::code)?;
+        world_extras::locate_structure_in(level, &tags, from, structure, radius, skip_known)
+    }
+
     fn set_prop(&mut self, _world: WorldHandle, prop: u32, value: &Value) -> Result<()> {
         match self.weather() {
             Some(weather) if matches!(prop, world_prop::RAINING | world_prop::THUNDERING) => {

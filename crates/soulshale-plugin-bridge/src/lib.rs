@@ -568,6 +568,8 @@ pub struct LevelView<'a> {
     spawn: Option<&'a SpawnReader>,
     /// The server's weather, when the hook site has it.
     weather: Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>>,
+    /// The registry tags, when the hook site has them.
+    tags: Option<&'a soulshale_command_exec::systems::SharedTags>,
     /// The world's queue of plugin writes the view cannot make at once (write-behind).
     behind: Option<&'a soulshale_plugin_host::api::write_behind::WriteBehind>,
 }
@@ -592,6 +594,7 @@ impl<'a> LevelView<'a> {
             writes: LentWrites::World,
             spawn: None,
             weather: None,
+            tags: None,
             behind: None,
         }
     }
@@ -724,6 +727,8 @@ pub struct Hooks<'a> {
     pub weather: &'a std::sync::Mutex<soulshale_game::survival::WeatherData>,
     /// The world's slot (its queued plugin writes); `None` for no loaded world.
     slot: world_slots::SlotRef<'a>,
+    /// The registry tags.
+    tags: &'a soulshale_command_exec::systems::SharedTags,
 }
 
 impl<'a> Hooks<'a> {
@@ -732,6 +737,7 @@ impl<'a> Hooks<'a> {
         let mut view = LevelView::new(world, self.world, self.generation, self.stacks);
         view.spawn = Some(self.spawn);
         view.weather = Some(self.weather);
+        view.tags = Some(self.tags);
         view.behind = self.slot.get().map(|s| &s.writes);
         view
     }
