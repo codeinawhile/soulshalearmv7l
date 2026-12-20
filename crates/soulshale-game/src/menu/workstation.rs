@@ -385,7 +385,9 @@ impl ContainerView<'_> {
             text: self.menu.item_name.clone().unwrap_or_default(),
             ..crate::hooks::Event::new(EventKind::AnvilPrepare)
         };
-        hooks.event(crate::hooks::HookWorld::of(self.level), &mut ev);
+        // As the other prepare events: the handlers read the anvil's view (its inputs).
+        let player = self.menu.player;
+        hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, self);
         if let Some(result) = ev.item_out.as_deref().and_then(crate::hooks::parse_item) {
             self.set_local(2, result);
         }

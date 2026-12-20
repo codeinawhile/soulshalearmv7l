@@ -706,6 +706,44 @@ fn initial_slots(kind: MenuKind) -> Vec<ItemStack> {
     }
 }
 
+/// Bukkit's `InventoryOpenEvent` of a menu being opened.
+struct OpenEvent {
+    player: u128,
+    title: String,
+    pos: BlockPos,
+    plugin: bool,
+    by_block: bool,
+}
+
+impl OpenEvent {
+    /// Fires it with the new menu (in `inv`) lent to the handlers: what they write into it
+    /// applies at once, as on Paper's menu. Whether the menu opens (not cancelled).
+    fn fire(self, inv: &mut PlayerInventory, level: &mut Level) -> bool {
+        let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryOpen) else {
+            return true;
+        };
+        let Some(menu) = inv.container.as_deref() else {
+            return true;
+        };
+        let mut ev = crate::hooks::Event {
+            entity: self.player,
+            key: menu.kind.name().to_owned(),
+            value: i64::from(menu.state.container_id),
+            text: self.title,
+            pos: self.pos,
+            flags: u32::from(self.plugin) * crate::hooks::codes::menu_flag::PLUGIN,
+            // Whether a block opened it.
+            extra: i64::from(self.by_block),
+            ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryOpen)
+        };
+        let player = self.player;
+        with_view(inv, level, Vec3::default(), None, None, |view| {
+            hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, view);
+        });
+        !ev.cancelled
+    }
+}
+
 /// [`open`]; `plugin_items` makes it a plugin menu whose container slots are these (the
 /// menu's own) stacks.
 fn open_with(
@@ -770,30 +808,13 @@ fn open_with(
         .player
         .and_then(|id| level.entities.store.get(id))
         .map_or(0, |entity| entity.uuid());
-    // Bukkit's `InventoryOpenEvent`: a cancelled menu stays closed.
-    if let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryOpen) {
-        let mut ev = crate::hooks::Event {
-            entity: player,
-            key: kind.name().to_owned(),
-            value: i64::from(id),
-            text: request.title.to_json_string(),
-            pos: request.pos,
-            flags: u32::from(plugin_items.is_some()) * crate::hooks::codes::menu_flag::PLUGIN,
-            // Whether a block opened it.
-            extra: i64::from(request.block != soulshale_data::block::ids::AIR),
-            ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryOpen)
-        };
-        // The opener's inventory is out of the level while its packets are handled: its
-        // handlers read the main hand (`BlockLockCheckEvent.getKeyItem`) from here.
-        let world = crate::hooks::HookWorld {
-            player: (player != 0).then_some((player, &*inv)),
-            ..crate::hooks::HookWorld::of(level)
-        };
-        hooks.event(world, &mut ev);
-        if ev.cancelled {
-            return;
-        }
-    }
+    let open_event = OpenEvent {
+        player,
+        title: request.title.to_json_string(),
+        pos: request.pos,
+        plugin: plugin_items.is_some(),
+        by_block: request.block != soulshale_data::block::ids::AIR,
+    };
     let slots = kind.container_slots() + 36;
     let plugin = plugin_items.is_some();
     let local = plugin_items.unwrap_or_else(|| initial_slots(kind));
@@ -838,6 +859,17 @@ fn open_with(
         preview: ItemStack::EMPTY,
         remote: None,
     };
+    // Bukkit's `InventoryOpenEvent` on the new menu, which its handlers read and change: a
+    // cancelled menu is dropped unopened.
+    inv.container = Some(Box::new(menu));
+    if !open_event.fire(inv, level) {
+        inv.container.take_if(|m| m.state.container_id == id);
+        return;
+    }
+    // A handler may have opened another menu instead.
+    let Some(menu) = inv.container.take_if(|m| m.state.container_id == id) else {
+        return;
+    };
     // The menu's constructor counts the viewer (`container.startOpen`).
     for pos in menu.viewed().into_iter().flatten() {
         blocks::start_open(level, pos, who.spectator, menu.opener);
@@ -862,7 +894,7 @@ fn open_with(
             title: request.title,
         });
     }
-    inv.container = Some(Box::new(menu));
+    inv.container = Some(menu);
     with_view(inv, level, Vec3::default(), None, None, |view| {
         if view.menu.kind == MenuKind::Crafter {
             view.crafter_changed(level_data.as_deref());
