@@ -225,7 +225,7 @@ pub(super) fn die_end(
         removed_victim: None,
         killer: credit,
         killer_kind,
-        message: broadcast,
+        message: broadcast.map(Box::new),
     });
     env.out.push(Effect::Tracking {
         entity: id,

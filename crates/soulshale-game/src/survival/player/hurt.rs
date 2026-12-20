@@ -682,14 +682,14 @@ fn actually_hurt(
         let reason = crate::gameplay_events::exhaustion_reason::DAMAGED;
         exhaust_now(entity, player, env, types.get(kind).exhaustion, reason);
         let s = &mut player.survival;
-        let entry = CombatEntry {
-            source,
-            damage: remaining,
-            fall_location: combat::fall_location(s),
+        let entry = CombatEntry::new(
+            &source,
+            remaining,
+            combat::fall_location(s),
             // `(float)this.mob.fallDistance`.
-            fall_distance: s.fall_distance as f32,
+            s.fall_distance as f32,
             names,
-        };
+        );
         let alive = s.health > 0.0;
         let change = s
             .combat

@@ -77,7 +77,7 @@ pub enum Effect {
         packet: Arc<SharedPacket>,
     },
     /// A system message to every player of the server.
-    Broadcast(Component),
+    Broadcast(Box<Component>),
     /// `ServerPlayer.die`'s scoreboard part: the death message for the players the victim's
     /// team allows, the death count and the kill scores of the killer (`getKillCredit`).
     Died {
@@ -88,7 +88,7 @@ pub enum Effect {
         /// The killer's type when the killer may be gone before the effect is delivered (a
         /// creeper that exploded): `ENTITY_KILLED_BY`.
         killer_kind: Option<soulshale_data::entity::EntityTypeId>,
-        message: Option<Component>,
+        message: Option<Box<Component>>,
     },
     /// To one player.
     To {
@@ -152,7 +152,7 @@ pub enum Effect {
     /// the velocity the event shows.
     DyingVelocity { player: EntityId, velocity: Vec3 },
     /// A rocket attached to a player that went to another world boosts or hurts it there.
-    RocketElsewhere(RocketElsewhere),
+    RocketElsewhere(Box<RocketElsewhere>),
 }
 
 /// What a rocket here does to the player it is attached to in another world: the player's

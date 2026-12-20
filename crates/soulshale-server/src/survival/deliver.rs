@@ -460,7 +460,7 @@ impl WorldSurvival {
                     global
                         .roster
                         .players
-                        .broadcast_system(message.clone(), false, None);
+                        .broadcast_system((**message).clone(), false, None);
                 }
                 Effect::Died {
                     victim,
@@ -478,7 +478,7 @@ impl WorldSurvival {
                         *victim,
                         *removed_victim,
                         (*killer, *killer_kind),
-                        message.as_ref(),
+                        message.as_deref(),
                     );
                     if let Some(killed) = killed {
                         crate::scoreboard::award_killed(entities, killed);
@@ -603,7 +603,7 @@ pub(super) fn deliver_simple(
                 global
                     .roster
                     .players
-                    .broadcast_system(message.clone(), false, None);
+                    .broadcast_system((**message).clone(), false, None);
             }
             Effect::Died {
                 victim,
@@ -619,7 +619,7 @@ pub(super) fn deliver_simple(
                     *victim,
                     *removed_victim,
                     (*killer, *killer_kind),
-                    message.as_ref(),
+                    message.as_deref(),
                 );
                 if let Some(killed) = killed {
                     crate::scoreboard::award_killed(entities, killed);
