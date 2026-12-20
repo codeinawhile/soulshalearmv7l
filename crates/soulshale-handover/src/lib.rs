@@ -24,7 +24,9 @@
 //!   step) from a thread that owner waits for, directly or through others' waits (a ring of
 //!   worlds), is declined the same way ([`Refused::Cycle`]).
 //! - **Diagnostics.** A wait over [`LOG_AFTER`] is logged at debug level with its kind and
-//!   world; one over [`REPORT_AFTER`] is reported as a warning with the whole chain of waits.
+//!   world; one over [`REPORT_AFTER`] is reported as a warning with the whole chain of waits,
+//!   except a wait for a lent world: its thread holds nothing then, and a lender that is stuck
+//!   shows in its own waits and the watchdog.
 //!
 //! The soundness argument of lending `&mut` across threads is in module `lend`, the only one
 //! with `unsafe`; `cargo test` checks the protocol with threads, `--cfg loom` with the model
@@ -105,6 +107,14 @@ impl Wait {
             Wait::ChunkLoad | Wait::Receive => Duration::from_millis(1),
             Wait::Barrier => Duration::from_millis(10),
         }
+    }
+
+    /// Whether a wait of this kind over [`REPORT_AFTER`] is reported as a warning. Not a wait
+    /// for a lent world: the borrower runs plugin code as long as it needs (a plugin's
+    /// `onEnable` at the start), the waiting thread holds nothing meanwhile, and a stuck
+    /// borrower shows in its own waits and the watchdog.
+    fn reported(self) -> bool {
+        self != Wait::Lent
     }
 
     /// What the thread waits for, in the wait chains.

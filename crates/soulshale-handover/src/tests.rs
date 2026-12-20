@@ -535,3 +535,20 @@ fn a_world_being_built_serves_its_builders_calls_at_once() {
     assert_eq!(result, Ok(true));
     assert_eq!(world, ["init"]);
 }
+
+/// A world thread waits for its lent world as long as the borrower's plugin code runs (an
+/// `onEnable` at the start): no warning, unlike the waits that can be part of a stall.
+#[test]
+fn only_waits_that_can_stall_are_reported() {
+    assert!(!Wait::Lent.reported());
+    for wait in [
+        Wait::Handover,
+        Wait::PluginLock,
+        Wait::Join,
+        Wait::ChunkLoad,
+        Wait::Barrier,
+        Wait::Receive,
+    ] {
+        assert!(wait.reported(), "{wait:?}");
+    }
+}
