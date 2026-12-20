@@ -66,9 +66,13 @@ pub fn get_text(url: &str) -> Result<String, Failure> {
         .map_err(|e| net_failure(url, &e.to_string()))
 }
 
-/// A refs listing of a public repository: (name, commit) of its branches and tags.
-pub fn list_refs(repo: &str) -> Result<Vec<(String, String)>, Failure> {
-    let url = format!("https://github.com/{repo}.git/info/refs?service=git-upload-pack");
+/// A refs listing of a public repository by its https URL: (name, commit) of its branches and
+/// tags.
+pub fn list_refs(repo_url: &str) -> Result<Vec<(String, String)>, Failure> {
+    let url = format!(
+        "{}/info/refs?service=git-upload-pack",
+        repo_url.trim_end_matches('/')
+    );
     let body = get_text(&url)?;
     Ok(parse_refs(&body))
 }
@@ -102,9 +106,9 @@ pub fn parse_refs(body: &str) -> Vec<(String, String)> {
     refs
 }
 
-/// The branches of a repository (name, commit), sorted: dev, main, then by name.
-pub fn branches(repo: &str) -> Result<Vec<(String, String)>, Failure> {
-    let mut list: Vec<(String, String)> = list_refs(repo)?
+/// The branches among `refs` (name, commit), sorted: dev, main, then by name.
+pub fn branches(refs: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut list: Vec<(String, String)> = refs
         .into_iter()
         .filter_map(|(r, sha)| r.strip_prefix("refs/heads/").map(|b| (b.to_owned(), sha)))
         .collect();
@@ -114,7 +118,7 @@ pub fn branches(repo: &str) -> Result<Vec<(String, String)>, Failure> {
         _ => 2,
     };
     list.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then(a.0.cmp(&b.0)));
-    Ok(list)
+    list
 }
 
 /// The first line and date of a commit's message (GitHub's API; only for showing it).

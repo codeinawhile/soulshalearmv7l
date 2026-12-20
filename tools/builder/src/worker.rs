@@ -4,7 +4,8 @@
 use crate::layer::{self, LayerSource, Plan};
 use crate::proc::{self, StepError, StepResult, Stream};
 use crate::progress::{Failure, Outcome, Reporter, StepId, Summary};
-use crate::source::{self, LAYER_REPO, SERVER_REPO};
+use crate::repo::{self, Repo};
+use crate::source;
 use crate::theme::St;
 use crate::tools::{self, Env};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,8 @@ impl Profile {
 /// What to build and where to put it.
 #[derive(Clone, Debug)]
 pub struct Job {
+    pub server: Repo,
+    pub layer_repo: Repo,
     pub branch: String,
     /// A commit or tag; empty for the branch's newest commit.
     pub commit: String,
@@ -111,33 +114,32 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
     } else {
         job.commit.trim()
     };
-    rep.status(&format!("Looking up {rev}"));
-    let sha = source::resolve(SERVER_REPO, rev)?;
+    let (src, sha) = source::fetch(rep, base, &job.server, rev, &["target"], "the source")?;
+    repo::check_project(&src, &job.server, true)?;
     rep.step_detail(StepId::Source, short(&sha));
-    let src = source::fetch(rep, base, SERVER_REPO, &sha, &["target"], |p| {
-        rep.status(&format!(
-            "Downloading the source of {rev} ({}) · {p}",
-            short(&sha)
-        ))
-    })?;
     let pin = std::fs::read_to_string(src.join(layer::PIN_FILE))
         .ok()
         .and_then(|t| layer::parse_pin(&t));
     let plan = match job.layer {
-        Some(source) => Some(layer::plan(source, &job.branch, pin.as_ref())?),
+        Some(source) => Some(layer::plan(
+            source,
+            &job.branch,
+            pin.as_ref(),
+            job.layer_repo.official,
+        )?),
         None => None,
     };
     let layer_src = match &plan {
         Some(Plan::Source { git_ref }) => {
-            let layer_sha = source::resolve(LAYER_REPO, git_ref)?;
-            let dir = source::fetch(
+            let (dir, _) = source::fetch(
                 rep,
                 base,
-                LAYER_REPO,
-                &layer_sha,
+                &job.layer_repo,
+                git_ref,
                 &["build", "target"],
-                |p| rep.status(&format!("Downloading the layer source of {git_ref} · {p}")),
+                "the layer source",
             )?;
+            repo::check_project(&dir, &job.layer_repo, false)?;
             Some(dir)
         }
         _ => None,

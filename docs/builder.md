@@ -45,6 +45,22 @@ When it is done, *Open folder* and *Start server* (in a terminal window of its o
 A failure says what went wrong and what to do, and *Copy log* puts the whole log into the
 clipboard. The choices are remembered for the next start.
 
+## Other repositories
+
+The gear opens *Settings*, where a fork can take the place of the official repositories: the
+Git URL of the server's repository and, separately, of the Open Bukkit Layer's (https, or SSH
+such as `git@github.com:owner/name.git`). *Reset to official* goes back; URLs used before are
+offered under *Recent*. Before a repository that is not the official one is used the first
+time, the app asks once whether its code is trusted. While one is in use, the window says so
+above the version.
+
+A fork is fetched with Git (the branch list with `git ls-remote`), so a private one works with
+the machine's own Git login (credential manager or SSH key); the app stores no login. Its sources
+get a folder of their own, and the build stops with a clear message if the repository is not a
+Soulshale workspace (or, for the layer, not the Open Bukkit Layer). With a layer fork, the pinned
+layer version is built from its tag in the fork instead of downloaded. Git comes from the system;
+on Windows the app sets up a portable Git if there is none.
+
 ## Setup
 
 On the first build the app sets up what the build needs, without administrator rights where
@@ -55,6 +71,7 @@ the platform allows it:
 | Rust | An installed rustup (on the `PATH` or in `~/.cargo/bin`), else rustup installed into the app's folder; then the toolchain `rust-toolchain.toml` pins. |
 | C compiler and linker | Linux: `cc` and `make` must be installed (`build-essential` and the like; that needs administrator rights, the app says how). macOS: the Xcode Command Line Tools; the app opens their installer. Windows: the C++ build tools of Visual Studio, installed with one confirmation of the administrator prompt. |
 | Java | Only for a layer built from source: `JAVA_HOME` if it is a JDK of the layer's Java release (`java` in its `plugin.toml`) or newer, else Eclipse Temurin from Adoptium (checksum checked) in the app's folder. |
+| Git | Only for a repository other than the official ones: the system's; on Windows Git for Windows', else its portable edition (as for bash). |
 | bash | Only for a layer built from source: the system's; on Windows Git for Windows' bash, else its portable edition (pinned by version and SHA-256) in the app's folder. |
 | Vanilla data | As for every build (see [Development](development.md#vanilla-data)): made by the first build, cached per machine. |
 
@@ -64,8 +81,8 @@ installed: `~/.local/share/soulshale-builder` on Linux, `~/Library/Application
 Support/soulshale-builder` on macOS, `%LOCALAPPDATA%\soulshale-builder` on Windows. Deleting it
 removes everything the app installed. A build needs about 10 GB of disk space.
 
-The sources come as GitHub's source archives and the branch list from GitHub's Git HTTP
-interface: Git is not needed.
+The official sources come as GitHub's source archives and the branch list from GitHub's Git HTTP
+interface: for them Git is not needed.
 
 ## Releases
 

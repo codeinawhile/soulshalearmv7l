@@ -332,38 +332,18 @@ pub fn field_frame(ui: &Ui, rect: Rect, active: bool, hovered: bool) {
         .rect(rect, R_SM, BG, Stroke::new(1.0, ring), StrokeKind::Inside);
 }
 
-/// A switch on the right end of `row`; returns whether it was clicked.
-pub fn toggle(ui: &mut Ui, row: Rect, on: bool, enabled: bool) -> bool {
+/// An Off/On choice at the right end of `row`; returns the new value when it was changed.
+pub fn on_off(ui: &mut Ui, row: Rect, on: bool, enabled: bool) -> Option<bool> {
     let r = Rect::from_min_size(
-        pos2(row.right() - 38.0, row.center().y - 11.0),
-        vec2(38.0, 22.0),
+        pos2(row.right() - 120.0, row.center().y - 15.0),
+        vec2(120.0, 30.0),
     );
-    let resp = ui.allocate_rect(
-        row,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let alpha = if enabled { 1.0 } else { 0.4 };
-    let track = if on { ACCENT } else { LINE2 };
-    ui.painter()
-        .rect_filled(r, PILL, track.gamma_multiply(alpha));
-    let knob = if on {
-        pos2(r.right() - 11.0, r.center().y)
-    } else {
-        pos2(r.left() + 11.0, r.center().y)
-    };
-    ui.painter()
-        .circle_filled(knob, 8.5, Color32::WHITE.gamma_multiply(alpha));
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    enabled && resp.clicked()
+    segmented(ui, r, &["Off", "On"], usize::from(on), enabled)
+        .map(|i| i == 1)
+        .filter(|v| *v != on)
 }
 
-/// A segmented choice; returns the clicked index.
+/// A segmented choice (dark track, the chosen item a light pill); returns the clicked index.
 pub fn segmented(
     ui: &mut Ui,
     rect: Rect,
@@ -391,18 +371,18 @@ pub fn segmented(
         let r = cell.shrink(3.0);
         if i == sel {
             ui.painter()
-                .rect_filled(r, PILL, ACCENT_SOFT.gamma_multiply(alpha));
+                .rect_filled(r, PILL, BTN_BG.gamma_multiply(alpha));
             text_fit(
                 ui,
                 r.center(),
                 Align2::CENTER_CENTER,
                 it,
                 fsb(13.0),
-                ACCENT_FG.gamma_multiply(alpha),
+                BTN_FG,
                 r.width() - 12.0,
             );
         } else {
-            let color = if enabled && resp.hovered() { FG } else { FG3 };
+            let color = if enabled && resp.hovered() { FG } else { FG2 };
             text_fit(
                 ui,
                 r.center(),
@@ -473,6 +453,58 @@ pub fn link(ui: &mut Ui, pos: Pos2, align: Align2, s: &str, enabled: bool) -> bo
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     enabled && resp.clicked()
+}
+
+/// A quiet link (grey, small, cut to `width`); returns whether it was clicked.
+pub fn link_fit(ui: &mut Ui, pos: Pos2, align: Align2, s: &str, width: f32, enabled: bool) -> bool {
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(s.to_owned(), f(12.0), Color32::PLACEHOLDER);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.painter().layout_job(job);
+    let rect = align.anchor_size(pos, galley.size());
+    let resp = ui.allocate_rect(
+        rect.expand(3.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let color = if enabled && resp.hovered() { FG } else { FG3 };
+    ui.painter().galley(rect.min, galley, color);
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    enabled && resp.clicked()
+}
+
+/// A warning triangle with an exclamation mark around `c`.
+pub fn warning_icon(ui: &Ui, c: Pos2, color: Color32) {
+    let p = ui.painter();
+    let pts = vec![
+        c + vec2(0.0, -10.0),
+        c + vec2(11.0, 9.0),
+        c + vec2(-11.0, 9.0),
+    ];
+    p.add(egui::Shape::closed_line(pts, Stroke::new(1.8, color)));
+    p.line_segment(
+        [c + vec2(0.0, -3.5), c + vec2(0.0, 2.5)],
+        Stroke::new(2.0, color),
+    );
+    p.circle_filled(c + vec2(0.0, 5.8), 1.2, color);
+}
+
+/// A gear (Settings) around `c`.
+pub fn gear_icon(ui: &Ui, c: Pos2, color: Color32) {
+    let p = ui.painter();
+    let stroke = Stroke::new(1.6, color);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let d = vec2(a.cos(), a.sin());
+        p.line_segment([c + d * 6.0, c + d * 8.6], Stroke::new(2.6, color));
+    }
+    p.circle_stroke(c, 6.0, stroke);
+    p.circle_stroke(c, 2.4, stroke);
 }
 
 /// A text field without a frame of its own, for a rect inside a drawn field frame.
