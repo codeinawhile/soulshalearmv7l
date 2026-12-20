@@ -869,7 +869,10 @@ impl Hooks<'_> {
         world: Option<&mut dyn soulshale_plugin_host::api::World>,
         event: &mut soulshale_game::hooks::Event,
     ) {
-        if !self.host.wants(game_codes::abi_kind(event.kind)) {
+        if !self
+            .host
+            .wants_game_event(game_codes::abi_kind(event.kind), event.entity, event.flags)
+        {
             return;
         }
         let mut e = soulshale_plugin_host::GameEvent {
