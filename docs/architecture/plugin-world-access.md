@@ -96,7 +96,9 @@ flowchart TD
   (`WRONG_OWNER`, e.g. a spawn other than an item), and every write after it, stays queued in
   order. So do the writes to the player whose packet is handled (its inventory is out of the
   level until the packet ends) and every write after them. At every phase boundary of the
-  world's tick (`plugin_phase_end`) the queue applies on the whole world (`PluginWorld`).
+  world's tick (`plugin_phase_end`) the queue applies on the whole world (`PluginWorld`); the
+  boundary checks the `due` flag and the slot's `phase` flag (set while writes wait for the
+  whole world) first, so without queued writes it costs two relaxed loads.
   Events fired by the applied writes fire there, on the owner, as their own events. Writes the
   handlers of those events queue apply in the same apply point, at most 64 rounds; the rest is
   dropped with an error line.
@@ -109,13 +111,19 @@ flowchart TD
   owner consult it first. The check is skipped while nothing is queued. Text properties (names)
   read from the world until the write applies.
 - **Calls that answer.** Setters answer `OK`. `blocks.set` answers whether the state differs from
-  the one the view and the queued writes give. `entities.spawn` answers the entity's UUID at
-  once: the one its data names, or a new one drawn now as the world draws one and put into its
-  data. The entity is a draft until its spawn applies: writes to it skip the view and queue
-  behind the spawn, and its spawn event fires at the apply point.
+  the one the view and the queued writes give; `blocks.destroy` whether it differs from the
+  fluid the block leaves (`Owned::destroyed`), which reads see until it applies. Writes that add
+  an entity answer its UUID at once: `entities.spawn` and `drop_slot` the one their data names
+  or a new one drawn now as the world draws one and put into their data, `spawn_prepared` the
+  one its data must name, `ai.spawn_npc` the one its spec names or a new one. The entity is a
+  draft until its write applies: writes to it skip the view and queue behind it, and its spawn
+  event fires at the apply point. Writes whose answer the Bukkit layer does not read
+  (`entities.damage`, `ai.attack`, `raids.set_bad_omen`, `blocks.stop_jukebox`,
+  `blocks.add_bee`: void Bukkit methods) answer `true`. The other answering writes are not
+  queued: their answer depends on state the view cannot tell before they run.
 - **Transfer guard (no dupes).** A taking write (`entities.remove`, `inventories.set_slot`,
-  `set_slots`, `set_slot_contents`; `write_behind::take!`) records a stamp of what it takes
-  when it is queued: the entity's id with its generation, the slots' contents. A take of
+  `set_slots`, `set_slot_contents`, `entities.drop_slot`, `blocks.destroy`) records a stamp of what it takes
+  when it is queued: the entity's id with its generation, the slots' contents, the block's state. A take of
   something an earlier queued write changed is covered by that write's stamp. At the apply point
   a changed stamp drops the write and the remaining writes of the same callback, with one error
   line naming the plugin. Without this guard a plugin could hand out a reward for a mob or an

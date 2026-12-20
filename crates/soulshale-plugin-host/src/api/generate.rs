@@ -464,6 +464,22 @@ macro_rules! shim {
         $crate::api::entities::spawn_or_draft($first, $world, $spec)
             .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
     };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn_prepared ($world:ident,$draft:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::spawn_prepared_or_draft($first, $world, $draft, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident drop_slot ($player:ident,$slot:ident,$expected:ident,$count:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::drop_slot_or_draft($first, $player, $slot, $expected, $count, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident AiWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn_npc ($world:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::ai::spawn_npc_or_draft($first, $world, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident destroy ($world:ident,$pos:ident,$tool:ident,$breaker:ident,$flags:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::destroy_or_queue($first, $world, $pos, $tool, $breaker, $flags)
+            .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
+    };
     (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident set ($world:ident,$pos:ident,$state:ident,$mode:ident) $ret:tt $types:tt) => {
         $crate::api::blocks::set_or_queue($first, $world, $pos, $state, $mode)
             .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
@@ -524,6 +540,39 @@ macro_rules! shim {
                 $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
             }),
         }
+    };
+    // Writes whose answer the Bukkit layer does not read (their Bukkit methods are void):
+    // queued, they answer `true` (the call is taken).
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident damage $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken EntitiesWrite ($($s),+) $first $out damage $args $types)
+    };
+    (@owner [$g:ident $r:ident AiWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident attack $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken AiWrite ($($s),+) $first $out attack $args $types)
+    };
+    (@owner [$g:ident $r:ident RaidsWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident set_bad_omen $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken RaidsWrite ($($s),+) $first $out set_bad_omen $args $types)
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident stop_jukebox $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken BlocksWrite ($($s),+) $first $out stop_jukebox $args $types)
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident add_bee $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken BlocksWrite ($($s),+) $first $out add_bee $args $types)
+    };
+    (@taken $w:ident ($($s:ident),+) $first:ident $out:ident $f:ident ($($p:ident),*) { $([$($ty:tt)*])* }) => {
+        $crate::api::write_or_queue(
+            $first,
+            $crate::api::Subject::from(($($s),+)),
+            |world| <dyn $crate::api::World as $w>::$f(world, $($p),*),
+            |args, _| {
+                let _ = &args;
+                $( let $p = $crate::api::write_behind::keep::keep!(args, [$($ty)*], $p)?; )*
+                let write: $crate::api::write_behind::QueuedWrite = Box::new(move |world: &mut dyn $crate::api::World| {
+                    <dyn $crate::api::World as $w>::$f(world, $($crate::api::write_behind::keep::lend!([$($ty)*], $p)),*).map(drop)
+                });
+                Ok((true, (None, Vec::new(), write)))
+            },
+            |answer| $crate::api::generate::Deliver::deliver(answer, $out),
+        )
     };
     (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident ($($p:ident),*) [] { $([$($ty:tt)*])* }) => {
         $crate::api::write_or_queue(

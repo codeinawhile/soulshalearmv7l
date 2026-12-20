@@ -250,3 +250,48 @@ fn slot_write_over_moved_items_is_dropped() {
     behind.apply(&mut view, false, None);
     assert_eq!(slot(&mut level), None);
 }
+
+/// A queued destroy answers from the fluid the block becomes: a block changes, air and a water
+/// source stay as they are.
+#[test]
+fn destroy_answers_from_the_fluid_it_leaves() {
+    let level = crate::test_level::flat_level();
+    let stacks = Stacks::default();
+    let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let state = |name: &str| u32::from(BlockId::by_name(name).expect("block").default_state().0);
+    let air = state("minecraft:air");
+    assert_eq!(view.destroyed(state("minecraft:stone")), Some(air));
+    assert_eq!(view.destroyed(air), Some(air));
+    let water = state("minecraft:water");
+    assert_eq!(view.destroyed(water), Some(water));
+}
+
+/// Writes a step's level cannot make wait for the phase boundary: its flag is set, and the
+/// boundary applies them on the whole world.
+#[test]
+fn writes_the_level_cannot_make_wait_for_the_phase() {
+    let mut level = level_with(&[(PIG, names::entity_type::PIG)]);
+    let stacks = Stacks::default();
+    let slots = crate::world_slots::WorldSlots::default();
+    let slot = slots.open(soulshale_server_state::WorldId(0), 0);
+    slot.writes.push(
+        Subject::Entity(Uuid::from_u128(PIG)),
+        None,
+        Vec::new(),
+        set_velocity(PIG, 1.0),
+    );
+    assert!(slot.due().load(Ordering::Relaxed));
+    // A step's apply point on a view that cannot write the entity keeps the write.
+    slot.safe_point(
+        &mut LevelView::new(HookWorld::of(&level), 0, 0, &stacks),
+        false,
+        None,
+    );
+    assert!(!slot.due().load(Ordering::Relaxed));
+    assert!(slot.phase().load(Ordering::Relaxed));
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.lent_entities = Some(&mut level.entities);
+    slot.safe_point(&mut view, true, None);
+    assert!(!slot.phase().load(Ordering::Relaxed));
+    assert_eq!(velocity_of(&level, PIG), Some(1.0));
+}

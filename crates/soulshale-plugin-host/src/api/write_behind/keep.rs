@@ -185,6 +185,7 @@ plain!(
     abi::worlds::BorderInfo,
     abi::bossbars::EntityBarState,
     abi::entities::EffectSpec,
+    abi::entities::DamageSpec,
 );
 
 /// A [`Value`] with its text.
@@ -354,6 +355,51 @@ impl Keep for abi::entities::SpawnSpec {
             yaw: kept.yaw,
             pitch: kept.pitch,
             nbt: abi::Str::new(&kept.nbt),
+        }
+    }
+}
+
+/// The owned copy of an NPC spawn: the record's values and its strings.
+#[derive(Debug)]
+pub struct KeptNpc {
+    kind: abi::Key,
+    pos: abi::Vec3,
+    yaw: f32,
+    pitch: f32,
+    /// The NPC's UUID; nil for one the world draws.
+    pub(crate) uuid: abi::Uuid,
+    name: String,
+    properties: String,
+    flags: u32,
+}
+
+impl Keep for abi::ai::NpcSpec {
+    type Kept = KeptNpc;
+
+    fn keep(&self, args: &CallArgs) -> Result<KeptNpc> {
+        Ok(KeptNpc {
+            kind: self.kind,
+            pos: self.pos,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            uuid: self.uuid,
+            name: args.str(self.name)?,
+            properties: args.str(self.properties)?,
+            flags: self.flags,
+        })
+    }
+
+    fn lend(kept: &KeptNpc) -> Self {
+        abi::ai::NpcSpec {
+            size: u32::try_from(size_of::<Self>()).unwrap_or(u32::MAX),
+            kind: kept.kind,
+            pos: kept.pos,
+            yaw: kept.yaw,
+            pitch: kept.pitch,
+            uuid: kept.uuid,
+            name: abi::Str::new(&kept.name),
+            properties: abi::Str::new(&kept.properties),
+            flags: kept.flags,
         }
     }
 }

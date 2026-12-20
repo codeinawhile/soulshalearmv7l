@@ -23,6 +23,7 @@ use soulshale_abi::{self as abi, BlockPos, Uuid, WorldHandle};
 
 use super::{Result, Subject, World};
 use crate::lockcheck::CheckedMutex;
+use keep::CallArgs;
 
 pub use overlay::{Aspect, Seen};
 
@@ -346,4 +347,32 @@ pub(crate) fn queue(
     };
     behind.push(subject, take, seen, write);
     Ok(())
+}
+
+/// Runs a `[write]` function that adds an entity and answers its UUID, as
+/// [`crate::api::write_or_queue`]. Queued, the entity is a draft until its write applies:
+/// `queue` answers its UUID, and writes to it wait for the write that adds it.
+pub(crate) fn draft_or_queue(
+    raw: abi::Ctx,
+    subject: Subject,
+    f: impl FnOnce(&mut dyn World) -> Result<Uuid>,
+    queue: impl FnOnce(&CallArgs, &dyn World) -> Result<(Uuid, Option<Take>, QueuedWrite)>,
+) -> Result<Uuid> {
+    let mut answer = None;
+    super::write_or_queue(
+        raw,
+        subject,
+        f,
+        |args, w| {
+            let (entity, take, write) = queue(args, w)?;
+            let behind = w.write_behind().ok_or_else(super::Error::wrong_owner)?;
+            behind.add_draft(entity);
+            Ok((entity, (take, Vec::new(), write)))
+        },
+        |entity| {
+            answer = Some(entity);
+            Ok(())
+        },
+    )?;
+    answer.ok_or_else(super::Error::wrong_owner)
 }
