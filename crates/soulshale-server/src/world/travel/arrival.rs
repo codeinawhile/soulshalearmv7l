@@ -296,7 +296,7 @@ impl ServerWorld {
             Route::NetherPortal { .. } | Route::EndPlatform | Route::Spawn
         );
         let spawn_route = matches!(traveller.route, Route::Spawn);
-        let defer_tree = defers_tree(global, &traveller.route);
+        let defer_tree = defers_tree(global);
         let Some(mut landing) = self.landing(global, &traveller) else {
             return Some(traveller);
         };
@@ -409,7 +409,7 @@ impl ServerWorld {
             self.pearl_landed(global, frame, id, arrival, from);
         }
         if defer_tree {
-            self.deferred_trees.push((self.ticks + TREE_DELAY, uuid));
+            self.deferred_trees.push((self.ticks + 1, uuid));
         }
         self.finish_arrival(global, frame, id, mount, finish_tick);
         // Plugins see the player in its place: a respawn, or the arrival in another world.
@@ -685,7 +685,7 @@ impl ServerWorld {
                 self.id,
                 landing.pos,
                 (landing.y_rot, landing.x_rot),
-                !defers_tree(global, &traveller.route),
+                !defers_tree(global),
             );
             // `removePlayerImmediately`: each entity the player saw is removed for it.
             for id in std::mem::take(&mut traveller.removed_entities) {
@@ -1106,18 +1106,12 @@ impl ServerWorld {
     }
 }
 
-/// The respawn anchor's deplete sound and the portal travel sound of an arriving player.
-/// Ticks after a portal's change of world until the command tree goes out while plugins listen
-/// to it: Paper sends it, after `PlayerCommandSendEvent`, from a task two ticks later.
-const TREE_DELAY: u64 = 2;
-
-/// Whether the command tree of a player arriving by `route` goes out [`TREE_DELAY`] ticks
-/// later: through a portal, while a plugin listens to the tree a player is sent.
-fn defers_tree(global: &Global, route: &Route) -> bool {
-    matches!(
-        route,
-        Route::NetherPortal { .. } | Route::EndPlatform | Route::Spawn
-    ) && global.plugin.plugins.listens_clientbound_play(
+/// Whether the command tree of an arriving player goes out in the travel step of this world's
+/// next tick (after the player's packets of that tick) instead of with the arrival: while a
+/// plugin listens to the tree a player is sent, as Paper builds it off the main thread and
+/// sends it, after `PlayerCommandSendEvent`, from a task of its next tick.
+fn defers_tree(global: &Global) -> bool {
+    global.plugin.plugins.listens_clientbound_play(
         <soulshale_protocol::packets::play::clientbound::Commands as soulshale_protocol::Packet>::ID,
     )
 }
@@ -1163,6 +1157,7 @@ impl ServerWorld {
     }
 }
 
+/// The respawn anchor's deplete sound and the portal travel sound of an arriving player.
 fn send_arrival_sounds(sink: &Arc<dyn PacketSink>, anchor: Option<(BlockPos, i64)>, sound: bool) {
     if let Some((pos, seed)) = anchor {
         sink.send(&soulshale_protocol::packets::play::clientbound::Sound::at(
