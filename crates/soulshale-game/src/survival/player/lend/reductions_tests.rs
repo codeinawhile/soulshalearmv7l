@@ -112,7 +112,7 @@ fn hit(mob_target: bool, kind: fn(&DamageTypes) -> crate::survival::damage::Dama
         if let Some(m) = level.entities.mob_mut(zombie)
             && mob_target
         {
-            m.equipment.set(crate::item::EquipmentSlot::Head, helmet);
+            let _ = crate::equip::mob_set_slot(m, crate::item::EquipmentSlot::Head, helmet);
         } else if let Some(slot) = level
             .entities
             .player_mut(player)
