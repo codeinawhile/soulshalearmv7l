@@ -108,6 +108,15 @@ impl Owned for PluginWorld<'_> {
     fn stamp(&self, take: &Take) -> Option<u64> {
         stamp(self, &self.1.plugin().item_stacks, take)
     }
+
+    fn strike_lightning_as(
+        &mut self,
+        pos: soulshale_abi::Vec3,
+        flags: u32,
+        uuid: soulshale_abi::Uuid,
+    ) -> soulshale_plugin_host::api::Result<soulshale_abi::Uuid> {
+        crate::worlds::strike_lightning(self.0.level_mut(), pos, flags, Some(uuid.to_u128()))
+    }
 }
 
 impl ReadWorld for LevelView<'_> {
@@ -182,6 +191,12 @@ impl Owned for LevelView<'_> {
 
     fn stamp(&self, take: &Take) -> Option<u64> {
         stamp(self, self.stacks, take)
+    }
+
+    fn dispenses(&self, state: soulshale_abi::BlockState) -> Option<bool> {
+        use soulshale_data::block::ids;
+        let block = crate::blocks::plugin_state(state)?.block();
+        Some(block == ids::DISPENSER || block == ids::DROPPER)
     }
 
     fn destroyed(&self, state: soulshale_abi::BlockState) -> Option<soulshale_abi::BlockState> {

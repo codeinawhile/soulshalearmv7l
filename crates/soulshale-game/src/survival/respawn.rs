@@ -52,8 +52,32 @@ pub fn find_respawn_and_use_spawn_block(
     config: &RespawnConfig,
     consume: bool,
 ) -> Option<(Vec3, f32, f32)> {
+    load_around(level, config.pos, RESPAWN_RADIUS);
+    let found = find_respawn(level, config);
+    let state = level.block(config.pos);
+    // Only a charged anchor that is not forced gives a position and uses a charge.
+    if consume && !config.forced && found.is_some() && state.block() == ids::RESPAWN_ANCHOR {
+        let charges = state.get(CHARGES).unwrap_or(0);
+        level.set_block_and_update(config.pos, state.set(CHARGES, charges - 1));
+    }
+    found
+}
+
+/// The blocks around a respawn point its search reads (and loads).
+const RESPAWN_RADIUS: i32 = 2;
+
+/// Whether the chunks [`find_respawn`] reads around `pos` are loaded: then it reads them as
+/// [`find_respawn_and_use_spawn_block`] does without loading any.
+pub fn respawn_chunks_loaded(level: &Level, pos: BlockPos) -> bool {
+    ((pos.x - RESPAWN_RADIUS) >> 4..=(pos.x + RESPAWN_RADIUS) >> 4).all(|cx| {
+        ((pos.z - RESPAWN_RADIUS) >> 4..=(pos.z + RESPAWN_RADIUS) >> 4)
+            .all(|cz| level.chunks.is_accessible(ChunkPos::new(cx, cz)))
+    })
+}
+
+/// [`find_respawn_and_use_spawn_block`] without using a charge, on the loaded chunks.
+pub fn find_respawn(level: &Level, config: &RespawnConfig) -> Option<(Vec3, f32, f32)> {
     let pos = config.pos;
-    load_around(level, pos, 2);
     let state = level.block(pos);
     let forced = config.forced;
     if state.block() == ids::RESPAWN_ANCHOR
@@ -61,10 +85,6 @@ pub fn find_respawn_and_use_spawn_block(
         && bed::respawn_anchor_works(level, pos)
     {
         let stand = bed::anchor_stand_up_position(level, pos, player_dims());
-        if !forced && consume && stand.is_some() {
-            let charges = state.get(CHARGES).unwrap_or(0);
-            level.set_block_and_update(pos, state.set(CHARGES, charges - 1));
-        }
         return stand.map(|p| (p, look_at_yaw(p, pos), 0.0));
     }
     if bed::is_bed(state)

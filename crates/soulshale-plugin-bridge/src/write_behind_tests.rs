@@ -295,3 +295,49 @@ fn writes_the_level_cannot_make_wait_for_the_phase() {
     assert!(!slot.phase().load(Ordering::Relaxed));
     assert_eq!(velocity_of(&level, PIG), Some(1.0));
 }
+
+/// Reads that are `[write]` only for the ABI answer from a read-only view: the rod search and
+/// a respawn point in loaded chunks; the search around a column may draw from the level's
+/// random and needs the world.
+#[test]
+fn read_only_view_serves_world_reads() {
+    use soulshale_plugin_host::api::WorldsWrite;
+    let level = crate::test_level::flat_level();
+    let stacks = Stacks::default();
+    let mut view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let pos = BlockPos { x: 2, y: -60, z: 2 };
+    let rod = view.lightning_target(WORLD, pos, true).expect("rod search");
+    assert_eq!(rod.tag, soulshale_abi::value_tag::NONE);
+    assert_eq!(
+        view.lightning_target(WORLD, pos, false)
+            .map_err(|e| e.code)
+            .err(),
+        Some(status::WRONG_OWNER)
+    );
+    let at = soulshale_abi::Location {
+        world: WORLD,
+        pos: velocity(-59.0),
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    let respawn = view
+        .respawn_position(WORLD, &at, true)
+        .expect("forced respawn");
+    assert_eq!(respawn.pos.y, -59.0 + 0.1);
+    let stone = u32::from(
+        BlockId::by_name("minecraft:stone")
+            .expect("block")
+            .default_state()
+            .0,
+    );
+    let dropper = u32::from(
+        BlockId::by_name("minecraft:dropper")
+            .expect("block")
+            .default_state()
+            .0,
+    );
+    assert_eq!(
+        (view.dispenses(stone), view.dispenses(dropper)),
+        (Some(false), Some(true))
+    );
+}

@@ -290,6 +290,16 @@ pub trait Owned {
     fn destroyed(&self, _state: abi::BlockState) -> Option<abi::BlockState> {
         None
     }
+    /// Whether a block of state `state` dispenses (a dispenser or dropper); `None` when this
+    /// world queues no dispense.
+    fn dispenses(&self, _state: abi::BlockState) -> Option<bool> {
+        None
+    }
+    /// `worlds.strike_lightning` of a queued strike, whose bolt gets the UUID the strike gave
+    /// out; `missing_write` where the world cannot strike.
+    fn strike_lightning_as(&mut self, _pos: abi::Vec3, _flags: u32, _uuid: Uuid) -> Result<Uuid> {
+        Err(self.missing_write())
+    }
 }
 
 macro_rules! super_traits {
