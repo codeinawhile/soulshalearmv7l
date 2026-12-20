@@ -92,6 +92,19 @@ pub trait MenuSlots {
     );
     /// `Slot.setChanged`.
     fn set_changed(&mut self, _data: Option<&soulshale_gamedata::GameData>, _slot: usize) {}
+    /// `Container.setItem` of the slot's container as a plugin's inventory write runs it
+    /// (Bukkit's `Inventory.setItem`), not `Slot.set`: a container that reacts to its own
+    /// changes (a workstation's `slotsChanged`) reacts once, where a player's click (`set_item`
+    /// and `set_changed`) makes it react twice, as in Vanilla.
+    fn container_set_item(
+        &mut self,
+        data: Option<&soulshale_gamedata::GameData>,
+        slot: usize,
+        stack: ItemStack,
+    ) {
+        self.set_item(data, slot, stack);
+        self.set_changed(data, slot);
+    }
     /// `slotsChanged(player.getInventory())`, what a bundle calls after it changed a stack in
     /// place: crafting grids recompute their result, other menus their own reactions.
     fn inventory_slots_changed(&mut self, _data: Option<&soulshale_gamedata::GameData>) {}

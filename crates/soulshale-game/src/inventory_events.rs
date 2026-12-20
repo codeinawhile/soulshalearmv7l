@@ -408,6 +408,26 @@ pub fn prepare_result(
     item_out(&ev)
 }
 
+/// Paper's `TradeResultUpdateEvent`: the merchant menu (`menu_type`) computed `result`, which
+/// the handlers only read.
+pub fn trade_result_update(
+    hooks: &dyn GameHooks,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
+    menu_type: &str,
+    result: &ItemStack,
+) {
+    if !hooks.wants(EventKind::TradeResultUpdate) {
+        return;
+    }
+    let mut ev = Event {
+        entity: player,
+        key: menu_type.to_owned(),
+        item: item_snbt(result),
+        ..Event::new(EventKind::TradeResultUpdate)
+    };
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
+}
+
 /// One enchanting table offer: the enchantment shown (`None`: no offer), its level, the cost.
 pub type EnchantOffer = (Option<String>, i32, i32);
 

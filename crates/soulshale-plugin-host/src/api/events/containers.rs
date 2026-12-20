@@ -12,6 +12,7 @@
 //! - `VEHICLE_ENTITY_COLLISION`: `entity` the vehicle, `other` the entity, `flags` the
 //!   `vehicle_collision` bits (out).
 //! - `PREPARE_RESULT`: `entity` the player, `key` the menu type, `item` the result (`item_out`).
+//! - `TRADE_RESULT_UPDATE`: `entity` the player, `key` `minecraft:merchant`, `item` the result.
 //! - `ENCHANT_PREPARE`: `entity` the player, `pos` the table, `item` the item, `value` the
 //!   bookshelves, `text` the offers as `enchantment level cost;...` (an empty enchantment for
 //!   none; a changed list goes back as the text in the same form).
@@ -135,6 +136,19 @@ pub(crate) fn fire(
                 }
             );
             take_item(e, conv, before.as_deref(), r.result);
+        }
+        event::TRADE_RESULT_UPDATE => {
+            let result = conv.item(e.item);
+            record!(
+                h,
+                c,
+                event::TRADE_RESULT_UPDATE,
+                ev::ResultPrepareEvent {
+                    player: u(e.entity),
+                    menu_type: s(e.key),
+                    result
+                }
+            );
         }
         event::ENCHANT_PREPARE => enchant_prepare(e, text, c, conv, h),
         event::FURNACE_START_SMELT | event::CAMPFIRE_START | event::BREWING_START => {

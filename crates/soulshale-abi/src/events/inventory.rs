@@ -247,7 +247,7 @@ decl! {
             /// Replaces the results.
             pub results_out: *const ItemsOut,
         }
-        /// Since 1.5. `PREPARE_RESULT`.
+        /// Since 1.5. `PREPARE_RESULT`, since 1.39 `TRADE_RESULT_UPDATE`.
         pub struct ResultPrepareEvent {
             /// Header (not cancellable).
             pub header: EventHeader,

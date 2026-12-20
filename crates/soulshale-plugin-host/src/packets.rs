@@ -1136,6 +1136,18 @@ impl PluginHost {
         }
     }
 
+    /// Whether a plugin listens to the clientbound play packet `id` sent to one player (not
+    /// as a broadcast): the server may then send it at the time the plugins' API sends it.
+    pub fn listens_clientbound_play(&self, id: i32) -> bool {
+        self.inner
+            .packets
+            .list(Direction::Clientbound, State::Play)
+            .is_some_and(|list| {
+                list.iter()
+                    .any(|l| (l.id == net::packet_id::ANY || l.id == id) && !l.broadcast())
+            })
+    }
+
     /// Runs the listeners on a serverbound packet.
     pub fn packet_serverbound(&self, peer: Peer, state: u32, id: i32, body: &[u8]) -> Verdict {
         match state_of(state) {

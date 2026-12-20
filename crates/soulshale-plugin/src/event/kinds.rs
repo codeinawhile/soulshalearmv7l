@@ -366,6 +366,16 @@ impl EventKind for PlayerUntrackEntity {
     type Event<'a> = TrackEntityEvent<'a>;
 }
 
+///  Since 1.39. A command block or command block minecart is about to run its command
+///  (`BlockCommandEvent`); cancellable.
+#[derive(Debug)]
+pub enum BlockCommand {}
+
+impl EventKind for BlockCommand {
+    const KIND: u32 = abi::events::event::BLOCK_COMMAND;
+    type Event<'a> = BlockCommandEvent<'a>;
+}
+
 ///  Since 1.3. A player's food level is about to change: eating, exhaustion, the
 ///  Saturation effect, cake (`FoodLevelEvent`); cancellable.
 #[derive(Debug)]

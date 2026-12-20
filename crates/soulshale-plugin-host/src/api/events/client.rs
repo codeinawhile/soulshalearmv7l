@@ -17,6 +17,8 @@
 //!   the location (in and out).
 //! - `SERVER_COMMAND`: `cause` the sender, `key` the RCON client's address (empty for the
 //!   console), `text` the command (a changed one goes back as the text).
+//! - `BLOCK_COMMAND`: `text` the command (a changed one goes back as the text), `to` the
+//!   command block's block or the minecart's place, `entity` the minecart (0 for a block).
 //! - `UNKNOWN_COMMAND`: `entity` the player (0 for the console), `key` the command, `text` the
 //!   message as JSON (a changed one goes back as the text).
 
@@ -26,6 +28,26 @@ use soulshale_abi::{Str, Uuid, Vec3};
 use super::convert::{Conv, from_location};
 use crate::events::bus::{Handlers, record};
 use crate::events::{GameEvent, TextSlot};
+
+fn block_command(
+    e: &GameEvent<'_>,
+    text: &mut TextSlot,
+    c: &mut bool,
+    conv: &mut Conv,
+    h: Handlers<'_>,
+) {
+    record!(
+        h,
+        c,
+        event::BLOCK_COMMAND,
+        ev::BlockCommandEvent {
+            command: Str::new(e.text),
+            command_out: text.out(),
+            location: conv.location(e.to),
+            entity: Uuid::from_u128(e.entity)
+        }
+    );
+}
 
 /// Builds the record of `e.kind`, runs `h` on it and takes back the handlers' changes.
 pub(crate) fn fire(
@@ -161,6 +183,7 @@ pub(crate) fn fire(
                 }
             );
         }
+        event::BLOCK_COMMAND => block_command(e, text, c, conv, h),
         event::UNKNOWN_COMMAND => {
             record!(
                 h,

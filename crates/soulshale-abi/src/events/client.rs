@@ -162,6 +162,19 @@ decl! {
             /// read it only when the header's size covers it.
             pub address: Str,
         }
+        /// `BLOCK_COMMAND`. Since 1.39.
+        pub struct BlockCommandEvent {
+            /// Header; cancellable: the command does not run.
+            pub header: EventHeader,
+            /// The command line without `/`.
+            pub command: Str,
+            /// Replaces the command line that runs (plain).
+            pub command_out: *const TextOut,
+            /// The command block's world and block corner; a minecart's world and position.
+            pub location: Location,
+            /// The command block minecart; nil for a command block.
+            pub entity: Uuid,
+        }
         /// `UNKNOWN_COMMAND`. Since 1.3.
         pub struct UnknownCommandEvent {
             /// Header (not cancellable).

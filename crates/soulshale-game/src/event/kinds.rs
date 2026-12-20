@@ -504,6 +504,8 @@ event_kinds! {
     LecternInsert = 0x626,
     /// Since 1.5. A player turns a lectern's page; cancellable.
     LecternPage = 0x627,
+    /// Since 1.39. A merchant menu computed its result.
+    TradeResultUpdate = 0x628,
     /// A chunk was loaded.
     ChunkLoad = 0x701,
     /// A chunk is about to be unloaded.
