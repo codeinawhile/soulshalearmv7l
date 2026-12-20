@@ -35,6 +35,7 @@ use soulshale_plugin_host::{
 };
 
 mod population;
+mod spare;
 
 use population::{
     TileChanges, append_entities, block_kind, block_pos, existing_tiles, population_block,
@@ -467,7 +468,7 @@ impl PluginGenerator {
         structures: &[abi::BlockBox],
     ) {
         let area = Area::new(0, &self.world);
-        let mut blocks = vec![0; area.blocks_len()];
+        let mut blocks = spare::take(area.blocks_len());
         let mut biomes = vec![0; area.biomes_len()];
         chunk.read_blocks(&mut blocks);
         chunk.read_biomes(&mut biomes);
@@ -482,6 +483,7 @@ impl PluginGenerator {
             }
         }
         chunk.write_blocks(&blocks);
+        spare::give([blocks]);
         for (_, pos) in marks {
             chunk.mark_post_processing(pos);
         }
@@ -575,7 +577,7 @@ impl PluginGenerator {
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut existing = Vec::new();
             for (index, t) in (0_u32..).zip(group.iter()) {
-                let mut b = vec![air; area.blocks_len()];
+                let mut b = spare::take(area.blocks_len());
                 let mut q = vec![u32::from(self.world.default_biome); area.biomes_len()];
                 for (ox, oz, pos) in area.chunks(t.pos) {
                     let chunk = if pos == t.pos {
@@ -583,12 +585,14 @@ impl PluginGenerator {
                     } else {
                         neighbours.get(pos)
                     };
-                    if let Some(chunk) = chunk {
-                        area.read(&chunk.chunk, ox, oz, Some(&mut b), &mut q);
+                    // Missing chunks and sections read as air.
+                    let read = chunk.map_or(0, |chunk| {
                         if self.inner.reads_population_blocks() {
                             existing_tiles(chunk, index, &mut existing);
                         }
-                    }
+                        area.read(&chunk.chunk, ox, oz, Some(&mut b), &mut q)
+                    });
+                    area.fill_blocks(ox, oz, read, air, &mut b);
                 }
                 blocks.push(b);
                 biomes.push(q);
@@ -701,6 +705,7 @@ impl PluginGenerator {
                     chunk.post_processing.push(pos);
                 }
             }
+            spare::give(blocks);
         }
     }
 
@@ -1093,7 +1098,8 @@ impl Area {
             .all(|(i, row)| visit(offset(i), row.map(u32::from)))
     }
 
-    /// Copies the chunk at offset `ox`, `oz` into the arrays.
+    /// Copies the chunk at offset `ox`, `oz` into the arrays; returns the number of sections
+    /// it has there.
     fn read(
         &self,
         chunk: &Chunk,
@@ -1101,7 +1107,7 @@ impl Area {
         oz: usize,
         blocks: Option<&mut [u32]>,
         biomes: &mut [u32],
-    ) {
+    ) -> usize {
         // While the chunk is generated its blocks are dense: the sections hold only the biomes.
         let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         if let Some(blocks) = blocks {
@@ -1126,6 +1132,37 @@ impl Area {
                 }
             }
         }
+        sections.len()
+    }
+
+    /// Fills the blocks of the chunk at offset `ox`, `oz` from section `from` up with `state`.
+    fn fill_blocks(&self, ox: usize, oz: usize, from: usize, state: u32, blocks: &mut [u32]) {
+        for s in from..self.height / 16 {
+            for row in 0..256 {
+                let start = self.block_index(ox, oz, s, 0, row >> 4, row & 15);
+                blocks[start..start + 16].fill(state);
+            }
+        }
+    }
+
+    /// Whether the blocks of section `s` of the chunk at offset `ox`, `oz` differ from the
+    /// chunk's (in valid entries).
+    fn section_differs(
+        &self,
+        chunk: &Chunk,
+        ox: usize,
+        oz: usize,
+        s: usize,
+        blocks: &[u32],
+    ) -> bool {
+        !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
+            let new = &blocks[start..start + 16];
+            new == row
+                || new
+                    .iter()
+                    .zip(row)
+                    .all(|(&state, old)| state == old || valid_state(state).is_none())
+        })
     }
 
     /// Whether the arrays differ from the chunk at offset `ox`, `oz` (in valid entries).
@@ -1140,14 +1177,7 @@ impl Area {
     ) -> bool {
         let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         for (s, section) in sections.iter().enumerate() {
-            if !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
-                let new = &blocks[start..start + 16];
-                new == row
-                    || new
-                        .iter()
-                        .zip(row)
-                        .all(|(&state, old)| state == old || valid_state(state).is_none())
-            }) {
+            if self.section_differs(chunk, ox, oz, s, blocks) {
                 return true;
             }
             for y in 0..4 {
@@ -1212,6 +1242,11 @@ impl Area {
                     .iter()
                     .all(|&state| state == skip)
             {
+                continue;
+            }
+            // A populate area changes few sections: comparing rows is much cheaper than
+            // writing each entry.
+            if skip.is_none() && !self.section_differs(chunk, ox, oz, s, blocks) {
                 continue;
             }
             any |= chunk.write_section_blocks(s, |entry| {

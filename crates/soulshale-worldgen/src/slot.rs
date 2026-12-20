@@ -1050,6 +1050,20 @@ impl TerrainChunk for HookChunk<'_> {
     }
 
     fn read_blocks(&self, out: &mut [u32]) {
+        // The terrain stage's column blocks: copied layer by layer, no lookup per block.
+        if let Some((states, height)) = self.0.terrain_columns() {
+            let air = u32::from(BlockState::AIR.0);
+            for (y, layer) in out.chunks_mut(256).enumerate() {
+                for (column, slot) in layer.iter_mut().enumerate() {
+                    *slot = if y < height {
+                        u32::from(states[column * height + y])
+                    } else {
+                        air
+                    };
+                }
+            }
+            return;
+        }
         let (min_y, base) = (self.0.min_y(), self.0.pos());
         let (bx, bz) = (base.x << 4, base.z << 4);
         for (i, slot) in out.iter_mut().enumerate() {
@@ -1063,25 +1077,19 @@ impl TerrainChunk for HookChunk<'_> {
     }
 
     fn write_blocks(&mut self, blocks: &[u32]) {
-        let (min_y, base) = (self.0.min_y(), self.0.pos());
-        let (bx, bz) = (base.x << 4, base.z << 4);
-        for (i, &state) in blocks.iter().enumerate() {
-            let Ok(id) = u16::try_from(state) else {
-                continue;
-            };
-            let state = BlockState(id);
-            if !state.is_valid() {
-                continue;
+        // The terrain stage's column blocks: only the entries that differ are set (a hook
+        // changes few of them).
+        let Some((states, height)) = self.0.terrain_columns() else {
+            for (i, &state) in blocks.iter().enumerate() {
+                self.write_block(i, state);
             }
-            let (x, z, y) = (
-                jcast::len(i % 16),
-                jcast::len((i / 16) % 16),
-                jcast::len(i / 256),
-            );
-            let (x, y, z) = (bx + x, min_y + y, bz + z);
-            if self.0.block(x, y, z) != state {
-                self.0.set_block(x, y, z, state);
-            }
+            return;
+        };
+        let changed: Vec<usize> = (0..blocks.len().min(height << 8))
+            .filter(|&i| blocks[i] != u32::from(states[(i & 255) * height + (i >> 8)]))
+            .collect();
+        for i in changed {
+            self.write_block(i, blocks[i]);
         }
     }
 
@@ -1100,6 +1108,30 @@ impl TerrainChunk for HookChunk<'_> {
 
     fn mark_post_processing(&mut self, pos: BlockPos) {
         self.0.mark_post_processing(pos.x, pos.y, pos.z);
+    }
+}
+
+impl HookChunk<'_> {
+    /// Sets entry `i` of a hook's blocks (`TerrainChunk::write_blocks`) to `state` unless it is
+    /// no valid state or already there.
+    fn write_block(&mut self, i: usize, state: u32) {
+        let Ok(id) = u16::try_from(state) else {
+            return;
+        };
+        let state = BlockState(id);
+        if !state.is_valid() {
+            return;
+        }
+        let (min_y, base) = (self.0.min_y(), self.0.pos());
+        let (x, z, y) = (
+            jcast::len(i % 16),
+            jcast::len((i / 16) % 16),
+            jcast::len(i / 256),
+        );
+        let (x, y, z) = ((base.x << 4) + x, min_y + y, (base.z << 4) + z);
+        if self.0.block(x, y, z) != state {
+            self.0.set_block(x, y, z, state);
+        }
     }
 }
 

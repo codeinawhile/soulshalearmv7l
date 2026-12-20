@@ -192,6 +192,13 @@ impl ColumnBlocks {
 }
 
 impl ProtoChunk {
+    /// The blocks of [`Self::begin_dense`] while the terrain stage builds them: the states
+    /// column after column (`x + z * 16`), each bottom up, and the blocks per column. `None`
+    /// outside the terrain stage.
+    pub fn terrain_columns(&self) -> Option<(&[u16], usize)> {
+        self.columns.as_ref().map(|c| (&c.states[..], c.height))
+    }
+
     /// Moves the blocks into a dense buffer until [`Self::end_dense`]: block reads and writes
     /// are much cheaper there. [`Self::sections`] must not be read for blocks meanwhile.
     /// `spare` is a reused allocation for the buffer (taken; [`Self::end_dense`] gives it back).
