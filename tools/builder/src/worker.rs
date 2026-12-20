@@ -1,6 +1,7 @@
 //! One build run on its own thread: source, setup, server, layer, install. It reports through
 //! [`Reporter`]; the server folder is only touched in the last step, after everything built.
 
+use crate::estimate::{self, Meter, Record};
 use crate::layer::{self, LayerSource, Plan};
 use crate::proc::{self, StepError, StepResult, Stream};
 use crate::progress::{Failure, Outcome, Reporter, StepId, Summary};
@@ -63,8 +64,8 @@ pub struct Job {
     pub profile: Profile,
     pub layer: Option<LayerSource>,
     pub keep_backup: bool,
-    /// Compile units of the last build (for the progress bar), 0 if unknown.
-    pub units_hint: usize,
+    /// Earlier successful builds of this profile (for the time estimate).
+    pub history: Vec<Record>,
 }
 
 /// The builder's folder in the user's profile.
@@ -174,7 +175,7 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
     // Server
     rep.step(StepId::Server, St::Run);
     rep.step_detail(StepId::Server, job.profile.label());
-    let (binary, units) = compile(rep, &env, &src, job, &sha, (0.08, server_end))?;
+    let (binary, record) = compile(rep, &env, &src, job, &sha, (0.08, server_end))?;
     rep.step(StepId::Server, St::Done);
     rep.frac(server_end);
 
@@ -210,7 +211,7 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
     rep.step(StepId::Install, St::Run);
     rep.status("Putting the files into the server folder");
     let mut summary = Summary {
-        units,
+        record: Some(record),
         ..Summary::default()
     };
     summary.version = proc::output_line(&binary, &["--version"]).unwrap_or_default();
@@ -232,16 +233,87 @@ fn steps(job: &Job, rep: &Reporter, base: &Path) -> StepResult<Summary> {
     Ok(summary)
 }
 
-/// Compile units cargo will report: the last build's count, else a guess from Cargo.lock.
-fn units_guess(src: &Path, hint: usize) -> usize {
-    if hint > 0 {
-        return hint;
+/// The cargo command of the server build, with `extra` arguments.
+fn cargo_build(
+    env: &Env,
+    src: &Path,
+    job: &Job,
+    sha: &str,
+    extra: &[&str],
+) -> std::process::Command {
+    let mut cmd = env.cmd(env.tool("cargo"));
+    cmd.args(["build", "--locked", "-p", "soulshale"])
+        .args(extra)
+        .args(job.profile.args())
+        .env("CARGO_TERM_COLOR", "never")
+        .env("CARGO_TERM_PROGRESS_WHEN", "never")
+        // The commit for the version line (the source folder is no git checkout).
+        .env("SOULSHALE_COMMIT", sha)
+        .current_dir(src);
+    if cfg!(target_os = "linux") {
+        // As the published glibc build: the same allocator.
+        cmd.args(["--features", "release-allocator"]);
     }
-    let lock = std::fs::read_to_string(src.join("Cargo.lock")).unwrap_or_default();
-    lock.matches("[[package]]").count() + 60
+    cmd
 }
 
-/// Builds the server; returns the binary and the number of compile units.
+/// Compile units the build will report and how many of them are the workspace's own, from
+/// cargo's unit graph (stable cargo allows it with RUSTC_BOOTSTRAP); `None` if it fails.
+fn unit_count(
+    rep: &Reporter,
+    env: &Env,
+    src: &Path,
+    job: &Job,
+    sha: &str,
+) -> Option<(usize, usize)> {
+    let mut cmd = cargo_build(
+        env,
+        src,
+        job,
+        sha,
+        &["--unit-graph", "-Z", "unstable-options"],
+    );
+    cmd.env("RUSTC_BOOTSTRAP", "1");
+    let mut out = String::new();
+    proc::run(rep, cmd, "cargo", |kind, line| {
+        if kind == Stream::Out {
+            out.push_str(line);
+        }
+        false
+    })
+    .ok()?;
+    let graph: serde_json::Value = serde_json::from_str(&out).ok()?;
+    let units: Vec<&serde_json::Value> = graph["units"]
+        .as_array()?
+        .iter()
+        // Running a build script reports no artifact.
+        .filter(|u| u["mode"] != "run-custom-build")
+        .collect();
+    let own = units
+        .iter()
+        .filter(|u| {
+            u["pkg_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("path+"))
+        })
+        .count();
+    Some((units.len(), own)).filter(|(n, _)| *n > 0)
+}
+
+/// How much of the whole compile the final link of the server takes, by profile.
+fn link_share(profile: Profile) -> f32 {
+    match profile {
+        // Fat LTO: most of the optimisation happens there.
+        Profile::Release => 0.6,
+        Profile::Fast => 0.15,
+        Profile::Debug => 0.03,
+    }
+}
+
+/// What the header shows instead of a time when no earlier build of this kind is known.
+const FIRST_BUILD: &str = "First build · several minutes";
+
+/// Builds the server; returns the binary and the record of the compile for later estimates.
 fn compile(
     rep: &Reporter,
     env: &Env,
@@ -249,44 +321,65 @@ fn compile(
     job: &Job,
     sha: &str,
     (from, to): (f32, f32),
-) -> StepResult<(PathBuf, usize)> {
-    let total = units_guess(src, job.units_hint);
-    let mut cmd = env.cmd(env.tool("cargo"));
-    cmd.args([
-        "build",
-        "--locked",
-        "-p",
-        "soulshale",
-        "--message-format",
-        "json-render-diagnostics",
-    ])
-    .args(job.profile.args())
-    .env("CARGO_TERM_COLOR", "never")
-    .env("CARGO_TERM_PROGRESS_WHEN", "never")
-    // The commit for the version line (the source folder is no git checkout).
-    .env("SOULSHALE_COMMIT", sha)
-    .current_dir(src);
-    if cfg!(target_os = "linux") {
-        // As the published glibc build: the same allocator.
-        cmd.args(["--features", "release-allocator"]);
+) -> StepResult<(PathBuf, Record)> {
+    rep.status("Preparing the build");
+    let counted = unit_count(rep, env, src, job, sha);
+    if rep.cancelled() {
+        return Err(StepError::Cancelled);
     }
+    let (total, own) = counted.unwrap_or_else(|| {
+        let hint = job.history.last().map_or(0, |r| r.units);
+        let lock = std::fs::read_to_string(src.join("Cargo.lock")).unwrap_or_default();
+        (hint.max(lock.matches("[[package]]").count()), 0)
+    });
+    let approx = if counted.is_some() { "" } else { "~" };
+    let warm_guess = src
+        .join("target")
+        .join(job.profile.dir())
+        .join(".fingerprint")
+        .is_dir();
+    let timelines = [
+        estimate::median(&job.history, false),
+        estimate::median(&job.history, true),
+    ];
+    let mut meter = Meter::new(total, own, link_share(job.profile));
+    let show_eta = |meter: &Meter| {
+        let warm = meter.warm(warm_guess);
+        match &timelines[usize::from(warm)] {
+            Some(t) => {
+                let left = estimate::left(t, meter.frac());
+                rep.eta(Instant::now() + std::time::Duration::from_secs_f32(left));
+            }
+            // A warm build only redoes what changed: no note, it is short anyway.
+            None => rep.eta_note(if warm { "" } else { FIRST_BUILD }),
+        }
+    };
+    show_eta(&meter);
+    let cmd = cargo_build(
+        env,
+        src,
+        job,
+        sha,
+        &["--message-format", "json-render-diagnostics"],
+    );
     let started = Instant::now();
-    let mut units = 0usize;
     let mut current = String::new();
     let mut errors: Vec<String> = Vec::new();
     let mut tail: Vec<String> = Vec::new();
     let ran = proc::run(rep, cmd, "cargo", |kind, line| {
         if kind == Stream::Out {
             if line.contains("\"reason\":\"compiler-artifact\"") {
-                units += 1;
-                let frac = (units as f32 / total as f32).min(0.98);
-                rep.frac(from + (to - from) * frac);
-                rep.status(&format!("{current} ({units} / ~{total})"));
-                // Small crates come first: a guess from the first third would be far too short.
-                if frac > 0.35 {
-                    let left = started.elapsed().as_secs_f32() / frac * (1.0 - frac);
-                    rep.eta(Instant::now() + std::time::Duration::from_secs_f32(left));
-                }
+                let msg: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+                let own = msg["package_id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("path+"));
+                let binary = own && msg["executable"].is_string();
+                let fresh = msg["fresh"] == true;
+                let secs = started.elapsed().as_secs_f32();
+                let frac = meter.unit(own, binary, fresh, secs);
+                rep.frac(from + (to - from) * frac.min(0.98));
+                rep.status(&format!("{current} ({} / {approx}{total})", meter.seen()));
+                show_eta(&meter);
             }
             return false;
         }
@@ -296,7 +389,7 @@ fn compile(
                 "Compiling {}",
                 rest.split_whitespace().next().unwrap_or(rest)
             );
-            rep.status(&format!("{current} ({units} / ~{total})"));
+            rep.status(&format!("{current} ({} / {approx}{total})", meter.seen()));
         }
         if (l.starts_with("error") || l.starts_with("-->")) && errors.len() < 6 {
             errors.push(l.to_owned());
@@ -329,7 +422,7 @@ fn compile(
         )
         .into());
     }
-    Ok((binary, units))
+    Ok((binary, meter.finish(started.elapsed().as_secs_f32())))
 }
 
 fn compile_failure(errors: &[String], tail: &[String]) -> Failure {

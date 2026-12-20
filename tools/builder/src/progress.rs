@@ -62,7 +62,8 @@ pub struct Summary {
     pub placed: Vec<(String, String)>,
     pub backup: Option<String>,
     pub binary: PathBuf,
-    pub units: usize,
+    /// The compile, for later time estimates.
+    pub record: Option<crate::estimate::Record>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -86,6 +87,8 @@ pub struct Progress {
     pub status: String,
     /// When the current step is expected to end.
     pub eta: Option<Instant>,
+    /// Shown instead of a time when there is no estimate.
+    pub eta_note: &'static str,
     pub log: VecDeque<String>,
     pub outcome: Outcome,
 }
@@ -101,6 +104,7 @@ impl Default for Progress {
             frac: 0.0,
             status: String::new(),
             eta: None,
+            eta_note: "",
             log: VecDeque::new(),
             outcome: Outcome::Running,
         }
@@ -152,6 +156,7 @@ impl Reporter {
                 p.current = id;
                 p.status.clear();
                 p.eta = None;
+                p.eta_note = "";
             }
         });
     }
@@ -165,7 +170,18 @@ impl Reporter {
     }
 
     pub fn eta(&self, end: Instant) {
-        self.with(|p| p.eta = Some(end));
+        self.with(|p| {
+            p.eta = Some(end);
+            p.eta_note = "";
+        });
+    }
+
+    /// No time estimate; `note` (may be empty) says why.
+    pub fn eta_note(&self, note: &'static str) {
+        self.with(|p| {
+            p.eta = None;
+            p.eta_note = note;
+        });
     }
 
     /// Overall progress, 0 to 1.
