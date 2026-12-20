@@ -8,68 +8,126 @@
 //!   world answers at once;
 //! - another world owns it: a world lent for the input phase answers at once, a read of a
 //!   player of a ticking world answers from its last tick, everything else is handed over by
-//!   the owner (H, [`crate::Handover`]).
+//!   the owner (H, [`crate::Handover`]); a write the handed view of the owner's step cannot
+//!   make waits in that world's queue (W there). Calls the owner refuses are counted by reason
+//!   ([`Counts`]).
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use soulshale_abi::status;
+use soulshale_abi::{self as abi, status};
+use soulshale_handover::Refused;
 use soulshale_platform::time::{Duration, Instant, now};
 
 use super::write_behind::{self, keep::CallArgs};
 use super::{Error, Result, Subject, World};
+use crate::Plugin;
 use crate::context::CallCtx;
 
 /// Runs the `[write]` call `f` on the world that owns `subject`, reached from `ctx`.
 pub(crate) fn on_owner<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
-    mut f: impl FnMut(&mut dyn World) -> Result<R>,
+    f: impl FnMut(&mut dyn World) -> Result<R>,
 ) -> Result<R> {
+    reach(ctx, subject, f, None)
+}
+
+/// How a write that a view cannot make now waits for its world's next apply point (W): it
+/// copies the write's arguments and answers as the write will ([`on_owner_or_queue`]).
+type Queue<'q, R> = dyn FnMut(&CallArgs, &dyn World) -> Result<(R, write_behind::Queued)> + 'q;
+
+/// [`on_owner`] for a subject the context's own world does not own; a write `queue` can wait
+/// in the queue of the other world's step view it is handed (H).
+fn reach<R>(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
+    mut f: impl FnMut(&mut dyn World) -> Result<R>,
+    mut queue: Option<&mut Queue<'_, R>>,
+) -> Result<R> {
+    let plugin = ctx.plugin.abi_id;
     if let Some(world) = ctx.world.as_deref_mut() {
         if world.owns(subject) {
             return f(world);
         }
         return match peer(subject, f) {
             Ok(result) => result,
-            Err(f) => handover(ctx, subject, true, f),
+            Err(mut f) => handover(ctx, subject, true, |w, step| {
+                try_on(w, step, subject, plugin, &mut f, queue.as_deref_mut())
+            }),
         };
     }
     if ctx.worlds.is_some() {
         return lent(ctx, subject, f);
     }
-    handover(ctx, subject, true, f)
+    handover(ctx, subject, true, |w, step| {
+        try_on(w, step, subject, plugin, &mut f, queue.as_deref_mut())
+    })
+}
+
+/// Runs `f` on a world handed over; on the view of a step that cannot make it now but keeps
+/// the world's writes, a write with a `queue` waits there (W of that world) instead of asking
+/// for the whole world, which its owner may not be able to lend (it waits for this thread).
+fn try_on<R>(
+    world: &mut dyn World,
+    step: bool,
+    subject: &Subject,
+    plugin: abi::PluginId,
+    f: &mut impl FnMut(&mut dyn World) -> Result<R>,
+    queue: Option<&mut Queue<'_, R>>,
+) -> Result<R> {
+    match queue {
+        Some(queue) if step && world.write_behind().is_some() => {
+            try_or_queue(world, subject, plugin, f, queue)
+        }
+        _ => f(world),
+    }
 }
 
 /// Runs the `[write]` call `f` on the world that owns `subject`, reached from `ctx`. The
 /// context's own world tries it at once (L); when its view cannot make it now (`WRONG_OWNER`:
 /// the step lends the world read-only), the write waits for the world's next apply point (W):
 /// `queue` copies its arguments and answers from the view and the queued writes as the write
-/// will. Writes to an entity a queued spawn adds wait for it without trying.
+/// will. Writes to an entity a queued spawn adds wait for it without trying. A write to another
+/// world waits the same way in the queue of that world's step view it is handed (H).
 pub(crate) fn on_owner_or_queue<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
     mut f: impl FnMut(&mut dyn World) -> Result<R>,
     queue: impl FnOnce(&CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
 ) -> Result<R> {
-    let draft = ctx
-        .world
-        .as_deref()
-        .and_then(|w| w.write_behind())
-        .is_some_and(|b| b.is_draft(subject));
-    let Some(world) = ctx
-        .world
-        .as_deref_mut()
-        .filter(|w| draft || (w.write_behind().is_some() && w.owns(subject)))
-    else {
-        return on_owner(ctx, subject, f);
+    let mut queue = Some(queue);
+    let mut queue = |args: &CallArgs, world: &dyn World| match queue.take() {
+        Some(queue) => queue(args, world),
+        None => Err(Error::wrong_owner()),
     };
+    let plugin = ctx.plugin.abi_id;
+    match ctx.world.as_deref_mut().filter(|w| {
+        w.write_behind()
+            .is_some_and(|b| b.is_draft(subject) || w.owns(subject))
+    }) {
+        Some(world) => try_or_queue(world, subject, plugin, &mut f, &mut queue),
+        None => reach(ctx, subject, f, Some(&mut queue)),
+    }
+}
+
+/// Tries the write `f` on a view that keeps its world's writes, which owns `subject` or drafts
+/// it; when the view cannot make it now (`WRONG_OWNER`), or the subject is a draft, `queue`
+/// queues it to the world's next apply point and answers as it will.
+fn try_or_queue<R>(
+    world: &mut dyn World,
+    subject: &Subject,
+    plugin: abi::PluginId,
+    f: &mut impl FnMut(&mut dyn World) -> Result<R>,
+    queue: &mut Queue<'_, R>,
+) -> Result<R> {
+    let draft = world.write_behind().is_some_and(|b| b.is_draft(subject));
     if !draft {
         match f(world) {
             Err(e) if e.code == status::WRONG_OWNER => {}
             done => return done,
         }
     }
-    let inner = crate::Inner::resolve(ctx.plugin.abi_id)
+    let inner = crate::Inner::resolve(plugin)
         .map(|(inner, _)| inner)
         .ok_or_else(Error::wrong_phase)?;
     let server = std::sync::Arc::clone(inner.server().ok_or_else(Error::wrong_phase)?);
@@ -112,10 +170,24 @@ pub(crate) fn read_on_owner(
     let result = if ctx.world.is_none() && ctx.worlds.is_some() {
         lent(ctx, subject, f)
     } else {
-        handover(ctx, subject, false, f)
+        handover(ctx, subject, false, |w, _| f(w))
     };
     waited(ctx, subject, since);
     result
+}
+
+/// What the gate counts of one plugin's calls ([`crate::Plugin::gate`]); each count is
+/// reported at every power of two.
+#[derive(Debug, Default)]
+pub(crate) struct Counts {
+    /// Reads of its callbacks that waited [`SLOW_READ`] or longer for another world's owner.
+    pub(crate) waited_reads: AtomicU64,
+    /// Calls another world's owner refused because it waits for this plugin's lock.
+    lock_holder: AtomicU64,
+    /// Calls of its generators a world refused because it waits for the chunk they make.
+    generator: AtomicU64,
+    /// Calls on a world this thread holds in a use it cannot lend.
+    reentrant: AtomicU64,
 }
 
 /// How long a read of a callback may wait for another thread before it is reported.
@@ -131,7 +203,7 @@ fn waited(ctx: &CallCtx<'_, '_>, subject: &Subject, since: Instant) {
     if ctx.thread || waited < SLOW_READ {
         return;
     }
-    let count = ctx.plugin.waited_reads.fetch_add(1, Ordering::Relaxed) + 1;
+    let count = ctx.plugin.gate.waited_reads.fetch_add(1, Ordering::Relaxed) + 1;
     if count.is_power_of_two() {
         log::warn!(
             "plugin {}: a read of a callback waited {waited:?} for the owner of {subject:?} \
@@ -198,8 +270,9 @@ fn handover<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
     write: bool,
-    mut f: impl FnMut(&mut dyn World) -> Result<R>,
+    mut f: impl FnMut(&mut dyn World, bool) -> Result<R>,
 ) -> Result<R> {
+    let plugin = ctx.plugin;
     let inner = crate::Inner::resolve(ctx.plugin.abi_id)
         .map(|(inner, _)| inner)
         .ok_or_else(Error::wrong_phase)?;
@@ -224,12 +297,12 @@ fn handover<R>(
                 .with_world(index, whole, &mut |world, lent_whole| {
                     step = !lent_whole;
                     result = if world.owns(subject) {
-                        f(world)
+                        f(world, step)
                     } else {
                         Err(Error::not_found("the world does not hold the subject"))
                     };
                 })
-                .map_err(Error::code)?;
+                .map_err(|why| refused(plugin, subject, why))?;
             match &result {
                 Err(e) if step && e.code == status::WRONG_OWNER => whole = true,
                 _ => return Ok(()),
@@ -249,6 +322,35 @@ fn handover<R>(
     handed?;
     ctx.handed |= write;
     result
+}
+
+/// The error of a call another world's owner did not serve, counted and reported at every
+/// power of two by reason (the plugin gets `WRONG_OWNER`, which Paper never answers there).
+fn refused(plugin: &Plugin, subject: &Subject, why: Refused) -> Error {
+    let counts = &plugin.gate;
+    let (count, what) = match why {
+        Refused::Closed => return Error::code(status::NOT_FOUND),
+        Refused::LockHolder => (
+            &counts.lock_holder,
+            "its owner waits for this plugin's lock and has no view that can make the call",
+        ),
+        Refused::Generator => (
+            &counts.generator,
+            "its owner waits for a chunk this generator makes",
+        ),
+        Refused::Reentrant => (
+            &counts.reentrant,
+            "this thread holds the world in a use it cannot lend",
+        ),
+    };
+    let count = count.fetch_add(1, Ordering::Relaxed) + 1;
+    if count.is_power_of_two() {
+        log::warn!(
+            "plugin {}: a call on {subject:?} was refused ({count} for this reason so far): {what}",
+            plugin.id()
+        );
+    }
+    Error::new(status::WRONG_OWNER, what)
 }
 
 /// The world index a subject names; `None` for entities (they move) and [`Subject::Any`].

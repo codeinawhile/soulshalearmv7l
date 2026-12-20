@@ -292,7 +292,7 @@ fn a_chunk_load_that_cannot_lend_declines_its_generators() {
     let owned = slot.own();
     owner_wait(Wait::ChunkLoad, || job.is_finished().then_some(()));
     drop(owned);
-    assert_eq!(job.join().expect("job"), Err(Refused::Declined));
+    assert_eq!(job.join().expect("job"), Err(Refused::Generator));
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn a_lock_wait_declines_the_holder_when_it_cannot_lend() {
     let owned = slot.own();
     lock.lock_for(Some(token));
     drop(owned);
-    assert_eq!(caller.join().expect("caller"), Err(Refused::Declined));
+    assert_eq!(caller.join().expect("caller"), Err(Refused::LockHolder));
 }
 
 #[test]

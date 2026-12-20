@@ -189,11 +189,14 @@ flowchart TD
   written twice. Between ticks the slot wakes its owner with a world task.
 - **Waits that cannot lend.** A wait whose world is in use by the waiting code itself (a part of
   a parallel tick phase, a wait inside a host function) keeps the request queued; the owner
-  answers it at its next safe point. Two exceptions decline the call (`WRONG_OWNER`) instead,
-  because waiting would close a cycle: a request from the thread the owner waits for (the
-  plugin lock's holder) when no frame of the world is free, and a plugin generator's request to a
-  world that waits for a chunk load. A part of a parallel tick phase never asks for its own world
-  (debug assertion, refused in release).
+  answers it at its next safe point. A write that the view of the owner's step cannot make
+  waits in that world's queue (W there) when the view keeps it, so a callback holding the plugin
+  lock writes into a world that waits for that lock. Two exceptions decline the call
+  (`WRONG_OWNER`) instead, because waiting would close a cycle: a request from the thread the
+  owner waits for (the plugin lock's holder) when no free frame of the world can make it, and a
+  plugin generator's request to a world that waits for a chunk load. The gate counts declined
+  calls by reason per plugin and warns at every power of two. A part of a parallel tick phase
+  never asks for its own world (debug assertion, refused in release).
 - **Watchdog.** A wait over 1 ms is logged at debug level; a wait over 1 s reports the whole
   chain of waiting threads and the worlds they wait for. `cargo xtask lints` rejects a raw
   `Condvar`, `recv`, `join` or `listen` in world-thread crates outside `owner_wait` and a short

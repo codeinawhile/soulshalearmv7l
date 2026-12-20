@@ -328,8 +328,8 @@ pub(crate) struct Plugin {
     pub(crate) removed: AtomicBool,
     /// Its calls that may change what a session replay compares ([`PluginHost::interventions`]).
     pub(crate) writes: AtomicU64,
-    /// Reads of its callbacks that waited long for another world's owner ([`api::route`]).
-    pub(crate) waited_reads: AtomicU64,
+    /// What the host gate counts of its calls to other worlds.
+    pub(crate) gate: api::route::Counts,
     /// It holds an empty server awake (`lifecycle.keep_awake`), counted while it is enabled.
     pub(crate) keeps_awake: AtomicBool,
 }
@@ -953,7 +953,7 @@ impl PluginHost {
                 child_loading: AtomicBool::new(false),
                 removed: AtomicBool::new(false),
                 writes: AtomicU64::new(0),
-                waited_reads: AtomicU64::new(0),
+                gate: api::route::Counts::default(),
                 keeps_awake: AtomicBool::new(false),
             }));
             local
@@ -1249,7 +1249,7 @@ impl PluginHost {
             child_loading: AtomicBool::new(false),
             removed: AtomicBool::new(false),
             writes: AtomicU64::new(0),
-            waited_reads: AtomicU64::new(0),
+            gate: api::route::Counts::default(),
             keeps_awake: AtomicBool::new(false),
         });
         if let Some(slot) = self

@@ -44,14 +44,16 @@ pub trait Handover: Send + Sync {
     /// safe point: the whole world, or the view of the step the owner is in (whose writes that
     /// need the world's ports answer `WRONG_OWNER`). `whole`: only the whole world will do.
     /// `f` gets whether the world it got is whole. Runs `f` at once when this thread holds
-    /// the world. `NOT_FOUND` when no such world is loaded; `WRONG_OWNER` when the owner
-    /// cannot lend it now without waiting for this thread.
+    /// the world. [`Refused::Closed`] when no such world is loaded; the other reasons when the
+    /// owner cannot lend it now without waiting for this thread.
+    ///
+    /// [`Refused::Closed`]: soulshale_handover::Refused::Closed
     fn with_world(
         &self,
         index: u32,
         whole: bool,
         f: &mut dyn FnMut(&mut dyn api::World, bool),
-    ) -> Result<(), soulshale_abi::Status>;
+    ) -> Result<(), soulshale_handover::Refused>;
     /// The index of the loaded world that holds `entity` now.
     fn entity_world(&self, entity: u128) -> Option<u32>;
     /// Runs `f` while this thread holds `world`, its own: the waits inside `f` (for another

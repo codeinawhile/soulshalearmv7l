@@ -142,10 +142,14 @@ impl Core {
 const WAITING: u8 = 0;
 /// The world is lent to the caller.
 const LENT: u8 = 1;
-/// The owner cannot lend now ([`Refused::Declined`]).
+/// The owner waits for the caller's plugin lock and cannot lend what it needs
+/// ([`Refused::LockHolder`]).
 const DECLINED: u8 = 2;
 /// The slot was closed ([`Refused::Closed`]).
 const CLOSED: u8 = 3;
+
+/// The owner waits for a chunk load the calling generator makes ([`Refused::Generator`]).
+const DECLINED_LOAD: u8 = 4;
 
 /// [`Request::lease`], low bits: the caller is inside a call on the world.
 const IN_CALL: u64 = 0;
@@ -363,7 +367,8 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>) -> bool {
                 && ((chunks && r.generator) || Some(r.caller.rank) == waiting_for)
         };
         while let Some(request) = core.next(blocks) {
-            answer(&request, DECLINED);
+            let generator = chunks && request.generator;
+            answer(&request, if generator { DECLINED_LOAD } else { DECLINED });
             served = true;
         }
     }
@@ -615,7 +620,7 @@ impl<L: Lend> Slot<L> {
     /// Marks this thread as the world's owner until the guard drops, for a thread that has
     /// the world but not in a [`Slot::hold`] (a world thread during its tick): calls of this
     /// thread on the slot are refused instead of waiting for themselves, and its synchronous
-    /// chunk loads decline the world's generator threads ([`Refused::Declined`]).
+    /// chunk loads decline the world's generator threads ([`Refused::Generator`]).
     pub fn own(&self) -> Owned {
         local(|l| l.owned.borrow_mut().push(Arc::clone(&self.core)));
         let bell = bell::bell();
@@ -694,7 +699,8 @@ impl<L: Lend> Slot<L> {
                     local(|l| l.leases.borrow_mut().push(Arc::clone(&request)));
                     return Ok(run::<L, R>(&request, f));
                 }
-                DECLINED => return Err(Refused::Declined),
+                DECLINED => return Err(Refused::LockHolder),
+                DECLINED_LOAD => return Err(Refused::Generator),
                 CLOSED => return Err(Refused::Closed),
                 _ => {}
             }
@@ -805,7 +811,7 @@ pub fn end_leases() {
 }
 
 /// Runs `f` as a generator thread: a synchronous chunk load of a world's owner declines its
-/// requests for that world instead of waiting for it ([`Refused::Declined`]).
+/// requests for that world instead of waiting for it ([`Refused::Generator`]).
 pub fn as_generator<R>(f: impl FnOnce() -> R) -> R {
     with_flag(|l| &l.generator, f)
 }

@@ -17,7 +17,7 @@ use crate::{Inner, Plugin};
 pub(crate) mod effects;
 pub mod generate;
 pub(crate) mod root;
-mod route;
+pub(crate) mod route;
 
 pub(crate) use route::{on_owner, on_owner_or_queue};
 

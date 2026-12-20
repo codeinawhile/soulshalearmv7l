@@ -3,7 +3,7 @@
 //! and the world's owner lends the world at its next safe point
 //! (`docs/architecture/plugin-world-access.md`).
 
-use soulshale_abi::{Status, Uuid, status};
+use soulshale_abi::Uuid;
 use soulshale_handover::Refused;
 use soulshale_plugin_host::api::{Subject, World};
 use soulshale_plugin_host::{Handover, ServerHost};
@@ -30,27 +30,16 @@ impl Services {
     }
 }
 
-/// The status of a call the owner did not serve.
-fn refused(refused: Refused) -> Status {
-    match refused {
-        Refused::Closed => status::NOT_FOUND,
-        // The owner cannot lend it without waiting for this thread, or this thread has it in
-        // a use it cannot lend: as a call from a thread that does not own the world.
-        Refused::Declined | Refused::Reentrant => status::WRONG_OWNER,
-    }
-}
-
 impl Handover for Services {
     fn with_world(
         &self,
         index: u32,
         whole: bool,
         f: &mut dyn FnMut(&mut dyn World, bool),
-    ) -> Result<(), Status> {
-        let slot = self.slot(index).ok_or(status::NOT_FOUND)?;
+    ) -> Result<(), Refused> {
+        let slot = self.slot(index).ok_or(Refused::Closed)?;
         slot.handover
             .call(whole, |world, lent_whole| f(world, lent_whole))
-            .map_err(refused)
     }
 
     fn entity_world(&self, entity: u128) -> Option<u32> {
