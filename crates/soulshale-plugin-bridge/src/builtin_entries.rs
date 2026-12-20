@@ -1,7 +1,7 @@
 //! The static facts of entries of built-in registries that `soulshale.data` gives as JSON from
 //! `registry_entry` (2.5: game rules, mob effects, game events; 2.6: attributes, point of
-//! interest types, items, data component types): what the game defines in its code instead of
-//! in data packs.
+//! interest types, items, data component types; potions): what the game defines in its code
+//! instead of in data packs.
 
 use serde_json::{Value, json};
 use soulshale_data::block::{BlockId, BlockState, INSTRUMENTS, STATE_COUNT};
@@ -20,6 +20,7 @@ pub(super) fn entry(registry: &str, entry: &str) -> Option<String> {
     let value = match registry {
         names::registry::GAME_RULE => game_rule(entry)?,
         names::registry::MOB_EFFECT => mob_effect(entry)?,
+        names::registry::POTION => potion(entry)?,
         names::registry::GAME_EVENT => event(entry)?,
         names::registry::ATTRIBUTE => attribute(entry)?,
         names::registry::POINT_OF_INTEREST_TYPE => poi_type(entry)?,
@@ -71,6 +72,25 @@ fn mob_effect(name: &str) -> Option<Value> {
         "instantaneous": info.instantaneous,
         "attribute_modifiers": modifiers,
     }))
+}
+
+/// A potion's effects (`Potion.getEffects`), as a `potion_contents` component lists them.
+fn potion(name: &str) -> Option<Value> {
+    let id = soulshale_data::registry::POTION.id(name)?;
+    let effects: Vec<Value> = soulshale_game::effect::potion::potion_effects(id)
+        .iter()
+        .map(|e| {
+            json!({
+                "id": e.effect.key(),
+                "duration": e.duration,
+                "amplifier": e.amplifier,
+                "ambient": e.ambient,
+                "show_particles": e.visible,
+                "show_icon": e.show_icon,
+            })
+        })
+        .collect();
+    Some(json!({ "effects": effects }))
 }
 
 fn event(name: &str) -> Option<Value> {
@@ -183,5 +203,16 @@ mod tests {
         assert_eq!(instrument("minecraft:stone"), json!("basedrum"));
         assert_eq!(instrument("minecraft:dirt"), json!("harp"));
         assert_eq!(instrument("minecraft:player_head"), json!("custom_head"));
+    }
+
+    #[test]
+    fn potions_list_their_effects() {
+        let effects = |n| facts("minecraft:potion", n)["effects"].clone();
+        assert_eq!(
+            effects("minecraft:long_swiftness"),
+            json!([{"id": "minecraft:speed", "duration": 9600, "amplifier": 0, "ambient": false,
+                "show_particles": true, "show_icon": true}])
+        );
+        assert_eq!(effects("minecraft:water"), json!([]));
     }
 }
