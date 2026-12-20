@@ -647,6 +647,7 @@ pub(super) fn options(steps: &[Step], settle: u64, hold: u64) -> Options {
         gate: false,
         binary: None,
         plugins: Vec::new(),
+        bukkit: loadtest::Bukkit::default(),
         fresh_players: false,
         fresh_world: false,
         rules: Vec::new(),

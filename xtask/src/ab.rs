@@ -63,12 +63,16 @@ struct Side {
     binary: PathBuf,
     /// Server rules of this side only (`--a-rule`/`--b-rule`, passed as loadtest `--rule`).
     rules: Vec<String>,
+    /// The Open Bukkit Layer build of this side only (`--a-layer`/`--b-layer`, passed as
+    /// loadtest `--layer`).
+    layer: Option<String>,
 }
 
 /// What `ab` itself is told, before the `--`.
 struct Options<'a> {
     sides: Vec<&'a str>,
     rules: [Vec<String>; 2],
+    layers: [Option<String>; 2],
     rounds: usize,
     /// Whether `--rounds` was given (else `micro` takes its own default).
     rounds_given: bool,
@@ -101,6 +105,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     if kind != "loadtest" && o.rules.iter().any(|r| !r.is_empty()) {
         return Err("ab: --a-rule and --b-rule need `loadtest` (bench sets no rules)".into());
     }
+    if kind != "loadtest" && o.layers.iter().any(Option::is_some) {
+        return Err(
+            "ab: --a-layer and --b-layer need `loadtest` (pregen: its own --b-layer)".into(),
+        );
+    }
     let mut pregen = (kind == "pregen")
         .then(|| pregen::parse(inner))
         .transpose()?;
@@ -127,6 +136,12 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         side(root, "A", a, ra, target)?,
         side(root, "B", b, rb, target)?,
     ];
+    for (s, layer) in sides.iter_mut().zip(&o.layers) {
+        if let Some(dir) = layer {
+            s.name = format!("{} with the layer build {dir}", s.name);
+        }
+        s.layer.clone_from(layer);
+    }
     let run_dir = RunDir::create(root)?;
     let exe = std::env::current_exe().map_err(|e| format!("xtask: {e}"))?;
     let xtask = run_dir.stage(&exe, "xtask")?;
@@ -519,6 +534,7 @@ fn parse<'a>(own: &[&'a str]) -> Result<Options<'a>> {
     let mut o = Options {
         sides: Vec::new(),
         rules: [Vec::new(), Vec::new()],
+        layers: [None, None],
         rounds: ROUNDS,
         rounds_given: false,
         until: None,
@@ -555,6 +571,13 @@ fn parse<'a>(own: &[&'a str]) -> Result<Options<'a>> {
                     return Err(format!("{arg} needs <key>=<value>"));
                 }
                 o.rules[usize::from(*arg == "--b-rule")].push(rule.to_owned());
+            }
+            "--a-layer" | "--b-layer" => {
+                let dir = std::fs::canonicalize(value()?)
+                    .map_err(|e| format!("{arg}: {e}"))?
+                    .to_string_lossy()
+                    .into_owned();
+                o.layers[usize::from(*arg == "--b-layer")] = Some(dir);
             }
             "--host" => o.hosts = vec![value()?.to_owned()],
             other => o.sides.push(other),
@@ -634,6 +657,7 @@ fn side(
             name: shown(name.to_owned()),
             binary: file,
             rules,
+            layer: None,
         });
     }
     let commit = git(
@@ -660,6 +684,7 @@ fn side(
         name: shown(format!("{name} = {commit}")),
         binary,
         rules,
+        layer: None,
     })
 }
 
@@ -829,6 +854,9 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
         for rule in &side.rules {
             cmd.args(["--rule", rule]);
         }
+        if let Some(layer) = &side.layer {
+            cmd.args(["--layer", layer]);
+        }
     } else {
         let file = std::fs::File::open(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
         crate::devenv::run(
@@ -960,6 +988,24 @@ fn metrics(kind: &str, result: &Value) -> Vec<(String, Option<f64>)> {
             };
             out.push((format!("{n}: MSPT p50"), s["mspt"]["p50"].as_f64()));
             out.push((format!("{n}: MSPT p95"), s["mspt"]["p95"].as_f64()));
+            // Plugin scenarios (`--scenario plugin-writes`): the tail of the ticks and the
+            // plugin's own time; its failed writes are a share near zero.
+            let plugin = &s["plugin"];
+            if plugin.is_object() {
+                out.push((format!("{n}: MSPT p99"), s["mspt"]["p99"].as_f64()));
+                let jitter = s["mspt"]["stddev"].as_f64();
+                out.push((format!("{n}: tick jitter (stddev ms)"), jitter));
+                for (label, key) in [
+                    ("plugin callback us mean", "callback_us_mean"),
+                    ("plugin callback us p99", "callback_us_p99"),
+                    ("plugin callback ms per s", "callback_ms_per_s"),
+                    ("plugin writes per s", "writes_per_s"),
+                ] {
+                    out.push((format!("{n}: {label}"), plugin[key].as_f64()));
+                }
+                let failed = plugin["failed_percent"].as_f64();
+                out.push((format!("{n}: plugin writes failed {SHARE}"), failed));
+            }
             let chunks = s["bots"]["chunks_per_s"].as_f64();
             out.push((format!("{n}: chunks/s"), chunks));
             out.push((format!("{n}: RSS MiB"), s["server"]["rss_mib"].as_f64()));
