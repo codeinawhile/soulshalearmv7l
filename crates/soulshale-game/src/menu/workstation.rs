@@ -253,7 +253,7 @@ impl ContainerView<'_> {
         let result = self.local(slot);
         let kind = self.menu.kind.name();
         if let Some(changed) =
-            inventory_events::prepare_result(&*hooks, self.menu.player, kind, &result)
+            inventory_events::prepare_result(&*hooks, (self.menu.player, self), kind, &result)
         {
             self.set_local(slot, changed);
         }

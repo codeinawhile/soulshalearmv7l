@@ -504,8 +504,7 @@ impl Connection {
         super::super::play::flush_equips(play);
         let sounds = std::mem::take(&mut play.inventory.menu.sounds);
         play_bundle_sounds(play, sounds);
-        play.inventory
-            .craft_prepare_event(Some(play.data), play.hooks, play.actor.uuid);
+        play.craft_prepare_event();
         play.inventory.flush_result_updates(sink);
         play.inventory.receive_predictions(&p.changed, &p.carried);
         play.inventory.menu.suppress_remote = false;

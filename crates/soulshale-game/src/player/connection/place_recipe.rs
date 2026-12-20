@@ -62,8 +62,7 @@ impl Connection {
                 creative,
                 play.drops,
             );
-            play.inventory
-                .craft_prepare_event(Some(play.data), play.hooks, play.actor.uuid);
+            play.craft_prepare_event();
             play.inventory.flush_result_updates(sink);
             ghost
         } else {

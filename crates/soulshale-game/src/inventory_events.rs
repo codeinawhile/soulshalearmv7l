@@ -387,11 +387,11 @@ pub fn lectern(
 // Menus and players.
 
 /// `PrepareSmithingEvent`, `PrepareGrindstoneEvent` and Paper's `PrepareResultEvent`: the menu
-/// `menu_type` of `player` computed `result`. The result as plugins changed it (`None`:
-/// unchanged).
+/// `menu_type` of `player` computed `result`. The handlers get the menu `lent` (its inventory
+/// and the world it holds). The result as plugins changed it (`None`: unchanged).
 pub fn prepare_result(
     hooks: &dyn GameHooks,
-    player: u128,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
     menu_type: &str,
     result: &ItemStack,
 ) -> Option<ItemStack> {
@@ -404,7 +404,7 @@ pub fn prepare_result(
         item: item_snbt(result),
         ..Event::new(EventKind::PrepareResult)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
     item_out(&ev)
 }
 
