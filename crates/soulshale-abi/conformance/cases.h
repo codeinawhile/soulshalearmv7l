@@ -100,6 +100,12 @@ static SoulStatus conf_cb_GeneratorBiomesFn(void *instance, SoulItems_BlockPos p
     conf_callback(NULL, "GeneratorBiomesFn");
     return SOUL_STATUS_OK;
 }
+static SoulStatus conf_cb_GeneratorCarversFn(void *instance, const SoulListSink_GenCarverRule *out) {
+    (void)instance;
+    (void)out;
+    conf_callback(NULL, "GeneratorCarversFn");
+    return SOUL_STATUS_OK;
+}
 static SoulStatus conf_cb_GeneratorCreateFn(void *user, const SoulGenWorld *world, void **instance) {
     (void)world;
     (void)instance;
@@ -793,6 +799,7 @@ static void conf_fill_GeneratorSpec(ConfCall *c, SoulGeneratorSpec *r) {
     r->features = conf_cb_GeneratorFeaturesFn;
     r->spawn = conf_cb_GeneratorSpawnFn;
     r->feature_factors = conf_cb_GeneratorFeatureFactorsFn;
+    r->carvers = conf_cb_GeneratorCarversFn;
 }
 static void conf_fill_GoalSpec(ConfCall *c, SoulGoalSpec *r) {
     memset(r, 0, sizeof *r);

@@ -688,7 +688,8 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
 /// `FlatLevelSource` of `settings` (`FlatLevelGeneratorSettings`) without data packs: its layers
 /// from the bottom of the world up and its biome. Without settings, Vanilla's default layers.
 /// Lakes, features and structures need the data packs (the terrain generator's flat mode).
-/// Applies a plugin generator's feature rules and their per-chunk factors to `terrain`.
+/// Applies a plugin generator's feature and carver rules and their per-chunk factors to
+/// `terrain`.
 fn apply_feature_rules(
     terrain: &mut TerrainGenerator,
     packs: &LoadedPacks,
@@ -697,7 +698,8 @@ fn apply_feature_rules(
     let factors = changes.feature_factors.clone();
     terrain
         .features_mut()
-        .apply_rules(packs, &changes.features, factors)
+        .apply_rules(packs, &changes.features, factors.clone())?;
+    terrain.apply_carver_rules(packs, &changes.carvers, factors)
 }
 
 fn flat_generator(world: &WorldInfo, settings: Option<&serde_json::Value>) -> FlatGenerator {

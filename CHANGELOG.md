@@ -23,6 +23,8 @@ version shows its section.
 - World generators see the structure pieces of a chunk already in the terrain steps, so caves
   and riverbeds they shape there can keep clear of villages, trial chambers and ancient cities
   (plugin ABI 1.13).
+- World generators can make the server's caves and ravines carvers start more or less often,
+  everywhere or per region (plugin ABI 1.13).
 
 ## 0.1.0-beta.35
 

@@ -21,6 +21,7 @@ type DensitySampleFn = unsafeextern"C"fn(instance:*mutc_void,grid:*constDensityG
 type GeneratorDensitiesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenDensity>)->Status
 type GeneratorFeaturesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenFeatureRule>,)->Status
 type GeneratorFeatureFactorsFn = unsafeextern"C"fn(instance:*mutc_void,chunk_x:i32,chunk_z:i32,out:ItemsMut<f32>,)->Status
+type GeneratorCarversFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenCarverRule>,)->Status
 const gen_stage::AFTER_SURFACE: u32 = 1
 const gen_stage::AFTER_FEATURES: u32 = 2
 const gen_step::NOISE: u32 = 1
@@ -70,7 +71,7 @@ struct GenBlockEntity size=56 align=8
   pos: BlockPos @8
   kind: Str @24
   nbt: Bytes @40
-struct GeneratorSpec size=128 align=8
+struct GeneratorSpec size=136 align=8
   size: u32 @0
   name: Str @8
   flags: u32 @24
@@ -86,6 +87,12 @@ struct GeneratorSpec size=128 align=8
   features: Option<GeneratorFeaturesFn> @104
   spawn: Option<GeneratorSpawnFn> @112
   feature_factors: Option<GeneratorFeatureFactorsFn> @120
+  carvers: Option<GeneratorCarversFn> @128
+struct GenCarverRule size=32 align=8
+  size: u32 @0
+  carver: Str @8
+  scale: f32 @24
+  factor: u32 @28
 struct GenFeatureRule size=32 align=8
   size: u32 @0
   feature: Str @8

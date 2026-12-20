@@ -154,6 +154,29 @@ fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result
 }
 ```
 
+### Carver rules
+
+A generator that keeps the server's carvers step can change how often its carvers start
+(`soulshale.slots` 1.13): registered with `.carver_rules()`, it returns from
+`ChunkGenerator::carver_rules` (carver, scale, factor) rules for its world. The carver is a
+`worldgen/carver` key as the biomes list it (`minecraft:cave`, `minecraft:canyon`) or `#` and
+a tag of them; its start probability in a chunk is multiplied by the scale, 0 to 64 (0 never,
+1 keeps Vanilla's carving block for block, 2 twice as often). With a factor index, the scale is
+also multiplied by that factor of `ChunkGenerator::feature_factors` for the chunk the carver
+starts in, so a whole tunnel or ravine follows the region it starts in; the factors are asked
+once per such chunk. A later rule overrides an earlier one; an unknown key or tag or a scale
+out of range stops the world from starting.
+
+```rust
+// In Lands: no ravines, and caves only where the region wants them.
+fn carver_rules(&self) -> Vec<(String, f32, Option<u32>)> {
+    vec![
+        ("minecraft:canyon".into(), 0.0, None),
+        ("minecraft:cave".into(), 1.0, Some(1)),
+    ]
+}
+```
+
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
 

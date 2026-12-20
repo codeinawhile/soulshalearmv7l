@@ -4,9 +4,9 @@
 use std::ffi::c_void;
 
 use soulshale_abi::slots::{
-    DensityFunctionSpec, DensityInstance, GenBlockEntity, GenChunk, GenDensity, GenFeatureRule,
-    GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec, PlayerDataWorld, PopulatorSpec,
-    density_axis, density_flag, generator_flag, player_record,
+    DensityFunctionSpec, DensityInstance, GenBlockEntity, GenCarverRule, GenChunk, GenDensity,
+    GenFeatureRule, GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec, PlayerDataWorld,
+    PopulatorSpec, density_axis, density_flag, generator_flag, player_record,
 };
 use soulshale_abi::{self as abi, BlockPos, Status, Uuid, status};
 
@@ -290,10 +290,22 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
         Vec::new()
     }
+    /// How often the built-in carvers step starts carvers compared to Vanilla, as (carver,
+    /// scale, factor) rules in order, a later rule overriding an earlier one: the carver a
+    /// `worldgen/carver` key (`minecraft:cave`, `minecraft:canyon`) or `#` and a tag of them,
+    /// the scale 0 (never) to 64 times Vanilla's start probability (1 keeps Vanilla's carving
+    /// block for block), and with a factor index (below 64) the scale multiplied by that factor
+    /// of [`Self::feature_factors`] for the chunk a carver starts in, so its whole tunnel
+    /// follows it. An unknown key or tag or another scale stops the world from starting. Asked
+    /// once after [`Self::steps`]; needs [`Generator::carver_rules`] and built-in `CAVES`.
+    fn carver_rules(&self) -> Vec<(String, f32, Option<u32>)> {
+        Vec::new()
+    }
     /// Writes the factors of [`Self::regional_feature_rules`] for decorating the chunk at
-    /// (`chunk_x`, `chunk_z`) to `out` (one per factor index, prefilled with 1). Each factor must
-    /// be a pure function of the chunk. Called from many world generation threads at once; an
-    /// error stops the world's generation.
+    /// (`chunk_x`, `chunk_z`) to `out` (one per factor index, prefilled with 1), and those of
+    /// [`Self::carver_rules`] for the chunk carvers start in. Each factor must be a pure function
+    /// of the chunk. Called from many world generation threads at once; an error stops the
+    /// world's generation.
     fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
         let _ = (chunk_x, chunk_z, out);
         Ok(())
@@ -348,6 +360,7 @@ pub struct Generator<'a> {
     densities: bool,
     feature_rules: bool,
     spawn: bool,
+    carver_rules: bool,
 }
 
 impl<'a> Generator<'a> {
@@ -362,6 +375,7 @@ impl<'a> Generator<'a> {
             densities: false,
             feature_rules: false,
             spawn: false,
+            carver_rules: false,
         }
     }
 
@@ -407,6 +421,12 @@ impl<'a> Generator<'a> {
     /// [`ChunkGenerator::regional_feature_rules`].
     pub fn feature_rules(mut self) -> Self {
         self.feature_rules = true;
+        self
+    }
+
+    /// The built-in carvers step starts carvers by [`ChunkGenerator::carver_rules`].
+    pub fn carver_rules(mut self) -> Self {
+        self.carver_rules = true;
         self
     }
 
@@ -456,9 +476,11 @@ impl<'a> Generator<'a> {
             spawn: self
                 .spawn
                 .then_some(spawn_origin as abi::slots::GeneratorSpawnFn),
-            feature_factors: self
-                .feature_rules
+            feature_factors: (self.feature_rules || self.carver_rules)
                 .then_some(feature_factors as abi::slots::GeneratorFeatureFactorsFn),
+            carvers: self
+                .carver_rules
+                .then_some(carver_rules as abi::slots::GeneratorCarversFn),
         }
     }
 }
@@ -603,6 +625,30 @@ unsafe extern "C" fn feature_rules(
                 feature: abi::Str::new(&feature),
                 scale,
                 factor,
+            };
+            // SAFETY: the host's sink is valid for the call and copies the record.
+            unsafe { (out.push)(out.state, &raw const record) };
+        }
+        status::OK
+    })
+}
+
+unsafe extern "C" fn carver_rules(
+    instance: *mut c_void,
+    out: *const abi::ListSink<GenCarverRule>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the sink is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_ref()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        for (carver, scale, factor) in i.generator.carver_rules() {
+            let record = GenCarverRule {
+                size: abi::size_of::<GenCarverRule>(),
+                carver: abi::Str::new(&carver),
+                scale,
+                factor: factor.map_or(0, |i| i.saturating_add(1)),
             };
             // SAFETY: the host's sink is valid for the call and copies the record.
             unsafe { (out.push)(out.state, &raw const record) };

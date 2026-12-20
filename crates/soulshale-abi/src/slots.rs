@@ -145,14 +145,22 @@ decl! {
         ) -> Status;
         /// Since 1.11. Writes the per-chunk factors of the feature rules of a generator instance
         /// ([`GenFeatureRule::factor`]) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
-        /// (one per factor index, prefilled with 1). Each factor is a pure function of the
-        /// chunk. Called from many world generation threads at once; `out` is valid only during
-        /// the call.
+        /// (one per factor index, prefilled with 1); since 1.13 also those of its carver rules
+        /// ([`GenCarverRule::factor`]) for the chunk carvers start in. Each factor is a pure
+        /// function of the chunk. Called from many world generation threads at once; `out` is
+        /// valid only during the call.
         pub type GeneratorFeatureFactorsFn = unsafe extern "C" fn(
             instance: *mut c_void,
             chunk_x: i32,
             chunk_z: i32,
             out: ItemsMut<f32>,
+        ) -> Status;
+        /// Since 1.13. Pushes the rules the built-in carvers step of a generator instance applies
+        /// to its carvers (each [`GenCarverRule`] is copied during the push), asked once after
+        /// `steps`.
+        pub type GeneratorCarversFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            out: *const ListSink<GenCarverRule>,
         ) -> Status;
     }
     consts {
@@ -358,8 +366,31 @@ decl! {
             /// Records that end before this field have none.
             pub spawn: Option<GeneratorSpawnFn>,
             /// Since 1.11. The per-chunk factors of the feature rules that name one; null: they
-            /// are 1.
+            /// are 1. Since 1.13 also those of the carver rules. Records that end before this
+            /// field have none.
             pub feature_factors: Option<GeneratorFeatureFactorsFn>,
+            /// Since 1.13. Rules for the carvers of the built-in carvers step of an instance;
+            /// null: Vanilla's carvers. Only for instances with built-in `CAVES`. Records that end
+            /// before this field have none.
+            pub carvers: Option<GeneratorCarversFn>,
+        }
+        /// Since 1.13. How often the built-in carvers step starts the carvers a rule names: a
+        /// carver starts in a chunk with its probability times the scale. Rules apply in order:
+        /// a later rule overrides an earlier one for the carvers both name.
+        pub struct GenCarverRule {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// A `worldgen/carver` key (`minecraft:cave`, `minecraft:canyon`) or a tag of them
+            /// (`#minecraft:...`), as the biomes list them.
+            pub carver: Str,
+            /// Its start probability compared to Vanilla (finite, 0 to 64): 0 never starts the
+            /// carvers, 1 keeps Vanilla's carving block for block, 2 starts them twice as often.
+            pub scale: f32,
+            /// 0: the scale holds everywhere; `n`: in each chunk the carver may start in, the
+            /// scale is multiplied by the factor at index `n - 1` of the generator's
+            /// `feature_factors` for that chunk (`n` at most 64), so a carver's whole tunnel
+            /// follows the factor of the chunk it starts in.
+            pub factor: u32,
         }
         /// Since 1.9. How often the built-in features step places the placed features a rule
         /// names. Rules apply in order: a later rule overrides an earlier one for the features

@@ -23,7 +23,7 @@ use soulshale_abi::{self as abi, ItemsMut};
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
 use soulshale_chunk::slots::{
-    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
+    BuiltInChanges, CarverRule, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
     FeatureFactors, FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk,
     TerrainStep, TerrainSteps, WorldInfo,
 };
@@ -298,8 +298,30 @@ impl PluginGenerator {
                     }
                 })
                 .collect();
+            let carvers: Vec<CarverRule> = generator
+                .inner
+                .carver_rules()?
+                .into_iter()
+                .map(|(carver, scale, factor)| {
+                    match factor {
+                        Some(i) => log::info!(
+                            "{}: carvers {carver} start {scale}× per-chunk factor {i}",
+                            world.dimension
+                        ),
+                        None => {
+                            log::info!("{}: carvers {carver} start {scale}×", world.dimension);
+                        }
+                    }
+                    CarverRule {
+                        carver,
+                        scale,
+                        factor,
+                    }
+                })
+                .collect();
             let feature_factors = (generator.inner.has_feature_factors()
-                && features.iter().any(|rule| rule.factor.is_some()))
+                && (features.iter().any(|rule| rule.factor.is_some())
+                    || carvers.iter().any(|rule| rule.factor.is_some())))
             .then(|| {
                 Arc::new(FeatureFactorsFromPlugin(Arc::clone(&generator.inner)))
                     as Arc<dyn FeatureFactors>
@@ -308,6 +330,7 @@ impl PluginGenerator {
                 densities,
                 features,
                 feature_factors,
+                carvers,
             };
             generator.built_in = Some(built_in.create_with(world, &changes)?);
         }
