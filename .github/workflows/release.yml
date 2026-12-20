@@ -577,11 +577,13 @@ jobs:
           if-no-files-found: error
 
   # The builder app (tools/builder, docs/builder.md): a small window that builds a branch into a
-  # server folder. One archive per platform (soulshale-builder-<version>-<os>-<arch>.zip or
-  # .tar.gz), kept as the workflow artifact builder-<os>-<arch> only: it is never part of the
-  # release (publish takes the soulshale-* artifacts). On a tag, job sign signs its Windows
-  # executable like soulshale.exe. Its own workspace and lock file; Linux through cargo-zigbuild
-  # for glibc 2.28 like soulshale-gnu (the window libraries are loaded at run time).
+  # server folder. One zip per platform, soulshale-builder-<os>-<arch>.zip (a zip also on Linux and
+  # macOS, so no installer that looks for soulshale-*-linux-<arch>.tar.gz takes it for the
+  # server), as the workflow artifact builder-<os>-<arch>. On a tag, job sign signs its Windows
+  # executable like soulshale.exe and job publish adds the archives to the release; a builder that
+  # failed to build or sign is left out and never holds up the release. Its own workspace and lock
+  # file; Linux through cargo-zigbuild for glibc 2.28 like soulshale-gnu (the window libraries are
+  # loaded at run time).
   builder:
     name: Builder ${{ matrix.os }}-${{ matrix.arch }}
     needs: meta
@@ -625,8 +627,7 @@ jobs:
           build=build
           [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
           cargo "$build" --release --locked --target "${{ matrix.target }}${{ matrix.glibc }}"
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          name="soulshale-builder-$version-${{ matrix.os }}-${{ matrix.arch }}"
+          name="soulshale-builder-${{ matrix.os }}-${{ matrix.arch }}"
           exe=soulshale-builder
           [[ "${{ matrix.os }}" == windows ]] && exe=soulshale-builder.exe
           mkdir -p "dist/$name"
@@ -637,7 +638,7 @@ jobs:
           if [[ "${{ matrix.os }}" == windows ]]; then
             7z a -tzip "$name.zip" "$name" >/dev/null
           else
-            tar -czf "$name.tar.gz" "$name"
+            zip -qr "$name.zip" "$name"
           fi
           rm -r "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -655,7 +656,7 @@ jobs:
   sign:
     name: Sign the Windows build
     needs: [meta, package, builder]
-    # Also when the builder app failed to build: it is not part of the release and must never
+    # Also when the builder app failed to build: it is optional in the release and must never
     # leave soulshale.exe unsigned.
     if: ${{ !cancelled() && needs.meta.outputs.publish == 'true' && needs.package.result == 'success' }}
     runs-on: windows-latest
@@ -663,6 +664,9 @@ jobs:
     environment: release-signing
     outputs:
       signed: ${{ steps.done.outputs.signed }}
+      # Whether the builder app's Windows executable was signed (job publish leaves it out of a
+      # signed release otherwise).
+      builder_signed: ${{ steps.done.outputs.builder_signed }}
     defaults:
       run:
         shell: pwsh
@@ -704,9 +708,11 @@ jobs:
           name: soulshale-windows-i686
           path: dist
       # The builder app's Windows archive (job builder), signed in a folder of its own: its
-      # artifact stays apart from the release's.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result == 'success'
+      # artifact stays apart from the server's. Missing when its build failed.
+      - id: builder_download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result != 'skipped'
+        continue-on-error: true
         with:
           name: builder-windows-x86_64
           path: builder-dist
@@ -736,10 +742,11 @@ jobs:
           $select = if ($env:CERT_THUMBPRINT) { @{ Thumbprint = $env:CERT_THUMBPRINT } } else { @{ CertificateSubject = 'Open Source Developer' } }
           scripts/release/sign-windows.ps1 -ArchiveDir dist -Repository $env:GITHUB_REPOSITORY @select
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # The builder app is not released: a failure to sign it leaves it unsigned and never stops
-      # the release.
-      - name: Sign and verify the builder app
-        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result == 'success'
+      # The builder app is optional: a failure to sign it leaves it out of the release (job
+      # publish) and never stops the release.
+      - id: builder_sign
+        name: Sign and verify the builder app
+        if: steps.secrets.outputs.enabled == 'true' && steps.builder_download.outcome == 'success'
         continue-on-error: true
         env:
           CERT_THUMBPRINT: ${{ vars.CERTUM_CERT_THUMBPRINT }}
@@ -747,8 +754,9 @@ jobs:
           $select = if ($env:CERT_THUMBPRINT) { @{ Thumbprint = $env:CERT_THUMBPRINT } } else { @{ CertificateSubject = 'Open Source Developer' } }
           scripts/release/sign-windows.ps1 -ArchiveDir builder-dist -Repository $env:GITHUB_REPOSITORY @select
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.secrets.outputs.enabled == 'true' && needs.builder.result == 'success'
+      - id: builder_upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.builder_sign.outcome == 'success'
         continue-on-error: true
         with:
           name: builder-windows-x86_64
@@ -773,6 +781,7 @@ jobs:
         name: Result
         run: |
           "signed=${{ steps.secrets.outputs.enabled }}" >> $env:GITHUB_OUTPUT
+          "builder_signed=${{ steps.builder_upload.outcome == 'success' }}" >> $env:GITHUB_OUTPUT
 
   # The server jars for hosts that only start jars (scripts/release/server-jar.sh,
   # docs/server-jar.md): the launcher of tools/jar-launcher with the programs of every platform's
@@ -825,7 +834,8 @@ jobs:
   # same again. A dry run pushes the images to a registry of its own on the runner instead.
   publish:
     name: ${{ needs.meta.outputs.publish == 'true' && 'Publish the release' || 'Dry run (nothing published)' }}
-    needs: [meta, build, package, sign, jar, docker, web, plugins]
+    # The builder app (job builder) is optional: its result is not part of the condition below.
+    needs: [meta, build, package, sign, jar, docker, web, plugins, builder]
     # Only with every platform, the jars, both images and the web bundle; also when sign
     # was skipped (no tag), never when it failed. !failure() alone would let a timed-out
     # (cancelled) build through.
@@ -867,6 +877,28 @@ jobs:
           pattern: docker-*
           path: image
           merge-multiple: true
+      # The builder app's archives (job builder; Windows signed by job sign), when they were built.
+      # In a signed release an unsigned Windows builder is left out; nothing here stops the release.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: builder-*
+          path: builder
+          merge-multiple: true
+      - name: The builder app
+        env:
+          SIGNED: ${{ needs.sign.outputs.signed }}
+          BUILDER_SIGNED: ${{ needs.sign.outputs.builder_signed }}
+        run: |
+          shopt -s nullglob
+          for f in builder/soulshale-builder-*.zip; do
+            if [[ "$f" == *-windows-* && "$SIGNED" == true && "$BUILDER_SIGNED" != true ]]; then
+              echo "::warning::$(basename "$f") was not signed; it is left out of the release."
+              continue
+            fi
+            cp "$f" dist/
+          done
+          compgen -G "dist/soulshale-builder-*" >/dev/null || echo "::warning::The release has no builder app (see job builder)."
       - run: ls -l dist image
       - name: Docker Hub secrets
         if: needs.meta.outputs.publish == 'true' && env.PUSH != 'true'
@@ -946,6 +978,16 @@ jobs:
             echo "**32-bit x86** requires a Pentium 4 compatible CPU with SSE2. Choose \`linux-i686\` for 32-bit glibc 2.28+ (including distributions labelled \`i386\`) or \`windows-i686\` for Windows 10 / Server 2016 or newer. An actual 80386 cannot run these builds. Launcher jars and plugin downloads are for 64-bit systems only."
             echo
             echo "Download the archive for your system, unpack it (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`soulshale\` (\`soulshale.exe\` on Windows); the README.txt inside explains the first start. Or download only the program without unpacking (\`${NAME}-<os>-<arch>\`, Windows: \`${NAME}-windows-<arch>.exe\`), put it into its own folder and start it there; the first start writes LICENSE, NOTICE, THIRD-PARTY-LICENSES and README.txt next to it, \`--license\` prints the licence and \`--license --third-party\` the licences of the third-party software in it. On Linux and macOS make it executable once with \`chmod +x <file>\`; on macOS the binary is not signed, so also run \`xattr -d com.apple.quarantine <file>\` (or open it once with right-click > Open). Plugins on 64-bit Linux run on \`soulshale-gnu\`: the archive holds it; the single program downloads \`${NAME}-linux-<arch>-gnu\` of this release next to itself as \`soulshale-gnu\` when \`plugins/\` holds plugins (offline: put it there yourself). Hosts that only start a jar: \`${NAME}-<os>-<arch>.jar\` for the host's system or \`${NAME}.jar\` for every system (\`java -jar <file>.jar nogui\` starts the program for the machine; [docs](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)). Licence: [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). Docker: \`docker pull thoenehannes/soulshale:${VERSION}-mc${MC}\`. Trimming barely visited chunks (\`/trim\`): put [\`${NAME}-trim.soul\`](https://github.com/${REPO}-trim/releases/tag/${TAG}) into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/worlds.md#trimming-barely-visited-chunks)). Live RAM and CPU numbers in the tab list: [\`${NAME}-tablist.soul\`](https://github.com/${REPO}-tablist/releases/tag/${TAG}) ([docs](https://github.com/${REPO}/blob/${TAG}/docs/tablist.md)). Voice chat for the Simple Voice Chat mod: put [\`${NAME}-voice.soul\`](https://github.com/${REPO}-voice/releases/tag/${TAG}) into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/voice.md)). Distant terrain for the Distant Horizons mod: [\`${NAME}-distant.soul\`](https://github.com/${REPO}-distant/releases/tag/${TAG}) ([docs](https://github.com/${REPO}/blob/${TAG}/docs/distant.md)). The server in a browser tab: \`${NAME}-web.tar.gz\` (the web bundle; \`${NAME}-web.json\` is its manifest with the SHA-256 of every file; [docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md)). Checksums: SHA256SUMS (signed with Sigstore: SHA256SUMS.sigstore.json; build provenance: \`gh attestation verify <file> --repo ${REPO}\`). $signature"
+            # The builder app, with the archives this release has (job builder may have failed).
+            builders="" builder_signed=""
+            for f in dist/soulshale-builder-*.zip; do
+              [[ -e "$f" ]] && builders+="${builders:+, }\`${f#dist/}\`"
+            done
+            [[ "$SIGNED" == true ]] && builder_signed=", code-signed like \`soulshale.exe\`"
+            if [[ -n "$builders" ]]; then
+              echo
+              echo "**Soulshale Builder:** a small window app that builds any branch or commit of Soulshale (or of a fork) into a server folder, optionally with the Open Bukkit Layer; it fetches what the build needs by itself ([docs](https://github.com/${REPO}/blob/${TAG}/docs/builder.md)). Download the zip for your system ($builders), unpack it and start \`soulshale-builder\` (\`soulshale-builder.exe\` on Windows$builder_signed); on macOS first run \`xattr -d com.apple.quarantine soulshale-builder\` (or open it once with right-click > Open)."
+            fi
             # The version's section of CHANGELOG.md, without its heading.
             changes="$(awk -v v="## $VERSION" '$0 == v { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)"
             if [[ -n "${changes//[[:space:]]/}" ]]; then

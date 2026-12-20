@@ -640,8 +640,8 @@ artifact, so SHA256SUMS and the release are made from it and the notes say
 - Without the secrets (forks, or before they are set) the job only notes that, and the release
   is published unsigned; its notes say that `soulshale.exe` is not code-signed.
 - The same job signs `soulshale-builder.exe` of the [builder app](builder.md) (job `builder`,
-  artifact `builder-windows-x86_64`, not part of the release). A failure there leaves it
-  unsigned and does not stop the release.
+  artifact `builder-windows-x86_64`, released as `soulshale-builder-windows-x86_64.zip`). A
+  failure there does not stop the release; the unsigned builder is then left out of it.
 - With the secrets, any failure (login rejected, no certificate, signing or verification
   failed) fails the job and nothing is published: re-run the failed jobs of the workflow run
   (Actions, the run, "Re-run failed jobs"). A rejected login is retried with a code of a later
