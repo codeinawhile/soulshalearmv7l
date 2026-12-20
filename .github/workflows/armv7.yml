@@ -1,0 +1,15 @@
+name: armv7
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar cross
+        run: cargo install cross --git https://github.com/cross-rs/cross
+      - name: Compilar
+        run: cross build --release -p soulshale --target armv7-unknown-linux-musleabihf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soulshale-armv7
+          path: target/armv7-unknown-linux-musleabihf/release/soulshale
