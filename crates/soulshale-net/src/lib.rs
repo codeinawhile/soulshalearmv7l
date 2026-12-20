@@ -16,6 +16,7 @@ mod conn;
 mod connections;
 mod ending;
 pub mod handover;
+pub mod http;
 mod limits;
 mod outbound;
 mod oversized;
@@ -40,8 +41,8 @@ pub use auth::{
     off_io, properties_json, server_hash,
 };
 pub use config::{
-    HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo, StatusAnswer,
-    StatusHook, StatusRequest,
+    HttpHandoff, HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo,
+    StatusAnswer, StatusHook, StatusRequest,
 };
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;
@@ -864,20 +865,26 @@ fn start(
     guard: ConnectionGuard,
     tunnel: u32,
 ) {
-    let Some(http) = shared.config.http.clone() else {
+    // Read once: a connection keeps what it started with while handlers come and go.
+    let plugins = shared
+        .config
+        .http_plugins
+        .as_ref()
+        .filter(|p| p.wanted())
+        .cloned();
+    if shared.config.http.is_none() && plugins.is_none() {
         let (read, out) = open_tcp(shared, socket, addr, guard.slot());
         let conn = conn::Conn::tcp(Arc::clone(shared), addr, read, out, guard);
         conn.details.set_tunnel(tunnel);
         tokio::spawn(conn.run());
         return;
-    };
+    }
     let shared = Arc::clone(shared);
     tokio::spawn(async move {
         if starts_with_http(&socket, shared.config.status_timeout).await {
-            // Over the HTTP listener's own limits; the Java slot is free again.
-            drop(guard);
-            if let Ok(socket) = socket.into_std() {
-                let _ = http.try_send((socket, addr));
+            match plugins {
+                Some(plugins) => http::serve(shared, socket, addr, guard, plugins).await,
+                None => http::decline(&shared, socket, addr, Vec::new(), guard),
             }
             return;
         }

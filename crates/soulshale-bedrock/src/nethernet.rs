@@ -252,13 +252,19 @@ pub(crate) enum Incoming {
 }
 
 impl Incoming {
-    /// The next connection; `None` once the Java listener is gone.
-    async fn next(&mut self) -> Option<std::io::Result<(TcpStream, SocketAddr)>> {
+    /// The next connection with what was read of it already; `None` once the Java listener is
+    /// gone.
+    async fn next(&mut self) -> Option<std::io::Result<(TcpStream, SocketAddr, Vec<u8>)>> {
         match self {
-            Incoming::Listener(listener) => Some(listener.accept().await),
+            Incoming::Listener(listener) => Some(
+                listener
+                    .accept()
+                    .await
+                    .map(|(s, from)| (s, from, Vec::new())),
+            ),
             Incoming::Java(handed) => {
-                let (stream, from) = handed.recv().await?;
-                Some(TcpStream::from_std(stream).map(|s| (s, from)))
+                let (stream, from, read) = handed.recv().await?;
+                Some(TcpStream::from_std(stream).map(|s| (s, from, read)))
             }
         }
     }
@@ -279,7 +285,7 @@ pub(crate) async fn serve(
     );
     let mut retry = soulshale_net::accept_retry::AcceptRetry::default();
     while let Some(next) = incoming.next().await {
-        let (stream, from) = match next {
+        let (stream, from, read) = match next {
             Ok(v) => v,
             Err(e) => {
                 retry
@@ -298,9 +304,11 @@ pub(crate) async fn serve(
         let (shared, hub, socket) = (Arc::clone(&shared), Arc::clone(&hub), Arc::clone(&socket));
         tokio::spawn(async move {
             let _permit = permit;
-            let _ =
-                tokio::time::timeout(HTTP_TIMEOUT, request(stream, from, &shared, &hub, &socket))
-                    .await;
+            let _ = tokio::time::timeout(
+                HTTP_TIMEOUT,
+                request(stream, from, read, &shared, &hub, &socket),
+            )
+            .await;
         });
     }
 }
@@ -324,6 +332,7 @@ impl Response {
 async fn request(
     mut stream: TcpStream,
     from: SocketAddr,
+    read: Vec<u8>,
     shared: &Arc<Shared>,
     hub: &Arc<Hub>,
     socket: &Arc<UdpSocket>,
@@ -331,7 +340,8 @@ async fn request(
     let Ok(local) = stream.local_addr() else {
         return;
     };
-    let mut buf = Vec::with_capacity(2048);
+    let mut buf = read;
+    buf.reserve(2048);
     let Ok(Some(head_end)) =
         tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream, &mut buf)).await
     else {

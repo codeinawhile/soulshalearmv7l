@@ -95,8 +95,7 @@ impl Inner {
             }
         }
         self.events.remove_plugin(self, local);
-        self.packets.remove(local, None);
-        self.packets.remove_transactions(local, None);
+        self.packets.forget_plugin(local);
         self.tasks.drop_plugin(self, local);
         self.clicks.drop_plugin(local);
         self.services

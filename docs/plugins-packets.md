@@ -122,6 +122,26 @@ web page. Start their threads in `enable` and stop them in `disable`. From those
 Players reach such a service on its own port: document that it must be opened (and published
 in Docker, e.g. `-p 24454:24454/udp`).
 
+## HTTP on the game port
+
+A plugin can also answer plain HTTP requests on the Minecraft port itself, as Paper plugins do
+that serve their resource pack there (`soulshale.network` 1.5, `raw::network::subscribe_http`).
+While a handler is there, a connection that starts with `GET ` or `POST` has its head read (at
+most 8 KiB within the handshake timeout, else 431 or closed) and goes to the handlers in turn as
+a `REQUEST` event; without a handler the port does not look at the first bytes at all.
+
+- The handler answers `OK` to take the connection; any other status declines it. A connection
+  no handler takes goes to Bedrock's `NetherNet` signaling when Bedrock shares the port, else it
+  is closed.
+- `http_write` and `http_close` work from any thread, also during the `REQUEST` call (writes of a
+  handler that then declines are dropped). Writes are buffered up to 4 MiB per connection: then
+  `LIMIT`, and a `WRITABLE` event once half of it is sent; send large files in pieces.
+- Bytes after the head, a request body and further keep-alive requests come as `DATA`; `CLOSED`
+  is the last event. A connection is closed after 30 seconds without reading or writing.
+- Handlers run on network threads and may block. Taken connections count against the server's
+  connection limit and at most 8 per address; they stay open when the handler is removed (without
+  further events) and close when the plugin is unloaded.
+
 ## Anti-cheat checks
 
 Anti-cheat plugins ask the server instead of rebuilding its physics; none of this costs anything

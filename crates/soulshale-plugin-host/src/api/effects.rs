@@ -346,6 +346,10 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "send_transaction",
             "decode",
             "encode",
+            "subscribe_http",
+            "unsubscribe_http",
+            "http_write",
+            "http_close",
         ],
     ),
     (

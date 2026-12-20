@@ -70,6 +70,7 @@ pub mod handover;
 mod holders;
 mod host;
 mod hosting;
+mod http_bridge;
 mod hurt_props;
 mod inventories;
 mod items;
@@ -149,15 +150,16 @@ pub use trim::{StoredRun, TrimPorts};
 pub use world_hooks::WorldHooks;
 
 /// Loads the plugins of `dir/plugins` with the `plugins.*` settings, with the packet tap the
-/// network layer asks about every packet. `vanilla_jar` is where plugins get Mojang's server
-/// jar from. `prepared` runs when the Open Bukkit Layer and its Java runtime and the WebAssembly
-/// plugin layer are installed, before the plugins load; its result is returned with them.
+/// network layer asks about every packet and the plugins' HTTP handlers of the game port.
+/// `vanilla_jar` is where plugins get Mojang's server jar from. `prepared` runs when the Open
+/// Bukkit Layer and its Java runtime and the WebAssembly plugin layer are installed, before the
+/// plugins load; its result is returned with them.
 pub fn load<T>(
     dir: &std::path::Path,
     config: &Config,
     vanilla_jar: hosting::VanillaJar<'_>,
     prepared: impl FnOnce() -> T,
-) -> (PluginHost, Arc<soulshale_protocol::tap::PacketTap>, T) {
+) -> (PluginHost, NetHooks, T) {
     let rules = &config.server.plugins;
     let mut skip = Vec::new();
     if rules.enabled {
@@ -174,6 +176,7 @@ pub fn load<T>(
     }
     let prepared = prepared();
     let tap = Arc::new(soulshale_protocol::tap::PacketTap::new());
+    let http = Arc::new(soulshale_net::http::HttpPlugins::default());
     let host = PluginHost::load(
         &dir.join("plugins"),
         Settings {
@@ -186,6 +189,9 @@ pub fn load<T>(
             server_jar: hosting::server_jar(dir, vanilla_jar),
             packet_protocol: Some(soulshale_plugin_host::Protocol(Arc::new(
                 packet_bridge::TapProtocol(Arc::clone(&tap)),
+            ))),
+            http_port: Some(soulshale_plugin_host::http::HttpPortRef(Arc::new(
+                http_bridge::Port(Arc::clone(&http)),
             ))),
             data_registries: soulshale_data::dynamic_registries::WORLD
                 .iter()
@@ -202,7 +208,17 @@ pub fn load<T>(
         },
     );
     tap.install(Arc::new(packet_bridge::Bridge(host.downgrade())));
-    (host, tap, prepared)
+    http.install(Arc::new(http_bridge::Handlers(host.downgrade())));
+    (host, NetHooks { tap, http }, prepared)
+}
+
+/// Where the network meets the plugins: the packet tap and the HTTP handlers of the game port.
+#[derive(Debug)]
+pub struct NetHooks {
+    /// The packet tap the network asks about every packet.
+    pub tap: Arc<soulshale_protocol::tap::PacketTap>,
+    /// The plugins' HTTP handlers of the game port.
+    pub http: Arc<soulshale_net::http::HttpPlugins>,
 }
 
 /// Paper's `PlayerAdvancementCriterionGrantEvent` for a player's advancements: asks the

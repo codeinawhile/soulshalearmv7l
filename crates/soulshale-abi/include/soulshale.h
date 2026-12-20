@@ -325,6 +325,8 @@ typedef struct SoulPacketOut SoulPacketOut;
 typedef struct SoulPacketEvent SoulPacketEvent;
 typedef struct SoulTransactionSpec SoulTransactionSpec;
 typedef struct SoulTransactionEvent SoulTransactionEvent;
+typedef struct SoulHttpSpec SoulHttpSpec;
+typedef struct SoulHttpEvent SoulHttpEvent;
 typedef struct SoulGenWorld SoulGenWorld;
 typedef struct SoulGenStepMask SoulGenStepMask;
 typedef struct SoulGenChunk SoulGenChunk;
@@ -857,6 +859,11 @@ typedef SoulStatus (*SoulPacketTransactionFn)(void *state, uint32_t place, int32
  * A transaction handler: a client answered a transaction of the plugin.
  */
 typedef SoulStatus (*SoulTransactionFn)(void *user, SoulContext *ctx, const SoulTransactionEvent *event);
+
+/**
+ * Since 1.5. An HTTP handler of the game port; the event is valid for the call.
+ */
+typedef SoulStatus (*SoulHttpFn)(void *user, SoulContext *ctx, const SoulHttpEvent *event);
 
 /**
  * Creates the generator of one world; a null instance keeps the built-in generator (a
@@ -10365,6 +10372,57 @@ struct SoulTransactionEvent {
 };
 
 /**
+ * Since 1.5. An HTTP handler for `subscribe_http`.
+ */
+struct SoulHttpSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The handler. It runs on network threads, for many connections at once, with a
+     * context that owns no world; the events of one connection come one at a time and
+     * in order. It may block: other connections go on meanwhile.
+     */
+    SoulHttpFn run;
+    /**
+     * Frees `user` once the handler is removed and no call is running; no event
+     * follows.
+     */
+    SoulDropFn drop;
+    /**
+     * Passed to `run` and `drop`.
+     */
+    void *user;
+};
+
+/**
+ * Since 1.5. What an HTTP handler sees.
+ */
+struct SoulHttpEvent {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `http_event`.
+     */
+    uint32_t kind;
+    /**
+     * The connection, a number unique in this server run.
+     */
+    uint64_t connection;
+    /**
+     * The connection's remote address, as `PacketEvent::address`.
+     */
+    SoulStr address;
+    /**
+     * `http_event::REQUEST`: the head; `http_event::DATA`: the bytes; else empty.
+     */
+    SoulBytes data;
+};
+
+/**
  * The world a generator is created for.
  */
 struct SoulGenWorld {
@@ -14806,7 +14864,7 @@ struct SoulScheduler {
 /* Tier: common. */
 #define SOUL_NETWORK_NAME "soulshale.network"
 #define SOUL_NETWORK_MAJOR 1
-#define SOUL_NETWORK_MINOR 4
+#define SOUL_NETWORK_MINOR 5
 struct SoulNetwork {
     uint32_t size;
     uint16_t major;
@@ -14939,6 +14997,33 @@ struct SoulNetwork {
      * a value form, `status::INVALID_ARGUMENT` for a value that does not fit it.
      */
     SoulStatus (*encode)(SoulPluginId plugin, uint32_t state, uint32_t direction, int32_t id, SoulBytes value, uint32_t flags, const SoulByteSink *out);
+    /**
+     * Since 1.5. Adds a handler for HTTP requests on the game port (a plugin that serves
+     * its resource pack there); writes its handle. From then on the game port tells HTTP
+     * apart from Minecraft by the first bytes of a connection; without a handler it does
+     * not wait for them. A connection a handler took belongs to its plugin: it stays open
+     * when the handler is removed (without further events) and is closed when the plugin
+     * is unloaded.
+     */
+    SoulStatus (*subscribe_http)(SoulPluginId plugin, const SoulHttpSpec *spec, uint64_t *out);
+    /**
+     * Since 1.5. Removes an HTTP handler by its handle; calls that are running finish
+     * first.
+     */
+    SoulStatus (*unsubscribe_http)(SoulPluginId plugin, uint64_t handler);
+    /**
+     * Since 1.5. Writes bytes to a connection the plugin took (or is asked about in a
+     * `http_event::REQUEST` call), in call order, from any thread.
+     * `status::LIMIT` when `http_limits::MAX_BUFFERED` would be exceeded
+     * (`http_event::WRITABLE` follows), `status::NOT_FOUND` once it is closed or
+     * closing, `status::INVALID_ARGUMENT` for more than `MAX_BUFFERED` bytes at once.
+     */
+    SoulStatus (*http_write)(SoulPluginId plugin, uint64_t connection, SoulBytes data);
+    /**
+     * Since 1.5. Closes a connection the plugin took once what was written is sent.
+     * `status::NOT_FOUND` once it is closed or closing.
+     */
+    SoulStatus (*http_close)(SoulPluginId plugin, uint64_t connection);
 };
 
 /**
@@ -17781,6 +17866,21 @@ struct SoulServices {
 #define SOUL_NETWORK_LIMITS_MAX_PLUGIN_MESSAGE 32767u
 #define SOUL_NETWORK_LIMITS_MAX_CHANNELS 128u
 #define SOUL_NETWORK_LIMITS_MAX_PENDING_TRANSACTIONS 65536u
+
+/**
+ * Since 1.5. Kinds of `HttpEvent`.
+ */
+#define SOUL_HTTP_EVENT_REQUEST 0u
+#define SOUL_HTTP_EVENT_DATA 1u
+#define SOUL_HTTP_EVENT_WRITABLE 2u
+#define SOUL_HTTP_EVENT_CLOSED 3u
+
+/**
+ * Since 1.5. Limits of HTTP connections on the game port.
+ */
+#define SOUL_HTTP_LIMITS_MAX_HEAD 8192u
+#define SOUL_HTTP_LIMITS_MAX_BUFFERED 4194304u
+#define SOUL_HTTP_LIMITS_IDLE_SECONDS 30u
 
 /**
  * When a chunk populator runs (`PopulatorSpec::stage`).
