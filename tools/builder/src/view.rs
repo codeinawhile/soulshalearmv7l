@@ -130,6 +130,7 @@ fn progress_snapshot(app: &App) -> Progress {
         frac: p.frac,
         status: p.status.clone(),
         eta: p.eta,
+        eta_note: p.eta_note,
         log: Default::default(),
         outcome: Outcome::Running,
     }
@@ -238,6 +239,8 @@ fn building(app: &mut App, ui: &mut Ui, x: f32, y: f32, w: f32) -> f32 {
         FG,
     );
     let right = match p.eta {
+        // The note replaces the step count: both do not fit next to the title.
+        None if !p.eta_note.is_empty() => p.eta_note.to_owned(),
         None => format!("Step {} of {}", i + 1, STEPS.len()),
         Some(end) => format!("Step {} of {} · {}", i + 1, STEPS.len(), eta_text(end)),
     };

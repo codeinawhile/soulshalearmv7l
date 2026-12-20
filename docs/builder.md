@@ -45,6 +45,11 @@ workspace, so the server's builds and checks never compile its window toolkit.
    (`soulshale.bak.exe`) unless *Keep the previous version* is off. A failed or cancelled run
    leaves the folder as it was.
 
+   The time left comes from earlier builds: the app keeps the last five successful builds per
+   build type, clean ones and warm ones (most already compiled) apart, and uses their median.
+   Failed and cancelled runs are not counted. Without such a build the window says *First build*
+   instead of a time, as the speed of the machine is not known yet.
+
 When it is done, *Open folder* and *Start server* (in a terminal window of its own) are there.
 A failure says what went wrong and what to do, and *Copy log* puts the whole log into the
 clipboard. The choices are remembered for the next start.

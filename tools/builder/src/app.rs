@@ -29,8 +29,9 @@ pub struct Settings {
     pub profile: Profile,
     pub keep_backup: bool,
     pub details: bool,
-    /// Compile units of the last successful build per profile (for the progress bar).
-    pub units: HashMap<String, usize>,
+    /// The last successful builds per profile (for the time estimate); never failed or
+    /// cancelled ones.
+    pub builds: HashMap<String, Vec<crate::estimate::Record>>,
     /// The last successful build, in words.
     pub last: String,
     /// Git URL of the server's repository; empty for the official one.
@@ -57,7 +58,7 @@ impl Default for Settings {
             profile: Profile::Release,
             keep_backup: true,
             details: false,
-            units: HashMap::new(),
+            builds: HashMap::new(),
             last: String::new(),
             server_url: String::new(),
             layer_url: String::new(),
@@ -83,6 +84,8 @@ pub struct Run {
     pub progress: Shared<Progress>,
     pub cancel: Arc<AtomicBool>,
     pub job: Job,
+    /// The finished run was taken into the settings.
+    pub noted: bool,
 }
 
 /// What the window shows.
@@ -301,12 +304,12 @@ impl App {
             profile: self.s.profile,
             layer: self.s.layer.then_some(self.s.layer_source),
             keep_backup: self.s.keep_backup,
-            units_hint: self
+            history: self
                 .s
-                .units
+                .builds
                 .get(self.s.profile.label())
-                .copied()
-                .unwrap_or(0),
+                .cloned()
+                .unwrap_or_default(),
         };
         let progress: Shared<Progress> = Arc::default();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -317,6 +320,7 @@ impl App {
             progress,
             cancel,
             job,
+            noted: false,
         });
         self.popup = false;
         self.more = false;
@@ -324,14 +328,17 @@ impl App {
 
     /// Remembers what a finished run tells for the next one.
     fn note_finished(&mut self) {
-        let Some(run) = &self.run else { return };
-        if let Outcome::Done(sum) = get_outcome(&run.progress)
-            && sum.units > 0
-            && self.s.units.get(run.job.profile.label()) != Some(&sum.units)
-        {
-            self.s
-                .units
-                .insert(run.job.profile.label().to_owned(), sum.units);
+        let Some(run) = &mut self.run else { return };
+        if run.noted {
+            return;
+        }
+        // Failed and cancelled runs say nothing about how long a build takes.
+        if let Outcome::Done(sum) = get_outcome(&run.progress) {
+            run.noted = true;
+            if let Some(rec) = sum.record {
+                let builds = self.s.builds.entry(run.job.profile.label().to_owned());
+                crate::estimate::push(builds.or_default(), rec);
+            }
             let rev = if run.job.commit.is_empty() {
                 run.job.branch.clone()
             } else {
