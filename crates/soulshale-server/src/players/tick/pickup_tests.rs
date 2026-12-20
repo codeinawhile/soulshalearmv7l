@@ -72,10 +72,18 @@ fn packet(item_id: i32, player_id: i32, amount: i32) -> Vec<u8> {
 fn collect(level: &mut Level, tracker: &ChunkTracker, hooks: Option<&(dyn GameHooks + Send)>) {
     let mut players = level.entities.lend_players();
     let mut lists = TickLists::default();
-    for (id, player) in players.iter_mut() {
+    let ids: Vec<EntityId> = players.iter().map(|(id, _)| id).collect();
+    for (row, id) in (0..).zip(ids) {
         let entity = level.entities.store.get(id).unwrap();
         let (uuid, reach) = (entity.uuid(), entity.aabb());
-        pick_up_items(hooks, level, player, (id, uuid), &reach, &mut lists);
+        pick_up_items(
+            hooks,
+            level,
+            (&mut players, row),
+            (id, uuid),
+            &reach,
+            &mut lists,
+        );
     }
     level.entities.restore_players(players);
     for take in lists.taken {
@@ -252,4 +260,58 @@ fn check_pickup(profile: Profile) {
     for sink in sinks {
         assert_eq!(*sink.0.lock().unwrap(), expected, "{profile}");
     }
+}
+
+/// A pickup handler that removes the item and gives the player its stack itself (a plugin
+/// with its own pickup): the item is gone and the player holds the stack once, not twice.
+#[test]
+fn pickup_handler_that_takes_the_item_itself_gets_it_once() {
+    struct TakeItself;
+    impl GameHooks for TakeItself {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityPickupItem
+        }
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            let item = entities.store.by_uuid(event.other).unwrap();
+            let stack = entities.item(item).unwrap().stack.clone();
+            assert!(entities.remove_by_plugin(item));
+            let player = entities.player_by_uuid(event.entity).unwrap();
+            entities.player_mut(player).unwrap().inventory.items[0] = stack;
+        }
+    }
+
+    let mut level = Level::new(
+        crate::anti_xray::tests::flat_chunks(),
+        LevelSettings::default(),
+        Arc::new(Behaviours::vanilla()),
+        Arc::new(NetworkIds::new()),
+        0,
+    );
+    let pos = Vec3::new(0.5, -60.0, 0.5);
+    let logs = |count| ItemStack::new(OAK_LOG.0, count);
+    let player = level.entities.spawn_player_as(
+        NetworkId(1),
+        1,
+        pos,
+        Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    let item = level.entities.spawn_item(
+        NetworkId(2),
+        99,
+        pos,
+        Vec3::ZERO,
+        0.0,
+        ItemData::new(logs(6), 0, None, 0),
+    );
+    let tracker = ChunkTracker::new(TrackerSettings::new(
+        4,
+        100,
+        &WorldRules::for_profile(Profile::Vanilla).tracking,
+    ));
+    collect(&mut level, &tracker, Some(&TakeItself));
+    assert!(level.entities.item(item).is_none());
+    let inventory = &level.entities.player(player).unwrap().inventory;
+    let held: i32 = inventory.items.iter().map(|s| s.count).sum();
+    assert_eq!((inventory.items[0].clone(), held), (logs(6), 6));
 }

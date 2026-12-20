@@ -29,7 +29,7 @@ use soulshale_protocol::packets::play::clientbound::{
 };
 use soulshale_protocol::text::{Component, style};
 use soulshale_storage::player_data::{JsonFile, MenuReturn, PlayerData as SavedPlayer};
-use soulshale_world::entity::{EntityFlags, EntityId};
+use soulshale_world::entity::{Dense, EntityFlags, EntityId};
 
 impl WorldPlayers {
     /// `ServerGamePacketListenerImpl.tick` and `ServerPlayer.doTick` for blocks and items: the
@@ -64,7 +64,14 @@ impl WorldPlayers {
             protection,
             hide_items,
         };
-        for (id, player) in players.iter_mut() {
+        for index in 0..players.len() {
+            let Ok(row) = u32::try_from(index) else {
+                break;
+            };
+            let (ids, rows) = players.rows_mut();
+            let (Some(&id), Some(player)) = (ids.get(index), rows.get_mut(index)) else {
+                break;
+            };
             let sink = &player.connection.sink;
             // A player the server moves itself (a test player without a client) has no
             // connection tick that acknowledges.
@@ -115,12 +122,16 @@ impl WorldPlayers {
             }
             touch(
                 level,
-                player,
+                (&mut players, row),
                 (id, uuid, aabb),
                 global,
                 ctx.gear_hooks,
                 &mut lists,
             );
+            // The pickup event put the players back into the level for its handlers.
+            let Some(player) = players.get_mut(row) else {
+                continue;
+            };
             tick_inventory(&ctx, level, player, &me);
         }
         level.entities.restore_players(players);
@@ -149,9 +160,14 @@ impl WorldPlayers {
         let hooks = level.hooks().cloned();
         let mut lists = TickLists::default();
         let mut players = level.entities.lend_players();
-        if let Some(player) = players.get_mut(row) {
-            touch(level, player, picker, global, hooks.as_deref(), &mut lists);
-        }
+        touch(
+            level,
+            (&mut players, row),
+            picker,
+            global,
+            hooks.as_deref(),
+            &mut lists,
+        );
         level.entities.restore_players(players);
         if !lists.taken.is_empty()
             || !lists.taken_orbs.is_empty()
@@ -1024,18 +1040,24 @@ fn equipment_updates(
 #[inline]
 fn touch(
     level: &mut Level,
-    player: &mut PlayerData,
+    (players, row): (&mut Dense<PlayerData>, u32),
     (id, uuid, aabb): (EntityId, u128, Aabb),
     global: &Global,
     gear_hooks: Option<&(dyn GameHooks + Send)>,
     lists: &mut TickLists,
 ) {
+    let Some(player) = players.get_mut(row) else {
+        return;
+    };
     if player.unseen() || player.survival.is_dead_or_dying() {
         return;
     }
     let own = player.survival.touch_box(aabb);
     let reach = soulshale_game::mob::player_touch_area(&level.entities, id, own);
-    pick_up_items(gear_hooks, level, player, (id, uuid), &reach, lists);
+    pick_up_items(gear_hooks, level, (players, row), (id, uuid), &reach, lists);
+    let Some(player) = players.get_mut(row) else {
+        return;
+    };
     touch_orb(
         level,
         id,
@@ -1053,7 +1075,7 @@ fn touch(
 fn pick_up_items(
     gear_hooks: Option<&(dyn GameHooks + Send)>,
     level: &mut Level,
-    player: &mut PlayerData,
+    (players, row): (&mut Dense<PlayerData>, u32),
     (id, uuid): (EntityId, u128),
     reach: &Aabb,
     lists: &mut TickLists,
@@ -1065,58 +1087,35 @@ fn pick_up_items(
             near.push(e);
         }
     });
-    let infinite = player.game_mode == GameMode::Creative;
     let slot_hooks = gear_hooks
         .map(|h| h as &dyn GameHooks)
         .filter(|h| h.wants(soulshale_game::hooks::EventKind::InventorySlotChange));
-    // `AbstractArrow.playerTouch`: arrows and tridents in the ground.
-    let taken_arrows = &mut lists.taken_projectiles;
-    soulshale_game::mob::arrow_pickup_take(level, reach, player, id, taken_arrows);
+    let pickup_hooks =
+        gear_hooks.filter(|h| h.wants(soulshale_game::hooks::EventKind::EntityPickupItem));
+    if let Some(player) = players.get_mut(row) {
+        // `AbstractArrow.playerTouch`: arrows and tridents in the ground.
+        let taken_arrows = &mut lists.taken_projectiles;
+        soulshale_game::mob::arrow_pickup_take(level, reach, player, id, taken_arrows);
+    }
     for item_id in near {
-        let Some(item) = level.entities.item(item_id) else {
-            continue;
-        };
-        let target_ok = item.target.is_none_or(|t| t == uuid);
-        if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
-            continue;
-        }
-        // Bukkit's `EntityPickupItemEvent` with what fits: cancelled, the item
-        // stays. The handlers read the world (the item entity) and the player's
-        // inventory.
-        if let Some(hooks) = gear_hooks
-            && hooks.wants(soulshale_game::hooks::EventKind::EntityPickupItem)
+        // Bukkit's `EntityPickupItemEvent` with what fits: cancelled, the item stays.
+        if let Some(hooks) = pickup_hooks
+            && pickup_cancelled(hooks, level, (players, row), uuid, item_id)
         {
-            let room = if infinite {
-                item.stack.count
-            } else {
-                player.inventory.room_for(&item.stack)
-            };
-            let snbt = soulshale_game::hooks::item_snbt(&item.stack);
-            let world = soulshale_game::hooks::HookWorld {
-                player: Some((uuid, &player.inventory)),
-                attributes: None,
-                ..soulshale_game::hooks::HookWorld::of(level)
-            };
-            if room > 0
-                && let Some(item_uuid) = level.entities.store.get(item_id).map(|e| e.uuid())
-                && soulshale_game::player::player_event(
-                    hooks,
-                    world,
-                    soulshale_game::hooks::EventKind::EntityPickupItem,
-                    uuid,
-                    |e| {
-                        e.other = item_uuid;
-                        names::entity_type::ITEM.clone_into(&mut e.other_type);
-                        e.item = snbt;
-                        e.value = i64::from(room);
-                    },
-                )
-                .is_some_and(|e| e.cancelled)
-            {
-                continue;
-            }
+            continue;
         }
-        let Some(item) = level.entities.item_mut(item_id) else {
+        // Its handlers may have changed the player and the item: both are read again.
+        let Some(player) = players.get_mut(row) else {
+            return;
+        };
+        if player.unseen() || player.survival.is_dead_or_dying() {
+            return;
+        }
+        let Some(item) = level
+            .entities
+            .item_mut(item_id)
+            .filter(|item| pickable(item, uuid))
+        else {
             continue;
         };
         if let Some(pickup) = item.pick_up(
@@ -1135,6 +1134,57 @@ fn pick_up_items(
             }
         }
     }
+}
+
+/// Whether the player `uuid` may take `item` now (`ItemEntity.playerTouch`).
+fn pickable(item: &soulshale_game::item_entity::ItemData, uuid: u128) -> bool {
+    item.pickup_delay == 0 && !item.stack.is_empty() && item.target.is_none_or(|t| t == uuid)
+}
+
+/// Bukkit's `EntityPickupItemEvent` of the player at `row` and `item`, when the item is
+/// pickable and some of it fits: whether a handler cancelled it. The players go back into the
+/// level and its entities are lent to the handlers, so they change the item, the player and
+/// its inventory at once, as on Paper; the caller reads both again afterwards.
+fn pickup_cancelled(
+    hooks: &(dyn GameHooks + Send),
+    level: &mut Level,
+    (players, row): (&mut Dense<PlayerData>, u32),
+    uuid: u128,
+    item: EntityId,
+) -> bool {
+    let (Some(player), Some(data), Some(entity)) = (
+        players.get(row),
+        level.entities.item(item),
+        level.entities.store.get(item),
+    ) else {
+        return false;
+    };
+    if !pickable(data, uuid) {
+        return false;
+    }
+    let room = if player.game_mode == GameMode::Creative {
+        data.stack.count
+    } else {
+        player.inventory.room_for(&data.stack)
+    };
+    if room <= 0 {
+        return false;
+    }
+    let mut event = soulshale_game::hooks::Event {
+        entity: uuid,
+        entity_type: names::entity_type::PLAYER.to_owned(),
+        other: entity.uuid(),
+        other_type: names::entity_type::ITEM.to_owned(),
+        item: soulshale_game::hooks::item_snbt(&data.stack),
+        value: i64::from(room),
+        ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::EntityPickupItem)
+    };
+    level.entities.restore_players(std::mem::take(players));
+    let mut entities = level.lend_entities();
+    hooks.event_entities(Some(level), &mut entities, &mut event);
+    level.return_entities(entities);
+    *players = level.entities.lend_players();
+    event.cancelled
 }
 
 /// `Inventory.tick` of maps and lodestone compasses and the map updates, then the open
