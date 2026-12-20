@@ -184,6 +184,11 @@ impl Owned for LevelView<'_> {
         stamp(self, self.stacks, take)
     }
 
+    fn destroyed(&self, state: soulshale_abi::BlockState) -> Option<soulshale_abi::BlockState> {
+        let state = crate::blocks::plugin_state(state)?;
+        Some(u32::from(state.fluid_state().block_state().0))
+    }
+
     fn new_uuid(&self) -> Option<soulshale_abi::Uuid> {
         let seeds = crate::seeds_of(self);
         Some(soulshale_abi::Uuid::from_u128(

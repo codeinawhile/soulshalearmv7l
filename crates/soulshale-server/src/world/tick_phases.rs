@@ -73,7 +73,7 @@ impl ServerWorld {
     /// make (they need the world's ports) apply here with the whole world
     /// (`docs/architecture/plugin-world-access.md`).
     pub(super) fn plugin_phase_end(&mut self, ctx: &TickContext<'_>) {
-        if ctx.global.plugin.plugins.plugins().is_empty() {
+        if !self.level.plugin_phase_due() {
             return;
         }
         let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {

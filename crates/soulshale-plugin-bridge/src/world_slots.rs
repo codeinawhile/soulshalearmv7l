@@ -22,6 +22,9 @@ pub struct WorldSlot {
     /// Set while the world's apply points have work: the level checks it after each step
     /// ([`soulshale_game::level::Level::plugin_safe_point`]).
     due: Arc<AtomicBool>,
+    /// Set while writes wait for the whole world (the next phase boundary): the world checks it
+    /// at its phase boundaries ([`soulshale_game::level::Level::plugin_phase_due`]).
+    phase: Arc<AtomicBool>,
 }
 
 impl WorldSlot {
@@ -31,6 +34,7 @@ impl WorldSlot {
             generation,
             writes: WriteBehind::new(Arc::clone(&due)),
             due,
+            phase: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -39,15 +43,24 @@ impl WorldSlot {
         &self.due
     }
 
+    /// The flag the world checks at its phase boundaries.
+    pub fn phase(&self) -> &Arc<AtomicBool> {
+        &self.phase
+    }
+
     /// An apply point of the world: `world` is the world, writable; `whole` when it is the
     /// whole world with its ports (a phase boundary), not only the level of a step; `held` an
     /// entity the step still holds out of the world (its writes wait).
     pub fn safe_point(&self, world: &mut dyn World, whole: bool, held: Option<u128>) {
-        // Writes a step's level could not make wait for the whole world without the flag.
-        if !self.due.swap(false, Ordering::Relaxed) && !(whole && self.writes.is_pending()) {
+        let due = self.due.swap(false, Ordering::Relaxed);
+        if !due && !(whole && self.phase.swap(false, Ordering::Relaxed)) {
             return;
         }
         self.writes.apply(world, whole, held);
+        // Writes the world could not make here wait for its next phase boundary.
+        if self.writes.is_pending() {
+            self.phase.store(true, Ordering::Relaxed);
+        }
     }
 }
 

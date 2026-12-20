@@ -285,6 +285,11 @@ pub trait Owned {
     fn new_uuid(&self) -> Option<Uuid> {
         None
     }
+    /// The state a block of state `state` becomes when it is destroyed (the fluid it holds, as
+    /// a block); `None` when this world queues no destroy.
+    fn destroyed(&self, _state: abi::BlockState) -> Option<abi::BlockState> {
+        None
+    }
 }
 
 macro_rules! super_traits {

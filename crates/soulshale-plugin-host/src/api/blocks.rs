@@ -38,13 +38,7 @@ pub(crate) fn set_or_queue(
         |w| BlocksWrite::set(w, world, pos, state, mode),
         |_, w| {
             let aspect = Aspect::block(pos);
-            let queued = w.write_behind().and_then(|b| {
-                b.seen(&aspect, |seen| match seen {
-                    Seen::Block(state) => Some(*state),
-                    _ => None,
-                })
-            });
-            let now = match queued.flatten() {
+            let now = match queued_state(w, &aspect) {
                 Some(state) => state,
                 None => BlocksRead::get(w, world, pos)?,
             };
@@ -62,4 +56,58 @@ pub(crate) fn set_or_queue(
         },
     )?;
     Ok(changed)
+}
+
+/// `blocks.destroy`. On a view that queues it ([`super::write_behind`]), the block answers at
+/// once whether it changes: whether the state it has after the writes queued before differs
+/// from the fluid it becomes (air does not change). It takes the block: the write applies only
+/// while the block is as it was.
+pub(crate) fn destroy_or_queue(
+    raw: Ctx,
+    world: WorldHandle,
+    pos: BlockPos,
+    tool: ItemStack,
+    breaker: Uuid,
+    flags: u32,
+) -> super::Result<bool> {
+    use super::write_behind::{Aspect, QueuedWrite, Seen, Take};
+    let mut changed = false;
+    super::write_or_queue(
+        raw,
+        super::Subject::Block(world, pos),
+        |w| BlocksWrite::destroy(w, world, pos, tool, breaker, flags),
+        |args, w| {
+            let aspect = Aspect::block(pos);
+            let now = match queued_state(w, &aspect) {
+                Some(state) => state,
+                None => BlocksRead::get(w, world, pos)?,
+            };
+            let after = w.destroyed(now).ok_or_else(super::Error::wrong_owner)?;
+            let tool = args.stack(tool)?;
+            let write: QueuedWrite = Box::new(move |w: &mut dyn super::World| {
+                BlocksWrite::destroy(w, world, pos, tool.handle(), breaker, flags).map(drop)
+            });
+            let queued = (
+                Some(Take::Block(world, pos)),
+                vec![(aspect, Seen::Block(after))],
+                write,
+            );
+            Ok((after != now, queued))
+        },
+        |answer| {
+            changed = answer;
+            Ok(())
+        },
+    )?;
+    Ok(changed)
+}
+
+/// The state a queued write gives the block of `aspect`, if one does.
+fn queued_state(w: &dyn super::World, aspect: &super::write_behind::Aspect) -> Option<BlockState> {
+    w.write_behind()?
+        .seen(aspect, |seen| match seen {
+            super::write_behind::Seen::Block(state) => Some(*state),
+            _ => None,
+        })
+        .flatten()
 }

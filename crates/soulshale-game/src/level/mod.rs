@@ -206,6 +206,7 @@ impl Level {
     pub fn set_hooks(&mut self, hooks: Arc<dyn crate::hooks::GameHooks + Send>) {
         self.entities.set_hooks(Arc::clone(&hooks));
         self.safe_point_due = hooks.safe_point_flag();
+        self.phase_due = hooks.phase_flag();
         self.hooks = Some(hooks);
     }
 
@@ -236,6 +237,17 @@ impl Level {
         self.safe_point_due
             .as_ref()
             .is_some_and(|due| due.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Whether the world's phase boundary has plugin work: writes of its steps, or writes that
+    /// wait for the whole world. Without plugins one branch.
+    #[inline]
+    pub fn plugin_phase_due(&self) -> bool {
+        self.plugin_safe_point_due()
+            || self
+                .phase_due
+                .as_ref()
+                .is_some_and(|due| due.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The plugin hooks when a plugin listens to `kind` ([`crate::hooks::EventKind`]): without
@@ -371,6 +383,7 @@ impl Level {
             loot_access: None,
             hooks: None,
             safe_point_due: None,
+            phase_due: None,
             plugin_writes: 0,
             poi_changes: Vec::new(),
         };

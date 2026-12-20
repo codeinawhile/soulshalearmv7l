@@ -305,6 +305,9 @@ pub struct Level {
     /// Set while plugin writes wait for this world's next apply point
     /// ([`Level::plugin_safe_point`]); `None` without plugins.
     pub(crate) safe_point_due: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Set while plugin writes wait for this world's next phase boundary
+    /// ([`Level::plugin_phase_due`]); `None` without plugins.
+    pub(crate) phase_due: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// How many writes plugins made to this level through a hook site's lent level
     /// ([`crate::hooks::LentLevel`]): the site compares it around the event to know whether
     /// the world changed under its running action. Only the plugin write path bumps it.

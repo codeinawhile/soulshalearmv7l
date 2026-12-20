@@ -66,6 +66,10 @@ impl GameHooks for WorldHooks {
         Some(Arc::clone(self.slot.due()))
     }
 
+    fn phase_flag(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {
+        Some(Arc::clone(self.slot.phase()))
+    }
+
     fn safe_point(&self, level: &mut Level, held: Option<u128>) {
         let hooks = self.hooks();
         let mut lent = LentLevel {
