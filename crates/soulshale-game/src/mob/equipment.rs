@@ -563,8 +563,16 @@ pub fn pick_up_items(
                 value: i64::from(data.stack.count),
                 ..crate::hooks::Event::new(crate::hooks::EventKind::EntityPickupItem)
             };
-            hooks.event(crate::hooks::HookWorld::split(t.level, t.ents), &mut ev);
+            hooks.event_entities(Some(t.level), t.ents, &mut ev);
             if ev.cancelled {
+                continue;
+            }
+            // The handlers write the entities at once: a mob they removed picks up nothing
+            // more, and an item they removed or emptied is not taken.
+            if t.mob_ref().removed {
+                break;
+            }
+            if t.ents.item(id).is_none_or(|d| d.stack.is_empty()) {
                 continue;
             }
         }
@@ -572,7 +580,9 @@ pub fn pick_up_items(
             f(t, id);
             continue;
         }
-        let stack = data.stack.clone();
+        let Some(stack) = t.ents.item(id).map(|d| d.stack.clone()) else {
+            continue;
+        };
         let equipped = equip_item_if_possible(t, &stack, rules);
         if equipped.is_empty() {
             continue;

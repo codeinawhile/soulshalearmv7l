@@ -147,8 +147,16 @@ fn tick(level: &mut Level, state: BlockState, pos: BlockPos) {
             item: crate::hooks::item_snbt(&stack),
             ..crate::hooks::Event::new(crate::hooks::EventKind::BlockDispense)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        let writes = level.plugin_writes();
+        hooks.event_level(&mut crate::hooks::LentLevel::with_entities(level), &mut ev);
         if ev.cancelled {
+            return;
+        }
+        // Handlers that wrote the world: the dispenser must still hold the stack it read,
+        // else nothing goes out this time (no stale copy is dispensed).
+        if writes != level.plugin_writes()
+            && (level.block(pos) != state || container.get(level, slot) != stack)
+        {
             return;
         }
         // Bukkit: a plugin's replacement is dispensed by its own behaviour instead and the
