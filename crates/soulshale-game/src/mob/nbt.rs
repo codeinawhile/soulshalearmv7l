@@ -891,7 +891,8 @@ pub fn apply_boat(b: &mut crate::state::vehicle::BoatData, tag: &Compound) {
     }
 }
 
-/// `ContainerEntity.addChestVehicleSaveData`: the loot table, or the items.
+/// `ContainerEntity.addChestVehicleSaveData`: the loot table with the stacks next to it (like
+/// Paper, see `chest_loot::load`), or the items.
 fn save_chest_vehicle(
     items: &[crate::item::ItemStack],
     loot_table: Option<&(String, i64)>,
@@ -903,6 +904,7 @@ fn save_chest_vehicle(
             if *seed != 0 {
                 out.insert("LootTableSeed", *seed);
             }
+            crate::block::container::save_items(items, out);
         }
         None => crate::block::container::save_items_always(items, out),
     }
@@ -913,12 +915,13 @@ fn load_chest_vehicle(
     tag: &Compound,
     items: &mut [crate::item::ItemStack],
 ) -> Option<(String, i64)> {
-    if let Some(Tag::String(table)) = tag.get("LootTable") {
-        let seed = tag.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
-        return Some((table.clone(), seed));
-    }
+    // The stacks also next to a table, like Paper (`chest_loot::load`).
     crate::block::container::load_items(tag, items);
-    None
+    let Some(Tag::String(table)) = tag.get("LootTable") else {
+        return None;
+    };
+    let seed = tag.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
+    Some((table.clone(), seed))
 }
 
 /// A minecart as entity NBT (`AbstractMinecart.addAdditionalSaveData` and the kinds').

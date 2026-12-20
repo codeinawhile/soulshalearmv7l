@@ -47,9 +47,10 @@ p0-p0x value level.dat/Data/Time
 * only * */Entities[U]/Pose/*
 * len */attributes
 * only * */attributes[*
-# Paper writes empty Items/Inventory lists and the experience orb Value as an int.
-p0-p0x,p0x-p0xp only * */Entities[U]/Items
-p0-p0x,p0x-p0xp only * */block_entities[P]/Items
+# Paper writes empty Items lists (only empty ones: a missing filled list is lost contents) and
+# the experience orb Value as an int.
+p0-p0x,p0x-p0xp only * empty */Entities[U]/Items
+p0-p0x,p0x-p0xp only * empty */block_entities[P]/Items
 p0-p0x,p0x-p0xp type */Entities[U]/Value
 # Paper and Spigot add their keys again on entities Soulshale saved (it keeps those it read).
 p0x-p0xp,s0x-s0xs only B */Entities[U]/Bukkit.updateLevel
