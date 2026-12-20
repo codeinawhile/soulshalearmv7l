@@ -177,9 +177,12 @@ pub(super) fn player_data(
             .journal()
             .cloned()
             .ok_or_else(|| StartError::Io("missing journal".into()))?;
-        std::sync::Arc::new(soulshale_storage::player_data::PlayerFiles::journaled(
-            level_dir, j,
-        )) as std::sync::Arc<dyn soulshale_storage::player_data::PlayerRecordStore>
+        let files = soulshale_storage::player_data::PlayerFiles::journaled(level_dir, j);
+        files
+            .create_data_dir()
+            .map_err(|e| StartError::Io(format!("cannot create the player data folder: {e}")))?;
+        std::sync::Arc::new(files)
+            as std::sync::Arc<dyn soulshale_storage::player_data::PlayerRecordStore>
     } else {
         provider
             .open(&world)
