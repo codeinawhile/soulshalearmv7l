@@ -1206,7 +1206,8 @@ impl Level {
         }
     }
 
-    /// Fires `CHUNK_LOAD` for chunks that became live (`flags` 1: generated now).
+    /// Fires `CHUNK_LOAD` for chunks that became live (`flags` 1: generated now); the
+    /// handlers write the chunks' plugin data at once.
     pub(super) fn finish_promotions(&mut self, chunks: &mut Vec<ChunkPos>) {
         if !self.prepared_chunks.is_empty() {
             std::mem::swap(chunks, &mut self.prepared_chunks);
@@ -1221,7 +1222,8 @@ impl Level {
                 flags: u32::from(self.chunks.generated_now(chunk)),
                 ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkLoad)
             };
-            hooks.event(crate::hooks::HookWorld::of(self), &mut ev);
+            // Handlers may set the chunk's plugin data at once (`Chunk.getPersistentDataContainer`).
+            hooks.event_level(&mut crate::hooks::LentLevel::plugin_data(self), &mut ev);
         }
     }
 
