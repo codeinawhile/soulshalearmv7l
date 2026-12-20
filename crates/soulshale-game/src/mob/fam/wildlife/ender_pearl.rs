@@ -5,8 +5,9 @@
 //! (`ender_pearls_vanish_on_death`) and leaves the world with its owner (stored in the
 //! player's data).
 //!
-//! Kind specific data: `ints[0]` is `ticketTimer`, `ints[1]` is 1 while the owner is a player
-//! of the server (in any world).
+//! Kind specific data: `ints[0]` is `ticketTimer`, `ints[1]` is 1 once the owner was found as
+//! a player of the server (in any world). It is not saved: a pearl loaded with its chunk finds
+//! its owner again (`findOwnerIncludingDeadPlayer`).
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -165,10 +166,17 @@ fn owner(t: &mut MissileTick<'_, '_>) -> Owner {
         return Owner::Entity(id);
     }
     if player {
-        Owner::Away(uuid)
-    } else {
-        Owner::None
+        return Owner::Away(uuid);
     }
+    // `getEntityInAnyDimension`: a player of another world, also for a pearl that does not
+    // know it yet (loaded with its chunk, where the flag is not saved); the reference keeps it.
+    if t.ents.elsewhere.find(uuid).is_some() {
+        if let Some(d) = t.data() {
+            d.ints[1] = 1;
+        }
+        return Owner::Away(uuid);
+    }
+    Owner::None
 }
 
 /// `Projectile.onHit` of a pearl: `onHitEntity` (a damage-free hit), the block's reaction,
@@ -551,4 +559,83 @@ pub fn spawn_saved(
         soulshale_base::math::floor(pos.x) >> 4,
         soulshale_base::math::floor(pos.z) >> 4,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::presence::{PlayersElsewhere, RemotePlayer};
+
+    const OWNER: u128 = 0x0123;
+
+    struct Away;
+
+    impl PlayersElsewhere for Away {
+        fn find(&self, uuid: u128) -> Option<RemotePlayer> {
+            (uuid == OWNER).then_some(RemotePlayer {
+                eye: Vec3::new(100.0, 71.62, 100.0),
+                pos: Vec3::new(100.0, 70.0, 100.0),
+                rot: (0.0, 0.0),
+                alive: true,
+                spectator: false,
+                world: 1,
+                velocity: Vec3::ZERO,
+                fall_flying: false,
+                rocket_hand: Vec3::ZERO,
+                network_id: 1,
+                lives: 0,
+            })
+        }
+    }
+
+    /// One pearl tick; whether it renewed its ender pearl ticket and its player flag after.
+    fn tick_pearl(level: &mut crate::state::Level, pearl: EntityId) -> (bool, i32) {
+        let ticket = crate::level::mob_env::with_mob_env(level, |level, ents, env, cx| {
+            missile::tick(level, ents, env, cx, pearl);
+            cx.travel
+                .iter()
+                .any(|r| matches!(r, TravelRequest::PearlTicket(_)))
+        });
+        (
+            ticket,
+            level.entities.missile(pearl).map_or(-1, |d| d.ints[1]),
+        )
+    }
+
+    /// A pearl loaded with its chunk has no player flag (`ints[1]` is not saved). Its owner
+    /// online in another world is still its owner (`findOwnerIncludingDeadPlayer` looks in
+    /// every dimension): the pearl keeps its chunks loaded for it.
+    #[test]
+    fn loaded_pearl_finds_its_owner_in_another_world() {
+        let spawn = |level: &mut crate::state::Level| {
+            let mut d = MissileData::new(MissileKind::EnderPearl);
+            d.owner_uuid = Some(OWNER);
+            let network_ids = std::sync::Arc::clone(level.network_ids_arc());
+            missile::spawn(
+                &mut level.entities,
+                &network_ids,
+                7,
+                Vec3::new(0.5, -50.0, 0.5),
+                Vec3::ZERO,
+                Rotation::default(),
+                d,
+            )
+        };
+        let mut level = crate::level::tests::flat_level();
+        let pearl = spawn(&mut level);
+        assert_eq!(
+            tick_pearl(&mut level, pearl),
+            (false, 0),
+            "an owner nowhere"
+        );
+
+        let mut level = crate::level::tests::flat_level();
+        level.entities.elsewhere = crate::presence::Elsewhere(Some(std::sync::Arc::new(Away)));
+        let pearl = spawn(&mut level);
+        assert_eq!(
+            tick_pearl(&mut level, pearl),
+            (true, 1),
+            "an owner elsewhere"
+        );
+    }
 }
