@@ -289,7 +289,7 @@ impl Chunks {
                 .get_or_insert_with(|| {
                     soulshale_handover::PollingWait::for_jobs(
                         soulshale_handover::Wait::ChunkLoad,
-                        super::jobs_key(&*self.slots.executor),
+                        super::jobs_key(&self.slots),
                     )
                 })
                 .serve();

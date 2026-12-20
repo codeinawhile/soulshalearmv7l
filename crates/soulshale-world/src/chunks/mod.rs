@@ -167,11 +167,12 @@ pub trait Executor: Send + Sync {
     }
 }
 
-/// The key of the chunk jobs of the world whose jobs run on `executor`
-/// ([`soulshale_handover::as_job`]): a synchronous load of the world declines only the calls of
-/// the generator code in these jobs; generator code of other worlds' jobs waits for it.
-pub(crate) fn jobs_key(executor: &dyn Executor) -> u64 {
-    u64::try_from(std::ptr::from_ref(executor).cast::<()>().addr()).unwrap_or(u64::MAX)
+/// The key of the chunk jobs of the world with these slots ([`soulshale_handover::as_job`]):
+/// a synchronous load of the world declines only the calls of the generator code in these jobs;
+/// generator code of other worlds' jobs waits for it. The address of the world's record store,
+/// its own (worlds share their executor).
+pub(crate) fn jobs_key(slots: &ChunkSlots) -> u64 {
+    u64::try_from(Arc::as_ptr(&slots.store).cast::<()>().addr()).unwrap_or(u64::MAX)
 }
 
 /// Runs every job at once on the calling thread (deterministic tests, `World::headless`).

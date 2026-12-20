@@ -167,7 +167,7 @@ impl Chunks {
     /// seconds.
     pub fn prepare_generator(&self) {
         let generator = Arc::clone(&self.slots.generator);
-        let key = super::jobs_key(&*self.slots.executor);
+        let key = super::jobs_key(&self.slots);
         self.slots.executor.spawn_awaited(
             0,
             Box::new(move || soulshale_handover::as_job(key, || generator.prepare())),
@@ -320,7 +320,7 @@ impl Chunks {
                     .get_or_insert_with(|| {
                         soulshale_handover::PollingWait::for_jobs(
                             soulshale_handover::Wait::ChunkLoad,
-                            super::jobs_key(&*world.slots.executor),
+                            super::jobs_key(&world.slots),
                         )
                     })
                     .serve();
