@@ -1248,11 +1248,12 @@ impl Server {
     /// parallel mode.
     fn run_in_world(&mut self, id: WorldId, task: WorldTask) {
         match &mut self.worlds {
-            Worlds::Sequential(worlds) => match worlds.get_mut(id.index()).and_then(Option::as_mut)
-            {
-                Some(world) => task(world),
-                None => log::warn!("Task for unknown world {} dropped", id.0),
-            },
+            // The other worlds answer the plugin calls of the task's events meanwhile.
+            Worlds::Sequential(worlds) => {
+                if lent::input::visit(worlds, id.index(), &self.global, task).is_none() {
+                    log::warn!("Task for unknown world {} dropped", id.0);
+                }
+            }
             Worlds::Parallel(threads) => match threads.get(id.index()).and_then(Option::as_ref) {
                 Some(thread) => {
                     if thread.sender.send(WorldMsg::Task(task)).is_err() {

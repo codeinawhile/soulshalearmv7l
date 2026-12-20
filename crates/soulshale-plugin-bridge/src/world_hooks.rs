@@ -36,6 +36,7 @@ impl WorldHooks {
     /// events without the level read it.
     #[must_use]
     pub fn with_own_spawn(mut self, own_spawn: soulshale_game::level::OwnSpawn) -> Self {
+        self.slot.share_spawn(own_spawn.clone());
         self.own_spawn = own_spawn;
         self
     }

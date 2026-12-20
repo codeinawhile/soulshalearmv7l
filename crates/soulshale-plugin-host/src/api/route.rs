@@ -59,6 +59,11 @@ fn reach<R>(
     if ctx.worlds.is_some() {
         return lent(ctx, subject, f);
     }
+    // An event without a world, inside a use that has the other worlds (a global phase).
+    let mut f = match peer(subject, f) {
+        Ok(result) => return result,
+        Err(f) => f,
+    };
     handover(ctx, subject, true, |w, step| {
         try_on(w, step, subject, plugin, &mut f, queue.as_deref_mut())
     })
@@ -172,6 +177,18 @@ pub(crate) fn read_on_owner(
             Some(Err(e)) if matches!(e.code, status::UNSUPPORTED | status::WRONG_OWNER) => {}
             Some(result) => return result,
             None => {}
+        }
+    }
+    if ctx.world.is_none() && ctx.worlds.is_none() {
+        // An event without a world, inside a use that has the other worlds (a global phase).
+        let mut result = None;
+        crate::context::visit_peer(subject, &mut |other| {
+            if result.is_none() && other.owns(subject) {
+                result = Some(f(other));
+            }
+        });
+        if let Some(result) = result {
+            return result;
         }
     }
     let since = now();

@@ -194,8 +194,6 @@ pub struct ServerWorld {
     /// ...); systems register here when they come.
     pub(crate) data: soulshale_storage::saved_data::SavedDataStore,
     pub(crate) extra_spawn: Option<Box<crate::worlds::ExtraSpawn>>,
-    /// The own spawn last published to the world's plugin slot ([`ServerWorld::publish_spawn`]).
-    published_spawn: Option<soulshale_game::hooks::Place>,
     /// The saved chunk tickets of types Soulshale does not know, written back unchanged.
     kept_tickets: Vec<soulshale_nbt::Tag>,
     /// The portal tickets changed since the last save.
@@ -394,7 +392,6 @@ impl ServerWorld {
             plates_ahead: Vec::new(),
             data,
             extra_spawn: None,
-            published_spawn: None,
             kept_tickets: Vec::new(),
             tickets_dirty: false,
             memory_released: true,
@@ -897,7 +894,6 @@ impl ServerWorld {
             self.place_ready_spawns(ctx.global, ctx.frame);
         }
         self.publish_player_values(ctx);
-        self.publish_spawn(ctx);
         // One write per connection and tick.
         for (_, player) in self.level.entities.all_players() {
             player.connection.sink.flush();

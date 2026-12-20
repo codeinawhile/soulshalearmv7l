@@ -253,18 +253,6 @@ impl ServerWorld {
         }
     }
 
-    /// The world's own spawn as this tick ends, when it changed, for plugin reads from threads
-    /// its owner cannot lend the world to (also of plugins without listeners).
-    pub(super) fn publish_spawn(&mut self, ctx: &TickContext<'_>) {
-        if self.level.own_spawn == self.published_spawn {
-            return;
-        }
-        self.published_spawn = self.level.own_spawn;
-        if let Some(slot) = crate::plugins::world_slot(ctx.global, self.id) {
-            slot.publish_spawn(self.published_spawn);
-        }
-    }
-
     /// The world's first part of the joint input phase: the joins and the tick's chat
     /// messages and commands; what plugins listen to waits for the server
     /// ([`WorldPlayers::take_joint`](crate::players::WorldPlayers::take_joint)).

@@ -9,7 +9,7 @@ use soulshale_abi::{Status, status};
 use soulshale_handover::{Owned, PollingWait, Wait, Waker};
 use soulshale_plugin_host::{GlobalWorlds, WorldCreator};
 
-mod input;
+pub(in crate::server) mod input;
 mod joint_input;
 mod persistence;
 

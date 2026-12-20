@@ -328,6 +328,32 @@ fn contexts_without_a_world_are_served_by_the_handover() {
     assert_eq!(*server.asked.lock().expect("asked"), [(1, false); 4]);
 }
 
+/// The worlds a use of this thread has whole (a global phase), lent as peers.
+struct Peers;
+
+impl crate::PlayerWorlds for Peers {
+    fn visit(&mut self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        let mut whole = Lent { whole: true };
+        if whole.owns(subject) {
+            visitor(&mut whole);
+        }
+    }
+}
+
+/// An event without a world inside a use that has the other worlds whole (a world's save or
+/// unload, a task between ticks) reads and writes them there, without asking their owner.
+#[test]
+fn contexts_without_a_world_reach_the_worlds_their_use_lends() {
+    let (_host, plugin, server) = host();
+    let block = Subject::Block(WORLD, BlockPos { x: 1, y: 2, z: 3 });
+    crate::with_player_worlds(&mut Peers, || {
+        let mut ctx = CallCtx::new(None, &plugin);
+        assert!(on_owner(&mut ctx, &block, |_| Ok(())).is_ok());
+        assert!(read_on_owner(&mut ctx, &Subject::World(WORLD), |_| Ok(())).is_ok());
+    });
+    assert!(server.asked.lock().expect("asked").is_empty());
+}
+
 #[test]
 fn a_call_a_step_cannot_make_runs_once_more_on_the_whole_world() {
     let (_host, plugin, server) = host();
