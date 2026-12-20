@@ -347,11 +347,18 @@ pub(crate) struct Counts {
 /// How long a read of a callback may wait for another thread before it is reported.
 pub(crate) const SLOW_READ: Duration = Duration::from_millis(1);
 
-/// Reports a read of a callback that waited [`SLOW_READ`] or longer for another world's owner.
-/// A plugin may make reads that never call back as calls the JVM's safepoints do not wait for
-/// (FFM `critical` downcalls): such a read must not wait for a thread that may itself wait for
-/// a safepoint (a Java provider, or a world owner waiting for one), or both stop. Calls through
-/// a thread's context are not reported: no callback is running there.
+/// The level a read of a callback that waited [`SLOW_READ`] or longer is logged at. Debug, not
+/// a warning: a read handed over by another world's owner takes a few milliseconds whenever
+/// that owner is busy (every plugin start), and the layers make no such read as a critical call
+/// (only global calls that never wait), so it reported no stall, only ordinary handovers.
+pub(crate) const WAITED_READ_LEVEL: log::Level = log::Level::Debug;
+
+/// Counts and logs a read of a callback that waited [`SLOW_READ`] or longer for another world's
+/// owner. A plugin may make reads that never call back as calls the JVM's safepoints do not
+/// wait for (FFM `critical` downcalls): such a read must not wait for a thread that may itself
+/// wait for a safepoint (a Java provider, or a world owner waiting for one), or both stop; the
+/// count shows such waits in tests. Calls through a thread's context are not counted: no
+/// callback is running there.
 fn waited(ctx: &CallCtx<'_, '_>, subject: &Subject, since: Instant) {
     let waited = now().saturating_duration_since(since);
     if ctx.thread || waited < SLOW_READ {
@@ -359,7 +366,8 @@ fn waited(ctx: &CallCtx<'_, '_>, subject: &Subject, since: Instant) {
     }
     let count = ctx.plugin.gate.waited_reads.fetch_add(1, Ordering::Relaxed) + 1;
     if count.is_power_of_two() {
-        log::warn!(
+        log::log!(
+            WAITED_READ_LEVEL,
             "plugin {}: a read of a callback waited {waited:?} for the owner of {subject:?} \
              ({count} such reads so far); a read made as a critical call must not wait",
             ctx.plugin.id()
