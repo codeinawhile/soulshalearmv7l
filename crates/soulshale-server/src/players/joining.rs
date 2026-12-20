@@ -1,8 +1,8 @@
 //! Joining players and their incoming packets.
 
 use super::{
-    AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldBlocks, WorldPlayers, actor_of,
-    arrival, body_of, chunk_of, game_mode, works_ahead,
+    AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldPlayers, actor_of, arrival,
+    body_of, chunk_of, game_mode, works_ahead,
 };
 use crate::blocks::WorldLevel;
 use crate::compute::Compute;
@@ -374,7 +374,6 @@ impl WorldPlayers {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
-        blocks: &mut WorldBlocks<'_>,
         compute: &Compute,
         resume: bool,
     ) {
@@ -486,7 +485,7 @@ impl WorldPlayers {
             }
         }
         let entities = &mut level.entities;
-        send_swings(entities, blocks.tracker, swings);
+        send_swings(entities, swings);
         for id in std::mem::take(&mut self.chatting) {
             self.chat_requests(level, global, frame, id, world);
         }
@@ -1002,11 +1001,7 @@ fn idle_timeout(
 }
 
 /// Hand swings go to the players that see the swinging one (`sendToTrackingPlayers`).
-fn send_swings(
-    entities: &mut Entities,
-    tracker: &dyn soulshale_world::tracking::EntityTracker,
-    swings: Vec<(EntityId, (Hand, Swing))>,
-) {
+fn send_swings(entities: &mut Entities, swings: Vec<(EntityId, (Hand, Swing))>) {
     for (id, (hand, swing)) in swings {
         let Some(network_id) = entities.store.get(id).map(|e| e.network_id().0) else {
             continue;
@@ -1020,7 +1015,7 @@ fn send_swings(
             kind,
             duration,
         });
-        for viewer in super::trackers_of(tracker, entities, id) {
+        for viewer in super::trackers_of(entities, id) {
             if let Some(p) = entities.player(*viewer) {
                 p.connection.sink.send_shared(&packet);
             }

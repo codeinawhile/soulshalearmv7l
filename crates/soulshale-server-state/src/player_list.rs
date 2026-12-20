@@ -43,7 +43,8 @@ pub struct PlayerEntry {
     pub name: String,
     /// The world the player is in.
     pub world: WorldId,
-    /// The tab list entry (profile with skin, game mode, latency).
+    /// The tab list entry (profile with skin, game mode). Its `latency` is the value at join
+    /// only: read [`PlayerEntry::current_info`] or [`PlayerEntry::latency_ms`] instead.
     pub info: InfoEntry,
     /// The player's connection, for messages to all players.
     pub sink: Arc<dyn PacketSink>,
@@ -117,6 +118,19 @@ impl fmt::Debug for PlayerEntry {
 }
 
 impl PlayerEntry {
+    /// The connection's current latency in milliseconds, which its keepalives update.
+    pub fn latency_ms(&self) -> u32 {
+        self.sink.latency_ms()
+    }
+
+    /// The tab list entry with the current latency.
+    pub fn current_info(&self) -> InfoEntry {
+        InfoEntry {
+            latency: self.latency_ms(),
+            ..self.info.clone()
+        }
+    }
+
     /// `ServerPlayer.sendChatMessage` to this player (see [`PlayerList::send_chat`]).
     pub fn send_chat(&self, message: &ChatMessage, chat_type: &ChatTypeBound, max_pending: usize) {
         let listed = PlayerList::lists(self, message.sender);
@@ -170,10 +184,7 @@ impl PlayerList {
         players
             .iter()
             .filter(|p| Self::lists(me, p.uuid.0))
-            .map(|p| InfoEntry {
-                latency: p.sink.latency_ms(),
-                ..p.info.clone()
-            })
+            .map(PlayerEntry::current_info)
             .collect()
     }
 
@@ -458,13 +469,7 @@ impl PlayerList {
 
     /// The tab list entries of all players, with current latencies.
     pub fn info_entries(&self) -> Vec<InfoEntry> {
-        self.lock()
-            .iter()
-            .map(|p| InfoEntry {
-                latency: p.sink.latency_ms(),
-                ..p.info.clone()
-            })
-            .collect()
+        self.lock().iter().map(PlayerEntry::current_info).collect()
     }
 
     /// The connection and chat inbox of an online player.
@@ -674,10 +679,7 @@ impl PlayerList {
         let entry = players
             .iter()
             .find(|p| p.uuid.0 == other)
-            .map(|p| InfoEntry {
-                latency: p.sink.latency_ms(),
-                ..p.info.clone()
-            });
+            .map(PlayerEntry::current_info);
         let p = players.iter_mut().find(|p| p.uuid == viewer)?;
         let at = p.hidden.iter().position(|&h| h == other);
         match (at, hidden) {

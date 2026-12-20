@@ -1,8 +1,6 @@
 //! The player tick, leaving and saving of player data.
 
-use super::{
-    LIVE_KEYS, SpawnProtection, WorldBlocks, WorldPlayers, actor_of, game_mode, menus, orbs, pearls,
-};
+use super::{LIVE_KEYS, SpawnProtection, WorldPlayers, actor_of, game_mode, menus, orbs, pearls};
 use crate::blocks::WorldLevel;
 use crate::global::Global;
 use crate::player_list::Uuid;
@@ -41,7 +39,6 @@ impl WorldPlayers {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
-        blocks: &mut WorldBlocks<'_>,
     ) {
         let protection = self.spawn_protection(global, level);
         let dimension_name = self.level.dimension.clone();
@@ -131,7 +128,7 @@ impl WorldPlayers {
             tick_inventory(&ctx, level, player, &me);
         }
         level.entities.restore_players(players);
-        self.deliver_tick_lists(level, (global, world), frame, dimension_name, blocks, lists);
+        self.deliver_tick_lists(level, (global, world), frame, dimension_name, lists);
     }
 
     /// The portal removed this player before the source world's connection tick.
@@ -142,7 +139,6 @@ impl WorldPlayers {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
-        blocks: &WorldBlocks<'_>,
         id: EntityId,
     ) {
         let Some(row) = level.entities.player_row(id) else {
@@ -169,14 +165,7 @@ impl WorldPlayers {
             || !lists.taken_orbs.is_empty()
             || !lists.taken_projectiles.is_empty()
         {
-            self.deliver_tick_lists(
-                level,
-                (global, world),
-                frame,
-                dimension.as_str(),
-                blocks,
-                lists,
-            );
+            self.deliver_tick_lists(level, (global, world), frame, dimension.as_str(), lists);
         }
     }
 
@@ -210,7 +199,6 @@ impl WorldPlayers {
         (global, world): (&Global, crate::world::WorldId),
         frame: &std::sync::Arc<crate::frame::Frame>,
         dimension_name: &str,
-        blocks: &WorldBlocks<'_>,
         lists: TickLists,
     ) {
         let level_data = level.game_data_arc().cloned();
@@ -242,7 +230,7 @@ impl WorldPlayers {
         self.mark_dirty_attributes(entities);
         for (id, packet) in equipment {
             let packet = SharedPacket::of(&packet);
-            for viewer in super::trackers_of(blocks.tracker, entities, id) {
+            for viewer in super::trackers_of(entities, id) {
                 if let Some(p) = entities.player(*viewer) {
                     p.connection.sink.send_shared(&packet);
                 }
@@ -263,7 +251,7 @@ impl WorldPlayers {
                 player_id: player_net,
                 amount: 1,
             });
-            for viewer in super::trackers_of(blocks.tracker, entities, orb) {
+            for viewer in super::trackers_of(entities, orb) {
                 if let Some(p) = entities.player(*viewer) {
                     p.connection.sink.send_shared(&packet);
                 }
@@ -286,7 +274,7 @@ impl WorldPlayers {
                 player_id: player_net,
                 amount: 1,
             });
-            for viewer in super::trackers_of(blocks.tracker, entities, projectile) {
+            for viewer in super::trackers_of(entities, projectile) {
                 if let Some(p) = entities.player(*viewer) {
                     p.connection.sink.send_shared(&packet);
                 }
@@ -296,7 +284,7 @@ impl WorldPlayers {
         let mut pickers: Vec<EntityId> = taken.iter().map(|take| take.picker).collect();
         pickers.dedup();
         for take in taken {
-            take.deliver(entities, blocks);
+            take.deliver(entities);
         }
         // As Paper: the pickup statistic's event after the item is gone.
         if !pickers.is_empty()
@@ -792,7 +780,7 @@ struct TakenItem {
 }
 
 impl TakenItem {
-    fn deliver(self, entities: &mut Entities, blocks: &WorldBlocks<'_>) {
+    fn deliver(self, entities: &mut Entities) {
         if let (Some(item), Some(player)) = (
             entities.store.get(self.item),
             entities.store.get(self.picker),
@@ -802,7 +790,7 @@ impl TakenItem {
                 player_id: player.network_id().0,
                 amount: self.amount,
             });
-            for viewer in super::trackers_of(blocks.tracker, entities, self.item) {
+            for viewer in super::trackers_of(entities, self.item) {
                 if let Some(p) = entities.player(*viewer) {
                     p.connection.sink.send_shared(&packet);
                 }

@@ -21,6 +21,7 @@ pub(crate) fn effect_changes_items(effect: &crate::output::Effect) -> bool {
         | Effect::RespawnShoulder { .. }
         | Effect::RocketElsewhere(_) => true,
         Effect::Tracking { .. }
+        | Effect::Damage { .. }
         | Effect::TrackingAt { .. }
         | Effect::Nearby { .. }
         | Effect::Broadcast(_)

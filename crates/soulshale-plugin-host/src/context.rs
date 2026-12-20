@@ -322,6 +322,11 @@ pub trait PlayerWorlds {
         subject: &crate::api::Subject,
         visitor: &mut dyn FnMut(&mut dyn crate::api::World),
     );
+
+    /// Whether world `index` is one of these: [`Self::visit`] asked it already.
+    fn has(&self, _index: u32) -> bool {
+        false
+    }
 }
 
 thread_local! {
@@ -341,20 +346,31 @@ pub fn with_player_worlds<R>(mut peers: &mut dyn PlayerWorlds, f: impl FnOnce() 
     f()
 }
 
+/// Whether world `index` is one of the other worlds lent to this thread's input phase
+/// ([`with_player_worlds`]), which [`visit_peer`] asks.
+pub(crate) fn peer_has(index: u32) -> bool {
+    with_peers(|peers| peers.has(index)).unwrap_or(false)
+}
+
 pub(crate) fn visit_peer(
     subject: &crate::api::Subject,
     visitor: &mut dyn FnMut(&mut dyn crate::api::World),
 ) {
+    with_peers(|peers| peers.visit(subject, visitor));
+}
+
+/// Runs `f` with the other worlds lent to this thread ([`with_player_worlds`]); None without
+/// them or while a call on them runs.
+fn with_peers<R>(f: impl FnOnce(&mut dyn PlayerWorlds) -> R) -> Option<R> {
     PEERS.with(|cell| {
-        let Ok(slot) = cell.try_borrow_mut() else {
-            return;
-        };
-        if !slot.is_null() {
-            // SAFETY: with_player_worlds installs the address of its live local
-            // reference on this thread only and restores it even on unwind.
-            // The mutable borrow of the slot excludes reentrant access.
-            let peers = unsafe { &mut *slot.cast::<&mut dyn PlayerWorlds>() };
-            peers.visit(subject, visitor);
+        let slot = cell.try_borrow_mut().ok()?;
+        if slot.is_null() {
+            return None;
         }
-    });
+        // SAFETY: with_player_worlds installs the address of its live local
+        // reference on this thread only and restores it even on unwind.
+        // The mutable borrow of the slot excludes reentrant access.
+        let peers = unsafe { &mut *slot.cast::<&mut dyn PlayerWorlds>() };
+        Some(f(&mut **peers))
+    })
 }

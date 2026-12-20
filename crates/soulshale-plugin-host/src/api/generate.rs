@@ -530,21 +530,24 @@ macro_rules! shim {
         })
     }};
     (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slots ($holder:ident,$first_slot:ident,$slots:ident) [] $types:tt) => {
-        $crate::api::read($first, $crate::api::Subject::from($holder), |world| {
+        $crate::api::read_inventory($first, $crate::api::Subject::from($holder), |world| {
             <dyn $crate::api::WorldRead as InventoriesRead>::slots(world, $holder, $first_slot, &mut *$slots)
         })
         .and_then(|()| $crate::api::write_behind::overlay::patch_slots($first, $holder, $first_slot, $slots))
     };
     (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slot_contents ($holder:ident,$first_slot:ident,$slots:ident) [] $types:tt) => {
-        $crate::api::read($first, $crate::api::Subject::from($holder), |world| {
+        $crate::api::read_inventory($first, $crate::api::Subject::from($holder), |world| {
             <dyn $crate::api::WorldRead as InventoriesRead>::slot_contents(world, $holder, $first_slot, &mut *$slots)
         })
         .and_then(|()| $crate::api::write_behind::overlay::patch_contents($first, $holder, $first_slot, $slots))
     };
+    // The reads of an inventory, which a view lending only that inventory answers too.
+    (@read InventoriesRead) => { $crate::api::read_inventory };
+    (@read $r:ident) => { $crate::api::read };
     (@overlaid $first:ident $out:ident ($($seen:tt)*) $r:ident ($($s:ident),+) $f:ident $args:tt $ret:tt) => {
         match $crate::api::write_behind::overlay::$($seen)* {
             Some(result) => result.and_then(|value| $crate::api::generate::Deliver::deliver(value, $out)),
-            None => $crate::api::read($first, $crate::api::Subject::from(($($s),+)), |world| {
+            None => $crate::api::generate::shim!(@read $r)($first, $crate::api::Subject::from(($($s),+)), |world| {
                 $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
             }),
         }
@@ -603,7 +606,7 @@ macro_rules! shim {
         )
     };
     (@owner [$g:ident $r:ident $w:ident $h:ident] [read ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
-        $crate::api::read($first, $crate::api::Subject::from(($($s),+)), |world| {
+        $crate::api::generate::shim!(@read $r)($first, $crate::api::Subject::from(($($s),+)), |world| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
         })
     };

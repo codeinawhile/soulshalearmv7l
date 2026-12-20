@@ -156,6 +156,10 @@ pub struct Entities {
     /// Mobs whose equipment a menu changed: the next tick sends it to the players tracking
     /// them (`LivingEntity.detectEquipmentUpdates`).
     pub equipment_updates: Vec<EntityId>,
+    /// The players each entity is shown to (`TrackedEntity.seenBy`). Only the world's entity
+    /// tracker changes it ([`Entities::tracking_parts`]); whatever reads the entities reads it
+    /// ([`Entities::viewers`]), also in the middle of a step.
+    pub(crate) seen_by: soulshale_world::tracking::SeenBy,
     /// Projectiles just shot whose ammo or weapon has `projectile_spawned` effects beyond an
     /// unconditional `ignite`, with that stack (`Projectile.applyOnProjectileSpawned`; run by
     /// [`crate::mob::projectile::run_projectile_spawned`]).

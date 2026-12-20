@@ -260,6 +260,12 @@ pub trait Owned {
     fn handle(&self) -> WorldHandle;
     /// Whether this world owns `subject` now.
     fn owns(&self, subject: &Subject) -> bool;
+    /// Whether this world owns the entity `subject` only through the inventory its hook site
+    /// lends, its entities not having it (a player between worlds): only the reads of that
+    /// inventory answer here, the entity's other reads belong elsewhere.
+    fn owns_inventory_only(&self, _subject: &Subject) -> bool {
+        false
+    }
     /// The answer of a `[write]` function this world does not implement: `UNSUPPORTED`; a
     /// view that cannot write (a read-only view of a ticking world) answers `WRONG_OWNER`.
     fn missing_write(&self) -> Error {
@@ -270,6 +276,11 @@ pub trait Owned {
     /// that holds only its own world reads of the others, as on Paper when the other world
     /// ticked before. Nothing runs when it cannot tell.
     fn last_tick(&self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {}
+    /// Whether this view answers for a player travelling between worlds ([`Self::last_tick`]):
+    /// in no world, it misses no write a callback made into one.
+    fn between_worlds(&self) -> bool {
+        false
+    }
     /// The queue of writes this world takes behind ([`write_behind`]): a view of a step that
     /// lends the world read-only has it; a world lent whole, which writes at once, has none.
     fn write_behind(&self) -> Option<&write_behind::WriteBehind> {
@@ -435,6 +446,18 @@ pub(crate) fn read(
 ) -> Result<()> {
     with_context(raw, |ctx| {
         route::read_on_owner(ctx, &subject, |world| f(world))
+    })
+}
+
+/// Runs a `[read]` function of an inventory on the world that owns its holder `subject`, also
+/// on one that owns only that inventory ([`Owned::owns_inventory_only`]).
+pub(crate) fn read_inventory(
+    raw: abi::Ctx,
+    subject: Subject,
+    mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| {
+        route::read_inventory_on_owner(ctx, &subject, |world| f(world))
     })
 }
 

@@ -197,16 +197,37 @@ fn queue_write(
 
 /// Runs the `[read]` call `f` on the world that owns `subject`, reached from `ctx`. A read of
 /// a player of a ticking world answers from that world's last tick when it can, unless this
-/// callback wrote into that world: then it reads its own writes through the owner. When the
-/// owner cannot answer (it refused, or neither its view nor the whole world could make the
-/// read), the player's last tick answers all the same ([`last_tick`]).
+/// callback wrote into that world: then it reads its own writes through the owner (a player
+/// between worlds, which none has, always answers from there). When the owner cannot answer
+/// (it refused, or neither its view nor the whole world could make the read), the player's
+/// last tick answers all the same ([`last_tick`]).
 pub(crate) fn read_on_owner(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
+    f: impl FnMut(&mut dyn World) -> Result<()>,
+) -> Result<()> {
+    read_on(ctx, subject, false, f)
+}
+
+/// [`read_on_owner`] for a read of the inventory of `subject`, which a view that owns only
+/// that inventory answers too ([`super::Owned::owns_inventory_only`]).
+pub(crate) fn read_inventory_on_owner(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
+    f: impl FnMut(&mut dyn World) -> Result<()>,
+) -> Result<()> {
+    read_on(ctx, subject, true, f)
+}
+
+fn read_on(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
+    inventory: bool,
     mut f: impl FnMut(&mut dyn World) -> Result<()>,
 ) -> Result<()> {
     if let Some(world) = ctx.world.as_deref_mut()
         && world.owns(subject)
+        && (inventory || !world.owns_inventory_only(subject))
     {
         // What the view cannot make, its world's owner can (a callback of another thread
         // than the owner's, such as a plugin message's on the network thread).
@@ -236,7 +257,7 @@ fn read_elsewhere(ctx: &mut CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>
         });
         if result.is_none() {
             world.last_tick(subject, &mut |other| {
-                if !handed.contains(other.handle().index) {
+                if other.between_worlds() || !handed.contains(other.handle().index) {
                     result = Some(f(other));
                 }
             });
@@ -494,8 +515,9 @@ fn on_entity_world<R>(
     f: &mut impl FnMut(&mut dyn World, bool) -> Result<R>,
 ) -> Result<(u32, Result<R>)> {
     let mut order: Vec<u32> = Vec::new();
+    // The worlds lent to this thread's input phase answered already: they do not hold it.
     let mut add = |index: u32| {
-        if Some(index) != own && !order.contains(&index) {
+        if Some(index) != own && !order.contains(&index) && !crate::context::peer_has(index) {
             order.push(index);
         }
     };

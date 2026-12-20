@@ -103,6 +103,12 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
                     level.output().push_nearby((pos, 160.0, packet));
                 }
             }
+            Effect::Damage { entity, packet, .. } => {
+                if let Some(pos) = level.entities.store.get(entity).map(|e| e.pos()) {
+                    let packet = soulshale_protocol::SharedPacket::of(&packet);
+                    level.output().push_nearby((pos, 160.0, packet));
+                }
+            }
             Effect::TrackingAt { pos, packet, .. } => {
                 level.output().push_nearby((pos, 160.0, packet));
             }

@@ -109,11 +109,9 @@ fn hit(mob_target: bool, kind: fn(&DamageTypes) -> crate::survival::damage::Dama
         p.connection.movement.mark_client_loaded();
     }
     if let Some(helmet) = helmet {
-        if let Some(m) = level.entities.mob_mut(zombie)
-            && mob_target
-        {
-            // Before the first tick: no equip sound or event to emit.
-            let _ = crate::equip::mob_set_slot(m, crate::item::EquipmentSlot::Head, helmet);
+        if mob_target {
+            let head = crate::item::EquipmentSlot::Head;
+            crate::equip::mob_set_item_slot(&mut level, zombie, head, helmet);
         } else if let Some(slot) = level
             .entities
             .player_mut(player)

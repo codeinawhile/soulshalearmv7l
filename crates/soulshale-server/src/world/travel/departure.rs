@@ -479,7 +479,14 @@ impl ServerWorld {
             } => {
                 let uuid = soulshale_game::mob::uuid_of(nbt).unwrap_or(0);
                 self.nether_landing(
-                    global, *approx, *to_nether, entry, width, height, false, uuid,
+                    global,
+                    *approx,
+                    *to_nether,
+                    entry,
+                    width,
+                    height,
+                    false,
+                    (uuid, None),
                 )
             }
             Route::EndPlatform => {
@@ -812,7 +819,7 @@ impl ServerWorld {
     /// then it leaves its viewers', whose removal the tracker then does not announce again.
     fn untrack_leaving(&mut self, id: EntityId, seen: &[soulshale_world::entity::NetworkId]) {
         crate::world::untrack_seen(&self.level, id, seen);
-        let viewers = self.survival.tracker.seen_by(id);
+        let viewers = self.level.entities.seen_by().get(id);
         if !viewers.is_empty() && crate::world::untrack_viewers(&self.level, viewers, id) {
             self.survival.untracked_dead.push(id);
         }
@@ -877,6 +884,8 @@ impl ServerWorld {
         }
         // The camera entity stays behind (`setCamera(this)` of the transition).
         data.connection.camera = None;
+        // Until it lands, plugins read what its world published of it last.
+        data.connection.presence.set_transit(true);
         Some(Traveller {
             _transit: self
                 .frame

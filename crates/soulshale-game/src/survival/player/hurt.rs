@@ -526,10 +526,10 @@ fn hurt_apply(
             );
         }
     } else if took_full {
-        env.out.push(Effect::Tracking {
+        env.out.push(Effect::Damage {
             entity: id,
             with_self: true,
-            packet: SharedPacket::of(&DamageEvent {
+            packet: DamageEvent {
                 entity_id: entity.as_ref().network_id().0,
                 source_type: i32::from(kind.0),
                 source_cause_id: source_ids.0.unwrap_or(-1),
@@ -544,7 +544,7 @@ fn hurt_apply(
                         y: p.y,
                         z: p.z,
                     }),
-            }),
+            },
         });
     }
     if took_full {

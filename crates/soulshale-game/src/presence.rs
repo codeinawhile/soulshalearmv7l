@@ -46,6 +46,17 @@ impl Presence {
         self.hidden.store(hidden, Ordering::Release);
     }
 
+    /// Whether the player travels between worlds (out of one, not yet in another): what it
+    /// published last is all there is of it ([`Self::read_values`]).
+    pub fn in_transit(&self) -> bool {
+        self.transit.load(Ordering::Acquire)
+    }
+
+    /// The player left its world to travel (`true`) or landed in one (`false`).
+    pub fn set_transit(&self, transit: bool) {
+        self.transit.store(transit, Ordering::Release);
+    }
+
     /// The player as it is at the end of server tick `tick`.
     pub fn publish(&self, tick: u64, player: RemotePlayer) {
         self.positions
@@ -114,7 +125,7 @@ impl Elsewhere {
     }
 
     /// [`PlayersElsewhere::values`].
-    pub fn values(&self, uuid: u128) -> Option<PlayerValues> {
+    pub fn values(&self, uuid: u128) -> Option<(PlayerValues, bool)> {
         self.0.as_ref()?.values(uuid)
     }
 

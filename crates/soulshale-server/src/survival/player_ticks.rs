@@ -254,7 +254,7 @@ impl WorldSurvival {
             seen.clear();
             self.tracker.seen_of(id, &mut seen);
             crate::world::untrack_seen(world, id, &seen);
-            if crate::world::untrack_viewers(world, self.tracker.seen_by(id), id) {
+            if crate::world::untrack_viewers(world, world.entities.seen_by().get(id), id) {
                 self.untracked_dead.push(id);
             }
             if !seen.is_empty() {

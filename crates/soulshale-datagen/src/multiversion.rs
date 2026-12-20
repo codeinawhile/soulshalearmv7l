@@ -546,6 +546,7 @@ fn step(old: &Facts, new: &Facts, cb: &[String], sb: &[String]) -> Result<String
          \x20   sound_added: {},\n\
          \x20   old_serializers: {},\n    new_serializers: {},\n    entity_data: {},\n\
          \x20   old_enchantments: OLD_ENCHANTMENTS,\n\
+         \x20   old_environment_attributes: OLD_ENVIRONMENT_ATTRIBUTES,\n\
          \x20   old_static_synchronized: OLD_STATIC_SYNCHRONIZED,\n\
          \x20   old_string_parser: OLD_STRING_PARSER,\n\
          \x20   old_intentionally_empty: OLD_SOUND_EVENT_INTENTIONALLY_EMPTY,\n\
@@ -836,6 +837,14 @@ fn named_entries(o: &mut String, old: &Facts, new: &Facts) {
         "\n/// The older version's static enchantment registry (empty if it synchronises them).\n\
          pub static OLD_ENCHANTMENTS: &[&str] = &{:?};",
         old.entries("minecraft:enchantment")
+    );
+
+    // Biomes, dimension types and timelines name environment attributes (since 1.21.11).
+    let _ = writeln!(
+        o,
+        "\n/// The older version's environment attributes (empty before 1.21.11).\n\
+         pub static OLD_ENVIRONMENT_ATTRIBUTES: &[&str] = &{:?};",
+        old.entries("minecraft:environment_attribute")
     );
 
     // Static registries of the older version that the newer one synchronises (banner patterns

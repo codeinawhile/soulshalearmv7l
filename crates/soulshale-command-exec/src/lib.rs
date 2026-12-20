@@ -1294,7 +1294,9 @@ fn run_server_command_at(
     if command.is_empty() {
         return;
     }
-    let Some(command) = server_command_event(world.frame(), &kind, command) else {
+    let mut fired = None;
+    world.idle(&mut |frame| fired = Some(server_command_event(frame, &kind, command)));
+    let Some(command) = fired.flatten() else {
         return;
     };
     let command = command.as_ref();
