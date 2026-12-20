@@ -72,3 +72,56 @@ fn a_world_callback_in_sequential_mode_uses_a_waiting_world_at_once() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A read from another thread into a world whose thread waits between ticks is served at
+/// once: the slot wakes the owner with a world task (H), it does not wait for the next tick.
+#[test]
+fn a_read_of_a_world_waiting_between_ticks_is_served_within_a_millisecond() {
+    use soulshale_plugin_host::Handover;
+
+    let (dir, mut server) = start(
+        "idle-thread",
+        "[performance.tick]\nparallel-dimensions = true\n",
+    );
+    server.step_once();
+    let services = server.services();
+    let global = server.global.clone();
+    let Worlds::Parallel(threads) = &server.worlds else {
+        unreachable!("parallel test server")
+    };
+    // The worlds' plugin slots and their owners' wake-ups, which only exist with plugins.
+    let mut hooks = Vec::new();
+    for (index, thread) in threads.iter().enumerate() {
+        let Some(thread) = thread else {
+            continue;
+        };
+        let id = WorldId(u16::try_from(index).expect("a world index"));
+        hooks.push(crate::plugins::world_hooks(&global, id));
+        let tasks = thread.sender.clone();
+        crate::plugins::wake_owner_with(&global, id, move |t| {
+            drop(tasks.send(WorldMsg::Task(t)));
+        });
+    }
+    let mut waits: Vec<Duration> = (0..21)
+        .map(|_| {
+            let at = Instant::now();
+            services
+                .with_world(1, false, &mut |w, _| {
+                    assert_eq!(w.handle().index, 1);
+                })
+                .expect("the Nether is lent");
+            let waited = at.elapsed();
+            // Each read asks the owner anew.
+            soulshale_handover::end_leases();
+            waited
+        })
+        .collect();
+    waits.sort();
+    assert!(
+        waits[waits.len() / 2] < Duration::from_millis(1),
+        "{waits:?}"
+    );
+    drop(hooks);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

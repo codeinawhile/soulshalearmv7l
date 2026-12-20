@@ -235,7 +235,7 @@ impl ServerWorld {
     }
 
     /// The players as this tick ends, for the plugin callbacks of the other worlds until the
-    /// next tick ends, and the world's own spawn (only while plugins listen to events).
+    /// next tick ends (only while plugins listen to events).
     pub(super) fn publish_player_values(&self, ctx: &TickContext<'_>) {
         if !ctx.global.plugin.plugins.listens() {
             return;
@@ -243,10 +243,6 @@ impl ServerWorld {
         let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {
             return;
         };
-        // And the world's own spawn, for reads from threads its owner cannot lend it to.
-        if let Some(slot) = crate::plugins::world_slot(ctx.global, self.id) {
-            slot.publish_spawn(self.level.own_spawn);
-        }
         let entities = &self.level.entities;
         for (id, player) in entities.all_players() {
             if let Some(values) =
@@ -254,6 +250,18 @@ impl ServerWorld {
             {
                 player.connection.presence.publish_values(ctx.tick, values);
             }
+        }
+    }
+
+    /// The world's own spawn as this tick ends, when it changed, for plugin reads from threads
+    /// its owner cannot lend the world to (also of plugins without listeners).
+    pub(super) fn publish_spawn(&mut self, ctx: &TickContext<'_>) {
+        if self.level.own_spawn == self.published_spawn {
+            return;
+        }
+        self.published_spawn = self.level.own_spawn;
+        if let Some(slot) = crate::plugins::world_slot(ctx.global, self.id) {
+            slot.publish_spawn(self.published_spawn);
         }
     }
 
