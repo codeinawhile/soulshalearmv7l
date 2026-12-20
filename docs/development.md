@@ -620,6 +620,25 @@ that lists or reads data pack files uses `soulshale_datapack::files::{read_dir, 
 is_file}`, never `std::fs` directly, so it gets the bundle too. The browser build makes no bundle:
 its host already serves the pack folder from one archive (`folder_archive`).
 
+### Dev builds
+
+`.github/workflows/dev-build.yml` publishes unstable builds of `dev` for testing as GitHub
+pre-releases, at 00:00 and 12:00 Berlin time (`night.yml` starts it; cron is UTC, so both
+candidate UTC hours are scheduled and the one that is not 00:00/12:00 in Berlin is skipped),
+only when `dev` has commits since the last dev build. A manual run (`gh workflow run
+dev-build.yml --ref dev`, input `force` to build without new commits) takes the current Berlin
+time. Each holds the server archives `soulshale-<os>-<arch>.tar.xz` (`.zip` on Windows; Linux
+x86_64, Windows x86_64, macOS aarch64 and x86_64, built and packed like a release), the Open
+Bukkit Layer as `openbukkit-<os>-<arch>.zip` (the newest layer `main` commit whose plugin ABI the
+server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`), the builder app
+zips and `SHA256SUMS`; the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
+the changes since the previous dev build. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
+`v*`: install.sh, the server's updater, the website's release and the release train only take
+`v…` tags. Dev builds are never marked latest, and only the newest ten are kept (older ones lose
+their pre-release and tag). Windows is signed only when the repository variable
+`DEV_BUILD_SIGNING` is `true` and the `release-signing` environment admits `dev`; otherwise the
+build is unsigned and its notes say so.
+
 ### Signing the Windows build
 
 `soulshale.exe` is signed with a Certum code signing certificate kept in Certum's cloud
