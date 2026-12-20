@@ -21,8 +21,29 @@ const MAX_JOINS_TRACKED: usize = 4096;
 impl Session {
     pub(super) fn login(&mut self, request: &[u8]) {
         let online = self.shared.config.online_mode;
-        let verified = match login::verify(request, &self.shared.keys, online, login::now_secs()) {
+        let now = login::now_secs();
+        let lan = matches!(&self.link, Link::Net(net) if net.lan);
+        let verified = match login::verify(request, &self.shared.keys, online, now) {
             Ok(v) => v,
+            // A LAN discovery join from a private address: an Xbox Live login is verified as
+            // usual, one without is accepted under the offline name.
+            Err(e) if online && lan => {
+                match login::verify(request, &self.shared.keys, false, now) {
+                    Ok(v) => {
+                        log::info!(
+                            "Bedrock LAN login from {} without a verified Xbox Live identity ({e}): \
+                         accepted under its offline name",
+                            self.shown()
+                        );
+                        v
+                    }
+                    Err(e) => {
+                        log::info!("Bedrock login from {} refused: {e}", self.shown());
+                        self.kick(&format!("Login failed: {e}"));
+                        return;
+                    }
+                }
+            }
             Err(e) => {
                 log::info!("Bedrock login from {} refused: {e}", self.shown());
                 self.kick(&format!("Login failed: {e}"));
@@ -156,10 +177,10 @@ impl Session {
             },
             self.name,
             Uuid(self.uuid),
-            if matches!(self.link, Link::Net(_)) {
-                " over NetherNet"
-            } else {
-                ""
+            match &self.link {
+                Link::Net(net) if net.lan => " over NetherNet (LAN)",
+                Link::Net(_) => " over NetherNet",
+                Link::Rak(_) => "",
             },
             self.game_version,
             self.version.protocol
