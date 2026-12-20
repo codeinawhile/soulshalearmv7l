@@ -122,9 +122,9 @@ impl<'a> GenChunkView<'a> {
     }
 
     /// The boxes of the structure pieces that reach the area in the populate step, also in
-    /// chunks whose structures are placed later: blocks written there end up inside or under
-    /// a structure. Empty in other steps, without built-in structures and on hosts before
-    /// `soulshale.slots` 1.12.
+    /// chunks whose structures are placed later, and (`soulshale.slots` 1.13) the chunk in the
+    /// terrain steps: blocks written there end up inside or under a structure. Empty in the
+    /// biome step, without built-in structures and on hosts before `soulshale.slots` 1.12.
     pub fn structures(&self) -> &'a [abi::BlockBox] {
         if (self.raw.size as usize) < size_of::<GenChunk>() {
             return &[];

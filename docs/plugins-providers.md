@@ -44,8 +44,10 @@ In the populate step, `GenChunkView::structures()` lists the boxes (lowest and h
 the structure pieces that reach the area, also in its chunks whose structures the server
 places later, so a generator can keep its trees and rocks out of villages and outposts
 (`soulshale.slots` 1.12). A piece that settles on the ground only when it is placed (a temple,
-an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. It
-is empty in other steps and without the built-in structures.
+an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. In
+the terrain steps (noise, surface, bedrock, caves) it lists the pieces that reach the chunk, so
+a generator shaping caves or riverbeds there can keep its distance too (`soulshale.slots` 1.13).
+It is empty in the biome step and without the built-in structures.
 
 ```rust
 slots::Generator::named("lands").biomes_at().population().register(|world| {

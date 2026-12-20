@@ -10400,10 +10400,12 @@ struct SoulGenChunk {
      * Since 1.12. The boxes of the structure pieces that reach the area in the
      * populate step: what the built-in features step places there, also in chunks of
      * the area it has not decorated yet (pieces of starts more than 8 chunks from the
-     * centre are left out). A piece that settles on the ground only when it is placed
-     * (a temple, an igloo, a shipwreck) reaches over the world's whole height until
-     * then. Empty in other steps and without built-in `STRUCTURES`. Records that end
-     * before this field have none.
+     * centre are left out). Since 1.13 also in the terrain steps (`NOISE`, `SURFACE`,
+     * `BEDROCK`, `CAVES`): the pieces the features step will place in the chunk. A
+     * piece that settles on the ground only when it is placed (a temple, an igloo, a
+     * shipwreck) reaches over the world's whole height until then. Empty in the biome
+     * step and without built-in `STRUCTURES`. Records that end before this field have
+     * none.
      */
     SoulItems_BlockBox structures;
 };

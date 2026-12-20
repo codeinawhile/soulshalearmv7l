@@ -20,6 +20,9 @@ version shows its section.
   or scale the built-in caves without recomputing them (plugin ABI 1.13).
 - World generators can shape the aquifers with their own density functions: where caves fill
   with water or lava, how high and behind which barriers (plugin ABI 1.13).
+- World generators see the structure pieces of a chunk already in the terrain steps, so caves
+  and riverbeds they shape there can keep clear of villages, trial chambers and ancient cities
+  (plugin ABI 1.13).
 
 ## 0.1.0-beta.35
 
