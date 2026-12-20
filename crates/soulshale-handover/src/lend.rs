@@ -366,14 +366,23 @@ fn local<R>(f: impl FnOnce(&Local) -> R) -> Option<R> {
     HOLDS.try_with(f).ok()
 }
 
+/// A frame registered on a thread: in its holds, or in a help it took or offered. Every
+/// address this module reads a frame from is one; such a frame is alive while registered.
+fn registered<'a>(frame: *const Frame) -> &'a Frame {
+    // SAFETY: a registered frame is alive (module docs, points 1 and 5), and the callers use it
+    // only while it is registered.
+    unsafe { &*frame }
+}
+
 /// The innermost frame of `core` this thread holds.
 fn held(core: &Arc<Core>) -> Option<*const Frame> {
     local(|l| {
-        l.holds.borrow().iter().rev().copied().find(|&frame| {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            let frame = unsafe { &*frame };
-            Arc::ptr_eq(&frame.core, core)
-        })
+        l.holds
+            .borrow()
+            .iter()
+            .rev()
+            .copied()
+            .find(|&frame| Arc::ptr_eq(&registered(frame).core, core))
     })
     .flatten()
 }
@@ -394,8 +403,7 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>, jobs: u64, helps
         let Some(frame) = local(|l| l.holds.borrow().get(i).copied()).flatten() else {
             continue;
         };
-        // SAFETY: a registered frame is alive (module docs, point 1).
-        let frame = unsafe { &*frame };
+        let frame = registered(frame);
         if !frame.busy.get() && frame.core.pending.load(Ordering::Relaxed) {
             served |= serve_frame(frame);
         }
@@ -417,8 +425,7 @@ pub(crate) fn serve_holds(wait: Wait, waiting_for: Option<u64>, jobs: u64, helps
     for core in owned {
         // What a free frame of this thread lends of the world (whole or not), if any.
         let lends = held(&core).and_then(|frame| {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            let frame = unsafe { &*frame };
+            let frame = registered(frame);
             frame.lends_soon().then_some(frame.whole)
         });
         if lends == Some(true) {
@@ -747,8 +754,7 @@ impl<L: Lend> Slot<L> {
             return Err(Refused::Reentrant);
         }
         if let Some(frame) = held(&self.core) {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            let frame = unsafe { &*frame };
+            let frame = registered(frame);
             if frame.busy.get() || (whole && !frame.whole) {
                 return Err(Refused::Reentrant);
             }
@@ -987,14 +993,13 @@ unsafe impl Sync for Help {}
 pub(crate) fn needs_help(helper: &Arc<Doorbell>) -> bool {
     let pending = local(|l| {
         let holds = l.holds.borrow();
-        holds.iter().any(|&frame| {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            unsafe { &*frame }.core.pending.load(Ordering::Relaxed)
-        }) || l
-            .owned
-            .borrow()
+        holds
             .iter()
-            .any(|core| core.pending.load(Ordering::Relaxed))
+            .any(|&frame| registered(frame).core.pending.load(Ordering::Relaxed))
+            || l.owned
+                .borrow()
+                .iter()
+                .any(|core| core.pending.load(Ordering::Relaxed))
     })
     .unwrap_or(false);
     pending && bell::reaches(helper, bell::bell().rank)
@@ -1063,10 +1068,10 @@ struct Lent {
 impl Lent {
     fn take() -> (Lent, Owning) {
         let holds = local(|l| l.holds.borrow().clone()).unwrap_or_default();
-        let (lent, kept): (Vec<_>, Vec<_>) = holds.iter().copied().partition(|&frame| {
-            // SAFETY: a registered frame is alive (module docs, point 1).
-            !unsafe { &*frame }.busy.get()
-        });
+        let (lent, kept): (Vec<_>, Vec<_>) = holds
+            .iter()
+            .copied()
+            .partition(|&frame| !registered(frame).busy.get());
         local(|l| *l.holds.borrow_mut() = kept);
         let owned = local(|l| std::mem::take(&mut *l.owned.borrow_mut())).unwrap_or_default();
         (Lent { holds, lent }, Owning(owned))
@@ -1151,8 +1156,7 @@ impl<'a> Taken<'a> {
     fn new(help: &'a Help, me: &'a Arc<Doorbell>) -> Taken<'a> {
         me.helping.fetch_add(1, Ordering::Relaxed);
         for &frame in &help.frames {
-            // SAFETY: a frame of the help, alive until it ends (module docs, point 5).
-            let core = &unsafe { &*frame }.core;
+            let core = &registered(frame).core;
             lock(&core.state).holders.push(Arc::clone(me));
             local(|l| l.holds.borrow_mut().push(frame));
         }
@@ -1180,8 +1184,7 @@ impl Drop for Taken<'_> {
             });
         }
         for &frame in self.help.frames.iter().rev() {
-            // SAFETY: as in `new`.
-            let core = &unsafe { &*frame }.core;
+            let core = &registered(frame).core;
             let mut state = lock(&core.state);
             if let Some(at) = state.holders.iter().rposition(|b| Arc::ptr_eq(b, self.me)) {
                 state.holders.remove(at);

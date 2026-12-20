@@ -118,7 +118,10 @@ impl SerialLock {
         let held = holder.token().get();
         // A new holder ends the offer too: the wait starts anew for it.
         let helped = offer_help(holder, || self.try_take(held), run);
-        let guard = helped.ready.flatten().map(|guard| self.guard(me, guard));
+        let guard = match helped.ready {
+            Some(Try::Free(guard)) => Some(self.guard(me, guard)),
+            Some(Try::Moved) | None => None,
+        };
         match (helped.ran, guard) {
             // Released at once (waking the waiters): the call ran on the holder.
             (true, _) => Helped::Ran,
@@ -161,29 +164,28 @@ impl SerialLock {
                     self.try_take(holder)
                 }),
             };
-            if let Some(guard) = locked {
+            if let Try::Free(guard) = locked {
                 break guard;
             }
         };
         Waited::Locked(guard).waited(me)
     }
 
-    /// Takes the lock if it is free (`Some(Some)`); `Some(None)` when another thread holds it
-    /// than `holder`, `None` while `holder` does (this thread's waker is then woken by the
-    /// unlock).
-    fn try_take(&self, holder: u64) -> Option<Option<std::sync::MutexGuard<'_, ()>>> {
+    /// Takes the lock if it is free; `None` while `holder` holds it (this thread's waker is
+    /// then woken by the unlock).
+    fn try_take(&self, holder: u64) -> Option<Try<'_>> {
         let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
         // Dekker with the unlock: either this try sees it free, or the unlock sees
         // `contended` and wakes the waker pushed before it takes `waiters`.
         self.contended.store(true, Ordering::SeqCst);
         fence(Ordering::SeqCst);
         match self.lock.try_lock() {
-            Ok(guard) => Some(Some(guard)),
-            Err(std::sync::TryLockError::Poisoned(p)) => Some(Some(p.into_inner())),
+            Ok(guard) => Some(Try::Free(guard)),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(Try::Free(p.into_inner())),
             Err(std::sync::TryLockError::WouldBlock)
                 if self.holder.load(Ordering::Acquire) != holder =>
             {
-                Some(None)
+                Some(Try::Moved)
             }
             Err(std::sync::TryLockError::WouldBlock) => {
                 waiters.push(waker());
@@ -191,6 +193,14 @@ impl SerialLock {
             }
         }
     }
+}
+
+/// A try of [`SerialLock::try_take`] that did not find `holder` holding the lock.
+enum Try<'a> {
+    /// The lock was free: taken.
+    Free(std::sync::MutexGuard<'a, ()>),
+    /// Another thread holds it now: the wait starts anew.
+    Moved,
 }
 
 /// What [`SerialLock::wait`] ended with.
