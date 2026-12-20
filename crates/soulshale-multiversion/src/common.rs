@@ -89,7 +89,8 @@ impl Registries {
     }
 
     /// `registry_data`: registries the older version does not synchronise are dropped; entries
-    /// it does not have built in are left out unless they come with their data. Later ids follow.
+    /// it does not have built in are left out unless they come with data it can read
+    /// ([`crate::entry`]). Later ids follow.
     pub(crate) fn registry_data(
         &mut self,
         t: &Tables,
@@ -106,16 +107,34 @@ impl Registries {
             let name = r.string(io::MAX_STRING)?.to_owned();
             let start = r.rest();
             let has_data = r.u8()? != 0;
-            if has_data {
+            // The data in the older format where it changed; `None` where the older version
+            // cannot read it (then by name if it has the entry built in).
+            let mut data = Some(None);
+            if has_data && known.is_some() {
+                if let Some(mut tag) = crate::legacy::read_tag(r)? {
+                    let before = tag.clone();
+                    data = crate::entry::to_old(t, &registry, &mut tag)
+                        .then(|| (tag != before).then_some(tag));
+                }
+            } else if has_data {
                 let mut skip = Vec::new();
                 io::nbt(r, &mut skip)?;
             }
             let len = start.len().saturating_sub(r.remaining());
-            let keep =
-                known.is_some_and(|(_, k)| has_data || k.binary_search(&name.as_str()).is_ok());
+            let built_in = known.is_some_and(|(_, k)| k.binary_search(&name.as_str()).is_ok());
+            let keep = known.is_some() && (has_data && data.is_some() || built_in);
             if keep {
                 write_str(&mut entries, &name);
-                entries.extend_from_slice(start.get(..len).ok_or(Error::UnexpectedEnd)?);
+                match data {
+                    Some(None) => {
+                        entries.extend_from_slice(start.get(..len).ok_or(Error::UnexpectedEnd)?);
+                    }
+                    Some(Some(tag)) => {
+                        entries.push(1);
+                        soulshale_nbt::write::write_network(&tag, &mut entries)?;
+                    }
+                    None => entries.push(0),
+                }
             }
             kept.push(keep);
             names.push(name);

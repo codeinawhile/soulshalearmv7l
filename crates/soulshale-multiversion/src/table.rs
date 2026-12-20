@@ -125,6 +125,8 @@ pub struct Tables {
     pub entity_data: &'static [&'static [u16]],
     /// The older version's static enchantment registry (before 1.21).
     pub old_enchantments: &'static [&'static str],
+    /// The older version's environment attributes (empty before 1.21.11).
+    pub old_environment_attributes: &'static [&'static str],
     /// Static registries of the older version that the newer one synchronises, with their
     /// entries by id (their tags map by name).
     pub old_static_synchronized: &'static [(&'static str, &'static [&'static str])],
