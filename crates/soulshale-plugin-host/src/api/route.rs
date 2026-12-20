@@ -12,6 +12,7 @@
 
 use soulshale_abi::status;
 
+use super::write_behind::{self, keep::CallArgs};
 use super::{Error, Result, Subject, World};
 use crate::context::CallCtx;
 
@@ -34,6 +35,47 @@ pub(crate) fn on_owner<R>(
         return lent(ctx, subject, f);
     }
     handover(ctx, subject, true, f)
+}
+
+/// Runs the `[write]` call `f` on the world that owns `subject`, reached from `ctx`. The
+/// context's own world tries it at once (L); when its view cannot make it now (`WRONG_OWNER`:
+/// the step lends the world read-only), the write waits for the world's next apply point (W):
+/// `queue` copies its arguments and answers from the view and the queued writes as the write
+/// will. Writes to an entity a queued spawn adds wait for it without trying.
+pub(crate) fn on_owner_or_queue<R>(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
+    f: impl FnOnce(&mut dyn World) -> Result<R>,
+    queue: impl FnOnce(&CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
+) -> Result<R> {
+    let draft = ctx
+        .world
+        .as_deref()
+        .and_then(|w| w.write_behind())
+        .is_some_and(|b| b.is_draft(subject));
+    let Some(world) = ctx
+        .world
+        .as_deref_mut()
+        .filter(|w| draft || (w.write_behind().is_some() && w.owns(subject)))
+    else {
+        return on_owner(ctx, subject, f);
+    };
+    if !draft {
+        match f(world) {
+            Err(e) if e.code == status::WRONG_OWNER => {}
+            done => return done,
+        }
+    }
+    let inner = crate::Inner::resolve(ctx.plugin.abi_id)
+        .map(|(inner, _)| inner)
+        .ok_or_else(Error::wrong_phase)?;
+    let server = std::sync::Arc::clone(inner.server().ok_or_else(Error::wrong_phase)?);
+    // Inside the host function whose arguments `queue` copies.
+    let args = CallArgs::new(server);
+    let (answer, queued) = queue(&args, &*world)?;
+    let behind = world.write_behind().ok_or_else(Error::wrong_owner)?;
+    write_behind::queue(&*world, behind, *subject, queued)?;
+    Ok(answer)
 }
 
 /// Runs the `[read]` call `f` on the world that owns `subject`, reached from `ctx`. A read of

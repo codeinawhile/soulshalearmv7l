@@ -72,6 +72,12 @@ impl Connection {
             if let Err(Kick(reason)) = self.handle(inbound.packet, state, ctx, chat, play) {
                 return Handled::Kick(reason);
             }
+            // The apply point after the packet: what plugins wrote in its events; writes to
+            // this player wait, its data is out of the level while its packets are handled.
+            let held = play.actor.uuid;
+            if let Some(level) = play.level.level_mut() {
+                level.plugin_safe_point_holding(Some(held));
+            }
             #[cfg(feature = "test-support")]
             if block_use {
                 self.play.direct_block_use = false;

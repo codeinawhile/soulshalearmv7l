@@ -807,10 +807,13 @@ impl ServerWorld {
             self.phase.start();
             let started = self.tick_network_in(ctx);
             self.tick_actions(ctx);
+            self.plugin_phase_end(ctx);
             (started, Duration::ZERO)
         };
         self.tick_level_state(ctx);
+        self.plugin_phase_end(ctx);
         self.tick_chunk_source(ctx);
+        self.plugin_phase_end(ctx);
         // The packets of chunks that just became ready are encoded on the workers meanwhile.
         self.packets.preencode(
             self.level
@@ -822,6 +825,7 @@ impl ServerWorld {
             ctx.compute,
         );
         self.tick_entity_phase(ctx);
+        self.plugin_phase_end(ctx);
         self.level.chunks.end_tick();
         let (light, ready) = self.updates.light_and_ready();
         self.level.chunks.take_light_changes(light);
@@ -857,6 +861,7 @@ impl ServerWorld {
         self.packets.mark_sent(&mut self.level.chunks);
         lap!(self, ChunkSending);
         self.tick_player_ticks(ctx);
+        self.plugin_phase_end(ctx);
         self.players
             .set_waypoint_interval(self.rules.crowd.waypoint_interval);
         self.players.tick_connections(
@@ -870,6 +875,7 @@ impl ServerWorld {
             },
             ctx.compute,
         );
+        self.plugin_phase_end(ctx);
         crate::scoreboard::flush(&ctx.global.parts());
         self.pair_entities(ctx.compute, ctx.global, ctx.frame);
         self.check_tracked();

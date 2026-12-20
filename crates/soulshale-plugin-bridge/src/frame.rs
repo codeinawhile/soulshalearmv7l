@@ -42,6 +42,8 @@ pub struct PluginParts {
     pub joint_input: std::sync::atomic::AtomicBool,
     /// A player's chat message, command or plugin message waits for the joint input phase.
     pub input_waiting: std::sync::atomic::AtomicBool,
+    /// The slots of the loaded worlds (their queued plugin writes), by world id.
+    pub worlds: crate::world_slots::WorldSlots,
 }
 
 impl PluginParts {
@@ -63,6 +65,7 @@ impl PluginParts {
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
             joint_input: std::sync::atomic::AtomicBool::new(false),
             input_waiting: std::sync::atomic::AtomicBool::new(false),
+            worlds: crate::world_slots::WorldSlots::default(),
         }
     }
 }
@@ -79,16 +82,20 @@ impl<'a> crate::Hooks<'a> {
     }
 
     fn for_id(plugin: &'a PluginParts, state: &'a WorldState, world: Option<WorldId>) -> Self {
+        let generation = world
+            .and_then(|w| state.dimensions.generation(w))
+            .unwrap_or(0);
         Self {
             packet_frame: None,
             host: &plugin.plugins,
             world: world.map_or(0, |w| u32::from(w.0)),
-            generation: world
-                .and_then(|w| state.dimensions.generation(w))
-                .unwrap_or(0),
+            generation,
             stacks: &plugin.item_stacks,
             spawn: state.level.spawn_reader(),
             weather: state.level.weather_cell(),
+            slot: crate::world_slots::SlotRef::Found(
+                world.and_then(|w| plugin.worlds.get(w, generation)),
+            ),
         }
     }
 }

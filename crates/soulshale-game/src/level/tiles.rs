@@ -579,6 +579,7 @@ impl Level {
                 Pick::Precipitation(pos) => self.tick_precipitation_at(pos),
                 Pick::Block(pos) => self.random_tick_at(pos),
             }
+            self.plugin_safe_point();
         }
     }
 

@@ -24,6 +24,8 @@ pub(crate) struct CallCtx<'w, 'p> {
     pub(crate) thread: bool,
     /// The plugin called.
     pub(crate) plugin: &'p Plugin,
+    /// The callback on this thread, for the writes it queues ([`calling_callback`]).
+    serial: u64,
 }
 
 impl<'w, 'p> CallCtx<'w, 'p> {
@@ -36,6 +38,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             handed: false,
             thread: false,
             plugin,
+            serial: next_serial(),
         }
     }
 
@@ -57,6 +60,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             handed: false,
             thread: false,
             plugin,
+            serial: next_serial(),
         }
     }
 
@@ -141,17 +145,55 @@ thread_local! {
     /// The contexts handed to callbacks of this thread that are still running ([`ctx`]).
     static LIVE: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
     /// The contexts host functions of this thread hold right now ([`ctx`]), with the plugin
-    /// each belongs to.
-    static IN_USE: RefCell<Vec<(usize, abi::PluginId)>> = const { RefCell::new(Vec::new()) };
+    /// and the callback each belongs to.
+    static IN_USE: RefCell<Vec<(usize, abi::PluginId, u64)>> = const { RefCell::new(Vec::new()) };
     /// The contexts of this thread outside every callback ([`thread_ctx`]), one per plugin.
     #[allow(clippy::vec_box, reason = "plugins hold their addresses, which must not move")]
     static THREAD_CTXS: RefCell<Vec<Box<ThreadCtx>>> = const { RefCell::new(Vec::new()) };
+    /// The serial of this thread's last callback context.
+    static SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn next_serial() -> u64 {
+    SERIAL.with(|s| {
+        let next = s.get().wrapping_add(1);
+        s.set(next);
+        next
+    })
 }
 
 /// The plugin whose context the innermost host function of this thread holds: the caller of
 /// an owner-bound function.
 pub(crate) fn calling_plugin() -> Option<abi::PluginId> {
-    IN_USE.with_borrow(|held| held.last().map(|&(_, plugin)| plugin))
+    calling_callback().map(|(plugin, _)| plugin)
+}
+
+/// The plugin and the callback of the innermost host function of this thread: who made a
+/// write that waits for its world ([`crate::api::write_behind`]).
+pub(crate) fn calling_callback() -> Option<(abi::PluginId, u64)> {
+    IN_USE.with_borrow(|held| held.last().map(|&(_, plugin, serial)| (plugin, serial)))
+}
+
+/// A queued write runs for the plugin and callback that made it: the host functions it calls
+/// see them as their caller.
+pub(crate) struct Calling(());
+
+impl Calling {
+    pub(crate) fn new(plugin: abi::PluginId, callback: u64) -> Calling {
+        // Address 0 is no context, so `ctx` never takes it for one.
+        IN_USE.with_borrow_mut(|held| held.push((0, plugin, callback)));
+        Calling(())
+    }
+}
+
+impl Drop for Calling {
+    fn drop(&mut self) {
+        IN_USE.with_borrow_mut(|held| {
+            if let Some(i) = held.iter().rposition(|&(a, _, _)| a == 0) {
+                held.remove(i);
+            }
+        });
+    }
 }
 
 /// A context a host function holds; [`ctx`] refuses it to others until dropped.
@@ -177,7 +219,7 @@ impl Drop for CtxRef<'_> {
     fn drop(&mut self) {
         let addr = std::ptr::from_mut(&mut *self.ctx).addr();
         IN_USE.with_borrow_mut(|held| {
-            if let Some(i) = held.iter().rposition(|&(a, _)| a == addr) {
+            if let Some(i) = held.iter().rposition(|&(a, _, _)| a == addr) {
                 held.remove(i);
             }
         });
@@ -196,13 +238,13 @@ pub(crate) unsafe fn ctx<'a>(raw: *mut abi::Context) -> Option<CtxRef<'a>> {
     let addr = raw.addr();
     if raw.is_null()
         || !LIVE.with_borrow(|live| live.contains(&addr))
-        || IN_USE.with_borrow(|held| held.iter().any(|&(a, _)| a == addr))
+        || IN_USE.with_borrow(|held| held.iter().any(|&(a, _, _)| a == addr))
     {
         return None;
     }
     // SAFETY: guaranteed by the caller; no host function of this thread holds it.
     let ctx = unsafe { raw.cast::<CallCtx<'a, 'a>>().as_mut() }?;
-    IN_USE.with_borrow_mut(|held| held.push((addr, ctx.plugin.abi_id)));
+    IN_USE.with_borrow_mut(|held| held.push((addr, ctx.plugin.abi_id, ctx.serial)));
     Some(CtxRef { ctx })
 }
 

@@ -1,0 +1,252 @@
+//! Writes of handlers whose hook site lends the world read-only: the view refuses them whole
+//! (`WRONG_OWNER`), the world's queue ([`WriteBehind`]) takes them and applies them at its next
+//! apply point, and a taking write whose subject changed since is dropped with the rest of its
+//! callback, so nothing is taken twice.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use soulshale_abi::inventories::{Holder, holder};
+use soulshale_abi::{BlockPos, Uuid, Vec3, WorldHandle, item_stack, status};
+use soulshale_data::block::BlockId;
+use soulshale_data::names;
+use soulshale_game::hooks::HookWorld;
+use soulshale_game::level::Level;
+use soulshale_nbt::Tag;
+use soulshale_plugin_host::api::write_behind::{Aspect, QueuedWrite, Seen, Take, WriteBehind};
+use soulshale_plugin_host::api::{
+    BlocksWrite, EntitiesWrite, InventoriesRead, InventoriesWrite, Owned, Subject,
+};
+
+use crate::LevelView;
+use crate::entities::parse_snbt;
+use crate::items::Stacks;
+
+const WORLD: WorldHandle = WorldHandle {
+    index: 0,
+    generation: 0,
+};
+const PIG: u128 = 7;
+const ITEM: u128 = 8;
+
+fn level_with(entities: &[(u128, &str)]) -> Level {
+    let mut level = crate::test_level::flat_level();
+    for &(uuid, kind) in entities {
+        let data = parse_snbt(&format!(
+            r#"{{id:"{kind}",Pos:[0.5d,-59.0d,0.5d],Item:{{id:"minecraft:diamond",count:1}}}}"#
+        ))
+        .expect("entity")
+        .with("UUID", Tag::uuid(uuid));
+        assert!(level.load_entity(data));
+    }
+    level
+}
+
+fn velocity(y: f64) -> Vec3 {
+    Vec3 { x: 0.0, y, z: 0.0 }
+}
+
+fn set_velocity(entity: u128, y: f64) -> QueuedWrite {
+    Box::new(move |w| w.set_velocity(Uuid::from_u128(entity), velocity(y)))
+}
+
+fn velocity_of(level: &Level, entity: u128) -> Option<f64> {
+    let id = level.entities.store.by_uuid(entity)?;
+    level.entities.store.get(id).map(|e| e.velocity().y)
+}
+
+/// Applies `behind` on the level's entities, lent writable as an apply point lends them.
+fn apply(level: &mut Level, stacks: &Stacks, behind: &WriteBehind, held: Option<u128>) {
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, stacks);
+    view.lent_entities = Some(&mut level.entities);
+    behind.apply(&mut view, false, held);
+}
+
+/// No write of a read-only view changes anything before it answers `WRONG_OWNER`: the queue
+/// then makes the whole write once.
+#[test]
+fn read_only_view_refuses_writes_whole() {
+    let level = level_with(&[(PIG, names::entity_type::PIG)]);
+    let stacks = Stacks::default();
+    let stone = u32::from(
+        BlockId::by_name("minecraft:stone")
+            .expect("block")
+            .default_state()
+            .0,
+    );
+    let pos = BlockPos { x: 2, y: -59, z: 2 };
+    let before = level.block(soulshale_base::BlockPos::new(2, -59, 2));
+    let count = level.entities.store.ids().count();
+    let mut view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let pig = Uuid::from_u128(PIG);
+    let refused = [
+        view.set_velocity(pig, velocity(0.5)).map(drop),
+        view.remove(pig).map(drop),
+        BlocksWrite::set(&mut view, WORLD, pos, stone, 0).map(drop),
+        view.merge_nbt(pig, "{NoAI:1b}").map(drop),
+    ];
+    for result in refused {
+        assert_eq!(result.map_err(|e| e.code), Err(status::WRONG_OWNER));
+    }
+    assert_eq!(velocity_of(&level, PIG), Some(0.0));
+    assert_eq!(
+        level.block(soulshale_base::BlockPos::new(2, -59, 2)),
+        before
+    );
+    assert_eq!(level.entities.store.ids().count(), count);
+}
+
+/// Queued writes apply in the order the handlers made them; until then reads see the last
+/// queued value; the held player's writes wait with every write after them.
+#[test]
+fn queued_writes_apply_in_order_after_the_held_entity_returns() {
+    let mut level = level_with(&[(PIG, names::entity_type::PIG), (9, names::entity_type::PIG)]);
+    let stacks = Stacks::default();
+    let due = Arc::new(AtomicBool::new(false));
+    let behind = WriteBehind::new(Arc::clone(&due));
+    let aspect = Aspect::Velocity(PIG);
+    for y in [0.5, 1.0] {
+        behind.push(
+            Subject::Entity(Uuid::from_u128(PIG)),
+            None,
+            vec![(aspect.clone(), Seen::Vec3(velocity(y)))],
+            set_velocity(PIG, y),
+        );
+    }
+    behind.push(
+        Subject::Entity(Uuid::from_u128(9)),
+        None,
+        Vec::new(),
+        set_velocity(9, 2.0),
+    );
+    assert!(due.load(Ordering::Relaxed));
+    let seen = |behind: &WriteBehind| {
+        behind.seen(&aspect, |s| match s {
+            Seen::Vec3(v) => v.y,
+            _ => f64::NAN,
+        })
+    };
+    assert_eq!(seen(&behind), Some(1.0));
+    // The pig is held out of the world: nothing applies yet, not even the later write.
+    apply(&mut level, &stacks, &behind, Some(PIG));
+    assert_eq!(velocity_of(&level, PIG), Some(0.0));
+    assert_eq!(velocity_of(&level, 9), Some(0.0));
+    assert!(behind.is_pending());
+    assert_eq!(seen(&behind), Some(1.0));
+    apply(&mut level, &stacks, &behind, None);
+    assert_eq!(velocity_of(&level, PIG), Some(1.0));
+    assert_eq!(velocity_of(&level, 9), Some(2.0));
+    assert!(!behind.is_pending());
+    assert_eq!(seen(&behind), None);
+}
+
+/// Dupe scenario of `remove`: a handler removes an item entity and moves its item elsewhere
+/// in the same callback; the step picks the item up before the apply point. The remove finds
+/// the entity gone, so the callback's other writes are dropped too: the item is not given twice.
+#[test]
+fn remove_of_a_taken_entity_drops_its_callback() {
+    let mut level = level_with(&[
+        (ITEM, names::entity_type::ITEM),
+        (PIG, names::entity_type::PIG),
+    ]);
+    let stacks = Stacks::default();
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let take = Take::Entity(Uuid::from_u128(ITEM));
+    let stamp = {
+        let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+        view.stamp(&take).expect("stamp")
+    };
+    behind.push(
+        Subject::Entity(Uuid::from_u128(ITEM)),
+        Some((take.clone(), stamp)),
+        vec![(Aspect::Location(ITEM), Seen::Removed)],
+        Box::new(|w| w.remove(Uuid::from_u128(ITEM))),
+    );
+    // The rest of the callback: what it does with the taken item.
+    behind.push(
+        Subject::Entity(Uuid::from_u128(PIG)),
+        None,
+        Vec::new(),
+        set_velocity(PIG, 1.0),
+    );
+    // A player picks the item up within the step.
+    let id = level.entities.store.by_uuid(ITEM).expect("item");
+    assert!(level.entities.remove_by_plugin(id));
+    apply(&mut level, &stacks, &behind, None);
+    assert_eq!(velocity_of(&level, PIG), Some(0.0));
+    assert!(!behind.is_pending());
+
+    // Unchanged, the same remove applies.
+    let mut level = level_with(&[(ITEM, names::entity_type::ITEM)]);
+    let stamp = LevelView::new(HookWorld::of(&level), 0, 0, &stacks)
+        .stamp(&take)
+        .expect("stamp");
+    behind.push(
+        Subject::Entity(Uuid::from_u128(ITEM)),
+        Some((take, stamp)),
+        Vec::new(),
+        Box::new(|w| w.remove(Uuid::from_u128(ITEM))),
+    );
+    apply(&mut level, &stacks, &behind, None);
+    assert!(level.entities.store.by_uuid(ITEM).is_none());
+}
+
+/// Dupe scenario of `set_slots` (and so of `set_slot` and `set_slot_contents`, which take the
+/// same way): a handler reads a chest's stack and writes it doubled; a hopper moves the stack
+/// out within the step. The write finds the slot changed and is dropped: the hopper's items
+/// are not made again.
+#[test]
+fn slot_write_over_moved_items_is_dropped() {
+    let mut level = crate::test_level::flat_level();
+    let stacks = Stacks::default();
+    let chest = Holder {
+        size: soulshale_abi::size_of::<Holder>(),
+        kind: holder::BLOCK,
+        entity: Uuid::from_u128(0),
+        pos: BlockPos { x: 2, y: -59, z: 2 },
+        world: WORLD,
+        container: 0,
+    };
+    level.set_block(
+        soulshale_base::BlockPos::new(2, -59, 2),
+        soulshale_data::block::ids::CHEST.default_state(),
+        3,
+    );
+    let stone = |count: u8| {
+        let data = parse_snbt(&format!(r#"{{id:"minecraft:stone",count:{count}}}"#)).expect("item");
+        stacks
+            .insert(crate::items::stack_of(&data).expect("stack"))
+            .expect("handle")
+    };
+    let slot = |level: &mut Level| {
+        let mut out = [item_stack::EMPTY];
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.level_mut = Some(level);
+        view.slots(&chest, 0, &mut out).expect("slots");
+        (out[0] != item_stack::EMPTY).then(|| stacks.get(out[0]).expect("stack").count)
+    };
+    let write = |level: &mut Level, handle| {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.level_mut = Some(level);
+        view.set_slots(&chest, 0, &[handle]).expect("set");
+    };
+    write(&mut level, stone(12));
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let take = Take::Slots(chest, 0, 1);
+    let stamp = LevelView::new(HookWorld::of(&level), 0, 0, &stacks)
+        .stamp(&take)
+        .expect("stamp");
+    let doubled = stone(24);
+    behind.push(
+        Subject::from(&chest),
+        Some((take, stamp)),
+        Vec::new(),
+        Box::new(move |w| w.set_slots(&chest, 0, &[doubled])),
+    );
+    // A hopper takes the stack within the step.
+    write(&mut level, item_stack::EMPTY);
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.level_mut = Some(&mut level);
+    behind.apply(&mut view, false, None);
+    assert_eq!(slot(&mut level), None);
+}

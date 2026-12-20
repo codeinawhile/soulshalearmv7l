@@ -65,6 +65,7 @@ impl Level {
                 let mark = timer.start();
                 tick(self, state, pos);
                 timer.record(pos, mark, || BlockCost::BlockTick(kind));
+                self.plugin_safe_point();
             }
         }
         self.chunks
@@ -77,6 +78,7 @@ impl Level {
                 let mark = timer.start();
                 fluid::tick(self, pos, state, fluid);
                 timer.record(pos, mark, || BlockCost::FluidTick(kind));
+                self.plugin_safe_point();
             }
         }
     }
@@ -183,6 +185,7 @@ impl Level {
             if self.random.next_int_bounded(48) == 0 {
                 let pos = self.block_random_pos(min_x, 0, min_z, 15);
                 self.tick_precipitation_at(pos);
+                self.plugin_safe_point();
             }
         }
         if speed <= 0 {
@@ -236,6 +239,7 @@ impl Level {
             }
             if let Some((pos, state)) = hit {
                 self.random_tick_state(pos, state);
+                self.plugin_safe_point();
             }
         }
     }
@@ -397,6 +401,7 @@ impl Level {
             let mark = timer.start();
             let ran = trigger(self, state, event.pos, event.a, event.b);
             timer.record(event.pos, mark, || BlockCost::BlockEvent(state.block().0));
+            self.plugin_safe_point();
             if ran {
                 self.output.block_events.push(event);
                 self.output.order.push(super::EventKind::Block);

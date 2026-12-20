@@ -77,34 +77,51 @@ flowchart TD
 
 ### 3.2 W: write-behind for the own world
 
-- **Queue.** Each world has one queue of plugin writes (`PluginWrites`, owned by the world next
-  to Rule 1's `WorldAction` queue). An entry is the bridge's own write function with its
-  arguments copied into owned values (a boxed `FnOnce(&mut PluginWorld)`). Its order is the call
-  order across all callbacks of the step.
-- **Apply point = Rule 1, generalised.** The queue is applied where the world thread holds the
-  whole world again and no locals of the step are alive: after each entity's tick (exactly where
-  `apply_actions` runs), after each packet, after each scheduled block or fluid tick with its
-  update cascade, after each block event, after each block entity, after each committed tile, at
-  every phase boundary. Events fired by the applied writes (a removal, a nested damage) fire
-  there, on the owner, as their own events.
+- **Queue.** Each world has one queue of plugin writes (`WriteBehind` in
+  `soulshale-plugin-host` `api::write_behind`), held by the world's `WorldSlot`
+  (`soulshale-plugin-bridge` `world_slots`, the register of per-world plugin state the world's
+  `WorldHooks` own). A read-only hook view (`LevelView`) of the world's own step holds the queue.
+  The host gate (`route::on_owner_or_queue`) tries the write on that view first (L). Only when
+  the view answers `WRONG_OWNER`, which it does before changing anything, the gate queues the
+  write: the generated shim copies its arguments into owned values (`write_behind::keep`:
+  strings, bytes, records, own copies of item stacks) and boxes the world's own write function
+  with them (`QueuedWrite`). The order is the call order across all callbacks of the step.
+  `InOut` calls are never queued.
+- **Apply points.** The world's `due` flag (one relaxed atomic load, `Level::plugin_safe_point`)
+  is checked where the world thread holds its level again and no locals of the step are alive:
+  after each entity's tick, after each packet, after each scheduled block or fluid tick with its
+  update cascade, after each block event, after each random tick pick and precipitation, after
+  each block entity, after each committed tile. There the queue applies on the level lent
+  writable with its entities (`GameHooks::safe_point`). A write the level alone cannot make
+  (`WRONG_OWNER`, e.g. a spawn other than an item), and every write after it, stays queued in
+  order. So do the writes to the player whose packet is handled (its inventory is out of the
+  level until the packet ends) and every write after them. At every phase boundary of the
+  world's tick (`plugin_phase_end`) the queue applies on the whole world (`PluginWorld`).
+  Events fired by the applied writes fire there, on the owner, as their own events. Writes the
+  handlers of those events queue apply in the same apply point, at most 64 rounds; the rest is
+  dropped with an error line.
 - **Why this is safe.** The step that fired the event finishes on the state it started with, as
   every entity's step does under Rule 1. No hook site needs re-validation code, and a write can
   never break the invariants of the code that is suspended in the event.
-- **Read your own writes.** Reads on the owner consult the queue first, keyed by subject and
-  aspect (entity property, persistent data, name, velocity, location, removed/valid, block
-  state, block entity data, inventory slot). The check is skipped while the queue is empty.
-- **Calls that answer.** Pure setters answer `OK`. Calls with a result compute it from the view
-  plus the queue (`addItem` leftovers, `teleport` success, `spawnEntity` handle). A spawn returns
-  the entity at once as a draft (UUID fixed, reads and writes go to the draft, the Layer already
-  knows drafts); it joins the world at the apply point and its spawn event fires there.
-- **Transfer guard (no dupes).** A taking write (remove an entity, take items, break a block
-  with drops) records the subject's identity and generation when it is called. If the rest of
-  the step consumed that subject before the apply point, the take fails, and the remaining
-  writes of the same callback are dropped with one error line naming the plugin. Without this
-  guard a plugin could hand out a reward for a mob the game had already used up. Sites where the
-  rest of the step consumes subjects that plugins commonly take (item pickup, dispensing, death
-  drops, entity interaction) move to L with re-validation. That keeps the guard a safety net that
-  should rarely fire.
+- **Read your own writes.** A queued write notes what reads see until it applies
+  (`write_behind::overlay`, keyed by `Aspect`: entity property, location, removed, velocity,
+  persistent data, block state, block data, named and numbered inventory slots). Reads on the
+  owner consult it first. The check is skipped while nothing is queued. Text properties (names)
+  read from the world until the write applies.
+- **Calls that answer.** Setters answer `OK`. `blocks.set` answers whether the state differs from
+  the one the view and the queued writes give. `entities.spawn` answers the entity's UUID at
+  once: the one its data names, or a new one drawn now as the world draws one and put into its
+  data. The entity is a draft until its spawn applies: writes to it skip the view and queue
+  behind the spawn, and its spawn event fires at the apply point.
+- **Transfer guard (no dupes).** A taking write (`entities.remove`, `inventories.set_slot`,
+  `set_slots`, `set_slot_contents`; `write_behind::take!`) records a stamp of what it takes
+  when it is queued: the entity's id with its generation, the slots' contents. A take of
+  something an earlier queued write changed is covered by that write's stamp. At the apply point
+  a changed stamp drops the write and the remaining writes of the same callback, with one error
+  line naming the plugin. Without this guard a plugin could hand out a reward for a mob or an
+  item the game had already used up. Sites where the rest of the step consumes subjects that
+  plugins commonly take (item pickup, dispensing, death drops, entity interaction) move to L
+  with re-validation. That keeps the guard a safety net that should rarely fire.
 
 ### 3.3 H: handover between owners
 

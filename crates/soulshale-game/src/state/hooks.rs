@@ -237,6 +237,18 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         false
     }
 
+    /// The flag the level's apply points check ([`crate::level::Level::plugin_safe_point`]):
+    /// set while plugin writes wait for the world. Asked once when the hooks are installed.
+    fn safe_point_flag(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
+
+    /// An apply point of the world (`docs/architecture/plugin-world-access.md`): a step ended
+    /// and `level` is the whole level again, writable; the writes plugins queued during the
+    /// step apply now, except those to `held`, an entity the step still holds out of the level
+    /// (the player whose packets are handled).
+    fn safe_point(&self, _level: &mut C::Level, _held: Option<u128>) {}
+
     /// Fires an event of the generic kinds; the handlers' changes are written back.
     fn event(&self, _world: HookWorld<'_, C>, _event: &mut Event) {}
 

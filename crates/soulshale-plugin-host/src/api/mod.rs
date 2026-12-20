@@ -19,7 +19,7 @@ pub mod generate;
 pub(crate) mod root;
 mod route;
 
-pub(crate) use route::on_owner;
+pub(crate) use route::{on_owner, on_owner_or_queue};
 
 pub mod advancements;
 pub mod ai;
@@ -55,6 +55,7 @@ pub mod structures;
 pub mod trim;
 pub mod worldgen;
 pub mod worlds;
+pub mod write_behind;
 
 pub use advancements::{AdvancementsGlobal, AdvancementsRead};
 pub use ai::{AiRead, AiWrite};
@@ -269,6 +270,21 @@ pub trait Owned {
     /// that holds only its own world reads of the others, as on Paper when the other world
     /// ticked before. Nothing runs when it cannot tell.
     fn last_tick(&self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {}
+    /// The queue of writes this world takes behind ([`write_behind`]): a view of a step that
+    /// lends the world read-only has it; a world lent whole, which writes at once, has none.
+    fn write_behind(&self) -> Option<&write_behind::WriteBehind> {
+        None
+    }
+    /// The stamp of what a taking write takes, as it is now (an entity's identity and
+    /// generation, a slot's contents, a block's state); `None` when this world cannot tell.
+    fn stamp(&self, _take: &write_behind::Take) -> Option<u64> {
+        None
+    }
+    /// The UUID of an entity a queued spawn adds, drawn now as the world draws a new entity's;
+    /// `None` when this world queues no spawn.
+    fn new_uuid(&self) -> Option<Uuid> {
+        None
+    }
 }
 
 macro_rules! super_traits {
@@ -403,6 +419,25 @@ pub(crate) fn read(
 }
 
 /// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of
+/// the plugin. When the calling context's view of its own world cannot make it now, it waits
+/// for the world's next apply point ([`write_behind`]): `queue` copies its arguments and
+/// answers as the write will.
+pub(crate) fn write_or_queue<R>(
+    raw: abi::Ctx,
+    subject: Subject,
+    f: impl FnOnce(&mut dyn World) -> Result<R>,
+    queue: impl FnOnce(&write_behind::keep::CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
+    out: impl FnOnce(R) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| {
+        ctx.plugin
+            .writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        on_owner_or_queue(ctx, &subject, f, queue).and_then(out)
+    })
+}
+
+/// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of
 /// the plugin.
 pub(crate) fn write(
     raw: abi::Ctx,
@@ -419,7 +454,10 @@ pub(crate) fn write(
 
 /// Runs `f` with the context `raw` names: a running callback's, or this thread's outside every
 /// callback (`thread_ctx`); `WRONG_PHASE` for any other.
-fn with_context(raw: abi::Ctx, f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()>) -> Result<()> {
+pub(crate) fn with_context(
+    raw: abi::Ctx,
+    f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()>,
+) -> Result<()> {
     // SAFETY: checked against the contexts of this thread's running callbacks.
     if let Some(mut ctx) = unsafe { ctx(raw) } {
         return f(&mut ctx);

@@ -789,6 +789,12 @@ impl WorldMobs {
                 Walk::Tick { id, .. } => {
                     let queued = self.cx.travel.len();
                     self.tick_one(level, &mut run, &mut ents, id);
+                    // The apply point after the entity's tick: plugin writes of its events.
+                    if level.plugin_safe_point_due() {
+                        std::mem::swap(&mut level.entities, &mut ents);
+                        level.plugin_safe_point();
+                        std::mem::swap(&mut level.entities, &mut ents);
+                    }
                     let left = self.cx.travel.get(queued..).is_some_and(|new| {
                         new.iter().any(|r| {
                             matches!(r, soulshale_game::portal::TravelRequest::Portal { entity, .. } if *entity == id)

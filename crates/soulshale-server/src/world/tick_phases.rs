@@ -69,6 +69,23 @@ impl ServerWorld {
         lap!(self, Plugins);
     }
 
+    /// A phase boundary: the plugin writes queued in the phase that a step's level could not
+    /// make (they need the world's ports) apply here with the whole world
+    /// (`docs/architecture/plugin-world-access.md`).
+    pub(super) fn plugin_phase_end(&mut self, ctx: &TickContext<'_>) {
+        if ctx.global.plugin.plugins.plugins().is_empty() {
+            return;
+        }
+        let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {
+            return;
+        };
+        let Some(slot) = ctx.global.plugin.worlds.get(self.id, generation) else {
+            return;
+        };
+        let frame = Arc::clone(&self.frame);
+        slot.safe_point(&mut crate::plugins::PluginWorld(self, &*frame), true, None);
+    }
+
     /// The plugins' `PLAYERS_MOVED` of the players that moved since `before`.
     fn players_moved(&mut self, ctx: &TickContext<'_>, before: Option<Vec<(u128, [f64; 3])>>) {
         let Some(before) = before else {
