@@ -62,6 +62,8 @@ pub struct Summary {
     pub placed: Vec<(String, String)>,
     pub backup: Option<String>,
     pub binary: PathBuf,
+    /// What was built: "dev@abc1234 + layer main@def5678".
+    pub built: String,
     /// The compile, for later time estimates.
     pub record: Option<crate::estimate::Record>,
 }

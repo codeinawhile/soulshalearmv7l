@@ -352,14 +352,14 @@ pub fn segmented(
     enabled: bool,
 ) -> Option<usize> {
     ui.painter().rect_filled(rect, PILL, SUNK);
-    let w = rect.width() / items.len() as f32;
+    let widths = segment_widths(ui, rect.width(), items);
     let alpha = if enabled { 1.0 } else { 0.4 };
     let mut clicked = None;
+    let mut left = rect.left();
     for (i, it) in items.iter().enumerate() {
-        let cell = Rect::from_min_size(
-            pos2(rect.left() + w * i as f32, rect.top()),
-            vec2(w, rect.height()),
-        );
+        let w = widths[i];
+        let cell = Rect::from_min_size(pos2(left, rect.top()), vec2(w, rect.height()));
+        left += w;
         let resp = ui.allocate_rect(
             cell,
             if enabled {
@@ -401,6 +401,29 @@ pub fn segmented(
         }
     }
     clicked
+}
+
+/// Equal cells; if a label does not fit its cell, each gets its label's width and an equal share
+/// of the rest.
+fn segment_widths(ui: &Ui, total: f32, items: &[&str]) -> Vec<f32> {
+    let n = items.len().max(1) as f32;
+    let text: Vec<f32> = items
+        .iter()
+        .map(|it| {
+            ui.painter()
+                .layout_no_wrap((*it).to_owned(), fsb(13.0), FG)
+                .size()
+                .x
+                + 18.0
+        })
+        .collect();
+    let equal = total / n;
+    let sum: f32 = text.iter().sum();
+    if text.iter().all(|t| *t <= equal) || sum >= total {
+        return vec![equal; items.len()];
+    }
+    let share = (total - sum) / n;
+    text.iter().map(|t| t + share).collect()
 }
 
 pub fn progress(ui: &Ui, rect: Rect, frac: f32) {

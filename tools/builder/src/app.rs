@@ -1,6 +1,7 @@
 //! The window: the form (version, server folder, layer, build kind, more options), and below it
 //! what the run is doing (view.rs). The choices are remembered between starts.
 
+use crate::fit::{self, Fit};
 use crate::layer::{self, LayerSource, Pin};
 use crate::net;
 use crate::progress::{Outcome, Progress, Reporter};
@@ -9,7 +10,7 @@ use crate::theme::{self, *};
 use crate::worker::{self, Job, Profile};
 use eframe::egui::{self, Align2, Rect, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -25,6 +26,8 @@ pub struct Settings {
     pub commit: String,
     pub target: String,
     pub layer: bool,
+    /// Under its own key: the old one held `Pinned` as the default, which does not match `dev`.
+    #[serde(rename = "layer_choice")]
     pub layer_source: LayerSource,
     pub profile: Profile,
     pub keep_backup: bool,
@@ -54,7 +57,7 @@ impl Default for Settings {
             commit: String::new(),
             target: target.display().to_string(),
             layer: false,
-            layer_source: LayerSource::Pinned,
+            layer_source: LayerSource::Matching,
             profile: Profile::Release,
             keep_backup: true,
             details: false,
@@ -100,7 +103,10 @@ pub struct App {
     pub page: Page,
     pub draft: crate::settings::Draft,
     pub branches: Shared<Option<BranchList>>,
-    pub layer_branches: Shared<Option<HashSet<String>>>,
+    /// The layer's branches: name → commit.
+    pub layer_branches: Shared<Option<HashMap<String, String>>>,
+    /// "server@rev layer@commit" → the layer commit that fits (fetched once in the background).
+    pub fits: Shared<HashMap<String, Option<Fit>>>,
     /// commit → (first line of the message, date)
     pub commits: Shared<HashMap<String, Option<(String, String)>>>,
     /// revision → the layer pin of that version
@@ -134,6 +140,7 @@ impl App {
             draft: crate::settings::Draft::default(),
             branches: Arc::new(Mutex::new(None)),
             layer_branches: Arc::new(Mutex::new(None)),
+            fits: Arc::default(),
             commits: Arc::default(),
             pins: Arc::default(),
             popup: false,
@@ -179,8 +186,7 @@ impl App {
             *list.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
             ctx.request_repaint();
             if let Ok(b) = crate::repo::list_refs(&layer, &base).map(net::branches) {
-                *layers.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(b.into_iter().map(|(n, _)| n).collect());
+                *layers.lock().unwrap_or_else(|e| e.into_inner()) = Some(b.into_iter().collect());
                 ctx.request_repaint();
             }
         });
@@ -255,6 +261,36 @@ impl App {
         None
     }
 
+    /// The layer commit of `branch` that fits the chosen server version (looked up once in the
+    /// background, as the run does at its start).
+    fn fit(&self, ctx: &egui::Context, branch: &str) -> Option<Fit> {
+        let server = self.server_repo().slug?;
+        let layer = self.layer_repo().slug?;
+        let rev = self.settled_revision(ctx)?;
+        let head = self
+            .layer_branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()?
+            .get(branch)?
+            .clone();
+        let key = format!("{server}@{rev} {layer}@{head}");
+        let mut map = self.fits.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = map.get(&key) {
+            return v.clone();
+        }
+        map.insert(key.clone(), None);
+        let (fits, ctx) = (self.fits.clone(), ctx.clone());
+        crate::proc::spawn(move || {
+            let fit = fit::pick(&server, &rev, &layer, &head);
+            fits.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, Some(fit));
+            ctx.request_repaint();
+        });
+        None
+    }
+
     /// After a change of the source: keeps the branch if the new repository has it, else takes
     /// its first (dev, main, then by name).
     fn pick_existing_branch(&mut self) {
@@ -302,7 +338,9 @@ impl App {
             commit: self.s.commit.trim().to_owned(),
             target: self.s.target.trim().into(),
             profile: self.s.profile,
-            layer: self.s.layer.then_some(self.s.layer_source),
+            layer: self.s.layer.then(|| self.layer_resolved()),
+            layer_fit: self.s.layer_source == LayerSource::Matching
+                && self.layer_resolved() != LayerSource::Pinned,
             keep_backup: self.s.keep_backup,
             history: self
                 .s
@@ -339,13 +377,9 @@ impl App {
                 let builds = self.s.builds.entry(run.job.profile.label().to_owned());
                 crate::estimate::push(builds.or_default(), rec);
             }
-            let rev = if run.job.commit.is_empty() {
-                run.job.branch.clone()
-            } else {
-                run.job.commit.clone()
-            };
             self.s.last = format!(
-                "Last build: {rev} · {} · {}",
+                "Last build: {} · {} · {}",
+                sum.built,
                 run.job.profile.label(),
                 crate::view::duration(sum.seconds)
             );
@@ -567,7 +601,7 @@ impl App {
     fn form(&mut self, ui: &mut Ui, x: f32, y: f32, w: f32) -> f32 {
         let enabled = !self.running();
         let ctx = ui.ctx().clone();
-        let more_h = if self.more { 196.0 } else { 0.0 };
+        let more_h = if self.more { 203.0 } else { 0.0 };
         let card = Rect::from_min_size(pos2(x, y), vec2(w, 298.0 + more_h));
         theme::card(ui, card);
         let fx = card.left() + 16.0;
@@ -613,14 +647,18 @@ impl App {
             fm(14.0),
             FG,
         );
-        let layer_text = self.layer_text(&ctx);
+        let (layer_text, mismatch) = self.layer_text(&ctx);
         text_fit(
             ui,
             pos2(fx, fy + 32.0),
             Align2::LEFT_CENTER,
             &layer_text,
             f(12.0),
-            FG3,
+            if mismatch && self.s.layer {
+                DANGER
+            } else {
+                FG3
+            },
             fw - 132.0,
         );
         if let Some(on) = theme::on_off(ui, row, self.s.layer, enabled) {
@@ -726,32 +764,101 @@ impl App {
         }
     }
 
-    fn layer_text(&self, ctx: &egui::Context) -> String {
+    /// The layer has a branch of the same name as the chosen one.
+    fn layer_has_branch(&self) -> bool {
+        self.layer_branches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|b| b.contains_key(&self.s.branch))
+    }
+
+    /// The layer choice with "Matching" made concrete for the chosen version.
+    fn layer_resolved(&self) -> LayerSource {
+        layer::resolve(
+            self.s.layer_source,
+            &self.s.branch,
+            &self.s.commit,
+            self.layer_has_branch(),
+        )
+    }
+
+    /// The line under "Bukkit layer": which layer the run takes; true when it may not fit.
+    fn layer_text(&self, ctx: &egui::Context) -> (String, bool) {
+        let source = self.layer_resolved();
+        let version = match self.s.commit.trim() {
+            "" => self.s.branch.clone(),
+            commit => commit.to_owned(),
+        };
         let layer = self.layer_repo();
-        if !layer.official {
-            let git_ref = match self.s.layer_source {
-                LayerSource::Main => "main".to_owned(),
-                LayerSource::SameBranch => self.s.branch.clone(),
-                LayerSource::Pinned => self
-                    .settled_revision(ctx)
-                    .and_then(|r| self.pin(ctx, &r))
-                    .map_or_else(
-                        || "the pinned version".to_owned(),
-                        |p| format!("v{}", p.version),
-                    ),
-            };
-            return format!("{git_ref} of {} (from source)", layer.label());
-        }
-        match self.s.layer_source {
-            LayerSource::Main => "Open Bukkit Layer main (from source)".to_owned(),
-            LayerSource::SameBranch => {
-                format!("Open Bukkit Layer {} (from source)", self.s.branch)
+        let repo = if layer.official {
+            "Open Bukkit Layer".to_owned()
+        } else {
+            layer.label()
+        };
+        let branch = match source {
+            LayerSource::SameBranch => self.s.branch.clone(),
+            _ => "main".to_owned(),
+        };
+        if source == LayerSource::Pinned {
+            let pin = self
+                .settled_revision(ctx)
+                .and_then(|r| self.pin(ctx, &r))
+                .map_or_else(|| "release".to_owned(), |p| p.version);
+            if layer::pin_may_mismatch(source, &self.s.branch, &self.s.commit) {
+                return (format!("{repo} {pin}: older than {version}"), true);
             }
-            LayerSource::Pinned => match self.settled_revision(ctx).and_then(|r| self.pin(ctx, &r))
-            {
-                Some(pin) => format!("Open Bukkit Layer {} (pinned)", pin.version),
-                None => "The Open Bukkit Layer this version pins".to_owned(),
-            },
+            return (format!("{repo} {pin} · pinned by {version}"), false);
+        }
+        if self.s.layer_source != LayerSource::Matching {
+            return (format!("{repo} {branch} (newest, from source)"), false);
+        }
+        match self.fit(ctx, &branch) {
+            Some(Fit::Commit { sha, older }) => {
+                let fits = if older { "older commit, fits" } else { "fits" };
+                (
+                    format!(
+                        "{repo} {branch}@{} · {fits} {version}",
+                        &sha[..7.min(sha.len())]
+                    ),
+                    false,
+                )
+            }
+            Some(Fit::None) => (format!("No layer commit fits {version} (too old)"), true),
+            Some(Fit::Unknown(_)) => (
+                format!("{repo} {branch} (newest; plugin ABI not checked)"),
+                false,
+            ),
+            None => (
+                format!("{repo} {branch} · finding the commit that fits"),
+                false,
+            ),
+        }
+    }
+
+    /// The line under the layer choice: what the selected option does.
+    fn layer_hint(&self) -> (String, bool) {
+        let release = layer::is_release(&self.s.branch, &self.s.commit);
+        match self.s.layer_source {
+            LayerSource::Matching => (
+                "The newest layer commit whose plugin ABI this server has".to_owned(),
+                false,
+            ),
+            LayerSource::Pinned if release => {
+                ("The layer release this version pins".to_owned(), false)
+            }
+            LayerSource::Pinned => ("Older than this server – may not work".to_owned(), true),
+            LayerSource::Main => (
+                "The layer's newest main, not checked against this server".to_owned(),
+                false,
+            ),
+            LayerSource::SameBranch => (
+                format!(
+                    "The layer's branch {}, not checked against this server",
+                    self.s.branch
+                ),
+                false,
+            ),
         }
     }
 
@@ -761,14 +868,12 @@ impl App {
             parts.push(format!("Commit {}", self.s.commit.trim()));
         }
         if self.s.layer {
-            parts.push(
-                match self.s.layer_source {
-                    LayerSource::Pinned => "Layer: pinned",
-                    LayerSource::Main => "Layer: main",
-                    LayerSource::SameBranch => "Layer: same branch",
-                }
-                .to_owned(),
-            );
+            parts.push(match self.s.layer_source {
+                LayerSource::Matching => "Layer: matching".to_owned(),
+                LayerSource::Pinned => "Layer: release".to_owned(),
+                LayerSource::Main => "Layer: latest main".to_owned(),
+                LayerSource::SameBranch => format!("Layer: branch {}", self.s.branch),
+            });
         }
         parts.push(
             if self.s.keep_backup {
@@ -814,46 +919,56 @@ impl App {
 
         text(
             ui,
-            pos2(fx, fy + 15.0),
-            Align2::LEFT_CENTER,
-            "Layer",
-            fm(14.0),
-            FG,
+            pos2(fx, fy + 6.0),
+            Align2::LEFT_BOTTOM,
+            "Bukkit layer version",
+            fm(12.0),
+            FG3,
         );
-        let same = self
-            .layer_branches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|b| b.contains(&self.s.branch));
+        fy += 12.0;
+        let same = self.layer_has_branch();
         if self.s.layer_source == LayerSource::SameBranch
             && !same
             && self.layer_branches.lock().is_ok_and(|b| b.is_some())
         {
-            self.s.layer_source = LayerSource::Pinned;
+            self.s.layer_source = LayerSource::Matching;
         }
-        let branch_label = if same {
-            self.s.branch.clone()
-        } else {
-            "same branch".to_owned()
+        let ctx = ui.ctx().clone();
+        let release = match self.settled_revision(&ctx).and_then(|r| self.pin(&ctx, &r)) {
+            Some(pin) => format!("Release {}", pin.version),
+            None => "Release".to_owned(),
         };
-        let items = ["Pinned", "main", branch_label.as_str()];
+        let branch = format!("Branch {}", self.s.branch);
+        let items = ["Matching", release.as_str(), "Latest main", branch.as_str()];
         let sel = match self.s.layer_source {
-            LayerSource::Pinned => 0,
-            LayerSource::Main => 1,
-            LayerSource::SameBranch => 2,
+            LayerSource::Matching => 0,
+            LayerSource::Pinned => 1,
+            LayerSource::Main => 2,
+            LayerSource::SameBranch => 3,
         };
-        let seg = Rect::from_min_size(pos2(fx + fw - 300.0, fy), vec2(300.0, 30.0));
+        let seg = Rect::from_min_size(pos2(fx, fy), vec2(fw, 30.0));
         let on = enabled && self.s.layer;
         if let Some(i) = theme::segmented(ui, seg, &items, sel, on) {
             match i {
-                0 => self.s.layer_source = LayerSource::Pinned,
-                1 => self.s.layer_source = LayerSource::Main,
+                0 => self.s.layer_source = LayerSource::Matching,
+                1 => self.s.layer_source = LayerSource::Pinned,
+                2 => self.s.layer_source = LayerSource::Main,
                 _ if same => self.s.layer_source = LayerSource::SameBranch,
                 _ => self.notice = format!("The layer has no branch \"{}\".", self.s.branch),
             }
         }
-        fy += 44.0;
+        fy += 30.0 + 14.0;
+        let (hint, warn) = self.layer_hint();
+        text_fit(
+            ui,
+            pos2(fx + 2.0, fy),
+            Align2::LEFT_CENTER,
+            &hint,
+            f(12.0),
+            if warn && self.s.layer { DANGER } else { FG3 },
+            fw - 4.0,
+        );
+        fy += 19.0;
         let row = Rect::from_min_size(pos2(fx, fy), vec2(fw, 44.0));
         text(
             ui,

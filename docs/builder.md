@@ -30,12 +30,21 @@ workspace, so the server's builds and checks never compile its window toolkit.
 2. **Server folder**: where the server goes, typed or picked with *Choose…*. It is created if
    missing.
 3. **Bukkit layer** (optional): the Open Bukkit Layer goes into `plugins/openbukkit/` of the
-   folder. By default it is the layer release the chosen version pins
-   (`crates/soulshale-plugin-bridge/openbukkit.txt`, the release the server's own auto-setup
-   would install), downloaded and checked against the pinned SHA-256; if the release has no
-   archive for the machine, that version is built from its tag. *More options* switches to the
-   layer's `main` branch or its branch of the same name as the chosen one, built from source
-   (needs a JDK and bash, which the app sets up). The layer's `config.toml`, its Java runtime,
+   folder. By default (*Matching*) it is the layer that fits the chosen version: for a release
+   (a `v…` tag, or the newest commit of `main` or a `release/…` branch) the layer release it
+   pins (`crates/soulshale-plugin-bridge/openbukkit.txt`, the release the server's own
+   auto-setup would install), downloaded and checked against the pinned SHA-256, or built from
+   its tag if the release has no archive for the machine. For any other version (the pin is
+   renewed only at a release, so on `dev` the pinned layer is older than the core) it is the
+   layer's branch of the same name if it has one, else its `main`, built from source, at its
+   newest commit whose plugin ABI the server has: the layer pins `soulshale-abi` by a server
+   commit (`openbukkit-jvm/Cargo.toml`), and a server whose history holds that commit offers
+   that ABI. If none of the recent layer commits fits, the run stops before building; if GitHub
+   cannot be asked, the newest commit is taken and the log says so. Both commits are fixed
+   when the run starts, and the result names them ("dev@abc1234 + layer main@def5678").
+   *More options* forces *Release x.y.z* (in red, "may not work", when the version is no
+   release), *Latest main* or *Branch <name>*, none checked against the server. Building from
+   source needs a JDK and bash, which the app sets up. The layer's `config.toml`, its Java runtime,
    downloaded libraries and plugin data stay; its own files are replaced.
 4. **Build**: *Release* (as the published builds, slowest to build), *Fast* (the
    `release-fast` profile: nearly as fast, a fraction of the build time) or *Debug*.

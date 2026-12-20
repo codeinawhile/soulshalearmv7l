@@ -5,6 +5,7 @@
 
 mod app;
 mod estimate;
+mod fit;
 mod fsx;
 mod layer;
 mod net;
