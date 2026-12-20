@@ -197,6 +197,7 @@ pub(super) fn all_entities(
         if let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
             && store.by_uuid(e.uuid()) == Some(id)
+            && entities.unadded != Some(id)
         {
             found(entity_info(e));
         }
@@ -222,6 +223,7 @@ pub(super) fn entities_in_box(
     let area = soulshale_base::Aabb::new(min[0], min[1], min[2], max[0], max[1], max[2]);
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
+            && entities.unadded != Some(id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -263,6 +265,7 @@ pub(super) fn entities_near(
     let mut found = Vec::new();
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
+            && entities.unadded != Some(id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
