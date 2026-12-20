@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use soulshale_platform as platform;
+use soulshale_platform::limits::HeldMemory;
 use soulshale_platform::thread::ThreadClass;
 
 /// Below this many cores, background work runs only in the tick's spare time.
@@ -667,19 +668,20 @@ impl Budget {
     }
 }
 
-/// The memory the server holds itself in bytes as its memory limit counts it: with a cgroup
-/// memory limit what the cgroup holds besides droppable file pages, on WebAssembly the live
-/// heap (the budget there is the linear memory's maximum less the code, data and thread
-/// stacks), else the process's own resident memory without file pages. Linux reports the
-/// process's counters per CPU and approximately (on hosts with many CPUs tens of MiB too
-/// high), the cgroup's exactly.
-pub(crate) fn held_memory() -> Option<u64> {
-    platform::limits::limited_memory()
-        .or_else(soulshale_platform::embed::allocated_memory)
-        .or_else(|| {
+/// The memory the server holds itself as its memory limit counts it: with a cgroup memory
+/// limit what the cgroup holds besides droppable file pages, on WebAssembly the live heap (the
+/// budget there is the linear memory's maximum less the code, data and thread stacks), else
+/// the process's own resident memory without file pages. Linux reports the process's counters
+/// per CPU and approximately (on hosts with many CPUs tens of MiB too high), the cgroup's
+/// exactly.
+pub(crate) fn held_memory() -> Option<HeldMemory> {
+    platform::limits::limited_memory().or_else(|| {
+        let own = soulshale_platform::embed::allocated_memory().or_else(|| {
             let process = soulshale_platform::limits::process();
             process.owned.or(process.rss)
-        })
+        })?;
+        Some(HeldMemory { own, mapped: 0 })
+    })
 }
 
 /// Lowers the calling thread's scheduling priority (raising the nice value needs no rights).

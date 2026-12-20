@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::Native;
-use crate::limits::{Limits, ProcessStats};
+use crate::limits::{HeldMemory, Limits, ProcessStats};
 
 #[cfg(target_os = "linux")]
 mod cgroup;
@@ -66,7 +66,7 @@ impl Limits for Native {
     }
 
     #[inline]
-    fn limited_memory() -> Option<u64> {
+    fn limited_memory() -> Option<HeldMemory> {
         #[cfg(target_os = "linux")]
         return cgroup::held_memory();
         #[cfg(not(target_os = "linux"))]
