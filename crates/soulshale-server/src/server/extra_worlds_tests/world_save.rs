@@ -93,3 +93,68 @@ fn explicit_world_saves_preserve_player_reloads_with_auto_save_off() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// `PlayerList.removeAll` at the stop: an ender pearl the player owns in another world goes
+/// to the player's data with it, not into that world's chunks apart from its owner.
+#[test]
+fn stop_saves_ender_pearls_owned_in_other_worlds() {
+    use soulshale_nbt::{Compound, List, Tag};
+
+    let (dir, mut server) = start("stop-pearls", "");
+    let global = server.global.clone();
+    let frame = server.frame.clone();
+    let nether = global
+        .world
+        .dimensions
+        .world("minecraft:the_nether")
+        .expect("the nether");
+    let uuid = 0x1234;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let mut pearl = Compound::new();
+    pearl.insert("id", Tag::String("minecraft:ender_pearl".to_owned()));
+    pearl.insert(
+        "Pos",
+        Tag::List(List(vec![
+            Tag::Double(0.5),
+            Tag::Double(100.0),
+            Tag::Double(0.5),
+        ])),
+    );
+    pearl.insert("UUID", Tag::uuid(0x5678));
+    pearl.insert("Owner", Tag::uuid(uuid));
+    pearl.insert(
+        soulshale_game::mob::DIMENSION_TAG,
+        Tag::String("minecraft:the_nether".to_owned()),
+    );
+    match &mut server.worlds {
+        Worlds::Sequential(worlds) => worlds[nether.index()]
+            .as_mut()
+            .expect("the nether is loaded")
+            .load_pearls(&global, &frame, vec![pearl]),
+        Worlds::Parallel(_) => unreachable!("sequential test server"),
+    }
+    if let Worlds::Sequential(worlds) = &server.worlds {
+        let nether = worlds[nether.index()]
+            .as_ref()
+            .expect("the nether is loaded");
+        assert_eq!(nether.level().entities.all_missiles().count(), 1);
+    }
+    let disk = PlayerDataStore::files(global.world.level.data.dir());
+    server.shutdown();
+    let data = disk.load(uuid).unwrap().expect("the player's data");
+    let Some(Tag::List(pearls)) = data.other.get("ender_pearls") else {
+        panic!("no ender pearls saved: {:?}", data.other);
+    };
+    let dimensions: Vec<_> = pearls
+        .0
+        .iter()
+        .filter_map(Tag::as_compound)
+        .map(|p| p.get(soulshale_game::mob::DIMENSION_TAG).cloned())
+        .collect();
+    assert_eq!(
+        dimensions,
+        [Some(Tag::String("minecraft:the_nether".to_owned()))]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

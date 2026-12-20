@@ -18,22 +18,36 @@ impl ServerWorld {
         save: bool,
     ) {
         if save {
-            self.place_waiting_arrivals(global);
-            let players: Vec<_> = self
-                .level
-                .entities
-                .all_players()
-                .map(|(id, _)| id)
-                .collect();
-            for id in players {
-                self.players.leave(&mut self.level, global, frame, id, None);
-            }
+            self.leave_all(global, frame);
         }
         self.save(true, !save, true);
         if let Some(j) = global.world.level.writer().journal()
             && (!save || self.in_transit() || self.level().chunks.outstanding_writes())
         {
             j.abort();
+        }
+    }
+
+    /// The first half of a saving stop (`PlayerList.removeAll`): the waiting travellers are
+    /// placed, then every player of this world leaves like at a disconnect. A leave asks the
+    /// other worlds to add the player's ender pearls there to its data
+    /// ([`crate::players::WorldPlayers::add_pearls`]), so the server runs this in every world and
+    /// lets those requests run before any world stops; a world that had already stopped would
+    /// save the pearls in its chunks, apart from their owner. Leaves nobody to a later call.
+    pub(crate) fn leave_all(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+    ) {
+        self.place_waiting_arrivals(global);
+        let players: Vec<_> = self
+            .level
+            .entities
+            .all_players()
+            .map(|(id, _)| id)
+            .collect();
+        for id in players {
+            self.players.leave(&mut self.level, global, frame, id, None);
         }
     }
 
