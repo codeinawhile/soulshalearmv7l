@@ -86,6 +86,10 @@ path = "scripts/docker/THIRD-PARTY-IMAGE.txt"
 rule = "licence-text"
 reason = "Names the licences of the Debian packages inside the Docker image."
 [[allow]]
+path = "tools/builder/assets/Inter-LICENSE.txt"
+rule = "*"
+reason = "Licence text of the Inter font (SIL OFL 1.1) the builder app ships, listed in NOTICE."
+[[allow]]
 path = "crates/soulshale-base/src/jmath/fdlibm.rs"
 rule = "copyright"
 reason = "Sun's notice of fdlibm 5.3 (freely granted, notice to be preserved), listed in NOTICE."

@@ -1,0 +1,40 @@
+[package]
+name = "soulshale-builder"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A small window app that builds a Soulshale version from a branch into a server folder."
+publish = false
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wayland", "x11"] }
+resvg = { version = "0.51", default-features = false }
+# TLS through rustls with ring (no aws-lc: it needs cmake and NASM on some systems and does not
+# cross-compile); the root certificates are bundled.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.18"
+dirs = "7"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# Its own workspace: the server's workspace never builds the window toolkit.
+[workspace]
+
+# The clean code rules of the server workspace (its own workspace does not inherit them).
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+too_many_lines = "warn"

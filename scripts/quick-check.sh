@@ -7,7 +7,8 @@
 # see `cargo xtask affected`): what the change since its merge base with origin/dev touches and
 # every package depending on it, the CI configuration lint (scripts/ci-lint.py: actionlint,
 # rustup installs that skip components, keys Cargo ignores) and the smoke run of every micro
-# benchmark whose file the change touches (scripts/bench-smoke.sh). Keep in sync with ci.yml,
+# benchmark whose file the change touches (scripts/bench-smoke.sh), and clippy and the tests of
+# the builder app (tools/builder) when the change touches it. Keep in sync with ci.yml,
 # which lints the whole workspace and smoke-runs every benchmark.
 # The tests run only where a change touches the pinned Minecraft version, the data fixes or data
 # recorded from Vanilla (`cargo xtask version guard`: exactly the tests that depend on it).
@@ -336,6 +337,7 @@ fmt_log=$(mktemp)
 {
     step cargo fmt --all --check
     step cargo fmt --check --manifest-path fuzz/Cargo.toml
+    step cargo fmt --check --manifest-path tools/builder/Cargo.toml
     step python3 scripts/provenance.py headers
     step bash scripts/names.sh
     step bash scripts/release-guard.sh
@@ -364,6 +366,13 @@ if [ -n "${QUICK_CHECK_BASE:-}" ]; then
     step cargo xtask version guard --since "$QUICK_CHECK_BASE"
 else
     step cargo xtask lints
+fi
+# The builder app (tools/builder, a workspace of its own) as ci.yml's job builder: clippy and its
+# tests, only when the change touches it, the toolchain or the format rules.
+if [ -z "${QUICK_CHECK_BASE:-}" ] ||
+    ! git diff --quiet "$QUICK_CHECK_BASE" HEAD -- tools/builder rust-toolchain.toml rustfmt.toml; then
+    step cargo clippy --locked --all-targets --manifest-path tools/builder/Cargo.toml -- -D warnings
+    step cargo test --locked -q --manifest-path tools/builder/Cargo.toml
 fi
 # The micro benchmarks the change touches, each routine once; nothing when no bench file changed.
 step bash scripts/bench-smoke.sh "${QUICK_CHECK_BASE:-}"

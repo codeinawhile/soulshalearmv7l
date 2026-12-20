@@ -1,0 +1,78 @@
+# Builder app
+
+Soulshale Builder is a small window app for Windows, Linux and macOS that builds any version
+of Soulshale, a branch of this repository or one of its commits, into a server folder,
+optionally with the matching Open Bukkit Layer. It is meant for testing a development version
+with a few clicks: no clone, no command line, no toolchain to set up by hand. Its source is
+`tools/builder/`.
+
+## Start
+
+Start `soulshale-builder` (`soulshale-builder.exe` on Windows). It needs no installation.
+Build it yourself with:
+
+```sh
+cargo build --release --manifest-path tools/builder/Cargo.toml
+```
+
+The app is then `tools/builder/target/release/soulshale-builder`. It is its own Cargo
+workspace, so the server's builds and checks never compile its window toolkit.
+
+## Use
+
+1. **Version**: the branch, picked from the repository's branches (with search); `dev` is
+   preselected. Under *More options* a commit or tag can be entered; empty means the branch's
+   newest commit.
+2. **Server folder**: where the server goes, typed or picked with *Choose…*. It is created if
+   missing.
+3. **Bukkit layer** (optional): the Open Bukkit Layer goes into `plugins/openbukkit/` of the
+   folder. By default it is the layer release the chosen version pins
+   (`crates/soulshale-plugin-bridge/openbukkit.txt`, the release the server's own auto-setup
+   would install), downloaded and checked against the pinned SHA-256; if the release has no
+   archive for the machine, that version is built from its tag. *More options* switches to the
+   layer's `main` branch or its branch of the same name as the chosen one, built from source
+   (needs a JDK and bash, which the app sets up). The layer's `config.toml`, its Java runtime,
+   downloaded libraries and plugin data stay; its own files are replaced.
+4. **Build**: *Release* (as the published builds, slowest to build), *Fast* (the
+   `release-fast` profile: nearly as fast, a fraction of the build time) or *Debug*.
+5. **Build** starts. The steps are Source, Setup, Server, Layer and Install; *Details* shows
+   the log of the tools. The server folder is only touched in the last step, after everything
+   built: `soulshale` (`soulshale.exe`) is replaced, the one before is kept as `soulshale.bak`
+   (`soulshale.bak.exe`) unless *Keep the previous version* is off. A failed or cancelled run
+   leaves the folder as it was.
+
+When it is done, *Open folder* and *Start server* (in a terminal window of its own) are there.
+A failure says what went wrong and what to do, and *Copy log* puts the whole log into the
+clipboard. The choices are remembered for the next start.
+
+## Setup
+
+On the first build the app sets up what the build needs, without administrator rights where
+the platform allows it:
+
+| Tool | Where it comes from |
+|---|---|
+| Rust | An installed rustup (on the `PATH` or in `~/.cargo/bin`), else rustup installed into the app's folder; then the toolchain `rust-toolchain.toml` pins. |
+| C compiler and linker | Linux: `cc` and `make` must be installed (`build-essential` and the like; that needs administrator rights, the app says how). macOS: the Xcode Command Line Tools; the app opens their installer. Windows: the C++ build tools of Visual Studio, installed with one confirmation of the administrator prompt. |
+| Java | Only for a layer built from source: `JAVA_HOME` if it is a JDK of the layer's Java release (`java` in its `plugin.toml`) or newer, else Eclipse Temurin from Adoptium (checksum checked) in the app's folder. |
+| bash | Only for a layer built from source: the system's; on Windows Git for Windows' bash, else its portable edition (pinned by version and SHA-256) in the app's folder. |
+| Vanilla data | As for every build (see [Development](development.md#vanilla-data)): made by the first build, cached per machine. |
+
+The app's folder holds the sources (one folder per repository: a rebuild only writes the files
+that changed, so cargo only compiles what changed), the build output and the tools it
+installed: `~/.local/share/soulshale-builder` on Linux, `~/Library/Application
+Support/soulshale-builder` on macOS, `%LOCALAPPDATA%\soulshale-builder` on Windows. Deleting it
+removes everything the app installed. A build needs about 10 GB of disk space.
+
+The sources come as GitHub's source archives and the branch list from GitHub's Git HTTP
+interface: Git is not needed.
+
+## Releases
+
+The release workflow builds the app for Windows (x86_64), Linux (x86_64, glibc 2.28 or newer)
+and macOS (aarch64, x86_64) in its job `builder` and keeps the archives as workflow artifacts
+(`builder-<os>-<arch>`); they are not part of the GitHub release. On a release tag the job `sign`
+signs `soulshale-builder.exe` the same way as `soulshale.exe` (see [Signing the Windows
+build](development.md#signing-the-windows-build)); without the signing secrets it stays unsigned.
+
+The app's font is Inter (SIL Open Font License, `tools/builder/assets/Inter-LICENSE.txt`).

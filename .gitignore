@@ -1,4 +1,7 @@
 /target
+# The builder app's own workspace (tools/builder): build output and packed archives.
+/tools/builder/target
+/tools/builder/dist
 /.plugin-sources
 **/*.rs.bk
 /run
