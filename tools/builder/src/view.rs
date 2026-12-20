@@ -727,16 +727,36 @@ pub fn open_folder(dir: &str) {
     let _ = std::process::Command::new(program).arg(dir).spawn();
 }
 
+/// `start` reads its first quoted argument as the window title. The standard library only
+/// quotes arguments with spaces, so an unquoted title would be taken as the program to run
+/// (and a folder of that name next to the builder would be opened instead, with a console
+/// window flashing up and closing).
+#[cfg(windows)]
+fn start_windows(dir: &std::path::Path, binary: &std::path::Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("cmd")
+        .args(["/C", "start"])
+        .raw_arg("\"Soulshale\"")
+        .arg("/D")
+        .arg(dir)
+        // Through `cmd /K` the window stays open when the server stops, so its last
+        // messages (an error at start, for example) can still be read.
+        .args(["cmd", "/K"])
+        .arg(binary)
+        .spawn()
+        .is_ok()
+}
+
+#[cfg(not(windows))]
+fn start_windows(_dir: &std::path::Path, _binary: &std::path::Path) -> bool {
+    false
+}
+
 /// Starts the server in a terminal window of its own, in the server folder.
 pub fn start_server(binary: &std::path::Path) -> Result<(), String> {
     let dir = binary.parent().ok_or("No server folder")?;
     let started = if cfg!(windows) {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "Soulshale", "/D"])
-            .arg(dir)
-            .arg(binary)
-            .spawn()
-            .is_ok()
+        start_windows(dir, binary)
     } else if cfg!(target_os = "macos") {
         let script = format!(
             "tell application \"Terminal\" to do script \"cd '{}' && ./soulshale\"",
