@@ -12,6 +12,7 @@
 //!   make waits in that world's queue (W there). Calls the owner refuses are counted by reason
 //!   ([`Counts`]).
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use soulshale_abi::{self as abi, status};
@@ -27,23 +28,40 @@ use crate::context::CallCtx;
 pub(crate) fn on_owner<R>(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
-    f: impl FnMut(&mut dyn World) -> Result<R>,
+    mut f: impl FnMut(&mut dyn World) -> Result<R>,
 ) -> Result<R> {
-    reach(ctx, subject, f, None)
+    if let Some(world) = ctx.world.as_deref_mut()
+        && world.owns(subject)
+    {
+        return f(world);
+    }
+    let answer = Cell::new(None);
+    reach(
+        ctx,
+        subject,
+        &mut |w| f(w).map(|r| answer.set(Some(r))),
+        None,
+    )?;
+    answer.take().ok_or_else(Error::wrong_owner)
 }
 
+/// A call on the way to another world's owner. Every call shares that way: it keeps its answer
+/// itself, so the way is compiled once instead of once per host function.
+type Call<'f> = dyn FnMut(&mut dyn World) -> Result<()> + 'f;
+
 /// How a write that a view cannot make now waits for its world's next apply point (W): it
-/// copies the write's arguments and answers as the write will ([`on_owner_or_queue`]).
-type Queue<'q, R> = dyn FnMut(&CallArgs, &dyn World) -> Result<(R, write_behind::Queued)> + 'q;
+/// copies the write's arguments and keeps the answer the write will give
+/// ([`on_owner_or_queue`]).
+type Queue<'q> = dyn FnMut(&CallArgs, &dyn World) -> Result<write_behind::Queued> + 'q;
 
 /// [`on_owner`] for a subject the context's own world does not own; a write `queue` can wait
 /// in the queue of the other world's step view it is handed (H).
-fn reach<R>(
+fn reach(
     ctx: &mut CallCtx<'_, '_>,
     subject: &Subject,
-    mut f: impl FnMut(&mut dyn World) -> Result<R>,
-    mut queue: Option<&mut Queue<'_, R>>,
-) -> Result<R> {
+    f: &mut Call<'_>,
+    mut queue: Option<&mut Queue<'_>>,
+) -> Result<()> {
     let plugin = ctx.plugin.abi_id;
     if let Some(world) = ctx.world.as_deref_mut() {
         if world.owns(subject) {
@@ -51,8 +69,8 @@ fn reach<R>(
         }
         return match peer(subject, f) {
             Ok(result) => result,
-            Err(mut f) => handover(ctx, subject, true, |w, step| {
-                try_on(w, step, subject, plugin, &mut f, queue.as_deref_mut())
+            Err(f) => handover(ctx, subject, true, |w, step| {
+                try_on(w, step, subject, plugin, f, queue.as_deref_mut())
             }),
         };
     }
@@ -60,26 +78,26 @@ fn reach<R>(
         return lent(ctx, subject, f);
     }
     // An event without a world, inside a use that has the other worlds (a global phase).
-    let mut f = match peer(subject, f) {
+    let f = match peer(subject, f) {
         Ok(result) => return result,
         Err(f) => f,
     };
     handover(ctx, subject, true, |w, step| {
-        try_on(w, step, subject, plugin, &mut f, queue.as_deref_mut())
+        try_on(w, step, subject, plugin, f, queue.as_deref_mut())
     })
 }
 
 /// Runs `f` on a world handed over; on the view of a step that cannot make it now but keeps
 /// the world's writes, a write with a `queue` waits there (W of that world) instead of asking
 /// for the whole world, which its owner may not be able to lend (it waits for this thread).
-fn try_on<R>(
+fn try_on(
     world: &mut dyn World,
     step: bool,
     subject: &Subject,
     plugin: abi::PluginId,
-    f: &mut impl FnMut(&mut dyn World) -> Result<R>,
-    queue: Option<&mut Queue<'_, R>>,
-) -> Result<R> {
+    f: &mut Call<'_>,
+    queue: Option<&mut Queue<'_>>,
+) -> Result<()> {
     match queue {
         Some(queue) if step && world.write_behind().is_some() => {
             try_or_queue(world, subject, plugin, f, queue)
@@ -100,9 +118,13 @@ pub(crate) fn on_owner_or_queue<R>(
     mut f: impl FnMut(&mut dyn World) -> Result<R>,
     queue: impl FnOnce(&CallArgs, &dyn World) -> Result<(R, write_behind::Queued)>,
 ) -> Result<R> {
+    let answer = Cell::new(None);
     let mut queue = Some(queue);
     let mut queue = |args: &CallArgs, world: &dyn World| match queue.take() {
-        Some(queue) => queue(args, world),
+        Some(queue) => queue(args, world).map(|(r, queued)| {
+            answer.set(Some(r));
+            queued
+        }),
         None => Err(Error::wrong_owner()),
     };
     let plugin = ctx.plugin.abi_id;
@@ -110,38 +132,67 @@ pub(crate) fn on_owner_or_queue<R>(
         w.write_behind()
             .is_some_and(|b| b.is_draft(subject) || w.owns(subject))
     }) {
-        Some(world) => try_or_queue(world, subject, plugin, &mut f, &mut queue),
-        None => reach(ctx, subject, f, Some(&mut queue)),
+        Some(world) => {
+            if !is_draft(world, subject) {
+                match f(world) {
+                    Err(e) if e.code == status::WRONG_OWNER => {}
+                    done => return done,
+                }
+            }
+            queue_write(world, subject, plugin, &mut queue)?;
+        }
+        None => reach(
+            ctx,
+            subject,
+            &mut |w| f(w).map(|r| answer.set(Some(r))),
+            Some(&mut queue),
+        )?,
     }
+    answer.take().ok_or_else(Error::wrong_owner)
+}
+
+/// Whether `subject` is a draft of the writes `world`'s view keeps: a write to it waits for
+/// the queued spawn that adds it.
+fn is_draft(world: &dyn World, subject: &Subject) -> bool {
+    world.write_behind().is_some_and(|b| b.is_draft(subject))
 }
 
 /// Tries the write `f` on a view that keeps its world's writes, which owns `subject` or drafts
 /// it; when the view cannot make it now (`WRONG_OWNER`), or the subject is a draft, `queue`
 /// queues it to the world's next apply point and answers as it will.
-fn try_or_queue<R>(
+fn try_or_queue(
     world: &mut dyn World,
     subject: &Subject,
     plugin: abi::PluginId,
-    f: &mut impl FnMut(&mut dyn World) -> Result<R>,
-    queue: &mut Queue<'_, R>,
-) -> Result<R> {
-    let draft = world.write_behind().is_some_and(|b| b.is_draft(subject));
-    if !draft {
+    f: &mut Call<'_>,
+    queue: &mut Queue<'_>,
+) -> Result<()> {
+    if !is_draft(world, subject) {
         match f(world) {
             Err(e) if e.code == status::WRONG_OWNER => {}
             done => return done,
         }
     }
+    queue_write(world, subject, plugin, queue)
+}
+
+/// Queues the write `queue` copies to the next apply point of `world`, whose view keeps its
+/// writes.
+fn queue_write(
+    world: &mut dyn World,
+    subject: &Subject,
+    plugin: abi::PluginId,
+    queue: &mut Queue<'_>,
+) -> Result<()> {
     let inner = crate::Inner::resolve(plugin)
         .map(|(inner, _)| inner)
         .ok_or_else(Error::wrong_phase)?;
     let server = std::sync::Arc::clone(inner.server().ok_or_else(Error::wrong_phase)?);
     // Inside the host function whose arguments `queue` copies.
     let args = CallArgs::new(server);
-    let (answer, queued) = queue(&args, &*world)?;
+    let queued = queue(&args, &*world)?;
     let behind = world.write_behind().ok_or_else(Error::wrong_owner)?;
-    behind.queue(&*world, *subject, queued)?;
-    Ok(answer)
+    behind.queue(&*world, *subject, queued)
 }
 
 /// Runs the `[read]` call `f` on the world that owns `subject`, reached from `ctx`. A read of
@@ -154,16 +205,23 @@ pub(crate) fn read_on_owner(
     subject: &Subject,
     mut f: impl FnMut(&mut dyn World) -> Result<()>,
 ) -> Result<()> {
+    if let Some(world) = ctx.world.as_deref_mut()
+        && world.owns(subject)
+    {
+        // What the view cannot make, its world's owner can (a callback of another thread
+        // than the owner's, such as a plugin message's on the network thread).
+        match f(world) {
+            Err(e) if e.code == status::UNSUPPORTED => {}
+            result => return result,
+        }
+    }
+    read_elsewhere(ctx, subject, &mut f)
+}
+
+/// [`read_on_owner`] once the context's own world did not answer.
+fn read_elsewhere(ctx: &mut CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>) -> Result<()> {
     let handed = ctx.handed_worlds();
     if let Some(world) = ctx.world.as_deref_mut() {
-        if world.owns(subject) {
-            // What the view cannot make, its world's owner can (a callback of another thread
-            // than the owner's, such as a plugin message's on the network thread).
-            match f(world) {
-                Err(e) if e.code == status::UNSUPPORTED => {}
-                result => return result,
-            }
-        }
         let mut result = None;
         crate::context::visit_peer(subject, &mut |other| {
             if result.is_none() && other.owns(subject) {
@@ -204,8 +262,8 @@ pub(crate) fn read_on_owner(
     };
     waited(ctx, subject, since);
     match result {
-        Err(e) if e.code == status::WRONG_OWNER => last_tick(ctx, subject, &mut f)
-            .or_else(|| published(ctx, subject, &mut f))
+        Err(e) if e.code == status::WRONG_OWNER => last_tick(ctx, subject, f)
+            .or_else(|| published(ctx, subject, f))
             .unwrap_or(Err(e)),
         result => result,
     }
@@ -215,11 +273,7 @@ pub(crate) fn read_on_owner(
 /// answer of a read its owner could not lend the world for. `None` when it publishes nothing
 /// that answers the read. A write into the world updates what it publishes as it applies (the
 /// spawn's shared cells), so the answer also holds after this callback wrote into the world.
-fn published(
-    ctx: &CallCtx<'_, '_>,
-    subject: &Subject,
-    f: &mut impl FnMut(&mut dyn World) -> Result<()>,
-) -> Option<Result<()>> {
+fn published(ctx: &CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>) -> Option<Result<()>> {
     let (inner, _) = crate::Inner::resolve(ctx.plugin.abi_id)?;
     let server = inner.server()?;
     let mut result = None;
@@ -233,11 +287,7 @@ fn published(
 /// world: the answer of a read its owner could not make now. `None` when the own world does
 /// not have the player or the read is not one of those values. A player of the context's own
 /// world is never published there, so it never answers from an earlier tick.
-fn last_tick(
-    ctx: &mut CallCtx<'_, '_>,
-    subject: &Subject,
-    f: &mut impl FnMut(&mut dyn World) -> Result<()>,
-) -> Option<Result<()>> {
+fn last_tick(ctx: &mut CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>) -> Option<Result<()>> {
     let mut result = None;
     ctx.world
         .as_deref_mut()?
