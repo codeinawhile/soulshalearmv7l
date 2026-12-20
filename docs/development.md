@@ -733,4 +733,6 @@ first: the release profile stays at opt-level 3 with fat LTO, never opt-level `s
 (`scripts/reference-worlds.sh`, cached) and runs the ignored bulk tests (with Java 25 and a goldens
 cache), a
 release build and the fuzz targets (`scripts/fuzz.sh`, corpus cached between nights) once a
-night.
+night. `.github/workflows/night.yml` starts it and `windows-plugins.yml` each night as runs on
+dev: a schedule runs on the default branch main, where a red night would show as a red release
+branch.
