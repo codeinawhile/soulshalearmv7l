@@ -136,6 +136,8 @@ struct Server {
     micros: AtomicU64,
     /// Worlds of their own threads, by index; the others are lent by the mock owners.
     slots: Vec<(u32, Slot<Views>)>,
+    /// The reads answered from what a world published.
+    published: AtomicU64,
 }
 
 impl Handover for Server {
@@ -175,6 +177,13 @@ impl Handover for Server {
         match self.slots.iter().find(|(i, _)| *i == world.handle().index) {
             Some((_, slot)) => slot.hold(world, false, f),
             None => f(),
+        }
+    }
+
+    fn published(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        if matches!(*subject, Subject::World(w) if w.index == OTHER.index) {
+            self.published.fetch_add(1, Ordering::Relaxed);
+            visitor(&mut Lent { whole: false });
         }
     }
 }
@@ -411,6 +420,37 @@ fn a_world_waiting_for_the_lock_queues_writes_and_counts_what_it_cannot_serve() 
     });
 }
 
+/// A plugin's call from a generation job (a structure event) reads a world whose owner waits
+/// for that job's chunk with the world in use: the owner declines it instead of both waiting
+/// for each other, and the read is answered from what the world published (its spawn).
+#[test]
+fn a_generator_read_of_a_world_waiting_for_its_chunk_is_answered_from_what_it_published() {
+    let mut server = Server::default();
+    server.slots.push((OTHER.index, Slot::new("other")));
+    let (_host, plugin, server) = host_with(server);
+    let loaded = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (owned, owns) = std::sync::mpsc::channel();
+        let (server, loaded) = (&server, &loaded);
+        scope.spawn(move || {
+            let _owned = server.slots[0].1.own();
+            owned.send(()).expect("send");
+            owner_wait_for(Wait::ChunkLoad, None, || {
+                loaded.load(Ordering::Acquire).then_some(())
+            });
+        });
+        owns.recv().expect("owned");
+        let read = soulshale_handover::as_generator(|| {
+            let mut ctx = CallCtx::thread(&plugin);
+            read_on_owner(&mut ctx, &Subject::World(OTHER), |_| Ok(()))
+        });
+        loaded.store(true, Ordering::Release);
+        assert!(read.is_ok(), "{read:?}");
+    });
+    assert_eq!(server.published.load(Ordering::Relaxed), 1);
+    assert_eq!(plugin.gate.generator.load(Ordering::Relaxed), 1);
+}
+
 /// A write that waits in a world's queue and changes nothing when it applies.
 #[allow(
     clippy::unnecessary_wraps,
@@ -633,14 +673,14 @@ impl Drop for Done<'_> {
     }
 }
 
+/// What a world of [`worlds_in_turn`] runs: its slot, its queue, the next world and the
+/// previous one.
+type Turns<'a> = dyn Fn(&Slot<Views>, &WriteBehind, WorldHandle, WorldHandle) + Sync + 'a;
+
 /// Worlds of their own threads, each running `rounds` of its callbacks with `run` (its world's
 /// slot, its own world, the next and the previous one), then ticking on: its safe points lend
 /// the view of a step and the whole world until every other world is done.
-fn worlds_in_turn(
-    server: &Server,
-    worlds: &[WorldHandle],
-    run: &(dyn Fn(&Slot<Views>, &WriteBehind, WorldHandle, WorldHandle) + Sync),
-) {
+fn worlds_in_turn(server: &Server, worlds: &[WorldHandle], run: &Turns<'_>) {
     let done: Vec<AtomicBool> = worlds.iter().map(|_| AtomicBool::new(false)).collect();
     let behinds: Vec<WriteBehind> = worlds
         .iter()

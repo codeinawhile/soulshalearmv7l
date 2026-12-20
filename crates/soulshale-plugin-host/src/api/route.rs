@@ -181,11 +181,33 @@ pub(crate) fn read_on_owner(
     };
     waited(ctx, subject, since);
     match result {
-        Err(e) if e.code == status::WRONG_OWNER => {
-            last_tick(ctx, subject, &mut f).unwrap_or(Err(e))
-        }
+        Err(e) if e.code == status::WRONG_OWNER => last_tick(ctx, subject, &mut f)
+            .or_else(|| published(ctx, subject, handed, &mut f))
+            .unwrap_or(Err(e)),
         result => result,
     }
+}
+
+/// What the subject's world publishes for every thread ([`crate::Handover::published`]): the
+/// answer of a read its owner could not lend the world for. `None` when it publishes nothing
+/// that answers the read, or when the context wrote into that world (its later reads must see
+/// the write).
+fn published(
+    ctx: &CallCtx<'_, '_>,
+    subject: &Subject,
+    handed: crate::context::Handed,
+    f: &mut impl FnMut(&mut dyn World) -> Result<()>,
+) -> Option<Result<()>> {
+    if index_of(subject).is_some_and(|index| handed.contains(index)) {
+        return None;
+    }
+    let (inner, _) = crate::Inner::resolve(ctx.plugin.abi_id)?;
+    let server = inner.server()?;
+    let mut result = None;
+    server
+        .handover()?
+        .published(subject, &mut |world| result = Some(f(world)));
+    result.filter(Result::is_ok)
 }
 
 /// A player of another world as its world ended its last tick, published to the context's own

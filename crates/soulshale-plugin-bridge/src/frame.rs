@@ -177,6 +177,16 @@ pub trait PluginFrame: CommandFrame {
     /// `World.getWorldFolder`), `None` for Vanilla's dimensions.
     fn plugin_key_dir(&self, level_dir: &Path, key: &str) -> Option<PathBuf>;
 
+    /// Runs `f` on `world` at once when this thread ticks another world and `world` waits for
+    /// its turn (sequential dimensions), loaded and not in use; false otherwise, when only the
+    /// world's owner can lend it (H).
+    fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool;
+
+    /// Runs `f` while this thread holds the worlds that wait for their turn while it ticks
+    /// another one (sequential dimensions) whole, so that the waits inside `f` lend them to
+    /// the threads that wait for them (H); just runs `f` otherwise.
+    fn hold_idle_worlds(&self, f: &mut dyn FnMut());
+
     // --- Game services ---
 
     /// A player's `die(generic)` at once without a hurt (a plugin's `setHealth(0)`); false

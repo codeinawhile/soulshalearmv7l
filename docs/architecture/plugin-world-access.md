@@ -182,12 +182,14 @@ flowchart TD
 - **What stays as it is.** A teleport into another world keeps finishing at the end of the
   world phase (D2), and the caller sees the target location at once. Reads of another world's
   players keep using the published end-of-tick values (fast and Paper-plausible). Once a
-  callback has written into B, its later reads of B use H so that it reads its own writes.
+  callback has written into B, its later reads of B use H so that it reads its own writes. A
+  read that the view a waiting owner lends cannot answer is asked once more for the whole world.
 - **Where it lives.** `soulshale-handover` holds the request slot (`Slot`, one per world in the
   world's `WorldSlot`), the lend and its lease, `owner_wait` and the chain report; its `lend`
   module holds every `unsafe` of the handover with the soundness argument, checked with loom
-  and miri. The host gate knows only the trait `Handover` (`with_world`, `entity_world`, `hold`)
-  of `ServerHost`. A callback's own world is held while it runs (`Handover::hold`), so a wait
+  and miri. The host gate knows only the trait `Handover` (`with_world`, `entity_world`, `worlds`,
+  `hold`) of `ServerHost`. A call on an entity whose world the server does not know (not an
+  online player) asks the worlds in turn, the one that last held it first. A callback's own world is held while it runs (`Handover::hold`), so a wait
   inside the callback can lend it.
 - **Safe points of the build.** Every W apply point (`WorldSlot::safe_point`) serves after its
   writes applied, on the step's view; a step view serves only calls it can answer, a call that
@@ -200,18 +202,27 @@ flowchart TD
   a parallel tick phase, a wait inside a host function) keeps the request queued; the owner
   answers it at its next safe point. A write that the view of the owner's step cannot make
   waits in that world's queue (W there) when the view keeps it, so a callback holding the plugin
-  lock writes into a world that waits for that lock. Two exceptions decline the call
-  (`WRONG_OWNER`) instead, because waiting would close a cycle: a request from the thread the
-  owner waits for (the plugin lock's holder) when no free frame of the world can make it, and a
-  plugin generator's request to a world that waits for a chunk load. The gate counts declined
-  calls by reason per plugin and warns at every power of two. A part of a parallel tick phase
-  never asks for its own world (debug assertion, refused in release).
+  lock writes into a world that waits for that lock. Three exceptions decline the call instead,
+  because waiting would close a cycle, each when no free frame of the world can make it: a
+  request from the thread the owner waits for (the plugin lock's holder, reason `lock_holder`),
+  a request from a thread that waits for the owner through a chain of waits (`cycle`), and a
+  request of plugin code in a generation job (generators, populators, structure events and
+  their transformers) to a world that waits for a chunk load (`generator`). The gate counts
+  declined calls by reason per plugin and warns at every power of two, with the reason, the
+  plugin and the subject. A declined read is answered from what the world publishes for every
+  thread when that answers it (its spawn, as Paper reads it from any thread); a callback that
+  wrote into that world does not read it from there. A part of a parallel tick phase never
+  asks for its own world (debug assertion, refused in release).
 - **Watchdog.** A wait over 1 ms is logged at debug level; a wait over 1 s reports the whole
   chain of waiting threads and the worlds they wait for. `cargo xtask lints` rejects a raw
   `Condvar`, `recv`, `join` or `listen` in world-thread crates outside `owner_wait` and a short
   list of waits that never run on a world owner.
-- **Sequential mode.** The server thread ticks all worlds and holds the others while one ticks,
-  so its own calls into another world during a world's tick still answer `WRONG_OWNER`. Other
+- **Sequential mode.** The server thread ticks all worlds; while one ticks, the others wait for
+  their turn (`IdleWorlds`, `world/idle.rs`). The tick's own code (travel, command blocks, data
+  pack functions) and the server thread's plugin calls use a waiting world at once, whole, one
+  use at a time, and a lock wait of the server thread lends the waiting worlds whole to the
+  threads that wait for them. A world already in use (a command has the other levels, a
+  hand-off runs on it) is not handed out again; a call into it is refused (`Reentrant`). Other
   threads' calls are served at each phase boundary for every world and between ticks.
 
 ```mermaid
@@ -258,7 +269,7 @@ microseconds.
 | Path | Paper | Soulshale before | Solution |
 |---|---|---|---|
 | Event listeners, own world | Main thread, everything at once | L at ~45 sites, `WRONG_OWNER` at ~270 | L where lent, W everywhere else |
-| Event listeners, other world (also teleport) | At once | `WRONG_OWNER` (only player values readable); joint input lends all worlds | H; teleport as before (end of phase) with the target visible at once. With `parallel-dimensions = false` (the `vanilla` profile) a call from inside one world's tick into another world still answers `WRONG_OWNER`: the tick loop holds the idle worlds |
+| Event listeners, other world (also teleport) | At once | `WRONG_OWNER` (only player values readable); joint input lends all worlds | H; teleport as before (end of phase) with the target visible at once |
 | Netty threads: plugin decoders, packet listeners (ProtocolLib, PacketEvents), Emotecraft `getTrackedBy` | Racy live reads and writes, `AsyncCatcher` refusals | Status 7 (no context) | H from the network thread; R as Paper |
 | Bukkit plugin messages | Main thread | Joint input (all worlds) or own read view | All worlds: as before. Own view: W plus H |
 | Async events (`AsyncChatEvent`, `AsyncPlayerChatEvent`, `AsyncPlayerPreLoginEvent`, tab complete) | Async thread, racy, `AsyncCatcher` refusals | Chat: joint input or own read view. Pre-login: login thread without a world | H (W on the own view); R as Paper |

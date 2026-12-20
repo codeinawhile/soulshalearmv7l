@@ -8,10 +8,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
 
+use soulshale_game::hooks::Place;
 use soulshale_handover::Slot;
 use soulshale_plugin_host::api::World;
 use soulshale_plugin_host::api::write_behind::WriteBehind;
-use soulshale_plugin_host::lockcheck::CheckedRwLock;
+use soulshale_plugin_host::lockcheck::{CheckedMutex, CheckedRwLock};
 use soulshale_server_state::WorldId;
 
 use crate::handover::PluginWorlds;
@@ -30,6 +31,9 @@ pub struct WorldSlot {
     /// Set while writes wait for the whole world (the next phase boundary): the world checks it
     /// at its phase boundaries ([`soulshale_game::level::Level::plugin_phase_due`]).
     phase: Arc<AtomicBool>,
+    /// The world's own spawn as it published it ([`WorldSlot::publish_spawn`]), for reads
+    /// from threads its owner cannot lend the world to now.
+    spawn: CheckedMutex<Option<Place>>,
 }
 
 impl WorldSlot {
@@ -43,7 +47,19 @@ impl WorldSlot {
             handover,
             due,
             phase: Arc::new(AtomicBool::new(false)),
+            spawn: CheckedMutex::new("world_slot.spawn", None),
         }
+    }
+
+    /// Publishes the world's own spawn (`Level::own_spawn`; `None`: the server's) for
+    /// [`WorldSlot::published_spawn`].
+    pub fn publish_spawn(&self, spawn: Option<Place>) {
+        *self.spawn.lock().unwrap_or_else(PoisonError::into_inner) = spawn;
+    }
+
+    /// The world's own spawn as it last published it.
+    pub fn published_spawn(&self) -> Option<Place> {
+        *self.spawn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The flag the world's level checks at its apply points.

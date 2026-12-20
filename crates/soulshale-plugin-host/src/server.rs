@@ -64,6 +64,10 @@ pub trait Handover: Send + Sync {
     /// world, a plugin's lock) lend it to the threads that wait for it, so no wait cycle can
     /// form.
     fn hold(&self, world: &mut dyn api::World, f: &mut dyn FnMut());
+    /// Runs `visitor` with what the world of `subject` publishes for every thread (its spawn),
+    /// read-only: the answer of a read whose owner cannot lend the world now, as Paper reads
+    /// that data from any thread. Nothing runs when the server keeps nothing of `subject`.
+    fn published(&self, _subject: &api::Subject, _visitor: &mut dyn FnMut(&mut dyn api::World)) {}
 }
 
 impl dyn ServerHost {

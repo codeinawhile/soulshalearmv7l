@@ -82,9 +82,7 @@ impl ServerWorld {
             slot.safe_point(&mut crate::plugins::PluginWorld(self, &*frame), true, None);
         }
         let (global, time) = (ctx.global, ctx.global.world.level.game_time());
-        for other in ctx.other_worlds() {
-            other.serve_plugin_calls(global, Some(time));
-        }
+        ctx.each_other_world(|other| other.serve_plugin_calls(global, Some(time)));
     }
 
     /// Lends this world whole to the threads that wait for it (H): between ticks, and in the
@@ -130,7 +128,7 @@ impl ServerWorld {
     fn handle_player_packets(&mut self, ctx: &mut TickContext<'_>, resume: bool) {
         // Vanilla handles every world's packets between ticks: on the time before the overworld
         // advances it, also where the overworld's tick already moved this level onto the new
-        // time (`TickContext::other_levels`).
+        // time (`TickContext::with_other_levels`).
         self.level.set_game_time(ctx.packet_time);
         self.players.handle_packets(
             &mut self.level,
@@ -237,7 +235,7 @@ impl ServerWorld {
     }
 
     /// The players as this tick ends, for the plugin callbacks of the other worlds until the
-    /// next tick ends (only while plugins listen to events).
+    /// next tick ends, and the world's own spawn (only while plugins listen to events).
     pub(super) fn publish_player_values(&self, ctx: &TickContext<'_>) {
         if !ctx.global.plugin.plugins.listens() {
             return;
@@ -245,6 +243,10 @@ impl ServerWorld {
         let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {
             return;
         };
+        // And the world's own spawn, for reads from threads its owner cannot lend it to.
+        if let Some(slot) = crate::plugins::world_slot(ctx.global, self.id) {
+            slot.publish_spawn(self.level.own_spawn);
+        }
         let entities = &self.level.entities;
         for (id, player) in entities.all_players() {
             if let Some(values) =
@@ -293,13 +295,15 @@ impl ServerWorld {
         if self.id.0 == 0 && ctx.runs_normally {
             // `ServerFunctionManager.tick`: the data pack functions run as the server in the
             // overworld before the clocks and the worlds tick.
-            crate::commands::tick_functions(
-                &mut self.level,
-                &ctx.global.parts(),
-                &**ctx.frame,
-                self.id,
-                ctx.other_levels().collect(),
-            );
+            ctx.with_other_levels(|others| {
+                crate::commands::tick_functions(
+                    &mut self.level,
+                    &ctx.global.parts(),
+                    &**ctx.frame,
+                    self.id,
+                    others,
+                );
+            });
             lap!(self, Functions);
         }
         self.send_time_sync(ctx);
@@ -338,18 +342,19 @@ impl ServerWorld {
             // have advanced it yet when another world gets here.
             level.set_game_time(ctx.level_time());
             if self.id.0 == 0 {
-                crate::commands::tick_scheduled(
-                    level,
-                    &ctx.global.parts(),
-                    &**ctx.frame,
-                    self.id,
-                    ctx.other_levels().collect(),
-                );
+                ctx.with_other_levels(|others| {
+                    crate::commands::tick_scheduled(
+                        level,
+                        &ctx.global.parts(),
+                        &**ctx.frame,
+                        self.id,
+                        others,
+                    );
+                });
             }
             lap!(self, WorldState);
             // Command blocks run here: `execute in` continues in the other world at once.
-            self.lent
-                .with(ctx.other_levels(), || self.level.run_scheduled_ticks());
+            ctx.lend_other_levels(&self.lent, || self.level.run_scheduled_ticks());
             lap!(self, BlockTicks);
             // `raids.tick`.
             self.mobs.tick_raids(
@@ -451,7 +456,7 @@ impl ServerWorld {
                 let lent = Arc::clone(&self.lent);
                 // What the walk adds pairs after it (`Entities::pause_pairing`).
                 self.level.entities.pause_pairing(true);
-                lent.with(ctx.other_levels(), || self.tick_entities(global, frame));
+                ctx.lend_other_levels(&lent, || self.tick_entities(global, frame));
                 self.level.entities.pause_pairing(false);
             }
             self.entity_travel(ctx);

@@ -53,6 +53,7 @@ const EMPTY_WORLD_RELEASE_TICKS: u64 = 60 * 20;
 
 mod entity_phase;
 mod entry;
+pub(crate) mod idle;
 mod initial_spawn;
 mod joining;
 mod joint_input;
@@ -1267,14 +1268,9 @@ pub struct TickContext<'a> {
     /// The server's handle and operator tools.
     pub frame: &'a std::sync::Arc<crate::frame::Frame>,
     /// The other worlds, when they are accessible right now (sequential mode).
-    others: Option<OtherWorlds<'a>>,
+    others: Option<&'a idle::IdleWorlds<'a>>,
     /// Cross-world work that runs after the world phase.
     outbox: &'a mut Vec<(WorldId, WorldTask)>,
-}
-
-struct OtherWorlds<'a> {
-    before: &'a mut [Option<ServerWorld>],
-    after: &'a mut [Option<ServerWorld>],
 }
 
 impl fmt::Debug for TickContext<'_> {
@@ -1323,35 +1319,41 @@ impl<'a> TickContext<'a> {
         self.packet_time + i64::from(self.runs_normally)
     }
 
-    /// Gives the context direct access to the other worlds (sequential mode). `before` holds
-    /// the worlds with lower ids, `after` those with higher ids (`None` where unloaded).
-    pub(crate) fn with_others(
-        mut self,
-        before: &'a mut [Option<ServerWorld>],
-        after: &'a mut [Option<ServerWorld>],
-    ) -> Self {
-        self.others = Some(OtherWorlds { before, after });
+    /// Gives the context direct access to the other worlds (sequential mode), which plugin
+    /// calls of this thread reach as well, one use at a time.
+    pub(crate) fn with_others(mut self, others: &'a idle::IdleWorlds<'a>) -> Self {
+        self.others = Some(others);
         self
     }
 
-    /// The levels of the other worlds by world index, with `None` at this world's index, when
-    /// they are at hand (sequential mode); nothing otherwise. They run on the overworld's
-    /// time (`DerivedLevelData`), also those that tick after this one.
-    pub(crate) fn other_levels(&mut self) -> impl Iterator<Item = Option<&mut Level>> {
-        let time = self.global.world.level.game_time();
-        self.others.iter_mut().flat_map(move |others| {
-            let before = others.before.iter_mut().map(move |w| level_at(w, time));
-            let after = others.after.iter_mut().map(move |w| level_at(w, time));
-            before.chain(std::iter::once(None)).chain(after)
-        })
+    /// Runs `f` with the levels of the other worlds by world index, with `None` at this
+    /// world's index, when they are at hand (sequential mode); with none otherwise. They run
+    /// on the overworld's time (`DerivedLevelData`), also those that tick after this one.
+    pub(crate) fn with_other_levels<R>(&self, f: impl FnOnce(Vec<Option<&mut Level>>) -> R) -> R {
+        match self.others {
+            Some(others) => others.with_levels(self.global.world.level.game_time(), f),
+            None => f(Vec::new()),
+        }
     }
 
-    /// The other worlds when they are at hand (sequential mode); nothing otherwise.
-    pub(crate) fn other_worlds(&mut self) -> impl Iterator<Item = &mut ServerWorld> {
-        self.others
-            .iter_mut()
-            .flat_map(|others| others.before.iter_mut().chain(others.after.iter_mut()))
-            .flatten()
+    /// The other worlds' levels lent to this world's command blocks while `f` runs, one
+    /// command at a time ([`soulshale_command_exec::LentLevels`]).
+    pub(crate) fn lend_other_levels<R>(
+        &self,
+        lent: &soulshale_command_exec::LentLevels,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        match self.others {
+            Some(others) => lent.with(&LentOthers(others, self.global), f),
+            None => f(),
+        }
+    }
+
+    /// Runs `f` on each other world when they are at hand (sequential mode).
+    pub(crate) fn each_other_world(&self, f: impl FnMut(&mut ServerWorld)) {
+        if let Some(others) = self.others {
+            others.each(f);
+        }
     }
 
     /// Runs `op` on another world after the world phase of this tick, in both modes: for what
@@ -1373,38 +1375,31 @@ impl<'a> TickContext<'a> {
         target: WorldId,
         op: impl FnOnce(&mut ServerWorld) + Send + 'static,
     ) {
-        let current = self.world.index();
-        let index = target.index();
-        let world = self.others.as_mut().and_then(|others| {
-            if index < current {
-                others.before.get_mut(index)
-            } else {
-                index
-                    .checked_sub(current + 1)
-                    .and_then(|i| others.after.get_mut(i))
-            }
-            .and_then(Option::as_mut)
-        });
-        match world {
-            Some(world) => {
+        let mut op = Some(op);
+        if let Some(others) = self.others {
+            let time = self.global.world.level.game_time();
+            others.with(target.index(), |world| {
                 // All worlds read the overworld's time (`DerivedLevelData`): a world that
                 // ticks after this one this tick already runs on it.
-                world
-                    .level
-                    .set_game_time(self.global.world.level.game_time());
-                op(world);
-            }
-            None => self.outbox.push((target, Box::new(op))),
+                world.level.set_game_time(time);
+                if let Some(op) = op.take() {
+                    op(world);
+                }
+            });
+        }
+        if let Some(op) = op {
+            self.outbox.push((target, Box::new(op)));
         }
     }
 }
 
-/// The level of another world on the overworld's time (`DerivedLevelData`).
-fn level_at(world: &mut Option<ServerWorld>, time: i64) -> Option<&mut Level> {
-    world.as_mut().map(|w| {
-        w.level.set_game_time(time);
-        &mut w.level
-    })
+/// The other worlds' levels as command blocks reach them: lent for one command at a time.
+struct LentOthers<'i, 'a>(&'i idle::IdleWorlds<'a>, &'i Global);
+
+impl soulshale_command_exec::LevelSource for LentOthers<'_, '_> {
+    fn with_levels(&self, f: &mut dyn FnMut(soulshale_command_exec::OtherLevels<'_>)) {
+        self.0.with_levels(self.1.world.level.game_time(), f);
+    }
 }
 
 /// The counters of the world access rules (`docs/architecture/world-access.md`).

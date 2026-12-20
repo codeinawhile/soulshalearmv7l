@@ -4,7 +4,7 @@
 //! (`docs/architecture/plugin-world-access.md`).
 
 use soulshale_handover::Refused;
-use soulshale_plugin_host::api::World;
+use soulshale_plugin_host::api::{Subject, World};
 use soulshale_plugin_host::{Handover, ServerHost};
 use soulshale_server_state::WorldId;
 
@@ -37,6 +37,21 @@ impl Handover for Services {
         f: &mut dyn FnMut(&mut dyn World, bool),
     ) -> Result<(), Refused> {
         let slot = self.slot(index).ok_or(Refused::Closed)?;
+        if let Some(frame) = self.frame.upgrade() {
+            // Sequential dimensions: a world that waits for its turn while this thread ticks
+            // another one is this thread's to use at once, held whole for the call.
+            let id = WorldId(u16::try_from(index).map_err(|_| Refused::Closed)?);
+            let mut result = None;
+            let idle = frame.with_idle_world(id, &mut |ports| {
+                let mut world = crate::PluginWorld(ports, &*frame);
+                slot.handover.hold(&mut world, true, || {
+                    result = Some(slot.handover.call(whole, |w, lent_whole| f(w, lent_whole)));
+                });
+            });
+            if idle {
+                return result.unwrap_or(Err(Refused::Reentrant));
+            }
+        }
         slot.handover
             .call(whole, |world, lent_whole| f(world, lent_whole))
     }
@@ -55,7 +70,40 @@ impl Handover for Services {
         }
     }
 
+    fn published(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        let Subject::World(world) = *subject else {
+            return;
+        };
+        let Some(frame) = self.frame.upgrade() else {
+            return;
+        };
+        let parts = frame.parts();
+        let current = u16::try_from(world.index)
+            .ok()
+            .and_then(|id| parts.world.dimensions.generation(WorldId(id)));
+        if current != Some(world.generation) {
+            return;
+        }
+        let Some(slot) = self.slot(world.index) else {
+            return;
+        };
+        // `Level::own_spawn`, else the server's (`block_spawn::spawn`).
+        let spawn = slot
+            .published_spawn()
+            .or_else(|| parts.world.level.spawn_reader().read());
+        if let Some(spawn) = spawn {
+            crate::last_tick::visit_world(world, spawn, visitor);
+        }
+    }
+
     fn hold(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
+        let frame = self.frame.upgrade();
+        let mut f = || match &frame {
+            // The worlds that wait for their turn while this thread ticks another one wait
+            // with it (sequential dimensions).
+            Some(frame) => frame.hold_idle_worlds(f),
+            None => f(),
+        };
         match self.slot(world.handle().index) {
             // A callback's view, lent as the view of a step: calls that need the whole world
             // wait for the owner's next point that has it.

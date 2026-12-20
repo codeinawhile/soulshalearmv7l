@@ -261,55 +261,80 @@ impl<'a> Env<'a> {
 /// The other worlds' levels lent to a world's command blocks while a phase of its tick runs:
 /// the blocks run inside the level, which cannot carry the borrows itself.
 ///
-/// The slot holds the levels only inside [`LentLevels::with`], and a command reads them only
-/// under the lock, which the lender takes again before it has the levels back.
+/// The slot holds the lender ([`LevelSource`]) only inside [`LentLevels::with`]; a command
+/// takes the levels from it under the lock, for the command alone, and the lender takes the
+/// lock again before it returns.
 #[derive(Default)]
-pub struct LentLevels(std::sync::Mutex<Vec<Option<LevelPtr>>>);
+pub struct LentLevels(std::sync::Mutex<Option<SourcePtr>>);
 
-struct LevelPtr(std::ptr::NonNull<soulshale_game::level::Level>);
+/// What lends the other worlds' levels to one command at a time ([`LentLevels`]).
+pub trait LevelSource {
+    /// Runs `f` with the other worlds' levels ([`OtherLevels`]), which nothing else uses
+    /// until `f` returns.
+    fn with_levels(&self, f: &mut dyn FnMut(OtherLevels<'_>));
+}
 
-// SAFETY: a `LevelPtr` stands for a `&mut Level` (see `LentLevels::with`), which is `Send`.
-unsafe impl Send for LevelPtr {}
+struct SourcePtr(std::ptr::NonNull<dyn LevelSource + 'static>);
+
+// SAFETY: a `SourcePtr` stands for a `&dyn LevelSource` that only the lending thread's
+// commands use (see `LentLevels::with`).
+unsafe impl Send for SourcePtr {}
 
 impl LentLevels {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Option<LevelPtr>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SourcePtr>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Lends `levels` (as [`OtherLevels`]) to the command blocks that run inside `f`.
-    pub fn with<'a, R>(
-        &self,
-        levels: impl Iterator<Item = Option<&'a mut soulshale_game::level::Level>>,
-        f: impl FnOnce() -> R,
-    ) -> R {
+    /// Lends the levels `source` hands out (as [`OtherLevels`]) to the command blocks that run
+    /// inside `f`.
+    pub fn with<R>(&self, source: &dyn LevelSource, f: impl FnOnce() -> R) -> R {
         struct TakeBack<'s>(&'s LentLevels);
         impl Drop for TakeBack<'_> {
             fn drop(&mut self) {
                 // Waits for a command that still runs on the levels.
-                self.0.lock().clear();
+                *self.0.lock() = None;
             }
         }
         let take_back = TakeBack(self);
-        {
-            let mut slot = self.lock();
-            slot.clear();
-            slot.extend(levels.map(|l| l.map(|l| LevelPtr(std::ptr::NonNull::from(l)))));
-        }
+        // SAFETY: only the lifetime is erased; the slot is emptied under the lock before this
+        // function returns, while `source` is still borrowed.
+        let source: &(dyn LevelSource + 'static) = unsafe { std::mem::transmute(source) };
+        *self.lock() = Some(SourcePtr(std::ptr::NonNull::from(source)));
         let result = f();
         drop(take_back);
         result
     }
 
-    /// The slot for one command, or nothing while another command has it (a command block
-    /// run from inside a command sees no other worlds).
-    fn hold(&self) -> Option<std::sync::MutexGuard<'_, Vec<Option<LevelPtr>>>> {
-        match self.0.try_lock() {
+    /// Runs `f` with the lent levels for one command; with none while another command has
+    /// them (a command block run from inside a command sees no other worlds) or outside
+    /// [`LentLevels::with`].
+    fn with_others<R>(&self, f: impl FnOnce(OtherLevels<'_>) -> R) -> R {
+        let slot = match self.0.try_lock() {
             Ok(slot) => Some(slot),
             Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        let mut f = Some(f);
+        let mut result = None;
+        if let Some(source) = slot.as_ref().and_then(|s| s.as_ref()) {
+            // SAFETY: the slot holds a source only inside `LentLevels::with`, which empties
+            // it under the lock before the source's borrow ends; the lock is held here.
+            let source = unsafe { source.0.as_ref() };
+            source.with_levels(&mut |levels| {
+                if let Some(f) = f.take() {
+                    result = Some(f(levels));
+                }
+            });
         }
+        let result = match (result, f) {
+            (Some(result), _) => result,
+            (None, Some(f)) => f(Vec::new()),
+            (None, None) => unreachable!("the source ran the command"),
+        };
+        drop(slot);
+        result
     }
 }
 

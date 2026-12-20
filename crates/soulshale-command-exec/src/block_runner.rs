@@ -54,27 +54,16 @@ impl BlockCommands {
             (0.0, 0.0),
             None,
         );
-        let lent = self.lent.hold();
-        let env = Env {
-            frame: &*frame,
-            level,
-            global: &global,
-            world: self.world,
-            others: lent
-                .iter()
-                .flat_map(|slot| slot.iter())
-                .map(|l| {
-                    // SAFETY: as in `run`: the slot holds a level only inside
-                    // `LentLevels::with`, which has the exclusive borrow of it and empties the
-                    // slot under the lock before it returns; `env` is dropped before `lent`.
-                    l.as_ref().map(|l| unsafe { &mut *l.0.as_ptr() })
-                })
-                .collect(),
-        };
-        let result = f(&env, &source);
-        drop(env);
-        drop(lent);
-        Some(result)
+        Some(self.lent.with_others(|others| {
+            let env = Env {
+                frame: &*frame,
+                level,
+                global: &global,
+                world: self.world,
+                others,
+            };
+            f(&env, &source)
+        }))
     }
 }
 
@@ -106,41 +95,29 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
         .with_callback(engine::Callback::Count(Arc::clone(&successes)));
         // `performPrefixedCommand`: one leading `/` is optional.
         let command = run.command.strip_prefix('/').unwrap_or(run.command);
-        // Held while the command runs: nothing else reaches the levels meanwhile, and the
-        // lender waits for the command before it takes them back.
-        let lent = self.lent.hold();
-        let mut env = Env {
-            frame: &*frame,
-            level,
-            global: &global,
-            world: self.world,
-            others: lent
-                .iter()
-                .flat_map(|slot| slot.iter())
-                .map(|l| {
-                    // SAFETY: the slot holds a level only inside `LentLevels::with`, which
-                    // has the exclusive borrow of it and empties the slot under the lock
-                    // before it returns, so the pointer is valid while `lent` is held; `env`
-                    // is dropped before `lent`, and holding the lock makes this the only
-                    // reference made of it.
-                    l.as_ref().map(|l| unsafe { &mut *l.0.as_ptr() })
-                })
-                .collect(),
-        };
-        match global.systems.commands().parse_command(command, &source) {
-            Ok(parsed) => run_line(
-                &mut env,
-                engine::Line {
-                    parsed: Arc::new(parsed),
-                    signed: None,
-                    prepared: None,
-                },
-                source,
-            ),
-            Err(e) => send_error(&source, &global, &e, command),
-        }
-        drop(env);
-        drop(lent);
+        // The other worlds are the command's while it runs: nothing else reaches them
+        // meanwhile, and the lender waits for the command before it takes them back.
+        self.lent.with_others(|others| {
+            let mut env = Env {
+                frame: &*frame,
+                level,
+                global: &global,
+                world: self.world,
+                others,
+            };
+            match global.systems.commands().parse_command(command, &source) {
+                Ok(parsed) => run_line(
+                    &mut env,
+                    engine::Line {
+                        parsed: Arc::new(parsed),
+                        signed: None,
+                        prepared: None,
+                    },
+                    source,
+                ),
+                Err(e) => send_error(&source, &global, &e, command),
+            }
+        });
         soulshale_game::block::CommandOutcome {
             successes: successes.load(std::sync::atomic::Ordering::Relaxed),
             last_message: output.take(),
@@ -214,26 +191,16 @@ impl soulshale_game::block::CommandRunner for BlockCommands {
             entity,
         );
         source.silent = true;
-        let lent = self.lent.hold();
-        let mut env = Env {
-            frame: &*frame,
-            level,
-            global: &global,
-            world: self.world,
-            others: lent
-                .iter()
-                .flat_map(|slot| slot.iter())
-                .map(|l| {
-                    // SAFETY: as in `run`: the slot holds a level only inside
-                    // `LentLevels::with`, which has the exclusive borrow of it and empties the
-                    // slot under the lock before it returns; `env` is dropped before `lent`.
-                    l.as_ref().map(|l| unsafe { &mut *l.0.as_ptr() })
-                })
-                .collect(),
-        };
-        functions::run_function(&function, &source, &mut env);
-        drop(env);
-        drop(lent);
+        self.lent.with_others(|others| {
+            let mut env = Env {
+                frame: &*frame,
+                level,
+                global: &global,
+                world: self.world,
+                others,
+            };
+            functions::run_function(&function, &source, &mut env);
+        });
         true
     }
 }

@@ -1,0 +1,131 @@
+//! The worlds that wait for their turn while one world ticks (sequential dimensions): the one
+//! way to them during that tick, for the ticking world's own code (travel, command blocks,
+//! data pack functions) and for the plugin calls of its thread (way H of plugin world access),
+//! each for one use at a time.
+//!
+//! [`IdleWorlds`] takes the exclusive borrow of the other worlds for the tick and hands each
+//! out for one use at a time ([`IdleWorlds::with`]); a world in use is not handed out again
+//! until that use ends, so a plugin call from inside a use (an event of a world that a
+//! command or a hand-off has) asks the world's owner instead (and is refused, as the owner is
+//! this thread). The value lives on the ticking thread's stack ([`with_registered`]) and is not
+//! `Sync`: only that thread uses it.
+
+use std::cell::{Cell, RefCell, RefMut};
+
+use soulshale_game::level::Level;
+
+use super::ServerWorld;
+
+/// The worlds other than the ticking one, by world index, while it ticks (sequential mode).
+pub(crate) struct IdleWorlds<'a> {
+    /// By world index; `None` at the ticking world's index and where no world is loaded.
+    worlds: Vec<Option<RefCell<&'a mut ServerWorld>>>,
+}
+
+impl<'a> IdleWorlds<'a> {
+    /// The worlds `before` the ticking one (lower indices) and `after` it (higher ones).
+    pub(crate) fn new(
+        before: &'a mut [Option<ServerWorld>],
+        after: &'a mut [Option<ServerWorld>],
+    ) -> Self {
+        let before = before.iter_mut().map(Option::as_mut);
+        let after = after.iter_mut().map(Option::as_mut);
+        IdleWorlds {
+            worlds: before
+                .chain(std::iter::once(None))
+                .chain(after)
+                .map(|w| w.map(RefCell::new))
+                .collect(),
+        }
+    }
+
+    /// Runs `f` on world `index` when it is loaded, one of these and not in use; `None`
+    /// otherwise.
+    pub(crate) fn with<R>(&self, index: usize, f: impl FnOnce(&mut ServerWorld) -> R) -> Option<R> {
+        let mut world = self.worlds.get(index)?.as_ref()?.try_borrow_mut().ok()?;
+        Some(f(&mut world))
+    }
+
+    /// Runs `f` on each of these worlds that is loaded and not in use.
+    pub(crate) fn each(&self, mut f: impl FnMut(&mut ServerWorld)) {
+        for index in 0..self.worlds.len() {
+            self.with(index, &mut f);
+        }
+    }
+
+    /// Runs `f` with these worlds by world index, `None` at the ticking world's index and
+    /// for worlds not loaded or in use; the worlds are in use until `f` returns.
+    pub(crate) fn with_all<R>(&self, f: impl FnOnce(Vec<Option<&mut ServerWorld>>) -> R) -> R {
+        let mut taken: Vec<Option<RefMut<'_, &'a mut ServerWorld>>> = self
+            .worlds
+            .iter()
+            .map(|w| w.as_ref()?.try_borrow_mut().ok())
+            .collect();
+        f(taken
+            .iter_mut()
+            .map(|w| w.as_deref_mut().map(|w| &mut **w))
+            .collect())
+    }
+
+    /// Runs `f` with the levels of these worlds as [`IdleWorlds::with_all`] hands them out,
+    /// on the game time `time` (`DerivedLevelData`).
+    pub(crate) fn with_levels<R>(
+        &self,
+        time: i64,
+        f: impl FnOnce(Vec<Option<&mut Level>>) -> R,
+    ) -> R {
+        self.with_all(|worlds| {
+            f(worlds
+                .into_iter()
+                .map(|w| {
+                    w.map(|w| {
+                        w.level.set_game_time(time);
+                        &mut w.level
+                    })
+                })
+                .collect())
+        })
+    }
+}
+
+thread_local! {
+    /// The idle worlds of the world this thread ticks now ([`with_registered`]).
+    static REGISTERED: Cell<*const ()> = const { Cell::new(std::ptr::null()) };
+}
+
+/// Runs `f` (the tick of the world `idle` leaves out) with `idle` reachable from this
+/// thread's plugin calls ([`with_idle_world`]).
+pub(crate) fn with_registered<R>(idle: &IdleWorlds<'_>, f: impl FnOnce() -> R) -> R {
+    struct Restore(*const ());
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REGISTERED.set(self.0);
+        }
+    }
+    let _restore = Restore(REGISTERED.replace(std::ptr::from_ref(idle).cast()));
+    f()
+}
+
+/// The idle worlds registered on this thread ([`with_registered`]).
+fn registered<R>(f: impl FnOnce(&IdleWorlds<'_>) -> R) -> Option<R> {
+    let idle = REGISTERED.get();
+    if idle.is_null() {
+        return None;
+    }
+    // SAFETY: registered by `with_registered` on this thread for a value that outlives its
+    // scope, and cleared when the scope ends; only this thread reads it.
+    Some(f(unsafe { &*idle.cast::<IdleWorlds<'_>>() }))
+}
+
+/// Runs `f` on world `index` when this thread ticks another world now and `index` waits for
+/// its turn, loaded and not in use ([`IdleWorlds::with`]); `None` otherwise.
+pub(crate) fn with_idle_world<R>(index: usize, f: impl FnOnce(&mut ServerWorld) -> R) -> Option<R> {
+    registered(|idle| idle.with(index, f)).flatten()
+}
+
+/// Runs `f` with the worlds that wait for their turn while this thread ticks another one,
+/// loaded and not in use ([`IdleWorlds::with_all`]); `None` when this thread ticks no world
+/// in sequential mode now.
+pub(crate) fn with_idle_worlds<R>(f: impl FnOnce(Vec<&mut ServerWorld>) -> R) -> Option<R> {
+    registered(|idle| idle.with_all(|worlds| f(worlds.into_iter().flatten().collect())))
+}

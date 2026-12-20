@@ -988,6 +988,9 @@ impl Server {
                     let Some(world) = world else {
                         continue;
                     };
+                    // The other worlds wait for their turn: the tick and this thread's plugin
+                    // calls reach them, one use at a time.
+                    let others = crate::world::idle::IdleWorlds::new(before, after);
                     let mut ctx = TickContext::new(
                         world.id(),
                         tick,
@@ -999,8 +1002,8 @@ impl Server {
                         &self.frame,
                         outbox,
                     )
-                    .with_others(before, after);
-                    world.tick(&mut ctx);
+                    .with_others(&others);
+                    crate::world::idle::with_registered(&others, || world.tick(&mut ctx));
                 }
             }
             Worlds::Parallel(threads) => {
