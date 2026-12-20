@@ -126,6 +126,114 @@ pub struct Data {
     pub attached: Option<Option<i32>>,
     /// `DATA_HEALTH_ID` (index 9 of living entities).
     pub health: Option<f32>,
+    /// `TamableAnimal.DATA_FLAGS_ID` (index 18 of a [`Pet`]: [`pet::SITTING`], [`pet::TAME`]).
+    pub tame: Option<u8>,
+    /// `TamableAnimal.DATA_OWNERUUID_ID` (index 19 of a [`Pet`]).
+    pub owner: Option<Option<u128>>,
+    /// The collar `DyeColor` id of a wolf or cat.
+    pub collar: Option<u8>,
+    /// The Java variant id of a [`Pet`] (a registry id, a parrot's `Parrot.Variant`).
+    pub variant: Option<i32>,
+}
+
+/// The tamable animals whose sitting, variant and collar Bedrock shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pet {
+    Wolf,
+    Cat,
+    Parrot,
+}
+
+/// `TamableAnimal` flags and the collar colour of a new pet.
+pub mod pet {
+    pub const SITTING: u8 = 0x01;
+    pub const TAME: u8 = 0x04;
+    /// `DyeColor.RED`, the collar a pet is tamed with.
+    pub const DEFAULT_COLLAR: u8 = 14;
+}
+
+impl Pet {
+    /// The pet of a Java entity type.
+    pub fn of(kind: &str) -> Option<Self> {
+        match kind {
+            "minecraft:wolf" => Some(Self::Wolf),
+            "minecraft:cat" => Some(Self::Cat),
+            "minecraft:parrot" => Some(Self::Parrot),
+            _ => None,
+        }
+    }
+
+    /// The data indices of the collar and the variant.
+    fn indices(self) -> (Option<u8>, u8) {
+        match self {
+            Self::Wolf => (Some(21), 23),
+            Self::Cat => (Some(23), 20),
+            Self::Parrot => (None, 20),
+        }
+    }
+
+    /// Whether the pet wears a collar when tame.
+    pub fn has_collar(self) -> bool {
+        self.indices().0.is_some()
+    }
+
+    /// The Java variant registry (`None`: a parrot's plain id).
+    pub fn registry(self) -> Option<&'static str> {
+        match self {
+            Self::Wolf => Some("minecraft:wolf_variant"),
+            Self::Cat => Some("minecraft:cat_variant"),
+            Self::Parrot => None,
+        }
+    }
+
+    /// The Bedrock `VARIANT` of the Java default variant, which Java does not send
+    /// (`pale` wolf, `black` cat, `red_blue` parrot).
+    pub fn default_variant(self) -> i32 {
+        match self {
+            Self::Cat => 1,
+            Self::Wolf | Self::Parrot => 0,
+        }
+    }
+
+    /// The Bedrock `VARIANT` of a Java wolf or cat variant name, or of a parrot's variant id
+    /// (the same order on both editions).
+    pub fn bedrock_variant(self, java: &str, id: i32) -> Option<i32> {
+        let name = java.strip_prefix("minecraft:").unwrap_or(java);
+        let order: &[&str] = match self {
+            Self::Parrot => return (0..=4).contains(&id).then_some(id),
+            Self::Wolf => &[
+                "pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped",
+                "woods",
+            ],
+            Self::Cat => &[
+                "white",
+                "black",
+                "red",
+                "siamese",
+                "british_shorthair",
+                "calico",
+                "persian",
+                "ragdoll",
+                "tabby",
+                "all_black",
+                "jellie",
+            ],
+        };
+        order
+            .iter()
+            .position(|n| *n == name)
+            .and_then(|i| i32::try_from(i).ok())
+    }
+
+    /// Records an int-like value (int, registry holder, dye colour) at `index`.
+    fn read(self, d: &mut Data, index: u8, v: i32) {
+        let (collar, variant) = self.indices();
+        if collar == Some(index) {
+            d.collar = u8::try_from(v).ok().filter(|c| *c < 16);
+        } else if variant == index {
+            d.variant = Some(v);
+        }
+    }
 }
 
 /// `Pose.SWIMMING` (also crawling).
@@ -222,6 +330,7 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
     let is_stand = kind == "minecraft:armor_stand";
     let is_player = kind == "minecraft:player";
     let is_rocket = kind == "minecraft:firework_rocket";
+    let pet = Pet::of(kind);
     let mut d = Data::default();
     let mut r = Reader::new(raw);
     for _ in 0..64 {
@@ -240,6 +349,7 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 8 => d.living_flags = Some(v),
                 18 if is_sheep => d.wool = Some(v),
                 15 if is_stand => d.stand_flags = Some(v),
+                18 if pet.is_some() => d.tame = Some(v),
                 _ => {}
             }),
             serializer::INT => r.varint().map(|v| {
@@ -251,6 +361,9 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 }
                 if index == 10 && is_frame {
                     d.frame_rotation = Some(v);
+                }
+                if let Some(p) = pet {
+                    p.read(&mut d, index, v);
                 }
             }),
             serializer::LONG => r.varlong().map(|_| ()),
@@ -312,8 +425,17 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 Err(e) => Err(e),
             },
             serializer::OPTIONAL_LIVING_ENTITY_REFERENCE => match r.u8() {
-                Ok(0) => Ok(()),
-                Ok(_) => r.take(16).map(|_| ()),
+                Ok(0) => {
+                    if index == 19 && pet.is_some() {
+                        d.owner = Some(None);
+                    }
+                    Ok(())
+                }
+                Ok(_) => r.take(16).map(|b| {
+                    if index == 19 && pet.is_some() {
+                        d.owner = Some(b.try_into().ok().map(u128::from_be_bytes));
+                    }
+                }),
                 Err(e) => Err(e),
             },
             serializer::PARTICLE => {
@@ -360,13 +482,18 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                     }
                 }
             }),
+            serializer::FIRST_VARIANT..=serializer::LAST_VARIANT | serializer::DYE_COLOR => {
+                r.varint().map(|v| {
+                    if let Some(p) = pet {
+                        p.read(&mut d, index, v);
+                    }
+                })
+            }
             serializer::DIRECTION
             | serializer::BLOCK_STATE
             | serializer::OPTIONAL_BLOCK_STATE
-            | serializer::FIRST_VARIANT..=serializer::LAST_VARIANT
             | serializer::FIRST_STATE..=serializer::LAST_STATE
-            | serializer::HUMANOID_ARM
-            | serializer::DYE_COLOR => r.varint().map(|_| ()),
+            | serializer::HUMANOID_ARM => r.varint().map(|_| ()),
             _ => break,
         };
         if ok.is_err() {
@@ -576,6 +703,68 @@ mod tests {
         let d = read_data(&raw, "minecraft:zombie");
         assert_eq!(d.flags, Some(shared::CROUCHING));
         assert_eq!(d.baby, Some(true));
+    }
+
+    #[test]
+    fn reads_and_maps_tamed_pets() {
+        let owner = 0x0123_4567_89ab_cdef_0011_2233_4455_6677u128;
+        // Wolf: tame and sitting, owner, collar (blue) and the `woods` variant holder.
+        let mut raw = vec![18u8, 0, pet::TAME | pet::SITTING, 19, 13, 1];
+        raw.extend_from_slice(&owner.to_be_bytes());
+        raw.extend_from_slice(&[21, 1, 11, 23, 23, 8, 0xff]);
+        let d = read_data(&raw, "minecraft:wolf");
+        assert_eq!(d.tame, Some(pet::TAME | pet::SITTING));
+        assert_eq!(d.owner, Some(Some(owner)));
+        assert_eq!(d.collar, Some(11));
+        assert_eq!(d.variant, Some(8));
+        // Cat: variant at 20, collar at 23; a horse's byte 18 is no tame flag.
+        let d = read_data(
+            &[18, 0, pet::TAME, 20, 21, 3, 23, 1, 4, 0xff],
+            "minecraft:cat",
+        );
+        assert_eq!(
+            (d.tame, d.variant, d.collar),
+            (Some(pet::TAME), Some(3), Some(4))
+        );
+        assert_eq!(read_data(&[18, 0, 4, 0xff], "minecraft:horse").tame, None);
+        let d = read_data(&[18, 0, 1, 20, 1, 3, 0xff], "minecraft:parrot");
+        assert_eq!((d.tame, d.variant, d.collar), (Some(1), Some(3), None));
+
+        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:pale", 3), Some(0));
+        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:ashen", 0), Some(1));
+        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:woods", 8), Some(8));
+        assert_eq!(Pet::Cat.bedrock_variant("minecraft:tabby", 9), Some(8));
+        assert_eq!(Pet::Cat.bedrock_variant("minecraft:black", 1), Some(1));
+        assert_eq!(Pet::Cat.bedrock_variant("minecraft:all_black", 0), Some(9));
+        assert_eq!(Pet::Cat.bedrock_variant("minecraft:jellie", 4), Some(10));
+        assert_eq!(Pet::Parrot.bedrock_variant("", 4), Some(4));
+        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:unknown", 9), None);
+        // Every Java wolf and cat variant (26.3) has its own Bedrock one.
+        let wolves = [
+            "ashen", "black", "chestnut", "pale", "rusty", "snowy", "spotted", "striped", "woods",
+        ];
+        let cats = [
+            "all_black",
+            "black",
+            "british_shorthair",
+            "calico",
+            "jellie",
+            "persian",
+            "ragdoll",
+            "red",
+            "siamese",
+            "tabby",
+            "white",
+        ];
+        for (p, names) in [(Pet::Wolf, &wolves[..]), (Pet::Cat, &cats[..])] {
+            let mut seen: Vec<i32> = names
+                .iter()
+                .filter_map(|n| p.bedrock_variant(&format!("minecraft:{n}"), 0))
+                .collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), names.len(), "{p:?}");
+        }
     }
 
     #[test]

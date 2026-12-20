@@ -182,6 +182,10 @@ struct Entity {
     using: u8,
     /// The `max_health` attribute of a mount (its health bar while ridden).
     max_health: f32,
+    /// `TamableAnimal` flags, owner and collar colour of a wolf, cat or parrot.
+    tame: u8,
+    owner: Option<u128>,
+    collar: Option<u8>,
 }
 
 /// The player's world on the Java side, after the Java `login`.
