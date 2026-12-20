@@ -143,6 +143,24 @@ impl Handed {
 pub(crate) trait Held {
     /// Runs `wait` while this thread holds what `self` has.
     fn hold(&mut self, wait: &mut dyn FnMut());
+
+    /// The address of the context, for [`forget_live`].
+    fn live(&self) -> Option<usize> {
+        None
+    }
+}
+
+/// Forgets the context at `addr` on this thread: a call handed to it (the holder of a
+/// plugin's lock) made it live here, and it ends on the thread that made it.
+pub(crate) fn forget_live(addr: Option<usize>) {
+    let Some(addr) = addr else {
+        return;
+    };
+    LIVE.with_borrow_mut(|live| {
+        if let Some(i) = live.iter().rposition(|&a| a == addr) {
+            live.swap_remove(i);
+        }
+    });
 }
 
 impl Held for () {
@@ -162,6 +180,10 @@ impl Held for &mut CallCtx<'_, '_> {
             (Some(world), Some(handover)) => handover.hold(world, wait),
             _ => wait(),
         }
+    }
+
+    fn live(&self) -> Option<usize> {
+        Some(std::ptr::from_ref::<CallCtx<'_, '_>>(&**self).addr())
     }
 }
 

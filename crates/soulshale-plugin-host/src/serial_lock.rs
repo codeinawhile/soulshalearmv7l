@@ -3,7 +3,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 use std::sync::{Mutex, PoisonError};
 
-use soulshale_handover::{ThreadToken, Wait, Waker, owner_wait_for, waker};
+use soulshale_handover::{
+    LockWait, ThreadToken, Wait, Waker, offer_help, owner_wait_for, owner_wait_or_help, waker,
+};
 
 /// A token of the current thread, never 0 and unique among threads (for [`SerialLock`]).
 fn thread_token() -> u64 {
@@ -19,9 +21,11 @@ fn thread_token() -> u64 {
 /// [`WAITS`].
 ///
 /// A thread that waits for the lock waits as a world owner
-/// ([`soulshale_handover::owner_wait_for`] the holder): it lends what the call holds
-/// ([`crate::context::Held`]), so a holder that waits for that world goes on, and declines the
-/// holder's requests for a world it owns but cannot lend now. The unlock wakes the waiters.
+/// ([`soulshale_handover::owner_wait_or_help`] the holder): it lends what the call holds
+/// ([`crate::context::Held`]), so a holder that waits for that world goes on. When the holder
+/// waits for this thread and it cannot serve the holder, the call is handed to the holder
+/// ([`Lock::Help`]), which runs it nested in its own call, as Paper nests events in a call.
+/// The unlock wakes the waiters.
 #[derive(Debug, Default)]
 pub(crate) struct SerialLock {
     lock: Mutex<()>,
@@ -39,6 +43,35 @@ pub(crate) struct SerialGuard<'a> {
     guard: Option<std::sync::MutexGuard<'a, ()>>,
 }
 
+/// What [`SerialLock::lock`] got.
+pub(crate) enum Lock<'a> {
+    /// The lock.
+    Held(SerialGuard<'a>),
+    /// Waiting would deadlock (a cycle of plugin locks).
+    Refused,
+    /// The holder waits for this thread: hand the call to it ([`SerialLock::help`]); the
+    /// thread still counts as waiting for the lock until then.
+    Help(Waker),
+}
+
+#[cfg(test)]
+impl Lock<'_> {
+    /// Whether it got the lock.
+    pub(crate) fn is_some(&self) -> bool {
+        matches!(self, Lock::Held(_))
+    }
+}
+
+/// What [`SerialLock::help`] ended with.
+pub(crate) enum Helped<'a> {
+    /// The holder ran the call.
+    Ran,
+    /// The lock came free first: the call runs here.
+    Held(SerialGuard<'a>),
+    /// The holder no longer held the lock when it took the call: wait again.
+    Again,
+}
+
 /// Threads blocked on a held [`SerialLock`]: (thread token, the lock it waits for).
 struct Waits(Vec<(u64, *const SerialLock)>);
 
@@ -48,13 +81,12 @@ unsafe impl Send for Waits {}
 static WAITS: Mutex<Waits> = Mutex::new(Waits(Vec::new()));
 
 impl SerialLock {
-    /// Locks it for this thread; `None` when waiting for the holder would deadlock. A wait lends
-    /// what `held` has.
-    pub(crate) fn lock(&self, held: &mut impl crate::context::Held) -> Option<SerialGuard<'_>> {
+    /// Locks it for this thread. A wait lends what `held` has.
+    pub(crate) fn lock(&self, held: &mut impl crate::context::Held) -> Lock<'_> {
         let me = thread_token();
         // Only this thread stores its own token, so equality cannot race.
         if self.holder.load(Ordering::Acquire) == me {
-            return Some(SerialGuard {
+            return Lock::Held(SerialGuard {
                 lock: self,
                 guard: None,
             });
@@ -63,63 +95,125 @@ impl SerialLock {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
-                let mut guard = None;
-                held.hold(&mut || guard = self.wait(me));
-                guard?
+                let mut waited = Waited::Cycle;
+                held.hold(&mut || waited = self.wait(me));
+                match waited {
+                    Waited::Locked(guard) => guard,
+                    Waited::Cycle => return Lock::Refused,
+                    Waited::Help(holder) => return Lock::Help(holder),
+                }
             }
         };
-        self.holder.store(me, Ordering::Release);
-        Some(SerialGuard {
-            lock: self,
-            guard: Some(guard),
-        })
+        Lock::Held(self.guard(me, guard))
     }
 
-    /// Blocks until the lock is free, unless that closes a wait cycle.
-    fn wait(&self, me: u64) -> Option<std::sync::MutexGuard<'_, ()>> {
+    /// Whether this thread holds the lock (the holder a waiter handed its call to).
+    pub(crate) fn held_here(&self) -> bool {
+        self.holder.load(Ordering::Acquire) == thread_token()
+    }
+
+    /// Hands the call `run` to `holder` after [`Lock::Help`] ([`soulshale_handover::offer_help`]).
+    pub(crate) fn help(&self, holder: &Waker, run: &mut dyn FnMut() -> bool) -> Helped<'_> {
+        let me = thread_token();
+        let held = holder.token().get();
+        // A new holder ends the offer too: the wait starts anew for it.
+        let helped = offer_help(holder, || self.try_take(held), run);
+        let guard = helped.ready.flatten().map(|guard| self.guard(me, guard));
+        match (helped.ran, guard) {
+            // Released at once (waking the waiters): the call ran on the holder.
+            (true, _) => Helped::Ran,
+            (false, Some(guard)) => Helped::Held(guard),
+            (false, None) => Helped::Again,
+        }
+        .waited(me)
+    }
+
+    fn guard<'a>(&'a self, me: u64, guard: std::sync::MutexGuard<'a, ()>) -> SerialGuard<'a> {
+        self.holder.store(me, Ordering::Release);
+        SerialGuard {
+            lock: self,
+            guard: Some(guard),
+        }
+    }
+
+    /// Blocks until the lock is free, unless that closes a wait cycle or the holder waits for
+    /// this thread ([`Waited::Help`]: it stays in [`WAITS`]).
+    fn wait(&self, me: u64) -> Waited<'_> {
         {
             let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
             if closes_cycle(&waits.0, self, me) {
-                return None;
+                return Waited::Cycle;
             }
             waits.0.push((me, std::ptr::from_ref(self)));
         }
         let guard = loop {
-            // The wait declines the holder's requests it cannot serve; a new holder starts it
-            // anew.
+            // A new holder starts the wait anew.
             let holder = self.holder.load(Ordering::Acquire);
-            let locked = owner_wait_for(Wait::PluginLock, ThreadToken::from_raw(holder), || {
-                let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
-                // Dekker with the unlock: either this try sees it free, or the unlock sees
-                // `contended` and wakes the waker pushed before it takes `waiters`.
-                self.contended.store(true, Ordering::SeqCst);
-                fence(Ordering::SeqCst);
-                match self.lock.try_lock() {
-                    Ok(guard) => Some(Some(guard)),
-                    Err(std::sync::TryLockError::Poisoned(p)) => Some(Some(p.into_inner())),
-                    Err(std::sync::TryLockError::WouldBlock)
-                        if self.holder.load(Ordering::Acquire) != holder =>
-                    {
-                        Some(None)
-                    }
-                    Err(std::sync::TryLockError::WouldBlock) => {
-                        waiters.push(waker());
-                        None
+            let locked = match crate::crash::waker_of(holder) {
+                Some(helper) => {
+                    match owner_wait_or_help(Wait::PluginLock, &helper, || self.try_take(holder)) {
+                        LockWait::Ready(locked) => locked,
+                        LockWait::Help => return Waited::Help(helper),
                     }
                 }
-            });
+                // The wait declines the holder's requests it cannot serve.
+                None => owner_wait_for(Wait::PluginLock, ThreadToken::from_raw(holder), || {
+                    self.try_take(holder)
+                }),
+            };
             if let Some(guard) = locked {
                 break guard;
             }
         };
+        Waited::Locked(guard).waited(me)
+    }
+
+    /// Takes the lock if it is free (`Some(Some)`); `Some(None)` when another thread holds it
+    /// than `holder`, `None` while `holder` does (this thread's waker is then woken by the
+    /// unlock).
+    fn try_take(&self, holder: u64) -> Option<Option<std::sync::MutexGuard<'_, ()>>> {
+        let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
+        // Dekker with the unlock: either this try sees it free, or the unlock sees
+        // `contended` and wakes the waker pushed before it takes `waiters`.
+        self.contended.store(true, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        match self.lock.try_lock() {
+            Ok(guard) => Some(Some(guard)),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(Some(p.into_inner())),
+            Err(std::sync::TryLockError::WouldBlock)
+                if self.holder.load(Ordering::Acquire) != holder =>
+            {
+                Some(None)
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                waiters.push(waker());
+                None
+            }
+        }
+    }
+}
+
+/// What [`SerialLock::wait`] ended with.
+enum Waited<'a> {
+    Locked(std::sync::MutexGuard<'a, ()>),
+    Cycle,
+    Help(Waker),
+}
+
+/// Ends a wait of this thread in [`WAITS`].
+trait EndsWait: Sized {
+    fn waited(self, me: u64) -> Self {
         WAITS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .0
             .retain(|&(thread, _)| thread != me);
-        Some(guard)
+        self
     }
 }
+
+impl EndsWait for Waited<'_> {}
+impl EndsWait for Helped<'_> {}
 
 /// Whether thread `me` waiting for `lock` closes a cycle: its holder waits for a lock whose
 /// holder waits ... for a lock `me` holds. Every thread of a cycle registered in [`WAITS`]

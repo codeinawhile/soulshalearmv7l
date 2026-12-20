@@ -473,13 +473,16 @@ fn retrogen_biomes(
 }
 
 /// Queues a step's job: one of a chunk in an urgent area as a job a player waits for
-/// ([`Executor::spawn_awaited`]).
+/// ([`Executor::spawn_awaited`]). It runs as a job of this world ([`super::super::jobs_key`]):
+/// a synchronous load of the world declines the calls its plugin generator code makes on it.
 pub(super) fn spawn_step(
     executor: &dyn Executor,
     urgent: bool,
     priority: u32,
     job: Box<dyn FnOnce() + Send>,
 ) {
+    let key = super::super::jobs_key(executor);
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || soulshale_handover::as_job(key, job));
     if urgent {
         executor.spawn_awaited(priority, job);
     } else {

@@ -18,11 +18,17 @@
 //!   in a [`Slot::hold`] scope: what it can share at that moment. So every waiting owner keeps
 //!   answering, and A waiting for B while B waits for A, a chain A → B → C → A, a plugin lock
 //!   held by a thread that waits for a world, all resolve. A synchronous chunk load that cannot
-//!   lend its world declines the requests of the generator threads it waits for
-//!   ([`as_generator`], [`Refused::Generator`]) instead of waiting for them forever. A request
+//!   lend its world declines the requests of the generator threads that run its chunk jobs
+//!   ([`as_generator`], [`as_job`], [`Refused::Generator`]) instead of waiting for them
+//!   forever. A request
 //!   for more than a waiting owner can lend (the whole world while it holds the view of a
 //!   step) from a thread that owner waits for, directly or through others' waits (a ring of
 //!   worlds), is declined the same way ([`Refused::Cycle`]).
+//! - **Lock holders help.** An owner that waits for a lock whose holder waits for it and that
+//!   cannot serve the holder hands its own call to the holder ([`owner_wait_or_help`],
+//!   [`offer_help`]): the holder runs it nested at its next wait, under the lock it holds, and
+//!   the owner serves the holder at its next safe point. Waits through such a lock wait decline
+//!   nothing ([`Refused::LockHolder`] only for a wait without help).
 //! - **Diagnostics.** A wait over [`LOG_AFTER`] is logged at debug level with its kind and
 //!   world; one over [`REPORT_AFTER`] is reported as a warning with the whole chain of waits,
 //!   except a wait for a lent world: its thread holds nothing then, and a lender that is stuck
@@ -43,8 +49,11 @@ mod tests;
 #[cfg(all(test, loom))]
 mod loom_tests;
 
-pub use bell::{PollingWait, ThreadToken, Waker, owner_wait, owner_wait_for, thread_token, waker};
-pub use lend::{Owned, Slot, as_generator, as_part, end_leases};
+pub use bell::{
+    Helped, LockWait, PollingWait, ThreadToken, Waker, offer_help, owner_wait, owner_wait_for,
+    owner_wait_or_help, thread_token, waker,
+};
+pub use lend::{Owned, Slot, as_generator, as_job, as_part, end_leases};
 
 use sync::Duration;
 
