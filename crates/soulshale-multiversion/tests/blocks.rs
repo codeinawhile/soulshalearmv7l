@@ -188,6 +188,47 @@ fn every_block_state_reaches_every_version() {
     );
 }
 
+/// No block or item an older version lacks shows as stone for want of a stand-in, and stand-ins
+/// keep the shape: icicles reach 26.3 and 26.2 as pointed dripstone of the same thickness and
+/// direction.
+#[test]
+fn missing_blocks_keep_their_shape() {
+    assert!(
+        soulshale_multiversion::generated::WITHOUT_STAND_IN.is_empty(),
+        "shown as stone, add stand-ins in soulshale-datagen multiversion.rs: {:?}",
+        soulshale_multiversion::generated::WITHOUT_STAND_IN
+    );
+    let new = BlockStates::load("data/vanilla/blocks.json");
+    let icicle = new.iter().find(|b| b.name == "minecraft:icicle").unwrap();
+    for v in soulshale_multiversion::SUPPORTED
+        .iter()
+        .filter(|v| matches!(v.id, "26.3" | "26.2"))
+    {
+        let mut client = Client::new(v.id, v.protocol);
+        let old = BlockStates::load(&format!("data/multiversion/{}/blocks.json", v.id));
+        for state in icicle.first..icicle.first + icicle.count() {
+            let mut fields = 7i64.to_be_bytes().to_vec();
+            fields.extend(varint(state));
+            let out = client.send("block_update", &fields);
+            let mut r = Reader::new(&out);
+            r.varint().unwrap();
+            r.skip(8).unwrap();
+            let (got, got_values) = BlockStates::of(&old, r.varint().unwrap()).unwrap();
+            let (_, values) = BlockStates::of(&new, state).unwrap();
+            assert_eq!(got.name, "minecraft:pointed_dripstone", "{}", v.id);
+            for kept in ["thickness", "vertical_direction", "waterlogged"] {
+                let got = got_values.iter().find(|(n, _)| *n == kept);
+                assert_eq!(
+                    got,
+                    values.iter().find(|(n, _)| *n == kept),
+                    "{} {kept}",
+                    v.id
+                );
+            }
+        }
+    }
+}
+
 /// Beds have no block entity since 26.2, but the clients before draw a bed only with one,
 /// which they create for the block entities a chunk lists: every bed in a chunk gets one.
 #[test]
