@@ -242,6 +242,7 @@ impl Server {
         prepared: Result<ServerWorld, StartError>,
     ) -> Result<WorldId, StartError> {
         self.preparing.remove(key);
+        self.global.world.dimensions.set_building_spawn(id, None);
         let world = match prepared {
             Ok(world) => world,
             Err(e) => {
@@ -417,6 +418,16 @@ impl Server {
             generator,
             keep_without_generator: false,
         };
+        // A plugin generator runs plugin code while the world is built (its `WorldInitEvent`):
+        // reads of the spawn get the level data's until the world is attached (finish_open).
+        let level_spawn = saved_spawn
+            .as_ref()
+            .map(soulshale_server_state::level::spawn_place);
+        let building = Some(level_spawn.unwrap_or_default());
+        self.global
+            .world
+            .dimensions
+            .set_building_spawn(id, building);
         let world = self.factory.build(
             &self.global,
             &self.frame,
@@ -426,11 +437,7 @@ impl Server {
             &build,
             players,
         )?;
-        world.level().own_spawn.set(
-            saved_spawn
-                .as_ref()
-                .map(soulshale_server_state::level::spawn_place),
-        );
+        world.level().own_spawn.set(level_spawn);
         // Commit the choice only after the generator loaded. A new world saves it with spawn.
         if store {
             let data = level_data

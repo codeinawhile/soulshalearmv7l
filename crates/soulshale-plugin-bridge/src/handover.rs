@@ -109,6 +109,25 @@ impl Handover for Services {
         }
     }
 
+    fn building(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        let Subject::World(world) = *subject else {
+            return;
+        };
+        let Some(frame) = self.frame.upgrade() else {
+            return;
+        };
+        let dimensions = &frame.parts().world.dimensions;
+        let Some(id) = u16::try_from(world.index).ok().map(WorldId) else {
+            return;
+        };
+        if dimensions.generation(id) != Some(world.generation) {
+            return;
+        }
+        if let Some(spawn) = dimensions.building_spawn(id) {
+            crate::last_tick::visit_world(world, spawn, visitor);
+        }
+    }
+
     fn published_player(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
         if let Some(frame) = self.frame.upgrade() {
             crate::last_tick::visit_published(&frame.parts().roster.players, subject, visitor);
