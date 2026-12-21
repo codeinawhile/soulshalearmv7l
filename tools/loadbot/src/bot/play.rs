@@ -10,10 +10,10 @@ use soulshale_protocol::ids;
 use soulshale_protocol::packets::play::clientbound::{PlayerPosition, relative};
 use soulshale_protocol::packets::play::serverbound::{
     AcceptTeleportation, Attack, ChunkBatchReceived, ClientCommand, ClientCommandAction,
-    ClientTickEnd, DigAction, Hand, MoveFlags, MovePlayerPos, MovePlayerPosRot, PickItemFromEntity,
-    PlayerActionPacket, PlayerLoaded, UseItemOn,
+    ClientTickEnd, DigAction, Hand, Interact, MoveFlags, MovePlayerPos, MovePlayerPosRot,
+    PickItemFromEntity, PlayerActionPacket, PlayerLoaded, UseItemOn,
 };
-use soulshale_protocol::types::BlockPos;
+use soulshale_protocol::types::{BlockPos, LpVec3, Vec3};
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use super::{
@@ -396,6 +396,25 @@ pub(super) async fn tick_moves(
                     conn.queue(&PickItemFromEntity {
                         id,
                         include_data: false,
+                    })?;
+                }
+            } else if text == "!attackmob" {
+                // A left click on the nearest mob the bot sees.
+                if let Some((entity_id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
+                    conn.queue(&Attack { entity_id })?;
+                }
+            } else if let Some(rest) = text.strip_prefix("!interactmob") {
+                // A right click on the nearest mob the bot sees; `sneak` as a sneaking player.
+                if let Some((entity_id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
+                    conn.queue(&Interact {
+                        entity_id,
+                        hand: Hand::MainHand,
+                        location: LpVec3(Vec3 {
+                            x: 0.0,
+                            y: 0.5,
+                            z: 0.0,
+                        }),
+                        using_secondary_action: rest.trim() == "sneak",
                     })?;
                 }
             } else {
