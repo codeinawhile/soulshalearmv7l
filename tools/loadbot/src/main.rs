@@ -58,7 +58,8 @@
 //! received chat message, action bar, title, tab list header/footer and kick goes to stdout as
 //! one JSON line `{"bot", "kind", "json"}` (the component as JSON; player chat also `name`), and
 //! `say !view` prints what each bot sees of the per-player views (kind `view`, see [`views`];
-//! `say !names` the names in other entities' data and the open container; `say !voice svc`,
+//! `say !names` the names in other entities' data and the open container; `say !tablist` the
+//! player list in the client's order; `say !voice svc`,
 //! `!voice plasmo` and `!voice report` connect and read the bot's voice listeners, kind `voice`,
 //! see [`voice`]).
 //! Every second one JSON line with the

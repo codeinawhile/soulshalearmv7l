@@ -399,6 +399,8 @@ pub(super) async fn tick_moves(
                 conn.view.print(bot.name);
             } else if text == "!skins" {
                 conn.view.print_skins(bot.name);
+            } else if text == "!tablist" {
+                conn.view.print_tab_list(bot.name);
             } else if text == "!players" {
                 conn.view.print_players(bot.name);
             } else if text == "!names" {
