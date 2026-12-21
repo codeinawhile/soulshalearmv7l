@@ -45,6 +45,7 @@ pub(super) fn prepare_dimensions(worlds: &mut [ServerWorld], global: &crate::glo
                 .is_some_and(|f| f.has_ceiling);
             let keys = global.world.extra_data;
             searches.push(scope.spawn(move || {
+                let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
                 let pos = world.search_dimension_spawn(has_ceiling);
                 let spawn = crate::plugins::block_spawn::init_own_spawn(
                     &world.data,
@@ -69,6 +70,7 @@ pub(super) fn prepare_dimensions(worlds: &mut [ServerWorld], global: &crate::glo
             }
         }
     });
+    let _owned = crate::plugins::own_worlds(global, worlds.iter());
     prepare_levels(worlds);
 }
 
@@ -93,6 +95,10 @@ pub(super) fn prepare_levels(worlds: &mut [ServerWorld]) {
             log::info!("Loading the chunks of the saved chunk tickets: {pending} left");
             next_report += Duration::from_secs(5);
         }
+        // An owner's wait (the callers own the worlds): it declines the calls of the generators
+        // it waits for and lends what this thread holds. One per pause, so a long start reports
+        // no slow wait.
+        soulshale_handover::PollingWait::new(soulshale_handover::Wait::ChunkLoad).serve();
         soulshale_platform::thread::sleep(Duration::from_millis(5));
     }
     log::info!(
@@ -129,6 +135,8 @@ pub(super) fn initial_spawn(
     let Some(world) = worlds.first_mut() else {
         return;
     };
+    // Nobody else can lend the world yet: its generator threads' calls on it are declined.
+    let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
     let spawn = world.search_initial_spawn(flat_height, plugin_generator);
     log::info!(
         "Spawn of the new world: {}, {}, {}",
