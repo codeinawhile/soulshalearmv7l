@@ -37,6 +37,7 @@ pub(crate) use crate::net_sink::NetSink;
 
 mod arrival;
 mod connection_tick;
+mod memory_connection;
 mod menus;
 mod orbs;
 mod protection;
@@ -44,6 +45,7 @@ mod reload;
 mod riders;
 pub(crate) use arrival::SpawnAt;
 pub(crate) use joint::JointInput;
+pub(crate) use memory_connection::MemoryConnection;
 pub(crate) use menus::drop_menus_on_leave;
 pub(crate) use tick::{Leave, Leaving};
 

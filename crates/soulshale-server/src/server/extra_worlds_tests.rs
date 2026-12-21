@@ -1029,6 +1029,9 @@ mod idle_worlds;
 #[path = "extra_worlds_tests/building_spawn.rs"]
 mod building_spawn;
 
+#[path = "extra_worlds_tests/fake_players.rs"]
+mod fake_players;
+
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
     use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};

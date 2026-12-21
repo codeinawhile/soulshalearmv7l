@@ -10,6 +10,8 @@ use soulshale_game::menu::remote::Ticked;
 use soulshale_handover::{Owned, PollingWait, Wait, Waker};
 use soulshale_plugin_host::{GlobalWorlds, WorldCreator};
 
+mod fake_players;
+pub(super) use fake_players::FakePlayers;
 pub(in crate::server) mod input;
 mod joint_input;
 mod persistence;
@@ -342,6 +344,14 @@ impl GlobalWorlds for LentWorlds<'_> {
 
     fn save_players_now(&mut self) -> Result<(), Status> {
         self.save_sessions()
+    }
+
+    fn place_fake(&mut self, player: &soulshale_plugin_host::FakePlayer<'_>) -> Result<(), Status> {
+        self.place_fake_now(player)
+    }
+
+    fn remove_fake(&mut self, player: u128) -> Result<(), Status> {
+        self.remove_fake_now(player)
     }
 
     fn close_remote(&mut self, player: u128, session: u64) -> bool {

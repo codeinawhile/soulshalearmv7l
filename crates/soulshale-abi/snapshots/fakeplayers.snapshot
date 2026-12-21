@@ -1,0 +1,11 @@
+abi 1.0
+struct FakePlayerSpec size=104 align=8
+  size: u32 @0
+  id: Uuid @8
+  name: Str @24
+  properties: Str @40
+  at: Location @56
+  view_distance: i32 @96
+struct FakePlayers size=24 align=8
+  place(ctx:Ctx,spec:In<FakePlayerSpec>) [host] @8
+  remove(ctx:Ctx,player:Uuid) [host] @16

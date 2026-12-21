@@ -71,7 +71,7 @@ mod tickets;
 mod track_events;
 pub(crate) use track_events::{untrack_seen, untrack_viewers};
 mod tracker_overload;
-mod travel;
+pub(crate) mod travel;
 mod viewers;
 use tracker_overload::Overload;
 
