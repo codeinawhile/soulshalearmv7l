@@ -31,6 +31,15 @@ pub struct WorldHooks {
     tags: soulshale_command_exec::systems::SharedTags,
 }
 
+/// The world goes: the threads waiting for it get no world ([`soulshale_handover::Refused::Closed`],
+/// `NOT_FOUND` for the plugin, as Paper answers for an unloaded world). Not left to the slot's
+/// own drop: each waiting thread keeps the slot alive while it waits, so it would wait forever.
+impl Drop for WorldHooks {
+    fn drop(&mut self) {
+        self.slot.handover.close();
+    }
+}
+
 impl WorldHooks {
     /// With the level's own spawn ([`soulshale_game::level::Level::own_spawn`]): the views of
     /// events without the level read it.
