@@ -437,14 +437,17 @@ fn unxz(file: fs::File, files: &[(&str, PathBuf)]) -> Result<Vec<String>, String
             lzma_rs::xz_decompress(&mut input, &mut writer).map_err(|e| e.to_string())
         })
         .map_err(|e| e.to_string())?;
-    let mut reader = reader;
-    let written = extract(&mut reader, files);
-    // Read to the end so the decoder finishes (and checks the archive's own checksum).
-    let drained = written
-        .as_ref()
-        .ok()
-        .map(|_| std::io::copy(&mut reader, &mut std::io::sink()));
-    drop(reader);
+    // The reader is closed at the end of this block, so a decoder still writing stops.
+    let (written, drained) = {
+        let mut reader = reader;
+        let written = extract(&mut reader, files);
+        // Read to the end so the decoder finishes (and checks the archive's own checksum).
+        let drained = written
+            .as_ref()
+            .ok()
+            .map(|_| std::io::copy(&mut reader, &mut std::io::sink()));
+        (written, drained)
+    };
     let unxz_result = unxz
         .join()
         .unwrap_or_else(|_| Err("the unpacking thread panicked".to_owned()));
