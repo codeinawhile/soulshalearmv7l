@@ -213,6 +213,8 @@ impl<'a> LentWorlds<'a> {
             .dimensions
             .world(&key)
             .is_some_and(|w| self.global.world.dimensions.is_loaded(w));
+        // Opening may move the worlds this callback opened (sequential mode).
+        soulshale_handover::withdraw();
         let id = self.open_holding_lent(&spec, create).map_err(|e| {
             log::error!("Cannot load the world {}: {e}", spec.name);
             status::ERROR
@@ -442,6 +444,11 @@ impl GlobalWorlds for LentWorlds<'_> {
     fn hold(&mut self, f: &mut dyn FnMut()) {
         let global = Arc::clone(&self.global);
         crate::plugins::hold_worlds(&global, &mut self.worlds_here(), f);
+    }
+
+    fn open(&mut self, f: &mut dyn FnMut()) {
+        let global = Arc::clone(&self.global);
+        crate::plugins::open_worlds(&global, &mut self.worlds_here(), f);
     }
 
     fn entity_world(&mut self, entity: u128) -> Option<u32> {

@@ -193,6 +193,19 @@ impl PluginFrame for Frame {
         }
     }
 
+    fn open_idle_worlds(&self, f: &mut dyn FnMut()) {
+        let time = self.global.world.level.game_time();
+        let opened = crate::world::idle::with_idle_worlds(|mut worlds| {
+            for w in &mut worlds {
+                w.level_mut().set_game_time(time);
+            }
+            crate::plugins::open_worlds(&self.global, &mut worlds, f);
+        });
+        if opened.is_none() {
+            f();
+        }
+    }
+
     fn player_die(&self, level: &mut Level, dimension: &str, id: EntityId) -> bool {
         WorldSurvival::die(level, &self.global, &self.shared(), dimension, id)
     }

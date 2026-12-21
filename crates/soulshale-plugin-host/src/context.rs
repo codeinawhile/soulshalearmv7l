@@ -274,9 +274,11 @@ impl Drop for Calling {
     }
 }
 
-/// A context a host function holds; [`ctx`] refuses it to others until dropped.
+/// A context a host function holds; [`ctx`] refuses it to others until dropped. The worlds
+/// this thread opened for the callback are its own meanwhile ([`soulshale_handover::back`]).
 pub(crate) struct CtxRef<'a> {
     ctx: &'a mut CallCtx<'a, 'a>,
+    _back: soulshale_handover::Back,
 }
 
 impl<'a> std::ops::Deref for CtxRef<'a> {
@@ -323,7 +325,46 @@ pub(crate) unsafe fn ctx<'a>(raw: *mut abi::Context) -> Option<CtxRef<'a>> {
     // SAFETY: guaranteed by the caller; no host function of this thread holds it.
     let ctx = unsafe { raw.cast::<CallCtx<'a, 'a>>().as_mut() }?;
     IN_USE.with_borrow_mut(|held| held.push((addr, ctx.plugin.abi_id, ctx.serial)));
-    Some(CtxRef { ctx })
+    Some(CtxRef {
+        ctx,
+        _back: soulshale_handover::back(),
+    })
+}
+
+/// Runs a plugin's callback `call` with the context's pointer. A callback at a safe point of
+/// its worlds (a command, a scheduled task, a plugin's enable or disable) that runs at the top
+/// of this thread, not inside a host call, gets them open: while the plugin runs its own code
+/// outside host calls (a Java plugin waiting for its own threads to end), a thread that waits
+/// for one of these worlds takes it for its call instead of waiting for this one
+/// ([`soulshale_handover::away`]).
+pub(crate) fn open_call(
+    ctx: &mut CallCtx<'_, '_>,
+    call: impl FnOnce(*mut abi::Context) -> abi::Status,
+) -> abi::Status {
+    let raw = ctx.as_raw();
+    if IN_USE.with_borrow(|held| !held.is_empty()) {
+        return call(raw);
+    }
+    let mut call = Some(call);
+    let mut out = None;
+    let mut run = || {
+        if let Some(call) = call.take() {
+            out = Some(soulshale_handover::away(|| call(raw)));
+        }
+    };
+    let inner = crate::Inner::resolve(ctx.plugin.abi_id).map(|(inner, _)| inner);
+    let handover = inner.as_ref().and_then(|i| i.server()?.handover());
+    match (
+        ctx.worlds.as_deref_mut(),
+        ctx.world.as_deref_mut(),
+        handover,
+    ) {
+        (Some(worlds), _, _) => worlds.open(&mut run),
+        (None, Some(world), Some(handover)) => handover.open(world, &mut run),
+        _ => run(),
+    }
+    // `open` runs its callback once.
+    out.unwrap_or(abi::status::PANICKED)
 }
 
 /// Reborrows an optional world for one call.

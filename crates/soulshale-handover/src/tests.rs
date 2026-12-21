@@ -792,3 +792,145 @@ fn a_chunk_load_declines_only_the_generators_of_its_jobs() {
     assert_eq!(other.join().expect("other"), Ok(()));
     assert_eq!(world, ["generator"]);
 }
+
+/// Waits as plugin code does (a Java plugin's `awaitTermination`): without serving anything,
+/// at most `limit`; whether `done` came.
+fn plugin_wait(done: &AtomicBool, limit: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while !done.load(Ordering::Acquire) {
+        if start.elapsed() > limit {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
+#[test]
+fn a_caller_takes_an_open_world_while_its_holder_blocks_in_plugin_code() {
+    let slot = Arc::new(Slot::<Log>::new("a"));
+    let done = Arc::new(AtomicBool::new(false));
+    let caller = {
+        let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+        spawn(move || {
+            let result = slot.call(false, |w, _| w.push("caller"));
+            done.store(true, Ordering::Release);
+            result
+        })
+    };
+    let mut world = vec!["holder"];
+    let waited = slot.open(&mut world, true, || {
+        crate::away(|| plugin_wait(&done, std::time::Duration::from_secs(20)))
+    });
+    assert!(waited, "the caller did not take the open world");
+    assert_eq!(caller.join().expect("caller"), Ok(()));
+    assert_eq!(world, ["holder", "caller"]);
+}
+
+#[test]
+fn a_host_call_takes_the_open_worlds_back() {
+    let slot = Arc::new(Slot::<Log>::new("a"));
+    let done = Arc::new(AtomicBool::new(false));
+    let mut world = Vec::new();
+    let caller = slot.open(&mut world, true, || {
+        crate::away(|| {
+            let host_call = crate::back();
+            let caller = {
+                let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+                spawn(move || {
+                    let result = slot.call(false, |w, _| w.push("caller"));
+                    done.store(true, Ordering::Release);
+                    result
+                })
+            };
+            assert!(
+                !plugin_wait(&done, std::time::Duration::from_millis(50)),
+                "a caller took the world during the holder's host call"
+            );
+            drop(host_call);
+            assert!(plugin_wait(&done, std::time::Duration::from_secs(20)));
+            caller
+        })
+    });
+    assert_eq!(caller.join().expect("caller"), Ok(()));
+    assert_eq!(world, ["caller"]);
+}
+
+#[test]
+fn a_world_opened_inside_a_hold_stays_with_its_holder() {
+    // A hold is a wait of a step (a plugin lock wait of an event): what the step holds is no
+    // safe point, so a world it opens there is not taken.
+    let slot = Arc::new(Slot::<Log>::new("a"));
+    let other = Slot::<Log>::new("b");
+    let done = Arc::new(AtomicBool::new(false));
+    let caller = {
+        let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+        spawn(move || {
+            let result = slot.call(false, |w, _| w.push("caller"));
+            end_leases();
+            done.store(true, Ordering::Release);
+            result
+        })
+    };
+    let mut step = Vec::new();
+    let mut world = Vec::new();
+    other.hold(&mut step, true, || {
+        slot.open(&mut world, true, || {
+            crate::away(|| {
+                assert!(
+                    !plugin_wait(&done, std::time::Duration::from_millis(100)),
+                    "a caller took a world opened inside a hold"
+                );
+            });
+        });
+    });
+    while !done.load(Ordering::Acquire) {
+        slot.serve(&mut world, true);
+        std::thread::yield_now();
+    }
+    assert_eq!(caller.join().expect("caller"), Ok(()));
+    assert_eq!(world, ["caller"]);
+}
+
+#[test]
+fn a_host_call_uses_and_lends_the_worlds_it_opened() {
+    // A console command's other worlds (sequential dimensions, a player in the Nether): the
+    // command opened them and reaches them only through their slots. Its host calls use them,
+    // and a plugin lock wait inside one lends them to the threads that wait for them.
+    let overworld_slot = Slot::<Log>::new("overworld");
+    let nether_slot = Arc::new(Slot::<Log>::new("nether"));
+    let done = Arc::new(AtomicBool::new(false));
+    let mut overworld = Vec::new();
+    let mut nether = Vec::new();
+    overworld_slot.open(&mut overworld, true, || {
+        nether_slot.open(&mut nether, true, || {
+            crate::away(|| {
+                let _host_call = crate::back();
+                nether_slot
+                    .call(true, |w, _| w.push("holder"))
+                    .expect("its own open world");
+                let caller = {
+                    let (slot, done) = (Arc::clone(&nether_slot), Arc::clone(&done));
+                    spawn(move || {
+                        let result = slot.call(false, |w, _| w.push("caller"));
+                        end_leases();
+                        done.store(true, Ordering::Release);
+                        result
+                    })
+                };
+                assert!(nether_slot.opened_here());
+                nether_slot
+                    .call(true, |w, whole| {
+                        nether_slot.hold(w, whole, || {
+                            owner_wait(Wait::PluginLock, || {
+                                done.load(Ordering::Acquire).then_some(())
+                            });
+                        });
+                    })
+                    .expect("held through its slot");
+                assert_eq!(caller.join().expect("caller"), Ok(()));
+            });
+        });
+    });
+    assert_eq!(nether, ["holder", "caller"]);
+}

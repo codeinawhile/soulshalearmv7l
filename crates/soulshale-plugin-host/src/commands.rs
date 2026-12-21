@@ -529,9 +529,11 @@ impl PluginHost {
         };
         let execute = callbacks.execute;
         let s = plugin.call_command(&mut ctx, |ctx| {
-            // SAFETY: the plugin's callback and user data live as long as its library; the
-            // records, strings and context are valid for the call.
-            unsafe { execute(user.0, ctx.as_raw(), &raw const invocation, &raw mut result) }
+            crate::context::open_call(ctx, |raw| {
+                // SAFETY: the plugin's callback and user data live as long as its library; the
+                // records, strings and context are valid for the call.
+                unsafe { execute(user.0, raw, &raw const invocation, &raw mut result) }
+            })
         });
         (s == status::OK).then_some(result)
     }

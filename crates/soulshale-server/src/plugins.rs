@@ -105,6 +105,26 @@ pub(crate) fn holding<R>(global: &Global, world: &mut ServerWorld, f: impl FnOnc
         .hold(&mut PluginWorld(world, &*frame), true, f)
 }
 
+/// Runs `f`, a plugin callback at a safe point, with `worlds` open
+/// ([`soulshale_handover::Slot::open`]): while the plugin runs its own code outside host calls,
+/// a thread that waits for one of them takes it for its call.
+pub(crate) fn open_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &mut dyn FnMut()) {
+    let Some((first, rest)) = worlds.split_first_mut() else {
+        return f();
+    };
+    match world_slot(global, first.id()) {
+        Some(slot) => {
+            let frame = Arc::clone(first.frame());
+            let world: &mut ServerWorld = first;
+            slot.handover
+                .open(&mut PluginWorld(world, &*frame), true, || {
+                    open_worlds(global, rest, f);
+                });
+        }
+        None => open_worlds(global, rest, f),
+    }
+}
+
 /// Runs `f` while this thread holds `worlds` whole: the waits inside `f` lend them to the
 /// threads that wait for them (H).
 pub(crate) fn hold_worlds(global: &Global, worlds: &mut [&mut ServerWorld], f: &mut dyn FnMut()) {

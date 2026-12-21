@@ -29,6 +29,12 @@
 //!   [`offer_help`]): the holder runs it nested at its next wait, under the lock it holds, and
 //!   the owner serves the holder at its next safe point. Waits through such a lock wait decline
 //!   nothing ([`Refused::LockHolder`] only for a wait without help).
+//! - **Open worlds.** A thread that holds worlds at a safe point and runs plugin code with them
+//!   (a command, a scheduled task, a plugin's enable or disable) opens them for that code
+//!   ([`Slot::open`], [`away`]): plugin code can block on threads that wait for these worlds
+//!   (a Java plugin waiting for its own threads to end) and serves nothing there. While it runs
+//!   outside host calls, a thread that waits for an open world takes it for its call itself;
+//!   each host call takes them back first ([`back`]), waiting for a call that uses one.
 //! - **Diagnostics.** A wait over [`LOG_AFTER`] is logged at debug level with its kind and
 //!   world; one over [`REPORT_AFTER`] with the whole chain of waits: at debug level (a slow
 //!   tick, which "Can't keep up!" shows, as on Paper), as a warning if the chain is a cycle or
@@ -54,7 +60,9 @@ pub use bell::{
     Helped, LockWait, PollingWait, ThreadToken, Waker, offer_help, owner_wait, owner_wait_for,
     owner_wait_or_help, thread_token, waker,
 };
-pub use lend::{Owned, Slot, as_generator, as_job, as_part, end_leases};
+pub use lend::{
+    Back, Owned, Slot, as_generator, as_job, as_part, away, back, end_leases, withdraw,
+};
 
 use sync::Duration;
 

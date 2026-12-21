@@ -883,8 +883,10 @@ fn call_task(
     ctx: &mut CallCtx<'_, '_>,
 ) -> Status {
     plugin.call_in(ctx, "a scheduled task", |ctx| {
-        // SAFETY: the plugin's task and user data live until its drop function runs.
-        unsafe { f(task.user.0, ctx.as_raw()) }
+        crate::context::open_call(ctx, |raw| {
+            // SAFETY: the plugin's task and user data live until its drop function runs.
+            unsafe { f(task.user.0, raw) }
+        })
     })
 }
 

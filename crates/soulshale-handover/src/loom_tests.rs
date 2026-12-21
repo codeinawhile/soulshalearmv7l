@@ -186,3 +186,36 @@ fn loom_a_lock_waiter_hands_its_call_to_the_holder() {
         assert_eq!(events.load(Ordering::Relaxed), 1);
     });
 }
+
+/// A holder opens its world and runs plugin code that makes one host call; a caller takes the
+/// open world, or waits for the holder's next safe point when it finds the gate shut.
+#[test]
+fn loom_a_caller_takes_an_open_world_between_host_calls() {
+    use crate::{away, back};
+    model(|| {
+        let slot = Arc::new(Slot::<Num>::new("a"));
+        let done = Arc::new(AtomicBool::new(false));
+        let holder = waker();
+        let caller = {
+            let (slot, done) = (Arc::clone(&slot), Arc::clone(&done));
+            loom::thread::spawn(move || {
+                slot.call(false, |w, _| *w += 1).expect("taken or lent");
+                end_leases();
+                done.store(true, Ordering::Release);
+                holder.wake();
+            })
+        };
+        let mut world = 0;
+        slot.open(&mut world, true, || {
+            away(|| {
+                let _host_call = back();
+            });
+        });
+        world += 10;
+        slot.hold(&mut world, true, || {
+            owner_wait(Wait::Receive, || done.load(Ordering::Acquire).then_some(()));
+        });
+        caller.join().expect("caller");
+        assert_eq!(world, 11);
+    });
+}

@@ -83,6 +83,22 @@ impl Handover for Services {
         }
     }
 
+    fn open(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
+        let frame = self.frame.upgrade();
+        let mut f = || match &frame {
+            // The worlds that wait for their turn while this thread ticks another one are
+            // open with it (sequential dimensions, a console command's other worlds).
+            Some(frame) => frame.open_idle_worlds(f),
+            None => f(),
+        };
+        match self.slot(world.handle().index) {
+            // A callback's view, as in `hold`: calls that need the whole world wait for the
+            // owner's next point that has it.
+            Some(slot) => slot.handover.open(world, false, f),
+            None => f(),
+        }
+    }
+
     fn published(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
         let Subject::World(world) = *subject else {
             return;
@@ -136,17 +152,44 @@ impl Handover for Services {
 
     fn hold(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
         let frame = self.frame.upgrade();
+        let index = world.handle().index;
         let mut f = || match &frame {
             // The worlds that wait for their turn while this thread ticks another one wait
-            // with it (sequential dimensions).
-            Some(frame) => frame.hold_idle_worlds(f),
+            // with it (sequential dimensions), also those its callback opened.
+            Some(frame) => frame.hold_idle_worlds(&mut || {
+                let mut opened = Vec::new();
+                self.worlds(&mut |i| {
+                    if i != index
+                        && let Some(slot) = self.slot(i)
+                        && slot.handover.opened_here()
+                    {
+                        opened.push(slot);
+                    }
+                });
+                hold_opened(&opened, f);
+            }),
             None => f(),
         };
-        match self.slot(world.handle().index) {
+        match self.slot(index) {
             // A callback's view, lent as the view of a step: calls that need the whole world
             // wait for the owner's next point that has it.
             Some(slot) => slot.handover.hold(world, false, f),
             None => f(),
         }
+    }
+}
+
+/// Runs `f` while this thread holds the worlds of `slots`, which it opened and reaches only
+/// through their slots now ([`soulshale_handover::Slot::opened_here`]): the waits inside `f`
+/// lend them to the threads that wait for them (H).
+fn hold_opened(slots: &[std::sync::Arc<WorldSlot>], f: &mut dyn FnMut()) {
+    let Some((first, rest)) = slots.split_first() else {
+        return f();
+    };
+    let held = first.handover.call(true, |world, whole| {
+        first.handover.hold(world, whole, || hold_opened(rest, f));
+    });
+    if held.is_err() {
+        hold_opened(rest, f);
     }
 }
