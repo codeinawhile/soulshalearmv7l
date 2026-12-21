@@ -7759,6 +7759,14 @@ static SoulStatus conf_call_FakePlayers_remove(ConfCall *c, const void *table) {
     return conf_done(c, t->remove(conf_ctx(c), a1));
 }
 
+static SoulStatus conf_call_FakePlayers_take_packet(ConfCall *c, const void *table) {
+    const SoulFakePlayers *t = (const SoulFakePlayers *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    const SoulByteSink *out = conf_bytesink(c);
+    return conf_done(c, t->take_packet(conf_ctx(c), a1, out));
+}
+
 #define CONF_INTERFACES 33
 static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.lifecycle", SOUL_LIFECYCLE_MAJOR, SOUL_LIFECYCLE_MINOR, sizeof(SoulLifecycle), CONF_TIER_CORE},
@@ -7796,7 +7804,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.fakeplayers", SOUL_FAKE_PLAYERS_MAJOR, SOUL_FAKE_PLAYERS_MINOR, sizeof(SoulFakePlayers), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 606
+#define CONF_FUNCTIONS 607
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8404,4 +8412,5 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {31, "providers", offsetof(SoulServices, providers), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Services_providers},
     {32, "place", offsetof(SoulFakePlayers, place), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_place},
     {32, "remove", offsetof(SoulFakePlayers, remove), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_remove},
+    {32, "take_packet", offsetof(SoulFakePlayers, take_packet), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX | CONF_F_BYTES_OUT, conf_call_FakePlayers_take_packet},
 };

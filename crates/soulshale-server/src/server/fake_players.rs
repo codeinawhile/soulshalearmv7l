@@ -128,21 +128,28 @@ impl LentWorlds<'_> {
         Ok(())
     }
 
+    /// The connection of the online player `uuid` if [`LentWorlds::place_fake_now`] placed it;
+    /// not a client that logged in with its UUID since.
+    fn placed_fake(&self, uuid: u128) -> Option<Arc<MemoryConnection>> {
+        let (online, _) = self.global.roster.players.connection(Uuid(uuid))?;
+        self.server.fake_players.iter().find_map(|(id, c)| {
+            c.upgrade()
+                .filter(|c| *id == uuid && std::ptr::addr_eq(Arc::as_ptr(c), Arc::as_ptr(&online)))
+        })
+    }
+
+    /// Takes the oldest packet the connection of a player [`LentWorlds::place_fake_now`]
+    /// placed keeps ([`MemoryConnection::take_kept`]).
+    pub(super) fn take_fake_packet_now(&mut self, uuid: u128) -> Result<Option<Vec<u8>>, Status> {
+        let connection = self.placed_fake(uuid).ok_or(status::NOT_FOUND)?;
+        Ok(connection.take_kept())
+    }
+
     /// Lets a player [`LentWorlds::place_fake_now`] placed quit now; not a client that logged
     /// in with its UUID since.
     pub(super) fn remove_fake_now(&mut self, uuid: u128) -> Result<(), Status> {
         let global = Arc::clone(&self.global);
-        let (online, _) = global
-            .roster
-            .players
-            .connection(Uuid(uuid))
-            .ok_or(status::NOT_FOUND)?;
-        let placed = self.server.fake_players.iter().any(|(id, c)| {
-            *id == uuid
-                && c.upgrade()
-                    .is_some_and(|c| std::ptr::addr_eq(Arc::as_ptr(&c), Arc::as_ptr(&online)))
-        });
-        if !placed {
+        if self.placed_fake(uuid).is_none() {
             return Err(status::NOT_FOUND);
         }
         let world = soulshale_plugin_host::GlobalWorlds::entity_world(self, uuid)

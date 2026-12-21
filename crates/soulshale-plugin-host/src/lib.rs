@@ -228,6 +228,12 @@ pub trait GlobalWorlds {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
 
+    /// Takes the oldest packet kept for a player [`GlobalWorlds::place_fake`] placed (the
+    /// motion of its own entity); `None` when none is left.
+    fn take_fake_packet(&mut self, _player: u128) -> Result<Option<Vec<u8>>, Status> {
+        Err(soulshale_abi::status::UNSUPPORTED)
+    }
+
     /// Opens an extra world now, created from `creator` when its folder holds none and
     /// `create`, and lends it as well; its world index (`world_open`). Its
     /// [`soulshale_abi::events::event::WORLD_LOAD`] follows in the next global phase.

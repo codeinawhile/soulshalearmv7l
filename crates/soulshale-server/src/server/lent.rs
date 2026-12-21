@@ -354,6 +354,10 @@ impl GlobalWorlds for LentWorlds<'_> {
         self.remove_fake_now(player)
     }
 
+    fn take_fake_packet(&mut self, player: u128) -> Result<Option<Vec<u8>>, Status> {
+        self.take_fake_packet_now(player)
+    }
+
     fn close_remote(&mut self, player: u128, session: u64) -> bool {
         let Some(i) = self
             .server
