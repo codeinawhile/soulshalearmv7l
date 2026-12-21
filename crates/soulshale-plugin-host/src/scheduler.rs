@@ -777,7 +777,7 @@ impl Tasks {
             token: id,
         };
         if server.request_chunk(request).is_ok() {
-            soulshale_handover::owner_wait(soulshale_handover::Wait::ChunkLoad, || {
+            soulshale_handover::owner_wait(soulshale_handover::Wait::ChunkRequest, || {
                 let gone = server
                     .current_handle(world.index)
                     .is_none_or(|h| h.generation != world.generation);
