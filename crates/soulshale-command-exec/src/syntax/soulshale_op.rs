@@ -125,6 +125,9 @@ pub enum SoulshaleOp {
     TunnelOff,
     /// `soulshale tunnel name [<name>]`: an own tunnel name, or the default one.
     TunnelName,
+    /// `soulshale multiversion [blocks [<version> [<page>]]]`: the stand-in blocks clients of
+    /// older versions see, with the server owner's (`multiversion-blocks.toml`).
+    Multiversion,
 }
 
 impl SoulshaleOp {
@@ -193,7 +196,8 @@ impl SoulshaleOp {
             | Self::TunnelOn
             | Self::TunnelOnConfirm
             | Self::TunnelOff
-            | Self::TunnelName => false,
+            | Self::TunnelName
+            | Self::Multiversion => false,
         }
     }
 
@@ -208,7 +212,7 @@ impl SoulshaleOp {
 
     /// The subcommands with their permission nodes and default permission levels, in help
     /// order.
-    pub const SUBCOMMANDS: [(SoulshaleOp, &'static str, &'static str, u8); 22] = [
+    pub const SUBCOMMANDS: [(SoulshaleOp, &'static str, &'static str, u8); 23] = [
         (
             SoulshaleOp::Version,
             "version",
@@ -339,6 +343,12 @@ impl SoulshaleOp {
             SoulshaleOp::Tunnel,
             "tunnel",
             "soulshale.command.tunnel",
+            level::OWNERS,
+        ),
+        (
+            SoulshaleOp::Multiversion,
+            "multiversion",
+            "soulshale.command.multiversion",
             level::OWNERS,
         ),
     ];

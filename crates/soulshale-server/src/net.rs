@@ -427,6 +427,8 @@ pub(crate) struct NetState {
     pub(crate) updates: Option<crate::updates::Updates>,
     /// The embedder's status events, for the tunnel's states.
     pub(crate) events: crate::events::Events,
+    /// The server owner's stand-in blocks for older clients (`multiversion-blocks.toml`).
+    pub(crate) stand_ins: soulshale_multiversion::StandIns,
 }
 
 impl NetState {
@@ -466,6 +468,8 @@ impl NetState {
             std::net::SocketAddr::from(([127, 0, 0, 1], 0))
         };
         let security = &config.server.security;
+        let stand_ins = soulshale_multiversion::StandIns::default();
+        load_stand_ins(dir, &stand_ins);
         // `network.compression-level`: `auto` (from `auto_level`) needs a second network
         // thread, so a slower level holds up no other connection.
         let (compression_level, auto_compression) = match config.server.network.compression_level {
@@ -514,7 +518,8 @@ impl NetState {
             multiversion: soulshale_multiversion::Accepted::parse(
                 &config.server.multiversion.versions,
             )
-            .map_err(|e| StartError::Io(format!("soulshale.toml multiversion.versions: {e}")))?,
+            .map_err(|e| StartError::Io(format!("soulshale.toml multiversion.versions: {e}")))?
+            .with_stand_ins(stand_ins.clone()),
             enable_status: p.enable_status,
             rate_limit: u32::try_from(p.rate_limit).unwrap_or(0),
             rate_limits: soulshale_net::RateLimit::buckets(
@@ -594,6 +599,7 @@ impl NetState {
             tunnel: None,
             updates: None,
             events: crate::events::Events::default(),
+            stand_ins,
         };
         Ok(state)
     }
@@ -868,4 +874,32 @@ impl crate::server::Server {
     pub fn connections(&self) -> Option<soulshale_net::Connections> {
         self.network().map(Network::connections)
     }
+}
+
+/// Reads the server owner's stand-in blocks for older clients (`multiversion-blocks.toml` next
+/// to `soulshale.toml`; without it only the built-in ones apply) into `stand_ins`, for the
+/// clients that join from now on. Returns the warnings about skipped entries, also logged.
+pub(crate) fn load_stand_ins(
+    dir: &Path,
+    stand_ins: &soulshale_multiversion::StandIns,
+) -> Vec<String> {
+    let path = dir.join(soulshale_multiversion::STAND_INS_FILE);
+    let warnings = match soulshale_platform::fs::read_to_string(&path) {
+        Ok(text) => stand_ins.load(&text),
+        Err(e) => {
+            stand_ins.clear();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "{} cannot be read, only the built-in stand-ins apply: {e}",
+                    path.display()
+                )]
+            }
+        }
+    };
+    for w in &warnings {
+        log::warn!("{w}");
+    }
+    warnings
 }

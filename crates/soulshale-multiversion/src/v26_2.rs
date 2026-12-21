@@ -196,7 +196,7 @@ fn new_component(name: &str) -> u16 {
 fn tables(maps: &dyn Maps) -> Tables<'_> {
     Tables {
         maps,
-        block_state: &g::BLOCK_STATE,
+        block_state: g::BLOCK_STATE.to_old,
         particle_type: &g::PARTICLE_TYPE,
         particle_names: g::NEW_PARTICLE_TYPES,
         profile_component: new_component("minecraft:profile"),

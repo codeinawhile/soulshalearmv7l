@@ -167,6 +167,7 @@ pub(crate) fn run(
         | SoulshaleOp::TunnelOnConfirm
         | SoulshaleOp::TunnelOff
         | SoulshaleOp::TunnelName => super::tunnel_cmd::run(op, parsed, source, frame),
+        SoulshaleOp::Multiversion => super::multiversion_cmd::run(parsed, source, frame),
         // The operator subcommands.
         _ => super::admin_cmd::run(op, parsed, source, env, server),
     }
@@ -943,7 +944,13 @@ fn reload(
     let handle = frame.handle.get().ok_or_else(not_running)?;
     let source = source.clone();
     handle.run_global(move |server: &mut Server| {
-        let lines = reload_lines(&server.reload_config_report());
+        let mut lines = reload_lines(&server.reload_config_report());
+        let warnings = server.reload_stand_ins().unwrap_or_default();
+        lines.extend(
+            warnings
+                .into_iter()
+                .map(|w| style::warning(Component::text(w))),
+        );
         for line in lines {
             source.send_system(&source.global(), line);
         }

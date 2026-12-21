@@ -12,7 +12,7 @@
 
 use serde_json::Value;
 use soulshale_base::jcast;
-use soulshale_multiversion::{Accepted, ClientboundHalf, State, data_paths};
+use soulshale_multiversion::{Accepted, ClientboundHalf, StandIns, State, data_paths};
 use soulshale_protocol::codec::{Reader, write_varint};
 
 fn json(path: &str) -> Value {
@@ -35,6 +35,10 @@ struct Client {
 
 impl Client {
     fn new(id: &str, protocol: i32) -> Self {
+        Self::with(id, protocol, &Accepted::all())
+    }
+
+    fn with(id: &str, protocol: i32, accepted: &Accepted) -> Self {
         let registries = json(&format!("data/multiversion/{id}/registries.json"));
         Self {
             block_entities: registries["minecraft:block_entity_type"]["entries"]
@@ -49,7 +53,7 @@ impl Client {
                 .iter()
                 .map(|p| p.as_str().unwrap().to_owned())
                 .collect(),
-            half: Accepted::all()
+            half: accepted
                 .adapter(protocol, State::Play)
                 .expect("supported")
                 .split()
@@ -287,4 +291,89 @@ fn beds_in_chunks_get_block_entities_on_older_versions() {
             assert!(!listed, "bed block entity for {}", v.id);
         }
     }
+}
+
+/// The server owner's stand-ins (`multiversion-blocks.toml`) replace the built-in ones block by
+/// block: properties of the same name or a mapped name carry over, an entry for one version wins
+/// there, and invalid entries are skipped with one warning each.
+#[test]
+fn server_owner_stand_ins_override_the_built_in_ones() {
+    let stand_ins = StandIns::default();
+    let warnings = stand_ins.load(
+        r#"
+[blocks]
+"minecraft:icicle" = { block = "minecraft:amethyst_cluster", properties = { vertical_direction = "facing" } }
+"minecraft:nonexistent" = "minecraft:stone"
+"minecraft:sulfur_spike" = "minecraft:no_such_block"
+"minecraft:ice_crystal" = { block = "minecraft:glass", properties = { size = "facing" } }
+"minecraft:stone" = "minecraft:dirt"
+"minecraft:snow_bricks" = "minecraft:crafter"
+
+[versions."26.2".blocks]
+"icicle" = "minecraft:glass"
+
+[versions."0.1".blocks]
+"minecraft:icicle" = "minecraft:glass"
+"#,
+    );
+    let skipped = [
+        "minecraft:nonexistent",
+        "minecraft:sulfur_spike",
+        "minecraft:ice_crystal",
+        "minecraft:stone",
+        "minecraft:snow_bricks is skipped for 1.20.2, 1.20.1",
+        "versions.\"0.1\"",
+    ];
+    assert_eq!(warnings.len(), skipped.len(), "{warnings:#?}");
+    for s in skipped {
+        assert!(warnings.iter().any(|w| w.contains(s)), "{s}: {warnings:#?}");
+    }
+    let accepted = Accepted::all().with_stand_ins(stand_ins.clone());
+    let new = BlockStates::load("data/vanilla/blocks.json");
+    let icicle = new.iter().find(|b| b.name == "minecraft:icicle").unwrap();
+    for (id, shown) in [
+        ("26.3", "minecraft:amethyst_cluster"),
+        ("26.2", "minecraft:glass"),
+        ("1.21.4", "minecraft:amethyst_cluster"),
+    ] {
+        let v = soulshale_multiversion::SUPPORTED
+            .iter()
+            .find(|v| v.id == id)
+            .unwrap();
+        let mut client = Client::with(v.id, v.protocol, &accepted);
+        let old = BlockStates::load(&format!("data/multiversion/{}/blocks.json", v.id));
+        for state in icicle.first..icicle.first + icicle.count() {
+            let mut fields = 7i64.to_be_bytes().to_vec();
+            fields.extend(varint(state));
+            let out = client.send("block_update", &fields);
+            let mut r = Reader::new(&out);
+            r.varint().unwrap();
+            r.skip(8).unwrap();
+            let (got, got_values) = BlockStates::of(&old, r.varint().unwrap()).unwrap();
+            let (_, values) = BlockStates::of(&new, state).unwrap();
+            assert_eq!(got.name, shown, "{id}");
+            if shown == "minecraft:amethyst_cluster" {
+                let value = |list: &[(&str, &str)], name: &str| {
+                    list.iter().find(|(n, _)| *n == name).unwrap().1.to_owned()
+                };
+                assert_eq!(
+                    value(&got_values, "waterlogged"),
+                    value(&values, "waterlogged")
+                );
+                assert_eq!(
+                    value(&got_values, "facing"),
+                    value(&values, "vertical_direction")
+                );
+            }
+        }
+        assert!(
+            stand_ins
+                .shown(v)
+                .iter()
+                .any(|(s, t, own)| *s == "minecraft:icicle" && *t == Some(shown) && *own),
+            "{id}"
+        );
+    }
+    stand_ins.clear();
+    assert_eq!(stand_ins.overridden(), Vec::new());
 }

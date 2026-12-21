@@ -2166,6 +2166,7 @@ dependencies = [
  "soulshale-protocol",
  "soulshale-server",
  "tokio",
+ "toml",
 ]
 
 [[package]]

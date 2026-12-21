@@ -110,7 +110,9 @@ pub struct Adapter {
 
 impl Adapter {
     /// Steps from `version` up to the current version, starting in `state`.
-    pub(crate) fn new(version: Version, state: State) -> Self {
+    /// `blocks`: the block state table of the step 26.4 → 26.3 with the server owner's
+    /// stand-ins, if any apply to the version.
+    pub(crate) fn new(version: Version, state: State, blocks: Option<Arc<[u16]>>) -> Self {
         let mut cbs = Vec::new();
         let mut sbs = Vec::new();
         for t in crate::LEGACY_STEPS.iter().chain(crate::STEPS) {
@@ -128,7 +130,7 @@ impl Adapter {
             sbs.push(sb);
         }
         if version.protocol <= crate::generated::v26_3::PROTOCOL {
-            let (cb, sb) = crate::v26_3::open(!cbs.is_empty());
+            let (cb, sb) = crate::v26_3::open(!cbs.is_empty(), blocks);
             cbs.push(cb);
             sbs.push(sb);
         }

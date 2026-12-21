@@ -381,7 +381,7 @@ fn one_player() -> ArgumentType {
 }
 
 /// The operator subcommands: `players`, `ping`, `worlds`, `restart`, `update`, `backup`,
-/// `pregen`, `dump` and `tunnel`.
+/// `pregen`, `dump`, `tunnel` and `multiversion`.
 fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
     let run = CommandId::Soulshale;
     let status = |name: &str, op: SoulshaleOp| literal(name).executes(run(op));
@@ -461,6 +461,16 @@ fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
                         .executes(run(SoulshaleOp::TunnelName)),
                 ),
             ),
+    ))
+    .then(guarded(
+        SoulshaleOp::Multiversion,
+        status("multiversion", SoulshaleOp::Multiversion).then(
+            status("blocks", SoulshaleOp::Multiversion).then(
+                argument("version", ArgumentType::String(StringKind::SingleWord))
+                    .executes(run(SoulshaleOp::Multiversion))
+                    .then(page().executes(run(SoulshaleOp::Multiversion))),
+            ),
+        ),
     ))
 }
 

@@ -685,3 +685,21 @@ generate-structures = true
 | `generator` | `normal` | `normal`, `flat`, `void`, `amplified`, `large_biomes`, a dimension key, `plugin:<name>[:<id>]`, `bukkit:<Plugin>[:<id>]` | The terrain of a new world; a dimension key takes that dimension's generator, a plugin generator is stored in the world like `generation.generator`. |
 | `seed` | (empty) | text | The seed of a new world, like `level-seed`; empty for a random one. |
 | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |
+
+### Stand-in blocks for older clients
+
+Clients of an older version (`[multiversion]`) see each block their version lacks as a similar block it has. The optional `multiversion-blocks.toml` next to `soulshale.toml` changes that choice for single blocks; every other block keeps its built-in stand-in. The server never creates or rewrites the file: blocks of a new Minecraft version get their stand-ins from the built-in list with the Soulshale update. It is read at the start and by `/soulshale reload config` (players see a change when they join again); [`/soulshale multiversion blocks [<version>]`](commands.md) shows what applies.
+
+```toml
+[blocks]
+# Every older version that lacks the block (`minecraft:` may be left out).
+"minecraft:snow_bricks" = "minecraft:snow_block"
+# Property names that differ: <property of the block> = "<property of the stand-in>".
+"minecraft:icicle" = { block = "minecraft:amethyst_cluster", properties = { vertical_direction = "facing" } }
+
+# Only clients of one version (any of its release names); wins over [blocks] there.
+[versions."1.21.4".blocks]
+"minecraft:icicle" = "minecraft:pointed_dripstone"
+```
+
+Each state of the block shows as the stand-in with the same values of the properties it shares by name (or by the mapped name); other properties take the stand-in's default. An entry is skipped with one warning in the log and in the answer of the reload when the server does not know a block (also one a newer Minecraft version removed), a mapped property does not exist, the version has the block, or the version lacks the stand-in too (its clients keep the built-in one). Items keep their built-in stand-ins.
