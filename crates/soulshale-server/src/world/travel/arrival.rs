@@ -420,8 +420,9 @@ impl ServerWorld {
         if defer_tree {
             self.deferred_trees.push((self.ticks + 1, uuid));
         }
-        self.finish_arrival(global, frame, id, mount, finish_tick);
-        // Plugins see the player in its place: a respawn, or the arrival in another world.
+        // Plugins see the player in its place: a respawn, or the arrival in another world
+        // (`PlayerChangedWorldEvent` inside `teleport`, before the rest of the player's tick
+        // and the riding of a vehicle that came along).
         let respawned = keep_all.is_some();
         if respawned || from_world != self.id {
             let plugins = global.plugin.plugins.clone();
@@ -434,6 +435,7 @@ impl ServerWorld {
                 [body.y_rot, body.x_rot],
             );
         }
+        self.finish_arrival(global, frame, id, mount, finish_tick);
         None
     }
 
