@@ -1001,9 +1001,13 @@ dependencies = [
 name = "loadbot"
 version = "0.1.0-beta.35"
 dependencies = [
+ "aes 0.8.4",
  "flate2",
+ "ring",
+ "rsa",
  "serde_json",
  "soulshale-data",
+ "soulshale-platform",
  "soulshale-protocol",
  "tokio",
 ]

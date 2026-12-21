@@ -81,6 +81,8 @@ pub(super) struct PlayState {
     pub(super) transferred: bool,
     /// The pattern modes' state (zigzag, circle, glide, hop, ...).
     pub(super) pattern: super::pattern::Pattern,
+    /// The voice listeners (`!voice`).
+    pub(super) voice: crate::voice::Voice,
 }
 
 /// Answers one packet `action` of the server.
@@ -149,6 +151,15 @@ pub(super) async fn handle_action(
         }
         Action::Chat(kind, json, name) => {
             crate::control::log_text(bot.name, kind, &json, name.as_deref());
+        }
+        Action::Payload(channel, data) => {
+            st.voice.payload(
+                bot.name,
+                (&bot.config.host, bot.config.port),
+                conn,
+                &channel,
+                &data,
+            )?;
         }
         Action::Screen(id, title) => {
             st.screen = id;
@@ -392,6 +403,8 @@ pub(super) async fn tick_moves(
                 conn.view.print_players(bot.name);
             } else if text == "!names" {
                 conn.view.print_names(bot.name);
+            } else if let Some(what) = text.strip_prefix("!voice ") {
+                st.voice.command(what.trim(), bot.name, conn)?;
             } else if text == "!pickentity" {
                 // A middle click on the nearest mob the bot sees.
                 if let Some((id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
