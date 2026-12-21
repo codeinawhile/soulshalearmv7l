@@ -1189,7 +1189,10 @@ pub fn boost(
             );
         }
     }
-    if crate::gameplay_events::apply_damage(owner, stack, |s| d >= crate::item::max_damage(s)) {
+    let broke = d >= crate::item::max_damage(stack);
+    let before = crate::gameplay_events::before_break(env.hooks, stack);
+    crate::gameplay_events::broke_in(ents, env.hooks, env.hook_world, player, before, broke);
+    if broke {
         // `onEquippedItemBroken`.
         let slot = match hand {
             soulshale_protocol::packets::play::serverbound::Hand::MainHand => {

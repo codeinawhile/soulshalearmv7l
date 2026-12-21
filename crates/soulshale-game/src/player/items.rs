@@ -372,18 +372,19 @@ fn use_instrument(
         1.0,
     );
     let i = hand_index(ents, player, hand);
-    let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
     let Some(p) = ents.player_mut(player) else {
         return;
     };
     p.survival
         .game_events
         .push((crate::game_events::events().instrument_play, pos, None));
-    // `hurtAndBreak(durabilityDamage, player, hand)`.
+    // `hurtAndBreak(durabilityDamage, player, hand)`; plugins read the player in its events.
     let change = if instrument.durability_damage > 0 {
+        let held = p.inventory.get(i).clone();
+        let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
         crate::durability::change_by(
             env.data,
-            p.inventory.get(i),
+            &held,
             instrument.durability_damage,
             creative,
             env.random,
@@ -394,18 +395,22 @@ fn use_instrument(
     };
     let mut broke = false;
     if change != 0
+        && let Some(p) = ents.player_mut(player)
         && let Some(s) = p.inventory.get_mut(i)
     {
         let d = item::damage(s).saturating_add(change);
-        broke = crate::gameplay_events::apply_damage(owner, s, |s| {
-            crate::advancements::view::apply_damage(
-                Some(&mut p.advancements),
-                Some(&mut p.stats),
-                s,
-                d,
-            )
-        });
+        let before = crate::gameplay_events::before_break(env.hooks, s);
+        broke = crate::advancements::view::apply_damage(
+            Some(&mut p.advancements),
+            Some(&mut p.stats),
+            s,
+            d,
+        );
+        crate::gameplay_events::broke_in(ents, env.hooks, env.hook_world, player, before, broke);
     }
+    let Some(p) = ents.player_mut(player) else {
+        return;
+    };
     if instrument.use_duration > 0.0 {
         #[allow(
             clippy::as_conversions,

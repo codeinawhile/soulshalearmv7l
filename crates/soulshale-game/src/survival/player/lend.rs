@@ -283,7 +283,7 @@ pub(super) fn exhaust_now(
 /// [`crate::durability::change`] of `stack`, an item of a ticking or hurt player, with
 /// Bukkit's `PlayerItemDamageEvent` (the world lent with it, [`event_world`]): the durability
 /// to lose. `stack` is a copy while a plugin listens, so the player's own data can go back.
-pub(super) fn item_damage(
+pub(crate) fn item_damage(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
     env: &mut Env<'_>,
