@@ -1415,7 +1415,6 @@ impl Server {
             watchdog: Some(watchdog),
             net: Some(parts.net),
             test_bots: Vec::new(),
-            fake_players: Vec::new(),
             plugin_reload: None,
             dupe_waiting: Vec::new(),
             joins_this_tick: 0,

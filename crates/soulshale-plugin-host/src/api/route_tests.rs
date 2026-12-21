@@ -84,6 +84,7 @@ macro_rules! no_functions {
         impl api::PlayersWrite for $t {}
         impl api::RaidsRead for $t {}
         impl api::RaidsWrite for $t {}
+        impl api::FakePlayersWorld for $t {}
         impl api::RecipesRead for $t {}
         impl api::RecipesWrite for $t {}
         impl api::StructuresRead for $t {}

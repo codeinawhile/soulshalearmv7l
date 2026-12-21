@@ -810,7 +810,7 @@ fn warn_unprotected_bungee(net: &NetConfig) {
 pub(crate) fn join_game_mode(
     saved: Option<&soulshale_storage::player_data::PlayerData>,
     default_mode: soulshale_config::GameMode,
-    properties: &soulshale_config::ServerProperties,
+    force: bool,
 ) -> soulshale_config::GameMode {
     let saved_mode = saved.and_then(|s| match s.game_mode {
         0 => Some(soulshale_config::GameMode::Survival),
@@ -819,7 +819,7 @@ pub(crate) fn join_game_mode(
         3 => Some(soulshale_config::GameMode::Spectator),
         _ => None,
     });
-    if properties.force_gamemode {
+    if force {
         default_mode
     } else {
         saved_mode.unwrap_or(default_mode)
@@ -838,7 +838,7 @@ pub(crate) fn arrival(
         joined.latency,
         joined.injector,
     ));
-    let game_mode = join_game_mode(saved.as_ref(), default_mode, properties);
+    let game_mode = join_game_mode(saved.as_ref(), default_mode, properties.force_gamemode);
     let profile = GameProfile {
         name: joined.profile.name.clone(),
         properties: joined

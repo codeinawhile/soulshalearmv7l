@@ -288,6 +288,18 @@ pub trait PluginPorts: WorldPorts {
     /// The chunk tickets plugins hold in this world.
     fn plugin_tickets(&mut self) -> &mut crate::PluginTickets;
 
+    /// Places a player a plugin made without a client in this world now
+    /// ([`soulshale_plugin_host::api::FakePlayersWorld::place_fake`]).
+    fn place_fake(
+        &mut self,
+        player: &soulshale_plugin_host::FakePlayer,
+        here: bool,
+    ) -> Result<Option<soulshale_abi::WorldHandle>, soulshale_abi::Status>;
+
+    /// Lets a player of this world a plugin placed quit now
+    /// ([`soulshale_plugin_host::api::FakePlayersWorld::remove_fake`]).
+    fn remove_fake(&mut self, player: u128) -> Result<(), soulshale_abi::Status>;
+
     /// The dimension's saved data (`<dimension>/data/`).
     fn saved_data(&self) -> &SavedDataStore;
 

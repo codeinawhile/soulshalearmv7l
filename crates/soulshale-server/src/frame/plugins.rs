@@ -314,6 +314,18 @@ impl PluginPorts for ServerWorld {
         &mut self.plugin_tickets
     }
 
+    fn place_fake(
+        &mut self,
+        player: &soulshale_plugin_host::FakePlayer,
+        here: bool,
+    ) -> Result<Option<soulshale_abi::WorldHandle>, soulshale_abi::Status> {
+        ServerWorld::place_fake(self, player, here)
+    }
+
+    fn remove_fake(&mut self, player: u128) -> Result<(), soulshale_abi::Status> {
+        ServerWorld::remove_fake(self, player)
+    }
+
     fn saved_data(&self) -> &SavedDataStore {
         &self.data
     }

@@ -936,6 +936,28 @@ pub(crate) use game_mode::{game_mode_by_id, game_mode_id};
 mod gate_tests;
 
 /// The entry of a player that joins into `world`.
+/// Lists an arriving client in the player list; `false` when a world placed a plugin's player
+/// with its UUID since the server checked (world threads may): the client is kicked as a
+/// duplicate login, as its data, read before that player leaves, would be a second copy of its
+/// items.
+pub(crate) fn list_arrival(
+    players: &crate::player_list::PlayerList,
+    arrival: &Arrival,
+    world: crate::world::WorldId,
+    from: std::net::SocketAddr,
+) -> bool {
+    let listed = players.add(player_entry(arrival, world, from));
+    if !listed {
+        arrival
+            .sink
+            .kick(soulshale_protocol::text::Component::translatable(
+                "multiplayer.disconnect.duplicate_login",
+                vec![],
+            ));
+    }
+    listed
+}
+
 pub(crate) fn player_entry(
     arrival: &Arrival,
     world: crate::world::WorldId,
@@ -968,5 +990,6 @@ pub(crate) fn player_entry(
         own_weather: None,
         hidden: Vec::new(),
         chat_name: None,
+        fake: false,
     }
 }

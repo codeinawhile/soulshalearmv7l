@@ -58,6 +58,16 @@ impl ServerHost for Services {
             .is_some_and(|g| g.parts().roster.access.op_level(player).is_some())
     }
 
+    fn take_fake_packet(&self, player: u128) -> Result<Option<Vec<u8>>, soulshale_abi::Status> {
+        let frame = self
+            .frame
+            .upgrade()
+            .ok_or(soulshale_abi::status::WRONG_PHASE)?;
+        let uuid = crate::player_list::Uuid(player);
+        let sink = frame.parts().roster.players.fake_sink(uuid);
+        Ok(sink.ok_or(soulshale_abi::status::NOT_FOUND)?.take_kept())
+    }
+
     fn handover(&self) -> Option<&dyn soulshale_plugin_host::Handover> {
         Some(self)
     }

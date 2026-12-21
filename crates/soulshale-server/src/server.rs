@@ -270,7 +270,6 @@ pub struct Server {
     net: Option<NetState>,
     /// UUIDs of the test bots this server started (`debug.test-bots`).
     test_bots: Vec<u128>,
-    fake_players: lent::FakePlayers,
     /// Who asked for the running reload of the hosted plugins (`soulshale plugins reload`).
     plugin_reload: Option<plugin_reload::Pending>,
     /// Joins whose UUID was still online, with the tick they arrived in: they wait until the
@@ -953,11 +952,12 @@ impl Server {
     /// The end of [`Server::accept`]: the player list entry, then the world part on the
     /// player's world.
     fn place_new_player(&mut self, arrival: crate::players::Arrival, from: std::net::SocketAddr) {
-        let players = &self.global.roster.players;
         let world = (arrival.dimension())
             .and_then(|d| self.global.world.dimensions.world(d))
             .unwrap_or(WorldId(0));
-        players.add(crate::players::player_entry(&arrival, world, from));
+        if !crate::players::list_arrival(&self.global.roster.players, &arrival, world, from) {
+            return;
+        }
         let global = Arc::clone(&self.global);
         self.run_in_world(
             world,

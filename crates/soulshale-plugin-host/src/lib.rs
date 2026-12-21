@@ -219,7 +219,7 @@ pub trait GlobalWorlds {
 
     /// Places a player a plugin made without a client (`soulshale.fakeplayers`): online and in
     /// its world when this returns.
-    fn place_fake(&mut self, _player: &FakePlayer<'_>) -> Result<(), Status> {
+    fn place_fake(&mut self, _player: &FakePlayer) -> Result<(), Status> {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
 
