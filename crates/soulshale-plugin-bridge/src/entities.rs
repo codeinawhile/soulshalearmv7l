@@ -1002,14 +1002,6 @@ impl EntitiesWrite for LevelView<'_> {
             .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
-        // A ridden vehicle's passengers get off as off a removed vehicle, which needs the
-        // whole world: the remove waits for the world's next apply point that has it.
-        if let Some(id) = entities.store.by_uuid(entity.to_u128())
-            && !entities.passengers_of(id).is_empty()
-            && entities.player(id).is_none()
-        {
-            return Err(Error::wrong_owner());
-        }
         entity_ops::remove_entity(entities, entity.to_u128()).map_err(err)
     }
 

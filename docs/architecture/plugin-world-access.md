@@ -86,19 +86,14 @@ flowchart TD
   write: the generated shim copies its arguments into owned values (`write_behind::keep`:
   strings, bytes, records, own copies of item stacks) and boxes the world's own write function
   with them (`QueuedWrite`). The order is the call order across all callbacks of the step.
-  `InOut` calls are never queued. An event that lends the world's entities
-  (`GameHooks::event_entities`: interaction, attack, death, getting on or off a vehicle)
-  applies its entity writes at once, except the removal of a ridden non-player vehicle: getting
-  its passengers off needs the whole world, so it answers `WRONG_OWNER` and is queued; reads
-  see the vehicle removed until it applies.
+  `InOut` calls are never queued.
 - **Apply points.** The world's `due` flag (one relaxed atomic load, `Level::plugin_safe_point`)
   is checked where the world thread holds its level again and no locals of the step are alive:
   after each entity's tick, after each packet, after each scheduled block or fluid tick with its
   update cascade, after each block event, after each random tick pick and precipitation, after
   each block entity, after each committed tile. There the queue applies on the level lent
   writable with its entities (`GameHooks::safe_point`). A write the level alone cannot make
-  (`WRONG_OWNER`, e.g. a spawn other than an item, or the removal of a ridden vehicle, whose
-  passengers get off as off a removed vehicle), and every write after it, stays queued in
+  (`WRONG_OWNER`, e.g. a spawn other than an item), and every write after it, stays queued in
   order. So do the writes to the player whose packet is handled (its inventory is out of the
   level until the packet ends) and every write after them. At every phase boundary of the
   world's tick (`plugin_phase_end`) the queue applies on the whole world (`PluginWorld`); the
@@ -142,7 +137,9 @@ flowchart TD
   are the later queued writes of that aspect in the same apply point. Changes of the writes
   applied before in the same apply point do not count as the game's. A write whose aspects
   already have its values (in the view, or by a queued write) is not queued at all, as on Paper
-  it changes nothing.
+  it changes nothing. The removal of an entity applies also when the game moved the entity
+  after it (a seat whose carrier gets off its own vehicle in the same step): on Paper it was
+  gone by then. Only its transfer guard (below) stops it.
 - **Transfer guard (no dupes).** A taking write (`entities.remove`, `inventories.set_slot`,
   `set_slots`, `set_slot_contents`, `entities.drop_slot`, `blocks.destroy`) records a stamp of what it takes
   when it is queued: the entity's id with its generation, the slots' contents, the block's state. A take of
