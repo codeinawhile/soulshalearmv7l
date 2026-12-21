@@ -10,6 +10,7 @@ use crate::chunk::{self, Kind};
 use crate::io;
 use crate::step::V1_21_2;
 use crate::table::{OldTag, OldTagSource, Remap, Tables, similar};
+use soulshale_nbt::Tag;
 use soulshale_protocol::Error;
 use soulshale_protocol::codec::{Reader, write_str, write_varint};
 
@@ -38,6 +39,10 @@ pub(crate) struct Registries {
     /// The item tags (newer ids) of the step 1.21.1 ↔ 1.21.2: its old recipes list the items
     /// of the tags the displays name.
     pub item_tags: std::collections::HashMap<String, Vec<i32>>,
+    /// The lowest block of each dimension type (newer ids) and of the client's current one
+    /// (the overworld's until known): chunk packets only count sections from there.
+    pub dimension_min_y: Vec<i32>,
+    pub min_y: Option<i32>,
 }
 
 impl Registries {
@@ -100,6 +105,10 @@ impl Registries {
         let registry = r.string(io::MAX_STRING)?.to_owned();
         let n = io::len(r, 1 << 16, 2)?;
         let known = t.synchronized.iter().find(|(n, _)| *n == registry);
+        let dimensions = registry == "minecraft:dimension_type";
+        if dimensions {
+            self.dimension_min_y.clear();
+        }
         let mut entries = Vec::new();
         let mut names = Vec::with_capacity(n);
         let mut kept = Vec::with_capacity(n);
@@ -110,8 +119,14 @@ impl Registries {
             // The data in the older format where it changed; `None` where the older version
             // cannot read it (then by name if it has the entry built in).
             let mut data = Some(None);
+            let mut min_y = None;
             if has_data && known.is_some() {
                 if let Some(mut tag) = crate::legacy::read_tag(r)? {
+                    if let Tag::Compound(c) = &tag
+                        && let Some(Tag::Int(y)) = c.get("min_y")
+                    {
+                        min_y = Some(*y);
+                    }
                     let before = tag.clone();
                     data = crate::entry::to_old(t, &registry, &mut tag)
                         .then(|| (tag != before).then_some(tag));
@@ -119,6 +134,14 @@ impl Registries {
             } else if has_data {
                 let mut skip = Vec::new();
                 io::nbt(r, &mut skip)?;
+            }
+            if dimensions {
+                // Built in: the Vanilla heights.
+                let vanilla = match name.as_str() {
+                    "minecraft:the_nether" | "minecraft:the_end" => 0,
+                    _ => -64,
+                };
+                self.dimension_min_y.push(min_y.unwrap_or(vanilla));
             }
             let len = start.len().saturating_sub(r.remaining());
             let built_in = known.is_some_and(|(_, k)| k.binary_search(&name.as_str()).is_ok());

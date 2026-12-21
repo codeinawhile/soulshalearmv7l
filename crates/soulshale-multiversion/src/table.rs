@@ -137,6 +137,10 @@ pub struct Tables {
     /// Older entries merged into a newer one that a tag of the older version does not hold:
     /// (registry, tag, older ids).
     pub merge_excluded: &'static [(&'static str, &'static str, &'static [u16])],
+    /// The older id of the bed block entity type the newer version lacks (-1: none), and the
+    /// older bed states (first, count): the chunks list a bed block entity for each bed.
+    pub old_bed_block_entity: i32,
+    pub old_bed_states: &'static [(u16, u16)],
     /// What only the steps below 1.20.5 use.
     pub legacy: Option<&'static Legacy>,
 }
