@@ -147,6 +147,10 @@ flowchart TD
   item the game had already used up. Sites where the rest of the step consumes subjects that
   plugins commonly take (item pickup, dispensing, death drops, entity interaction) move to L
   with re-validation. That keeps the guard a safety net that should rarely fire.
+- **Known limits.** A write that needs the mob's tick (a piglin's dance, a sniffer's state) or a
+  player's connection (view and simulation distance) waits for the phase boundary. Made in an
+  event of the entity phase, it lands after the mob may have ticked once more; Paper applies it
+  at once (#1940).
 
 ### 3.3 H: handover between owners
 

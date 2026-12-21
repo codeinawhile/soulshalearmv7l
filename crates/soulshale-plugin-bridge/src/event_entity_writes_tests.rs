@@ -307,3 +307,38 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
     assert_eq!(survival.last_hurt_by_player_uuid, 2);
     assert!(survival.last_hurt_by_player.is_some());
 }
+
+/// `PlayerDeathEvent` lends the world as the damage event does: one handler's `setKiller`
+/// applies at once, and every later handler of the event reads the new killer.
+#[test]
+fn death_handlers_read_the_killer_another_set() {
+    use soulshale_abi::entities::prop;
+    use soulshale_game::hooks::DamageWorld;
+    use soulshale_game::player::PlayerData;
+    use soulshale_world::entity::Rotation;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    for uuid in [1, 2] {
+        level.entities.spawn_player(
+            &ids,
+            uuid,
+            soulshale_base::Vec3::ZERO,
+            Rotation::default(),
+            PlayerData::placeholder(),
+        );
+    }
+    let stacks = crate::items::Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Split(None, &mut *level.entities));
+    view.set(
+        Uuid::from_u128(1),
+        prop::KILLER,
+        &super::entity_gaps::uuid(2),
+    )
+    .expect("set the killer");
+    let seen = super::entity_gaps::get(&view, 1, prop::KILLER)
+        .expect("a property of the group")
+        .expect("readable");
+    assert_eq!(seen.uuid.to_u128(), 2);
+}
