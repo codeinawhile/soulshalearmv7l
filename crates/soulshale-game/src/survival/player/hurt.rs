@@ -307,7 +307,7 @@ impl PlayerHurt {
                 *revive = saved && hand.is_none();
             }
             HurtStage::Death { death, .. } => {
-                hooks.player_death(world.read(), uuid, damage_type, attacker, &mut death.death);
+                hooks.player_death(world, uuid, damage_type, attacker, &mut death.death);
             }
             HurtStage::Drops { drops, .. } => {
                 if let Some(ev) = &mut drops.event {

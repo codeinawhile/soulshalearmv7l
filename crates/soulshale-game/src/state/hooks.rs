@@ -591,10 +591,12 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
     }
 
     /// A player died of `damage_type`, caused by `killer` when known; hooks may change its
-    /// death message and whether it keeps its inventory.
+    /// death message and whether it keeps its inventory. The site lends its world as for the
+    /// damage event: the rest of the death reads what handlers change at once (Paper's
+    /// `setKiller` in `PlayerDeathEvent` gives the kill credit).
     fn player_death(
         &self,
-        _world: HookWorld<'_, C>,
+        _world: DamageWorld<'_, C>,
         _player: u128,
         _damage_type: &str,
         _killer: Option<u128>,

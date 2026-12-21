@@ -1182,7 +1182,7 @@ impl GameHooks for Hooks<'_> {
 
     fn player_death(
         &self,
-        world: HookWorld<'_>,
+        world: soulshale_game::hooks::DamageWorld<'_>,
         player: u128,
         damage_type: &str,
         killer: Option<u128>,
@@ -1196,8 +1196,12 @@ impl GameHooks for Hooks<'_> {
             .as_ref()
             .map(Component::to_json_string)
             .unwrap_or_default();
+        // The world as the damage event has it: `setKiller` of the dying player applies before
+        // the death reads the kill credit.
+        let mut view = self.view(HookWorld::default());
+        view.damage = Some(world);
         let Some(outcome) = self.host.player_death(
-            Some(&mut self.view(world)),
+            Some(&mut view),
             self.world,
             player,
             damage_type,

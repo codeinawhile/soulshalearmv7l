@@ -241,7 +241,7 @@ impl GameHooks for WorldHooks {
 
     fn player_death(
         &self,
-        world: HookWorld<'_>,
+        world: soulshale_game::hooks::DamageWorld<'_>,
         player: u128,
         damage_type: &str,
         killer: Option<u128>,
