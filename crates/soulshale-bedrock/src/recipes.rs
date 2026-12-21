@@ -217,7 +217,9 @@ fn write_descriptor(out: &mut Vec<u8>, item: Option<(&str, u16)>) {
     }
 }
 
-/// Vanilla Bedrock item tags with the items of Java ingredients with alternatives.
+/// Vanilla Bedrock item tags with the items of Java ingredients with alternatives, as the
+/// Bedrock release of the newest palette has them (`tools/bedrock-data/check_item_tags.py`
+/// compares them with a dump of Bedrock's item tags).
 const BEDROCK_TAGS: [(&str, &[&str]); 6] = [
     ("minecraft:coals", &["minecraft:coal", "minecraft:charcoal"]),
     (
@@ -319,7 +321,7 @@ impl Choice {
     fn write(self, out: &mut Vec<u8>, items: &Items) {
         match self {
             Self::Tag(tag) => write_tag_descriptor(out, tag),
-            Self::Item(item) => write_descriptor(out, item.and_then(|i| items.name(i))),
+            Self::Item(item) => write_descriptor(out, item.and_then(|i| items.ingredient(i))),
         }
     }
 }
@@ -431,7 +433,7 @@ impl Recipes {
                 continue;
             };
             for &input in recipe.input.iter().take(MAX_VARIANTS) {
-                let Some(name) = items.name(input) else {
+                let Some(name) = items.ingredient(input) else {
                     continue;
                 };
                 if self.java.len() >= MAX_RECIPES {
@@ -932,5 +934,21 @@ mod tests {
         let mut charcoal = Vec::new();
         io::write_str(&mut charcoal, "minecraft:charcoal");
         assert!(!body.windows(charcoal.len()).any(|w| w == charcoal));
+    }
+
+    #[test]
+    fn ingredients_match_bedrocks_own_items() {
+        let items = crate::Version::latest().palette.items();
+        for (tag, members) in BEDROCK_TAGS {
+            for name in members {
+                assert!(items.knows(name), "{tag}: {name}");
+            }
+        }
+        // Any metadata for a flattened item (the mappings' legacy 2 is not on Bedrock's own
+        // birch planks); beds share one Bedrock item and keep their colour.
+        let planks = items.ingredient(item("minecraft:birch_planks"));
+        assert_eq!(planks, Some(("minecraft:birch_planks", 32767)));
+        let (bed, colour) = items.ingredient(item("minecraft:black_bed")).unwrap();
+        assert_eq!((bed, colour), ("minecraft:bed", 15));
     }
 }
