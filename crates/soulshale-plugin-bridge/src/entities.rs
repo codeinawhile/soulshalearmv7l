@@ -805,9 +805,6 @@ impl EntitiesWrite for PluginWorld<'_> {
         if let Some(r) = super::mob_state_props::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
-        if let Some(r) = super::mob_more_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
         // Paper's setLastDamage keeps any value, Infinity and NaN included.
         let v = if p == prop::LAST_DAMAGE {
             any_number(value)?
@@ -1141,12 +1138,21 @@ impl EntitiesWrite for LevelView<'_> {
         }
         if self.lent_play(uuid).is_none() {
             let entities = self.event_entities()?;
+            let id = player_props::any_entity(entities, uuid).map_err(err)?;
+            // The players are out of the level while one of them acts, and what needs the whole
+            // world (a player's view distance, a piglin's dance) is not lent: such writes wait
+            // for the world's next apply point.
+            if entities.player_row(id).is_some() && entities.player(id).is_none() {
+                return Err(Error::wrong_owner());
+            }
             // What only the entity store holds is written as outside events (`setMemory(..., null)`
             // of a mob a player clicks).
             if let Some(r) = super::stored_writes::set(entities, uuid, p, value) {
                 return r;
             }
-            let id = player_props::any_entity(entities, uuid).map_err(err)?;
+            if super::stored_writes::needs_world(p) {
+                return Err(Error::wrong_owner());
+            }
             let value = number(value)?;
             if entities.player(id).is_some() {
                 // A player that is not acting (its quit event): what its own data holds is set
@@ -1162,6 +1168,11 @@ impl EntitiesWrite for LevelView<'_> {
             let on = matches!(p, prop::NO_AI | prop::SILENT | prop::PERSISTENT)
                 && player_props::whole(value, 0..=1).map_err(err)? == 1;
             return entity_props::set_live_mob(entities, id, p, value, on).map_err(err);
+        }
+        // The acting player's own numbers apply at once; the rest of its data is out of reach
+        // while its packets are handled and waits for the world's next apply point.
+        if !player_props::survival_key(p) {
+            return Err(Error::wrong_owner());
         }
         let play = self.acting_player(uuid)?;
         let survival = play
