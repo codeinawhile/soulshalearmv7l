@@ -961,7 +961,8 @@ fn collide_with_snow(
 }
 
 /// `FallingBlockEntity.tick` after placing the block: `block_update` and
-/// `add_transient_block` of the new state to the players tracking the entity, so the client
+/// `add_transient_block` of the new state to the players tracking the entity
+/// (`sendToTrackingPlayers`, so not to players beyond their view distance), so the client
 /// shows the block before the entity disappears.
 fn landed_packets(level: &mut Level, id: EntityId, pos: BlockPos) {
     use soulshale_protocol::packets::play::clientbound::{AddTransientBlock, BlockUpdate};
@@ -969,26 +970,19 @@ fn landed_packets(level: &mut Level, id: EntityId, pos: BlockPos) {
         return;
     };
     let state = i32::from(level.block(pos).0);
-    let range = f64::from(tracking_range());
-    let out = level.output();
-    out.push_nearby((
-        at,
-        range,
+    // The entity is discarded right after, before the delivery: tracked at its last place.
+    for packet in [
         soulshale_protocol::SharedPacket::of(&BlockUpdate { pos, state }),
-    ));
-    out.push_nearby((
-        at,
-        range,
         soulshale_protocol::SharedPacket::of(&AddTransientBlock { pos, state }),
-    ));
-}
-
-/// The tracking range of falling blocks in blocks (`clientTrackingRange(10)`).
-fn tracking_range() -> u32 {
-    entity_ids::FALLING_BLOCK
-        .info()
-        .tracking_range
-        .saturating_mul(16)
+    ] {
+        level
+            .tracking_effects
+            .push(crate::output::Effect::TrackingAt {
+                entity: id,
+                pos: at,
+                packet,
+            });
+    }
 }
 
 /// `FallingBlockEntity.addAdditionalSaveData`: the keys of a falling block's own data.
