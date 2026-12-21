@@ -122,6 +122,7 @@ impl Session {
                 if text.is_empty() {
                     // Bedrock rejects an empty text; Java clears the action bar this way.
                 } else if c.overlay {
+                    self.server_action_bar();
                     self.send(id::TEXT, &bp::text_tip(&text));
                 } else {
                     self.send(id::TEXT, &bp::text_raw(&text));

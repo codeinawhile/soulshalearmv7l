@@ -24,6 +24,21 @@ const JUMP_BOOST_STEP: f64 = 0.1;
 /// durations).
 const ROCKET_BOOST_TICKS: i32 = 1_000_000;
 
+/// Where the attack cooldown indicator shows (the Java client draws it at the crosshair).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(dead_code, reason = "the other modes wait for a setting")]
+pub(super) enum CooldownIndicator {
+    /// The action bar above the hotbar; the server's action bar texts win.
+    #[default]
+    ActionBar,
+    /// One title above the crosshair.
+    Title,
+    Off,
+}
+
+/// Client ticks a Java action bar text stays (`Gui.overlayMessageTime`).
+const ACTION_BAR_TICKS: u64 = 60;
+
 /// A main-hand use on a block whose off-hand use waits for the server's answer.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct OffhandUse {
@@ -49,7 +64,10 @@ pub(super) struct Combat {
     /// Client ticks (`player_auth_input`) and the tick of the last attack strength reset.
     ticks: u64,
     last_hit: u64,
-    cooldown_shown: bool,
+    indicator: CooldownIndicator,
+    /// The charge (tenths) shown, and the tick until which a server action bar text shows.
+    shown_tenths: Option<u8>,
+    server_bar_until: u64,
     /// The server's title times, and whether the client has the cooldown's instead.
     title_times: [i32; 3],
     times_ours: bool,
@@ -90,7 +108,9 @@ impl Default for Combat {
             // Fully charged at the start.
             ticks: 1000,
             last_hit: 0,
-            cooldown_shown: false,
+            indicator: CooldownIndicator::default(),
+            shown_tenths: None,
+            server_bar_until: 0,
             title_times: TITLE_TIMES,
             times_ours: false,
             offhand: None,
@@ -209,10 +229,15 @@ fn interactive(state: u32) -> bool {
     )
 }
 
-/// The attack cooldown bar of the crosshair (Geyser's idea): ten dots, dark for the charge.
-fn cooldown_text(progress: f64) -> String {
+/// The charge in tenths (0 to 10) of an attack strength scale.
+fn cooldown_tenths(progress: f64) -> u8 {
     let tenths = crate::num::f32_to_i32(crate::num::f32_of(progress.clamp(0.0, 1.0) * 10.0));
-    let dark = usize::try_from(tenths.clamp(0, 10)).unwrap_or(0);
+    u8::try_from(tenths.clamp(0, 10)).unwrap_or(0)
+}
+
+/// The attack cooldown bar: ten dots, dark for the charge.
+fn cooldown_text(tenths: u8) -> String {
+    let dark = usize::from(tenths.min(10));
     let mut s = String::with_capacity(40);
     s.push_str("§8");
     s.extend(std::iter::repeat_n('˙', dark));
@@ -258,17 +283,62 @@ impl Session {
             let since = f64::from(u32::try_from(since).unwrap_or(u32::MAX));
             ((since + 0.5) * speed / 20.0).clamp(0.0, 1.0)
         };
-        if progress < 1.0 {
-            if !self.combat.times_ours {
-                self.combat.times_ours = true;
-                self.send(id::SET_TITLE, &bp::set_title(5, "", [0, 1000, 0]));
+        self.cooldown_indicator(progress);
+    }
+
+    /// Shows the attack cooldown like the Java crosshair indicator: only while charging, one
+    /// text box, sent when the charge changes.
+    fn cooldown_indicator(&mut self, progress: f64) {
+        let c = &mut self.combat;
+        let charging = progress < 1.0;
+        match c.indicator {
+            CooldownIndicator::Off => {}
+            CooldownIndicator::ActionBar => {
+                if c.ticks < c.server_bar_until {
+                    return;
+                }
+                let tenths = cooldown_tenths(progress);
+                let shown = if charging {
+                    c.shown_tenths.replace(tenths)
+                } else {
+                    // The full bar ends it and fades out like any action bar text.
+                    c.shown_tenths.take().filter(|_| tenths != 10)
+                };
+                if shown != Some(tenths) && (charging || shown.is_some()) {
+                    self.send(
+                        id::SET_TITLE,
+                        &bp::set_title(4, &cooldown_text(tenths), [0; 3]),
+                    );
+                }
             }
-            self.send(id::SET_TITLE, &bp::set_title(2, " ", [0; 3]));
-            let text = cooldown_text(progress);
-            self.send(id::SET_TITLE, &bp::set_title(3, &text, [0; 3]));
-            self.combat.cooldown_shown = true;
-        } else if std::mem::take(&mut self.combat.cooldown_shown) {
-            self.send(id::SET_TITLE, &bp::set_title(0, "", [0; 3]));
+            CooldownIndicator::Title => {
+                if !charging {
+                    if c.shown_tenths.take().is_some() {
+                        self.send(id::SET_TITLE, &bp::set_title(0, "", [0; 3]));
+                    }
+                    return;
+                }
+                let tenths = cooldown_tenths(progress);
+                if c.shown_tenths.replace(tenths) == Some(tenths) {
+                    return;
+                }
+                if !std::mem::replace(&mut c.times_ours, true) {
+                    self.send(id::SET_TITLE, &bp::set_title(5, "", [0, 1000, 0]));
+                }
+                self.send(
+                    id::SET_TITLE,
+                    &bp::set_title(2, &cooldown_text(tenths), [0; 3]),
+                );
+            }
+        }
+    }
+
+    /// A server action bar text: the cooldown indicator leaves the action bar to it.
+    pub(super) fn server_action_bar(&mut self) {
+        let c = &mut self.combat;
+        if c.indicator == CooldownIndicator::ActionBar {
+            c.server_bar_until = c.ticks.saturating_add(ACTION_BAR_TICKS);
+            c.shown_tenths = None;
         }
     }
 
