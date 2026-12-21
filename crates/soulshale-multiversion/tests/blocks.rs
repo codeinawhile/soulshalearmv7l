@@ -217,8 +217,13 @@ fn missing_blocks_keep_their_shape() {
             let (_, values) = BlockStates::of(&new, state).unwrap();
             assert_eq!(got.name, "minecraft:pointed_dripstone", "{}", v.id);
             for kept in ["thickness", "vertical_direction", "waterlogged"] {
-                let value = |vs: &[(&str, &str)]| vs.iter().find(|(n, _)| *n == kept).copied();
-                assert_eq!(value(&got_values), value(&values), "{} {kept}", v.id);
+                let got = got_values.iter().find(|(n, _)| *n == kept);
+                assert_eq!(
+                    got,
+                    values.iter().find(|(n, _)| *n == kept),
+                    "{} {kept}",
+                    v.id
+                );
             }
         }
     }
