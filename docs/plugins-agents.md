@@ -348,7 +348,7 @@ ctx.player(player).give(&this.reward)?;
 | Register listeners and commands in `onEnable` | Most registrations work only in `load`; `enable` starts tasks. |
 | An exception in a listener is harmless | A panic disables the plugin; return `Err`. |
 | My own actions fire into my listeners | By default a handler does not run for an event its own plugin's call caused on the same thread; opt in with `.nested()`. |
-| Adventure's `GlobalTranslator` renders my own translation keys (`Component.translatable("myplugin.help.header")`) in each player's language | The server does not translate; the client shows a key it lacks (any key not of Minecraft or a loaded resource pack) as the raw key. Send your texts as text (`Text::plain`, `text!`) from your config or language file, or give the key a fallback ([Values and handles](plugins-concepts.md#values-and-handles)). |
+| Adventure's `GlobalTranslator` renders my own translation keys (`Component.translatable("myplugin.help.header")`) in each player's language | The same works natively: ship `lang/<locale>.json` in the package (WASM: `translations::register` with `include_str!`) and send `Component::translatable("myplugin.help.header")`; the server renders the key in each player's language, with Adventure's fallback ([Plugin translations](plugins.md#plugin-translations)). Item names and lore stay untranslated, as on Paper. |
 | `/reload` reloads the plugin | Native plugins load at startup; `plugins.development` reloads a build in development. |
 | Async tasks may read the world racily | A background task never touches the game; it schedules a task on an owner. |
 

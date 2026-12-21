@@ -128,6 +128,7 @@ pub mod slots;
 pub mod structures;
 mod target;
 pub mod tiers;
+pub mod translations;
 pub mod trim;
 pub mod worldgen;
 pub mod worlds;
@@ -888,6 +889,7 @@ pub const UNITS: &[(&str, &crate::layout::Abi)] = &[
     ("services", &services::LAYOUT),
     ("audio", &audio::LAYOUT),
     ("fakeplayers", &fakeplayers::LAYOUT),
+    ("translations", &translations::LAYOUT),
 ];
 
 /// A unit of one interface: its records and constants (the `declared` module of its file) and

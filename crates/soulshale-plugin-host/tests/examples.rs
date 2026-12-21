@@ -14,6 +14,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "examples/translations.rs"]
+mod translations;
 #[path = "examples/trim.rs"]
 mod trim;
 
@@ -120,6 +122,12 @@ fn install(plugins: &Path, folder: &Path, library: &Path) -> String {
     std::fs::write(package.join("plugin.toml"), manifest).unwrap();
     if let Ok(config) = std::fs::read_to_string(folder.join("config.toml")) {
         std::fs::write(package.join("config.toml"), config).unwrap();
+    }
+    if let Ok(files) = std::fs::read_dir(folder.join("lang")) {
+        std::fs::create_dir_all(package.join("lang")).unwrap();
+        for file in files.flatten() {
+            std::fs::copy(file.path(), package.join("lang").join(file.file_name())).unwrap();
+        }
     }
     std::fs::copy(library, package.join(library.file_name().unwrap())).unwrap();
     id

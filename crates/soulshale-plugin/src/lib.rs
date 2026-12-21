@@ -83,6 +83,7 @@ pub mod server;
 pub mod services;
 pub mod slots;
 mod text;
+pub mod translations;
 mod value;
 pub mod view;
 mod world;

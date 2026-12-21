@@ -38,7 +38,7 @@ of Paper's API:
 | Vault `Economy`, `Chat`, `Permission` groups; PlaceholderAPI; WorldGuard queries | `services::Economy`, `services::Groups`, `services::resolve_placeholders`, `services::may` ([Standard contracts](plugins-providers.md#standard-contracts)) |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
 | Adventure components, MiniMessage, `LegacyComponentSerializer` | `Component`, `Text::mini` / `text!`, `Text::legacy` |
-| Adventure's `GlobalTranslator`, `TranslationStore` (the plugin's own translation keys) | None: the server does not translate, and the client shows keys it lacks as the raw key. Send the plugin's texts as text, or give each key a fallback ([Concepts](plugins-concepts.md#values-and-handles)) |
+| Adventure's `GlobalTranslator`, `TranslationStore` (the plugin's own translation keys) | `lang/<locale>.json` in the package or `soulshale_plugin::translations::register`; the server renders the keys per player like Paper, `translations::pattern` for item texts ([Plugin translations](plugins.md#plugin-translations)) |
 | `Player.playSound`, `World.playSound`, `stopSound`, `setResourcePack`, `addResourcePack` | `Player::sound`, `raw::worlds::play_sound`, `Player::stop_sound`, `raw::players::push_resource_pack`, `pop_resource_pack` |
 | `Jukebox`, `JukeboxSong`, custom music discs | A data pack `jukebox_song` in the plugin package, the item's `minecraft:jukebox_playable` component, the sound in a resource pack ([Custom music discs](plugins-items.md#custom-music-discs)) |
 | `StructureManager`, `Structure.place`, `fill` | `raw::structures` ([Structure templates](plugins-worlds.md#structure-templates)) |

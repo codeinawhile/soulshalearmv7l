@@ -96,6 +96,7 @@ impl Inner {
         }
         self.events.remove_plugin(self, local);
         self.packets.forget_plugin(local);
+        self.translations_of_restarted(local);
         self.tasks.drop_plugin(self, local);
         self.clicks.drop_plugin(local);
         self.services

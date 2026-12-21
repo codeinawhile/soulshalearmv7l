@@ -956,6 +956,7 @@ impl PluginHost {
             local
         };
         let plugin = self.inner.plugin(local).ok_or("plugin vanished")?;
+        self.inner.translations_of_package(local, &package.path);
         let result = plugin.call("load", || {
             // SAFETY: the host table is static; `load` is the validated entry of the plugin.
             unsafe { plugin.info.load(plugin.abi_id) }
@@ -1279,6 +1280,7 @@ impl PluginHost {
             .retain(|(p, _)| *p != old.local);
         self.inner.commands.begin_reload(old.local);
         self.inner.reloading.store(old.local + 1, Ordering::Release);
+        self.inner.translations_of_package(new.local, &package.path);
         // SAFETY: the host table is static; `load` is the validated entry of the new build.
         let loaded = new.call("load", || unsafe { new.info.load(new.abi_id) });
         self.inner.reloading.store(0, Ordering::Release);
@@ -1317,7 +1319,7 @@ impl PluginHost {
     /// this before they build an event.
     #[inline]
     pub fn wants(&self, kind: u32) -> bool {
-        self.inner.events.wants(kind)
+        self.inner.events.wants(kind) || kind == packets::translations::LOCALE_EVENT
     }
 
     /// Whether any plugin listens to any event: its handlers may read the players of the other

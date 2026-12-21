@@ -2278,6 +2278,7 @@ dependencies = [
  "memchr",
  "microbench",
  "rustc-hash",
+ "serde_json",
  "sha2",
  "soulshale-abi",
  "soulshale-handover",

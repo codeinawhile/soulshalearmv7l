@@ -6,7 +6,7 @@ source. See [Plugin development](../docs/plugins.md).
 
 | Example | Shows |
 |---|---|
-| [`hello`](hello) | The smallest plugin: a configurable join message and a `/hello` command |
+| [`hello`](hello) | The smallest plugin: a configurable join message and a `/hello` command answering in the player's language (`lang/`) |
 | [`commands`](commands) | A command tree with arguments, suggestions and permissions |
 | [`protect`](protect) | Protected regions through block and entity events |
 | [`shop-menu`](shop-menu) | A shop menu with item stacks and persistent data |

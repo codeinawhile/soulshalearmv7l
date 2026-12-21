@@ -54,6 +54,7 @@ pub mod server;
 pub mod services;
 pub mod slots;
 pub mod structures;
+pub mod translations;
 pub mod trim;
 pub mod worldgen;
 pub mod worlds;

@@ -34,8 +34,10 @@ with examples.
 - **Hot paths stay cheap.** Resolve keys in `load`, no allocations or lookups in frequent
   handlers, no O(n²), no polling. Use `threading = "concurrent"` (WASM: `"per-owner"`) for
   frequent events.
-- **Texts as text.** Send messages as `Text::plain` or `text!` from the config or a language
-  file; the server translates nothing, so a plugin's own translation key shows as the raw key.
+- **Texts in the player's language.** Ship `lang/<locale>.json` (Minecraft's language file
+  format) and send `Component::translatable("myplugin.key")`: the server renders the plugin's
+  own keys per player. Item names and lore stay untranslated (as on Paper): render those with
+  `translations::pattern`.
 - **Least rights.** Permission nodes with safe defaults; WASM `permissions` only what is used.
 - **Clean and extensible.** One job per module, config in a typed struct with defaults and a
   `config-version`, pure logic without SDK calls (unit-tested), extension points as plugin events
