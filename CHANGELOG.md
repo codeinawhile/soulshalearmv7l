@@ -57,6 +57,9 @@ version shows its section.
 - Players who spawn or respawn at the world spawn of a Nether-like world (one with a ceiling)
   no longer land on a column whose highest block is a plant at the spawn height, and with the
   default game mode spectator they appear at the spawn point itself, as in Vanilla.
+- The world is saved every 30 seconds (`storage.commit-interval`) also while players explore
+  new terrain. Chunk generation held these saves up, in tests for more than a minute, so a
+  crash lost more progress than intended and the next `save-all` took longer.
 
 ## 0.1.0-beta.35
 
