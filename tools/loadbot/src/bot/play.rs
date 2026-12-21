@@ -605,6 +605,7 @@ fn speed(
         | Movement::BackForth { .. }
         | Movement::Glide
         | Movement::Hop { .. }
+        | Movement::Worlds { .. }
         | Movement::To { .. }
         | Movement::Look
         | Movement::Mix => 0.0,
