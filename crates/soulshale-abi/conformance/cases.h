@@ -7767,7 +7767,38 @@ static SoulStatus conf_call_FakePlayers_take_packet(ConfCall *c, const void *tab
     return conf_done(c, t->take_packet(conf_ctx(c), a1, out));
 }
 
-#define CONF_INTERFACES 33
+static SoulStatus conf_call_Translations_add(ConfCall *c, const void *table) {
+    const SoulTranslations *t = (const SoulTranslations *)table;
+    SoulStr a1;
+    a1 = conf_str(c);
+    SoulBytes a2;
+    a2 = conf_bytes(c);
+    return conf_done(c, t->add(c->plugin, a1, a2));
+}
+
+static SoulStatus conf_call_Translations_set_default_locale(ConfCall *c, const void *table) {
+    const SoulTranslations *t = (const SoulTranslations *)table;
+    SoulStr a1;
+    a1 = conf_str(c);
+    return conf_done(c, t->set_default_locale(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Translations_clear(ConfCall *c, const void *table) {
+    const SoulTranslations *t = (const SoulTranslations *)table;
+    return conf_done(c, t->clear(c->plugin));
+}
+
+static SoulStatus conf_call_Translations_pattern(ConfCall *c, const void *table) {
+    const SoulTranslations *t = (const SoulTranslations *)table;
+    SoulStr a1;
+    a1 = conf_str(c);
+    SoulStr a2;
+    a2 = conf_str(c);
+    SoulStrBuf *out = conf_strbuf(c);
+    return conf_done(c, t->pattern(c->plugin, a1, a2, out));
+}
+
+#define CONF_INTERFACES 34
 static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.lifecycle", SOUL_LIFECYCLE_MAJOR, SOUL_LIFECYCLE_MINOR, sizeof(SoulLifecycle), CONF_TIER_CORE},
     {"soulshale.data", SOUL_DATA_MAJOR, SOUL_DATA_MINOR, sizeof(SoulData), CONF_TIER_CORE},
@@ -7802,9 +7833,10 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.trim", SOUL_TRIM_MAJOR, SOUL_TRIM_MINOR, sizeof(SoulTrim), CONF_TIER_EXTENSION},
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
     {"soulshale.fakeplayers", SOUL_FAKE_PLAYERS_MAJOR, SOUL_FAKE_PLAYERS_MINOR, sizeof(SoulFakePlayers), CONF_TIER_COMMON},
+    {"soulshale.translations", SOUL_TRANSLATIONS_MAJOR, SOUL_TRANSLATIONS_MINOR, sizeof(SoulTranslations), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 607
+#define CONF_FUNCTIONS 611
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8413,4 +8445,8 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {32, "place", offsetof(SoulFakePlayers, place), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_place},
     {32, "remove", offsetof(SoulFakePlayers, remove), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_remove},
     {32, "take_packet", offsetof(SoulFakePlayers, take_packet), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX | CONF_F_BYTES_OUT, conf_call_FakePlayers_take_packet},
+    {33, "add", offsetof(SoulTranslations, add), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Translations_add},
+    {33, "set_default_locale", offsetof(SoulTranslations, set_default_locale), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Translations_set_default_locale},
+    {33, "clear", offsetof(SoulTranslations, clear), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Translations_clear},
+    {33, "pattern", offsetof(SoulTranslations, pattern), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN | CONF_F_STR_OUT, conf_call_Translations_pattern},
 };

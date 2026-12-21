@@ -91,14 +91,13 @@ through `Arc` and atomics.
   `Text::mini`) or legacy codes (`Text::legacy("&6Hi")`). Markup and legacy codes give the same
   components as Paper's Adventure: gradients, rainbows and transitions colour each letter alike,
   `<click>`, `<hover>`, `<lang>`, `<key>`, `<newline>` and the other standard tags included.
-- A translation (`Component::translatable`, `<lang:key>`) is shown by the client in its own
-  language; the server does not translate. Keys the client knows are Minecraft's own and those
-  of a resource pack it loaded; any other key (`myplugin.help.header`) is shown as the raw key.
-  Send the plugin's own texts as text (`Text::plain`, `text!`), read from the plugin's config or
-  language file, or give the key a fallback (`<lang_or:key:fallback>`,
-  `Component::translatable(key).fallback(..)`). For texts in each player's language, pick the
-  text by the language the client reports (`event::PlayerClientOptions`,
-  `event::PlayerLocaleChange`).
+- A translation (`Component::translatable`, `<lang:key>`) of Minecraft's own keys is shown by
+  the client in its language. The plugin's own keys (`myplugin.help.header`) the server renders
+  for each player from the plugin's patterns, as Paper renders Adventure's global translator:
+  ship `lang/<locale>.json` in the package or register them with
+  `soulshale_plugin::translations` ([Plugin translations](plugins.md#plugin-translations)). A
+  key no plugin has reaches the client as it is, which shows it raw unless a resource pack has
+  it or it has a fallback (`<lang_or:key:fallback>`, `Component::translatable(key).fallback(..)`).
 
 ## Errors
 

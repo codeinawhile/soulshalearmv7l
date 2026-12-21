@@ -417,6 +417,7 @@ typedef struct SoulStructures SoulStructures;
 typedef struct SoulTrim SoulTrim;
 typedef struct SoulServices SoulServices;
 typedef struct SoulFakePlayers SoulFakePlayers;
+typedef struct SoulTranslations SoulTranslations;
 
 /**
  * Result of a call: `status::OK` or an error code of `status`.
@@ -15974,6 +15975,42 @@ struct SoulFakePlayers {
 };
 
 /**
+ * The plugins' own text keys, translated per player.
+ */
+/* Tier: common. */
+#define SOUL_TRANSLATIONS_NAME "soulshale.translations"
+#define SOUL_TRANSLATIONS_MAJOR 1
+#define SOUL_TRANSLATIONS_MINOR 0
+struct SoulTranslations {
+    uint32_t size;
+    uint16_t major;
+    uint16_t minor;
+    /**
+     * Adds the plugin's patterns for `locale` (Minecraft's names: `en_us`, `ru_ru`, or a
+     * language alone: `ru`): `json` is a JSON object of keys and patterns, like a
+     * Minecraft language file. A key registered before for that locale gets the new
+     * pattern. Any phase, also after `load`; the texts sent from then on use them.
+     * `status::INVALID_ARGUMENT` for an invalid locale or JSON that is no such object,
+     * `status::LIMIT` beyond `translation_limits`.
+     */
+    SoulStatus (*add)(SoulPluginId plugin, SoulStr locale, SoulBytes json);
+    /**
+     * The locale tried after the player's locale and language (`en_us` unless set).
+     */
+    SoulStatus (*set_default_locale)(SoulPluginId plugin, SoulStr locale);
+    /**
+     * Removes the plugin's patterns, those of its package's `lang/` folder included.
+     */
+    SoulStatus (*clear)(SoulPluginId plugin);
+    /**
+     * The pattern of `key` for `locale` as the server picks it for a player of that
+     * locale (over every plugin's patterns), for texts the server does not translate
+     * (items, the console). `status::NOT_FOUND` when no plugin has one.
+     */
+    SoulStatus (*pattern)(SoulPluginId plugin, SoulStr key, SoulStr locale, SoulStrBuf *out);
+};
+
+/**
  * Result codes (`Status`).
  */
 #define SOUL_STATUS_OK 0
@@ -18358,6 +18395,12 @@ struct SoulFakePlayers {
  * Limits of `FakePlayers`.
  */
 #define SOUL_FAKE_PLAYER_LIMITS_KEPT_PACKETS 64u
+
+/**
+ * Limits of `Translations`.
+ */
+#define SOUL_TRANSLATION_LIMITS_MAX_JSON 4194304u
+#define SOUL_TRANSLATION_LIMITS_MAX_KEYS 65536u
 
 #ifdef __cplusplus
 }

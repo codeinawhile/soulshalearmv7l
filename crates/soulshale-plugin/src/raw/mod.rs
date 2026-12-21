@@ -82,6 +82,7 @@ tables! {
     services: services::Services [optional];
     menu_targets: menu_targets::MenuTargets [optional];
     fakeplayers: fakeplayers::FakePlayers [optional];
+    translations: translations::Translations [optional];
 }
 
 /// One interface table from the host, or `None` when it has none of that version.

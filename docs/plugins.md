@@ -122,6 +122,40 @@ loot tables, recipes, advancements, structures, tags, ...) loads as the data pac
 is enabled at its first start and can be turned off with `/datapack disable "plugin/<id>"`;
 `/datapack list` shows it. Removing the plugin removes the pack at the next start.
 
+### Plugin translations
+
+The server translates a plugin's own text keys for each player, as Paper renders the
+translations plugins register with Adventure's global translator. Put one file per locale into
+the package's `lang/` folder, in the format of Minecraft's language files:
+
+```json
+{
+  "myplugin.greeting": "Hello, %s!",
+  "myplugin.price": "%2$s costs %1$s (100%%)"
+}
+```
+
+`lang/en_us.json`, `lang/ru_ru.json`, or a language alone (`lang/de.json` serves `de_de`,
+`de_at`, ...). `%s` takes the next argument, `%1$s` the first, `%%` is a percent sign; a pattern
+with any other `%`, or one that names a missing argument, is shown as written (as Minecraft
+does). Send the key as a translatable text: `Component::translatable("myplugin.greeting")
+.args([name])` (MiniMessage: `<lang:myplugin.greeting>`). Each player gets the
+pattern of their client's language, else of its language alone, else of the plugin's default
+locale (`translations::set_default_locale`, `en_us` unless set), else of `en_us`; plugins are
+asked in load order, the first that has the key wins. The texts keep their colours, clicks and
+hovers; arguments and children may be translatable texts too.
+
+Rendered are the texts of chat and system messages, the action bar, titles, boss bars,
+scoreboards and teams, the tab list, menu titles, death messages, kicks and entity names.
+Item names and lore stay as they are, as on Paper: for those, take the pattern with
+`translations::pattern(key, locale)`. Keys of Minecraft and keys no plugin has reach the client
+unchanged, and while no plugin has a pattern the server does no work for it at all.
+
+The files are read when the plugin loads (and again on a reload or restart). At runtime,
+`soulshale_plugin::translations::register(locale, json)` adds patterns (a WebAssembly plugin,
+which has no package, registers its files this way with `include_str!`), and `clear` removes
+them all. The C ABI is `soulshale.translations` 1.0. See the `hello` example.
+
 ## Development and operation
 
 - **Reload while developing:** with `plugins.development = true`, the console command

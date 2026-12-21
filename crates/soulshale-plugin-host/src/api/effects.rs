@@ -138,6 +138,10 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
     ),
     ("Advancements", &["list", "info", "toast"]),
     ("FakePlayers", &["take_packet"]),
+    (
+        "Translations",
+        &["add", "set_default_locale", "clear", "pattern"],
+    ),
     ("Bedrock", &["player", "send_form"]),
     (
         "Blocks",

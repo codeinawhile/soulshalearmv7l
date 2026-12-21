@@ -429,6 +429,8 @@ pub(crate) struct Packets {
     pub(crate) entity_views: EntityViews,
     /// The HTTP handlers of the game port.
     pub(crate) http: crate::http::HttpHandlers,
+    /// The plugins' translations, rendered into the texts players get.
+    pub(crate) translations: crate::translations::Translations,
 }
 
 impl Packets {
@@ -449,6 +451,10 @@ impl Packets {
                 add_entity,
                 set_entity_data,
             });
+        let translations =
+            crate::translations::Translations::new(protocol.as_ref().map_or(&[][..], |p| {
+                p.names(net::packet_state::PLAY, net::packet_direction::CLIENTBOUND)
+            }));
         Self {
             tables: CheckedRwLock::new("packets.tables", std::array::from_fn(|_| Arc::from([]))),
             next: AtomicU64::new(0),
@@ -458,12 +464,16 @@ impl Packets {
             view_ids,
             entity_views: EntityViews::default(),
             http: crate::http::HttpHandlers::new(http),
+            translations,
         }
     }
 
     /// Removes the packet listeners, transaction and HTTP handlers of an unloaded plugin and
     /// closes its HTTP connections.
     pub(crate) fn forget_plugin(&self, plugin: u32) {
+        if self.translations.forget_plugin(plugin) {
+            self.republish();
+        }
         self.remove(plugin, None);
         self.remove_transactions(plugin, None);
         self.http.forget_plugin(plugin);
@@ -664,11 +674,24 @@ impl Packets {
                 }
             }
         }
+        // Plugin translations: the packets with texts, per receiver.
+        if self.translations.active() {
+            for &id in self.translations.ids() {
+                let interest = PacketInterest {
+                    stage: PacketStage::Receiver,
+                    state: net::packet_state::PLAY,
+                    id: Some(id),
+                };
+                if !wanted.contains(&interest) {
+                    wanted.push(interest);
+                }
+            }
+        }
         protocol.interest(&wanted);
     }
 
     /// Publishes again after the host's own interest changed.
-    fn republish(&self) {
+    pub(crate) fn republish(&self) {
         self.publish(&self.tables.read().unwrap_or_else(PoisonError::into_inner));
     }
 
@@ -1141,6 +1164,22 @@ impl Inner {
                 replaced = viewed;
             }
         }
+        if state == State::Play
+            && !broadcast
+            && direction == Direction::Clientbound
+            && self.packets.translations.active()
+            && let Some(protocol) = &self.packets.protocol
+        {
+            let current = replaced.as_deref().unwrap_or(body);
+            let id = packet_id(current).unwrap_or(id);
+            if let Some(rendered) =
+                self.packets
+                    .translations
+                    .apply(protocol.as_ref(), peer.player, id, current)
+            {
+                replaced = Some(rendered);
+            }
+        }
         match replaced {
             Some(body) => Verdict::Replace(body),
             None => Verdict::Pass,
@@ -1209,6 +1248,7 @@ impl PluginHost {
     /// A player left: its transactions will not be answered. One load without a handler.
     pub fn player_gone(&self, player: u128) {
         self.inner.packets.transactions.forget_player(player);
+        self.inner.packets.translations.forget_player(player);
     }
 
     /// Sets (`Some`) or removes (`None`) how `viewer` sees the entity with network id `entity`

@@ -7,6 +7,9 @@ version shows its section.
 
 ### Plugins
 
+- Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
+  translations: the server shows their own text keys to each player in the player's language,
+  like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
 - Bundles the Open Bukkit Layer 0.1.46.
 - Plugins can change the world from every event, from other worlds, from asynchronous tasks
   and from their own threads wherever Paper allows it, instead of failing with "not allowed
