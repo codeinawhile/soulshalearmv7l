@@ -1,5 +1,8 @@
 //! Plugin SDK for Soulshale: a safe Rust API over the plugin C ABI.
 //!
+//! Building a plugin with an AI agent? Start with
+//! [Building plugins with an AI agent](https://github.com/hthoene/soulshale/blob/dev/docs/plugins-agents.md).
+//!
 //! A plugin is a `cdylib` with a `plugin.toml` next to it. Its main type implements [`Plugin`]
 //! (or [`ConcurrentPlugin`]) and is exported with [`export_plugin!`]:
 //!

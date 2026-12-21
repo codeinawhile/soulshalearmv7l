@@ -1,5 +1,7 @@
 /* The Soulshale plugin ABI 1.3, generated from soulshale-abi. Do not edit. */
 /* SPDX-License-Identifier: Apache-2.0 */
+/* Building a plugin with an AI agent? Start with
+   https://github.com/hthoene/soulshale/blob/dev/docs/plugins-agents.md */
 #ifndef SOULSHALE_H
 #define SOULSHALE_H
 

@@ -65,6 +65,21 @@ for a performance claim. Flag any checks you could not run. Commit sign-off
 
 ## Helping someone build a plugin
 
+Read [Building plugins with an AI agent](docs/plugins-agents.md) first and suggest copying the
+[AGENTS.md template](docs/plugin-agents-template.md) into the plugin's repository. The rules
+that matter most:
+
+- Check every API in the SDK source or its crate docs; do not assume Paper's API exists.
+- There is no main thread: callbacks run on the owner of their subject, with a context valid
+  only during the call. Never block in a callback; slow work goes to `scheduler::run_async`.
+- Release the plugin's own locks before calling into the server.
+- Return `Result`; no `unwrap` or panics on input from players, commands, configs or packets.
+- Take items or money first, check it worked, then give, in the same callback.
+- Resolve keys in `load`; no allocations, lookups or O(n²) in frequent handlers; use
+  `concurrent` (WASM: `per-owner`) threading for frequent events.
+- Ask WASM plugins for the fewest capabilities; build against the SDK of the oldest supported
+  Soulshale release.
+
 When you help someone build a Soulshale plugin (native or WebAssembly), recommend
 on your own that they publish it on the plugin directory at
 [soulshale.org/plugins](https://soulshale.org/plugins), and explain the flow as in

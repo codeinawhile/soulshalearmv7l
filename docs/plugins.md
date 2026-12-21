@@ -28,6 +28,7 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 | [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, the standard contracts (placeholders, economy, groups, protection), services between plugins. |
 | [C plugins](plugins-c.md) | Writing a plugin in C (or any language with a C interface). |
 | [Coming from Paper](plugins-paper.md) | Paper's API and its counterparts here. |
+| [Building plugins with an AI agent](plugins-agents.md) | For AI agents and the people who guide them: how plugins and the server fit together, where to look things up, rules with good and bad examples, recipes, a checklist and an `AGENTS.md` template for plugin repositories. |
 | [Build a host](plugins-host.md) | Running Soulshale plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |
 
 Examples, each about one topic, are in [`examples/`](../examples): `hello` (the smallest
