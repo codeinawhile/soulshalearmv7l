@@ -15941,7 +15941,7 @@ struct SoulServices {
 /* Tier: common. */
 #define SOUL_FAKE_PLAYERS_NAME "soulshale.fakeplayers"
 #define SOUL_FAKE_PLAYERS_MAJOR 1
-#define SOUL_FAKE_PLAYERS_MINOR 0
+#define SOUL_FAKE_PLAYERS_MINOR 1
 struct SoulFakePlayers {
     uint32_t size;
     uint16_t major;
@@ -15961,6 +15961,16 @@ struct SoulFakePlayers {
      * place or one no longer online.
      */
     SoulStatus (*remove)(SoulContext *ctx, SoulUuid player);
+    /**
+     * Since 1.1. Takes the oldest packet body the server sent a placed player that its
+     * client would act on itself: the motion of its own entity (`set_entity_motion` of a
+     * hit, knockback or `setVelocity`, `add_entity_motion` of an explosion), which Paper
+     * hands to the plugin's connection. Writes nothing when none is left; at most
+     * `fake_player_limits::KEPT_PACKETS` are kept, the oldest go first.
+     * `status::NOT_FOUND` for a player this interface did not place or one no longer
+     * online, `status::WRONG_OWNER` outside a callback that holds every world.
+     */
+    SoulStatus (*take_packet)(SoulContext *ctx, SoulUuid player, const SoulByteSink *out);
 };
 
 /**
@@ -18343,6 +18353,11 @@ struct SoulFakePlayers {
 #define SOUL_PROTECTION_ANSWER_ABSTAIN 0u
 #define SOUL_PROTECTION_ANSWER_ALLOW 1u
 #define SOUL_PROTECTION_ANSWER_DENY 2u
+
+/**
+ * Limits of `FakePlayers`.
+ */
+#define SOUL_FAKE_PLAYER_LIMITS_KEPT_PACKETS 64u
 
 #ifdef __cplusplus
 }

@@ -82,6 +82,17 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
             .remove_fake(player.to_u128())
             .map_err(crate::api::Error::from)
     }
+
+    fn take_packet(
+        &self,
+        ctx: &mut crate::context::CallCtx<'_, '_>,
+        player: Uuid,
+    ) -> crate::api::Result<Vec<u8>> {
+        all_worlds(ctx)?
+            .take_fake_packet(player.to_u128())
+            .map(Option::unwrap_or_default)
+            .map_err(crate::api::Error::from)
+    }
 }
 
 /// A player a plugin places without a client ([`crate::GlobalWorlds::place_fake`]), checked.

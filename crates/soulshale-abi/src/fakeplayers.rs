@@ -2,7 +2,8 @@
 //! `PlayerList.placeNewPlayer` with a plugin's own connection, as bot plugins use it). Such a
 //! player joins and leaves like any other (saved data, join and quit events, player list,
 //! player count) but has no network connection: what the server sends it is dropped, except
-//! that its teleports are accepted at once, and its moves come from the plugin as serverbound
+//! that its teleports are accepted at once and the motion of its own entity is kept for the
+//! plugin ([`FakePlayers::take_packet`]), and its moves come from the plugin as serverbound
 //! packets ([`crate::network`]'s `receive`), checked like a client's. A host may leave this
 //! interface out.
 
@@ -10,7 +11,13 @@ use super::prelude::*;
 
 decl! {
     types {}
-    consts {}
+    consts {
+        /// Limits of [`FakePlayers`].
+        pub mod fake_player_limits: u32 {
+            /// The most packets kept for a placed player until the plugin takes them.
+            KEPT_PACKETS = 64,
+        }
+    }
     structs {
         /// A player to place ([`FakePlayers::place`]).
         pub struct FakePlayerSpec {
@@ -34,7 +41,7 @@ decl! {
 
 interface! {
     /// Players a plugin places itself.
-    pub interface FakePlayers = "soulshale.fakeplayers" (1, 0), export soulshale_fakeplayers {
+    pub interface FakePlayers = "soulshale.fakeplayers" (1, 1), export soulshale_fakeplayers {
         /// Places a player in its world at once, without the login checks (whitelist, bans,
         /// player limit), like `placeNewPlayer`: when the call returns it is online and in the
         /// world. [`status::DENIED`] when a player with its id is online,
@@ -46,6 +53,14 @@ interface! {
         /// out of the player list. [`status::NOT_FOUND`] for a player this interface did not
         /// place or one no longer online.
         fn remove(ctx: Ctx, player: Uuid) [host];
+        /// Since 1.1. Takes the oldest packet body the server sent a placed player that its
+        /// client would act on itself: the motion of its own entity (`set_entity_motion` of a
+        /// hit, knockback or `setVelocity`, `add_entity_motion` of an explosion), which Paper
+        /// hands to the plugin's connection. Writes nothing when none is left; at most
+        /// [`fake_player_limits::KEPT_PACKETS`] are kept, the oldest go first.
+        /// [`status::NOT_FOUND`] for a player this interface did not place or one no longer
+        /// online, [`status::WRONG_OWNER`] outside a callback that holds every world.
+        fn take_packet(ctx: Ctx, player: Uuid) -> Bytes [host];
     }
 }
 unit!(FakePlayers);

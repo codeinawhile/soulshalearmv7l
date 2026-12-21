@@ -133,7 +133,11 @@ id takes the normal duplicate path (the placed player leaves first).
 
 The player's input is client packets: `network::receive` handles them with the same checks as
 a real client's (movement, interactions, chat). The only thing the server answers on its own is
-a teleport confirmation, so a teleport of the server (or a plugin) lands at once.
+a teleport confirmation, so a teleport of the server (or a plugin) lands at once. The plugin
+moves the player itself, so the server keeps the motion it gives the player's own entity (the
+`set_entity_motion` of a hit, knockback or `setVelocity`, the `add_entity_motion` of an
+explosion) for it: `raw::fakeplayers::take_packet` (1.1, global events and tasks) returns the
+oldest of these packet bodies, nothing when none is left (at most 64 are kept).
 `raw::fakeplayers::remove` lets the player quit (saved, quit event, out of the tab list) and
 returns `NOT_FOUND` for players that were not placed this way.
 

@@ -99,3 +99,56 @@ fn placed_players_are_online_at_once_and_never_doubled() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A placed player's knockback reaches the plugin that holds it (`take_packet`), as on Paper
+/// its connection gets the `set_entity_motion` of its own entity; other packets stay dropped.
+#[test]
+fn placed_players_keep_the_motion_of_their_hits() {
+    use soulshale_world::entity::EntityFlags;
+    let (dir, mut server) = start("fake-player-motion", "");
+    let services = server.services();
+    let mut at = to(&services, WorldId(0));
+    at.pos.y = 95.0;
+    let uuid = 0xfa_50;
+    let push = soulshale_base::Vec3::new(-0.4, 0.4, 0.0);
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        worlds
+            .place_fake(&FakePlayer {
+                id: uuid,
+                name: "Bot",
+                properties: "",
+                at: &at,
+                view_distance: 2,
+            })
+            .unwrap();
+        while worlds.take_fake_packet(uuid).unwrap().is_some() {}
+        // A hit's knockback (`hurtMarked`), sent by the tracker.
+        let entities = worlds.world(0).unwrap().entities_mut();
+        let id = entities
+            .store
+            .ids()
+            .find(|&id| entities.store.get(id).is_some_and(|e| e.uuid() == uuid))
+            .unwrap();
+        let mut e = entities.store.get_mut(id).unwrap();
+        e.set_velocity(push);
+        e.set_flags(EntityFlags::HURT_MARKED, true);
+    }
+    server.step_once();
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    let mut pushed = false;
+    while let Some(body) = worlds.take_fake_packet(uuid).unwrap() {
+        let packet = soulshale_protocol::sets::ClientboundPlay::decode(&body).unwrap();
+        let soulshale_protocol::sets::ClientboundPlay::SetEntityMotion(motion) = packet else {
+            panic!("only the player's motion is kept: {packet:?}");
+        };
+        pushed |= (motion.movement.0.x - push.x).abs() < 1.0e-3;
+    }
+    assert!(pushed, "the hit's motion is kept");
+    assert_eq!(worlds.take_fake_packet(0xfa_51), Err(status::NOT_FOUND));
+    drop(worlds);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
