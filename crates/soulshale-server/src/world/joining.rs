@@ -376,8 +376,7 @@ impl ServerWorld {
                 &mut self.level,
                 soulshale_base::BlockPos::containing(spawn.x, spawn.y, spawn.z),
                 radius,
-                crate::players::game_mode_by_id(global.world.level.default_game_type())
-                    == Some(soulshale_config::GameMode::Adventure),
+                crate::players::game_mode_by_id(global.world.level.default_game_type()),
             )
         });
         self.players.join(

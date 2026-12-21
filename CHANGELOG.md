@@ -54,6 +54,9 @@ version shows its section.
   leaving player's client) instead of keeping it for the whole pause, and with
   `huge-pages = "auto"` turns transparent huge pages off at the release time even while pings
   hold the release back, so an idle server's memory no longer grows to whole huge pages.
+- Players who spawn or respawn at the world spawn of a Nether-like world (one with a ceiling)
+  no longer land on a column whose highest block is a plant at the spawn height, and with the
+  default game mode spectator they appear at the spawn point itself, as in Vanilla.
 
 ## 0.1.0-beta.35
 
