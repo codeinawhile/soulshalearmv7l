@@ -231,6 +231,20 @@ impl ServerWorld {
         }
     }
 
+    /// Marks the players of `ids` that went through a portal in this tick and wait to leave:
+    /// the rest of their tick runs in the target after the step (`finish_portal_tick`), so
+    /// this world's connection tick leaves them out, as Vanilla's teleport inside `doTick`
+    /// does. The marks go after the connection tick ([`Self::mark_departing`]).
+    pub(crate) fn mark_portal_leavers(&mut self, ids: impl Iterator<Item = EntityId>) {
+        for id in ids {
+            if self.departures.iter().any(|d| d.id == id)
+                && let Some(player) = self.level.entities.player_mut(id)
+            {
+                player.survival.portal.departing = true;
+            }
+        }
+    }
+
     /// The number of departures here (the debug check of [`Departures`]).
     pub(crate) fn departure_count(&self) -> usize {
         self.departures.len()
@@ -349,6 +363,11 @@ impl ServerWorld {
         if let Some((center, radius)) = area {
             let level = FULL_LEVEL.saturating_sub(u8::try_from(radius).unwrap_or(u8::MAX));
             let ticket = self.level.chunks.add_ticket(center, level);
+            // The ticket makes chunks this world still holds full at once.
+            if self.area_loaded(center, radius) {
+                self.level.chunks.remove_ticket(ticket);
+                return true;
+            }
             self.travel_areas.push(TravelArea {
                 source,
                 uuid,
@@ -432,6 +451,7 @@ pub(crate) fn step(
     let Departure { route, still, .. } = departure;
     pair.link(global);
     let mut traveller = pair.in_source(global, |s| s.take_player(id, route))?;
+    traveller.data.survival.portal.departing = false;
     if still || moved {
         traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
     }

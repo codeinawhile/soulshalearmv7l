@@ -888,6 +888,7 @@ impl ServerWorld {
             self.id,
             ctx.compute,
         );
+        self.mark_departing(false);
         self.plugin_phase_end(ctx);
         crate::scoreboard::flush(&ctx.global.parts());
         self.pair_entities(ctx.compute, ctx.global, ctx.frame);
