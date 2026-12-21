@@ -332,6 +332,8 @@ pub fn render(units: &[(&str, &Abi)]) -> String {
         out,
         "/* The Soulshale plugin ABI {}.{}, generated from soulshale-abi. Do not edit. */\n\
          /* SPDX-License-Identifier: Apache-2.0 */\n\
+         /* Building a plugin with an AI agent? Start with\n   \
+         https://github.com/hthoene/soulshale/blob/dev/docs/plugins-agents.md */\n\
          #ifndef SOULSHALE_H\n#define SOULSHALE_H\n\n#include <stddef.h>\n#include <stdint.h>\n\n\
          #ifdef __cplusplus\nextern \"C\" {{\n#endif\n",
         crate::ABI_MAJOR,
