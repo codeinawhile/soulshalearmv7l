@@ -646,6 +646,14 @@ impl Default for MobSettings {
 }
 
 impl MobContext {
+    /// `discard` of a projectile that hit something (`onHit`, `onHitEntity`): plugins see the
+    /// removal cause `HIT`, as on Paper.
+    pub fn discard_hit(&mut self, id: EntityId) {
+        self.discarded.push(id);
+        self.discard_causes
+            .insert(id, crate::gameplay_actions::remove_cause::HIT);
+    }
+
     /// Despawns the entities the tick discarded.
     pub fn despawn_removed(&mut self, ents: &mut crate::state::Entities) {
         for d in std::mem::take(&mut self.discarded) {

@@ -124,6 +124,11 @@ pub fn tick_arrow(
         };
         step_effects(level, ents, env, cx, &mut h, (start_box, start));
         let (hit_any, dropped, deflected) = hit_entities(level, ents, env, cx, &mut h, &hits);
+        if dropped {
+            // `onHitEntity`'s discard: plugins see `HIT` (pushed below with the others).
+            cx.discard_causes
+                .insert(id, crate::gameplay_actions::remove_cause::HIT);
+        }
         discard |= dropped;
         // A piercing arrow that went through everything on its way: no entity it has not
         // pierced is left, so it goes on to the block or the end of its step.
@@ -612,7 +617,11 @@ pub(crate) fn forced_arrow_hit(
     };
     let end = hit_entity(level, ents, env, cx, &mut h, (target, at, None));
     a.random_state = random.state();
-    if matches!(end, HitEnd::Discard) || !ents.store.contains(id) {
+    if matches!(end, HitEnd::Discard) {
+        cx.discard_hit(id);
+        return true;
+    }
+    if !ents.store.contains(id) {
         cx.discarded.push(id);
         return true;
     }

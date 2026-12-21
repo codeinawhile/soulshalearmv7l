@@ -170,3 +170,22 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
     }
     cx.despawn_removed(&mut level.entities);
 }
+
+impl Level {
+    /// [`crate::state::Entities::launch_event`] of `id` when it is a projectile, with the
+    /// entities lent out next to the level for the plugins' reads. Whether it stays.
+    pub(super) fn launch_event(&mut self, id: soulshale_world::entity::EntityId) -> bool {
+        if !self.entities.is_projectile(id)
+            || self
+                .entities
+                .hooks_for(crate::hooks::EventKind::ProjectileLaunch)
+                .is_none()
+        {
+            return true;
+        }
+        let mut ents = self.lend_entities();
+        let stays = ents.launch_event(Some(self), id, 0);
+        self.return_entities(ents);
+        stays
+    }
+}

@@ -218,7 +218,7 @@ fn skull_hit(
             fire,
         }));
     }
-    t.cx.discarded.push(id);
+    t.cx.discard_hit(id);
 }
 
 /// `WitherSkull.onHitEntity`.
