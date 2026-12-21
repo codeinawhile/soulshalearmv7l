@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use soulshale_base::ChunkPos;
 use soulshale_base::hash::FxHashMap;
@@ -21,6 +21,9 @@ use super::{
     ChunkSlots, Dead, Done, DoneSender, MAX_LEVEL, NOT_URGENT, SaveSettings, SavedCallback,
     Snapshot, job_priority,
 };
+
+/// The priority of encode jobs that run before generation.
+const FIRST: u32 = 0;
 
 /// The newest encode job (its token) whose record of each kind a chunk's pending snapshots
 /// submitted: a job that runs after a newer one skips the records that one already wrote.
@@ -85,6 +88,21 @@ impl Drop for InFlight {
     }
 }
 
+/// A started encode job until a worker takes it. The pool may hold it twice, at its own
+/// priority and at a save point's ([`SavePipeline::submit_group`]): it runs once.
+type Waiting = Mutex<Option<(EncodeJob, InFlight)>>;
+
+fn run_waiting(waiting: &Waiting) {
+    let job = waiting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some((job, counted)) = job {
+        job.run();
+        drop(counted);
+    }
+}
+
 /// A save round: chunks changed before it started, captured from the ticks' remaining time.
 #[derive(Default)]
 struct SaveRound {
@@ -113,6 +131,8 @@ pub(super) struct SavePipeline {
     submit_order: Arc<Mutex<()>>,
     /// Encode jobs whose records are not submitted yet.
     encode_jobs: usize,
+    /// Those started behind all generation, for the next save point to bring forward.
+    behind: Vec<Weak<Waiting>>,
     /// Heap bytes of the unloaded chunks in `encoding` (their only copy).
     unloaded_bytes: usize,
     /// Unloaded chunks whose records could not be encoded: saved again with the next round.
@@ -162,6 +182,7 @@ impl SavePipeline {
             encoding: FxHashMap::default(),
             submit_order: Arc::default(),
             encode_jobs: 0,
+            behind: Vec::new(),
             unloaded_bytes: 0,
             unsaved_unloaded: Vec::new(),
             round_jobs: 0,
@@ -202,15 +223,28 @@ impl SavePipeline {
         }
     }
 
-    fn start(&self, priority: u32, job: EncodeJob) {
-        let counted = InFlight::new(&self.fence);
-        self.slots.executor.spawn(
-            priority,
-            Box::new(move || {
-                job.run();
-                drop(counted);
-            }),
-        );
+    fn start(&mut self, priority: u32, job: EncodeJob) {
+        let waiting = Arc::new(Mutex::new(Some((job, InFlight::new(&self.fence)))));
+        if priority != FIRST {
+            if self.behind.len() > 2 * self.encode_jobs + 64 {
+                self.behind.retain(|job| job.strong_count() > 0);
+            }
+            self.behind.push(Arc::downgrade(&waiting));
+        }
+        self.slots
+            .executor
+            .spawn(priority, Box::new(move || run_waiting(&waiting)));
+    }
+
+    /// Puts the started encode jobs no worker took yet ahead of generation.
+    fn bring_forward(&mut self) {
+        for waiting in std::mem::take(&mut self.behind) {
+            if let Some(waiting) = waiting.upgrade() {
+                self.slots
+                    .executor
+                    .spawn(FIRST, Box::new(move || run_waiting(&waiting)));
+            }
+        }
     }
 
     /// The version of a chunk being saved, which a load must take.
@@ -436,7 +470,11 @@ impl SavePipeline {
 
     /// [`SavePipeline::submit`] of a joint save point's last changes: before generation, in
     /// jobs of a fixed number of chunks (sizing them would read every chunk on the tick).
+    /// The point is published only once every earlier encode job submitted its records too
+    /// ([`SaveFence::drained`]), so they come forward with it: behind generation they waited
+    /// as long as players kept exploring, and no point was published meanwhile.
     pub(super) fn submit_group(&mut self, chunks: &[Snapshot]) {
+        self.bring_forward();
         self.encode(chunks, true, true, false);
     }
 
@@ -465,7 +503,7 @@ impl SavePipeline {
         let urgent = first || (!round && self.unloaded_bytes > self.settings.max_unsaved_unloaded);
         let per_job = self.slots.codec.chunks_per_job().max(1);
         let priority = if urgent {
-            job_priority(0, 0, 0)
+            FIRST
         } else {
             job_priority(MAX_LEVEL + 1 + NOT_URGENT, MAX_LEVEL + 1, 0)
         };
