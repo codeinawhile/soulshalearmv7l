@@ -295,9 +295,20 @@ fn or_published(
     result: Result<()>,
 ) -> Result<()> {
     match result {
-        Err(e) if e.code == status::WRONG_OWNER => last_tick(ctx, subject, f)
-            .or_else(|| published(ctx, subject, f))
-            .unwrap_or(Err(e)),
+        Err(e) if e.code == status::WRONG_OWNER => {
+            // The owner is this thread, in a use it cannot lend (a permission check while it
+            // sends a command tree, which Paper builds off its main thread): the player as its
+            // world published it last.
+            let own = e.message == REENTRANT;
+            last_tick(ctx, subject, f)
+                .or_else(|| published(ctx, subject, f, own))
+                .unwrap_or_else(|| {
+                    if own {
+                        refused(ctx.plugin, subject, Refused::Reentrant, true);
+                    }
+                    Err(e)
+                })
+        }
         result => result,
     }
 }
@@ -306,13 +317,22 @@ fn or_published(
 /// answer of a read its owner could not lend the world for. `None` when it publishes nothing
 /// that answers the read. A write into the world updates what it publishes as it applies (the
 /// spawn's shared cells), so the answer also holds after this callback wrote into the world.
-fn published(ctx: &CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>) -> Option<Result<()>> {
+/// `own`: the owner is this thread ([`REENTRANT`]); a player is then also read as its world
+/// published it at the end of its last tick ([`crate::Handover::published_player`]).
+fn published(
+    ctx: &CallCtx<'_, '_>,
+    subject: &Subject,
+    f: &mut Call<'_>,
+    own: bool,
+) -> Option<Result<()>> {
     let (inner, _) = crate::Inner::resolve(ctx.plugin.abi_id)?;
     let server = inner.server()?;
+    let handover = server.handover()?;
     let mut result = None;
-    server
-        .handover()?
-        .published(subject, &mut |world| result = Some(f(world)));
+    handover.published(subject, &mut |world| result = Some(f(world)));
+    if own && result.is_none() {
+        handover.published_player(subject, &mut |world| result = Some(f(world)));
+    }
     result.filter(Result::is_ok)
 }
 
@@ -455,7 +475,7 @@ fn handover<R>(
         match on_world(handover, index, subject, write, &mut f) {
             Ok(Some(result)) => Ok((index, result)),
             Ok(None) => Err(Error::not_found("the world does not hold the subject")),
-            Err(why) => Err(refused(plugin, subject, why)),
+            Err(why) => Err(refused(plugin, subject, why, write)),
         }
     };
     // While it waits, this thread lends its own world to whoever waits for it: the other
@@ -554,7 +574,7 @@ fn on_entity_world<R>(
         }
     }
     Err(match refusal {
-        Some(why) => refused(plugin, subject, why),
+        Some(why) => refused(plugin, subject, why, write),
         None => Error::not_found("no loaded world holds the entity"),
     })
 }
@@ -565,9 +585,17 @@ thread_local! {
     static ENTITY_WORLD: std::cell::Cell<Option<(u128, u32)>> = const { std::cell::Cell::new(None) };
 }
 
+/// Why a read this thread's own world could not serve failed ([`refused`]).
+const REENTRANT: &str = "this thread holds the world in a use it cannot lend";
+
 /// The error of a call another world's owner did not serve, counted and reported at every
 /// power of two by reason (the plugin gets `WRONG_OWNER`, which Paper never answers there).
-fn refused(plugin: &Plugin, subject: &Subject, why: Refused) -> Error {
+/// A read (`write` false) this thread's own world cannot serve is reported only when the
+/// player's published values cannot answer it either ([`or_published`]).
+fn refused(plugin: &Plugin, subject: &Subject, why: Refused, write: bool) -> Error {
+    if why == Refused::Reentrant && !write {
+        return Error::new(status::WRONG_OWNER, REENTRANT);
+    }
     let counts = &plugin.gate;
     let (count, reason, what) = match why {
         Refused::Closed => return Error::code(status::NOT_FOUND),
@@ -581,11 +609,7 @@ fn refused(plugin: &Plugin, subject: &Subject, why: Refused) -> Error {
             "generator",
             "its owner waits for a chunk this generator makes",
         ),
-        Refused::Reentrant => (
-            &counts.reentrant,
-            "reentrant",
-            "this thread holds the world in a use it cannot lend",
-        ),
+        Refused::Reentrant => (&counts.reentrant, "reentrant", REENTRANT),
         Refused::Cycle => (
             &counts.cycle,
             "cycle",

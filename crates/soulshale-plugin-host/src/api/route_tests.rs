@@ -189,6 +189,12 @@ impl Handover for Server {
             visitor(&mut Lent { whole: false });
         }
     }
+
+    fn published_player(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        if is_player_in(subject, OTHER.index) {
+            visitor(&mut Published { index: OTHER.index });
+        }
+    }
 }
 
 impl Server {
@@ -846,6 +852,29 @@ fn a_player_between_worlds_reads_its_inventory_from_the_landing_and_the_rest_fro
     });
     assert!(inventory.is_ok(), "{inventory:?}");
     assert!(server.asked.lock().expect("asked").is_empty());
+}
+
+/// A permission check on the thread of a player's own world while that thread uses the world
+/// in a way it cannot lend (it sends the player's command tree): its reads of the player are
+/// answered from what the world published last, without a warning; what that cannot answer
+/// is refused and reported as before.
+#[test]
+fn a_read_of_the_own_world_it_cannot_lend_is_answered_from_what_it_published() {
+    let mut server = Server::default();
+    server.slots.push((OTHER.index, Slot::new("other")));
+    let (_host, plugin, server) = host_with(server);
+    let _owned = server.slot(OTHER).own();
+    let mut ctx = CallCtx::thread(&plugin);
+    let read = read_on_owner(&mut ctx, &player_in(OTHER.index), |w| {
+        assert_eq!(w.handle().generation, PUBLISHED, "from its last tick");
+        Ok(())
+    });
+    assert!(read.is_ok(), "{read:?}");
+    assert_eq!(plugin.gate.reentrant.load(Ordering::Relaxed), 0);
+    let block = Subject::Block(OTHER, BlockPos { x: 1, y: 2, z: 3 });
+    let read = read_on_owner(&mut ctx, &block, |_| Ok(())).map_err(|e| e.code);
+    assert_eq!(read, Err(status::WRONG_OWNER));
+    assert_eq!(plugin.gate.reentrant.load(Ordering::Relaxed), 1);
 }
 
 /// The third world of its own thread, for the ring.
