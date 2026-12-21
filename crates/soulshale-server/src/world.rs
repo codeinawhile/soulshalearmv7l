@@ -928,7 +928,8 @@ impl ServerWorld {
         self.report_rules();
         // Save rounds take only the time left in the tick (#47).
         let left = ctx.deadline.saturating_sub(ctx.global.ticking.clock.now());
-        self.step_save_round(Duration::from_nanos(left));
+        let fork = |n: usize, job: &(dyn Fn(usize) + Sync)| ctx.compute.for_each(n, job);
+        self.step_save_round(Duration::from_nanos(left), &fork);
         lap!(self, Saving);
         self.phase.end();
         let left = ctx.deadline.saturating_sub(ctx.global.ticking.clock.now());
@@ -1192,9 +1193,10 @@ impl ServerWorld {
 
     /// Takes the journal cut's record round, then the running save round's chunks, for at
     /// most `budget`: after the world tick's work, or alone in a tick that runs no world.
-    pub(crate) fn step_save_round(&mut self, budget: Duration) {
+    /// The record round's records are worked out on `fork`'s threads.
+    pub(crate) fn step_save_round(&mut self, budget: Duration, fork: &Fork<'_>) {
         let started = soulshale_platform::time::now();
-        self.level.step_record_round(budget);
+        self.level.step_record_round(budget, fork);
         self.level
             .chunks
             .autosave_step(budget.saturating_sub(started.elapsed()));

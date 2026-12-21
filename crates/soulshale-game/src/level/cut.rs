@@ -8,6 +8,7 @@
 //! round older than the cut. Every record keeps a state its items had at the cut: no copy and
 //! no loss on recovery.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use soulshale_base::ChunkPos;
@@ -15,6 +16,7 @@ use soulshale_config::JournalCut;
 use soulshale_nbt::snbt::to_sorted_string;
 use soulshale_nbt::{Budget, Compound, Tag};
 use soulshale_world::chunks::Visibility;
+use soulshale_world::entity::EntityId;
 
 use super::Level;
 use super::block_entity::fork_map;
@@ -23,6 +25,9 @@ use super::tiles::Fork;
 /// Most time one step of a record round takes (of the time left in the tick): 20k entities
 /// are written in about ten ticks.
 const ROUND_STEP: Duration = Duration::from_millis(2);
+
+/// Entities per part of a chunk's entity list worked out on one thread.
+const LIST_PART: usize = 16;
 
 impl Level {
     /// Sets `storage.journal-cut` and `storage.journal-cut-verify`.
@@ -116,34 +121,108 @@ impl Level {
         self.record_cut.round = round;
     }
 
-    /// Writes back chunks of the running record round for at most `budget`.
-    pub fn step_record_round(&mut self, budget: Duration) {
+    /// Writes back chunks of the running record round for at most `budget`, each one's
+    /// records worked out on `fork`'s threads. A chunk whose records would take longer than
+    /// the budget left at the time a record took so far waits for the next step; every step
+    /// writes at least one chunk.
+    pub fn step_record_round(&mut self, budget: Duration, fork: &Fork<'_>) {
         if self.record_cut.round.is_empty() || budget.is_zero() {
             return;
         }
         let budget = budget.min(ROUND_STEP);
         let started = soulshale_platform::time::now();
-        while let Some(chunk) = self.record_cut.round.pop() {
-            self.write_round_chunk(chunk);
+        let mut first = true;
+        while let Some(&chunk) = self.record_cut.round.last() {
+            let records = self.round_records(chunk);
+            let expected = self
+                .record_cut
+                .per_record
+                .saturating_mul(u32::try_from(records).unwrap_or(u32::MAX));
+            if !first && started.elapsed().saturating_add(expected) > budget {
+                break;
+            }
+            first = false;
+            self.record_cut.round.pop();
+            let chunk_started = soulshale_platform::time::now();
+            if self.write_round_chunk(chunk, fork) && records > 0 {
+                let per = chunk_started.elapsed() / u32::try_from(records).unwrap_or(u32::MAX);
+                self.record_cut.per_record = (self.record_cut.per_record * 3 + per) / 4;
+            }
             if started.elapsed() >= budget {
                 break;
             }
         }
     }
 
-    /// The records of one chunk of a record round. Hidden chunks are left to the cut, which
-    /// unloads their entities.
-    fn write_round_chunk(&mut self, chunk: ChunkPos) {
+    /// The live records a record round writes in `chunk`: its entities and block entities.
+    fn round_records(&self, chunk: ChunkPos) -> usize {
+        let entities = self
+            .entities
+            .store
+            .sections()
+            .in_chunk(chunk.x, chunk.z)
+            .count();
+        entities
+            + self
+                .block_entities
+                .chunks
+                .get(&chunk)
+                .map_or(0, std::collections::HashMap::len)
+    }
+
+    /// The records of one chunk of a record round; false if it had none to write. Hidden
+    /// chunks are left to the cut, which unloads their entities.
+    fn write_round_chunk(&mut self, chunk: ChunkPos, fork: &Fork<'_>) -> bool {
         if !self.chunks.is_loaded_full(chunk) || self.chunks.visibility(chunk) == Visibility::Hidden
         {
-            return;
+            return false;
         }
         if let Some(list) = self.block_entity_list(chunk) {
             self.put_block_entities(chunk, list);
         }
         if self.chunks.entities_loaded(chunk) {
-            self.write_entity_chunks(&super::tiles::inline_fork, &[chunk]);
+            self.write_entity_chunks(fork, &[chunk]);
         }
+        true
+    }
+
+    /// [`Level::entity_list`] with the records worked out on `fork`'s threads in parts of
+    /// [`LIST_PART`] entities, in the same order.
+    pub(super) fn entity_list_with(
+        &self,
+        chunk: ChunkPos,
+        fork: &Fork<'_>,
+    ) -> Option<super::entity_storage::EntityList> {
+        if !self.chunks.is_loaded_full(chunk) {
+            return None;
+        }
+        let ids: Vec<EntityId> = self
+            .entities
+            .store
+            .sections()
+            .in_chunk(chunk.x, chunk.z)
+            .collect();
+        let parts: Vec<Mutex<super::entity_storage::EntityList>> =
+            ids.chunks(LIST_PART).map(|_| Mutex::default()).collect();
+        fork(parts.len(), &|i| {
+            let part = ids
+                .chunks(LIST_PART)
+                .nth(i)
+                .map(|ids| self.entity_records(ids))
+                .unwrap_or_default();
+            *parts[i].lock().unwrap_or_else(PoisonError::into_inner) = part;
+        });
+        let mut list = Vec::with_capacity(ids.len());
+        let mut written = Vec::with_capacity(ids.len());
+        for part in parts {
+            let (records, members) = part.into_inner().unwrap_or_else(PoisonError::into_inner);
+            list.extend(records);
+            written.extend(members);
+        }
+        if let Some(parked) = self.parked_entities.get(&chunk) {
+            list.extend(parked.iter().cloned());
+        }
+        Some((list, written))
     }
 
     /// The first difference between the records as written and a full cut now, in what
