@@ -973,6 +973,16 @@ pub(super) fn mount(w: &mut PluginWorld<'_>, passenger: u128, vehicle: u128) -> 
     }
 }
 
+/// `Entity.discard`: its passengers get off as off a removed vehicle, then it goes; players
+/// cannot be removed.
+pub(super) fn remove(w: &mut PluginWorld<'_>, entity: u128) -> Result<()> {
+    let id = any_entity(w.0.entities(), entity)?;
+    let dimension = w.0.dimension().to_owned();
+    let (w_level, w_frame) = w.0.level_and_frame();
+    soulshale_command_exec::eject_removed(w_level, w_frame, &dimension, id);
+    super::entity_ops::remove_entity(w.0.entities_mut(), entity)
+}
+
 /// `/ride <passenger> dismount`: `NOT_FOUND` when it rides nothing.
 pub(super) fn dismount(w: &mut PluginWorld<'_>, passenger: u128) -> Result<()> {
     let entities = w.0.entities();

@@ -614,8 +614,13 @@ fn dismount_from(
         p.connection.sink.send(&packet);
     }
     crate::decoration::cushion::passenger_left(ents, env, vehicle);
-    let alive = ents.store.contains(passenger);
-    if alive && let Some(target) = dismount_vehicle(ents, env, vehicle, passenger, removed) {
+    // `LivingEntity.stopRiding`: only living passengers are placed (`dismountVehicle`); the
+    // others stay where they are.
+    let living = ents
+        .store
+        .get(passenger)
+        .is_some_and(|e| e.kind().is_living());
+    if living && let Some(target) = dismount_vehicle(ents, env, vehicle, passenger, removed) {
         dismount_to(ents, env.hooks, env.hook_world.level, passenger, target);
     }
     Some(vehicle)
