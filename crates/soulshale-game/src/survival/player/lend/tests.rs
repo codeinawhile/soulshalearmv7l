@@ -80,13 +80,13 @@ impl GameHooks for Witness {
 
     fn player_death(
         &self,
-        world: HookWorld<'_>,
+        world: crate::hooks::DamageWorld<'_>,
         player: u128,
         _damage_type: &str,
         _killer: Option<u128>,
         _death: &mut Death,
     ) {
-        self.read(world, EventKind::PlayerDeath, player);
+        self.read(world.read(), EventKind::PlayerDeath, player);
     }
 }
 
@@ -336,4 +336,82 @@ fn weapon_durability_events_read_the_attacker() {
             "{kind:?} without the attacker: {seen:?}"
         );
     }
+}
+
+/// Paper's `setKiller` in `PlayerDeathEvent`: the rest of the death (`ENTITY_KILLED_BY`, the
+/// killer's `awardKillScore` and advancements, the wither rose) credits the player a handler
+/// sets, as the site lends its world to the death event.
+#[test]
+fn death_event_killer_gives_the_kill_credit() {
+    use crate::hooks::DamageWorld;
+    use crate::survival::Effect;
+
+    struct SetKiller {
+        killer: u128,
+    }
+    impl GameHooks for SetKiller {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::PlayerDeath
+        }
+
+        fn player_death(
+            &self,
+            world: DamageWorld<'_>,
+            player: u128,
+            _damage_type: &str,
+            _killer: Option<u128>,
+            _death: &mut Death,
+        ) {
+            let ents = match world {
+                DamageWorld::Level(level) => &mut *level.entities,
+                DamageWorld::Split(_, ents) => ents,
+                DamageWorld::Read(_) => panic!("the death event lends no world"),
+            };
+            let killer = ents.player_by_uuid(self.killer).expect("killer");
+            let victim = ents.player_by_uuid(player).expect("victim");
+            let s = &mut ents.player_mut(victim).expect("victim data").survival;
+            s.last_hurt_by_player = Some((Some(killer), 100));
+            s.last_hurt_by_player_uuid = self.killer;
+        }
+    }
+
+    let mut level = crate::level::tests::flat_level();
+    let id = crate::block::spawner_tests::add_player(&mut level, AT, GameMode::Survival);
+    let ids = Arc::clone(level.network_ids_arc());
+    let other = level.entities.spawn_player(
+        &ids,
+        0x2222,
+        AT + Vec3::new(3.0, 0.0, 0.0),
+        soulshale_world::entity::Rotation::default(),
+        crate::player::PlayerData::placeholder(),
+    );
+    let zombie_at = AT + Vec3::new(1.0, 0.0, 0.0);
+    let zombie = crate::mob::spawn::add_mob(
+        &mut level,
+        MobData::new(Kind::Zombie, 1),
+        zombie_at,
+        0.0,
+        SpawnReason::Natural,
+    );
+    if let Some(p) = level.entities.player_mut(id) {
+        p.connection.movement.mark_client_loaded();
+    }
+    level.set_hooks(Arc::new(SetKiller { killer: 0x2222 }));
+    let mut credit = None;
+    crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+        env.types = types();
+        let hit = DamageSource {
+            cause: Some(zombie),
+            direct: Some(zombie),
+            position: Some(zombie_at),
+            cause_is_mob: true,
+            ..DamageSource::of(env.types.mob_attack)
+        };
+        crate::mob::combat::hurt(level, ents, env, cx, id, hit, 1000.0);
+        credit = env.out.iter().find_map(|e| match e {
+            Effect::Died { victim, killer, .. } if *victim == id => Some(*killer),
+            _ => None,
+        });
+    });
+    assert_eq!(credit, Some(Some(other)), "the zombie kept the credit");
 }

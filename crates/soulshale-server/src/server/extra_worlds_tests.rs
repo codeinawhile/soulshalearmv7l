@@ -1327,13 +1327,13 @@ fn damage_and_death_read_live_player_distances() {
 
         fn player_death(
             &self,
-            world: HookWorld<'_>,
+            world: soulshale_game::hooks::DamageWorld<'_>,
             player: u128,
             _: &str,
             _: Option<u128>,
             _: &mut Death,
         ) {
-            self.read(world, player, EventKind::PlayerDeath);
+            self.read(world.read(), player, EventKind::PlayerDeath);
         }
     }
 

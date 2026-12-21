@@ -171,7 +171,7 @@ pub fn with_player<R>(
 
 /// Runs `f` with the whole world while the ticking player's store and data are back in it
 /// ([`with_player`]); `None` for `f` when nothing is lent.
-pub(super) fn lend_world<R>(
+pub(crate) fn lend_world<R>(
     env: &mut Env<'_>,
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,

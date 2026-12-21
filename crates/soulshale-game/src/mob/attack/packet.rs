@@ -140,9 +140,11 @@ impl PacketAttack {
                                 p.survival.blocked_by_item = None;
                                 break (taken, p.survival.is_dead_or_dying());
                             }
-                            let types = env.types;
-                            player::event_world(env, e, p, |hooks, world| {
-                                hurt.ask(hooks, types, DamageWorld::Read(world));
+                            // The world lent as in the player's own hurt: the death event's
+                            // `setKiller` gives the kill credit.
+                            let (hooks, types, world) = (env.hooks, env.types, env.hook_world);
+                            player::lend_event_world(env, e, p, |lent| {
+                                hurt.ask(hooks, types, lent.unwrap_or(DamageWorld::Read(world)));
                             });
                         }
                     },

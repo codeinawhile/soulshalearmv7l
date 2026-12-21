@@ -148,3 +148,197 @@ fn interact_listeners_forget_a_memory_of_the_clicked_villager() {
     }
     assert!(!has_home(&level));
 }
+
+/// Loads a mob of `kind` with `uuid` at the level's floor.
+fn load_mob(level: &mut soulshale_game::level::Level, kind: &str, uuid: u128) {
+    let data = parse_snbt(&format!(r#"{{id:"{kind}",Pos:[0.5d,-59.0d,0.5d]}}"#))
+        .expect("mob")
+        .with("UUID", Tag::uuid(uuid));
+    assert!(level.load_entity(data));
+}
+
+/// Writes of a mob's own state that need more than a number (an allay's jukebox, a vex's
+/// owner, a slime's wandering) apply at once in an event that lends the entities, as on Paper.
+#[test]
+fn interact_listeners_set_mob_states_of_each_group() {
+    use soulshale_abi::entities::prop;
+    use soulshale_abi::value_tag;
+
+    let mut level = crate::test_level::flat_level();
+    load_mob(&mut level, names::entity_type::ALLAY, 21);
+    load_mob(&mut level, names::entity_type::VEX, 22);
+    load_mob(&mut level, names::entity_type::PIG, 23);
+    load_mob(&mut level, names::entity_type::SLIME, 24);
+    let stacks = crate::items::Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.lent_entities = Some(&mut level.entities);
+    let jukebox = super::entity_gaps::block(soulshale_base::BlockPos::new(3, -60, 4));
+    let owner = super::entity_gaps::uuid(23);
+    let wander = super::entity_gaps::flag(true);
+    for (entity, p, value) in [
+        (21, prop::ALLAY_JUKEBOX, &jukebox),
+        (22, prop::VEX_OWNER, &owner),
+        (24, prop::CUBE_WANDER, &wander),
+    ] {
+        view.set(Uuid::from_u128(entity), p, value)
+            .unwrap_or_else(|e| panic!("property {p}: {e:?}"));
+    }
+    let read = |p: u32, entity: u128| {
+        super::entity_gaps::get(&view, entity, p)
+            .or_else(|| super::mob_state_props::get(&view, entity, p))
+            .or_else(|| super::mob_more_props::get(&view, entity, p))
+            .expect("a property of the groups")
+            .expect("readable")
+    };
+    let pos = read(prop::ALLAY_JUKEBOX, 21);
+    assert_eq!((pos.tag, pos.v.x, pos.v.z), (value_tag::VEC3, 3.0, 4.0));
+    assert_eq!(read(prop::VEX_OWNER, 22).uuid.to_u128(), 23);
+    assert_eq!(read(prop::CUBE_WANDER, 24).i, 1);
+}
+
+/// The player whose own action the event is (a `PlayerInteractEntityEvent` of its packets),
+/// with its data out of the level: `setKiller` on it waits for the world's next apply point
+/// (`WRONG_OWNER` queues it) instead of being refused, then applies once.
+#[test]
+fn acting_player_sets_its_killer_at_the_next_apply_point() {
+    use soulshale_abi::entities::prop;
+    use soulshale_game::hooks::{DamageWorld, LentPlay, Place};
+    use soulshale_game::inventory::PlayerInventory;
+    use soulshale_game::level::Level;
+    use soulshale_game::player::PlayerData;
+    use soulshale_game::survival::Survival;
+    use soulshale_plugin_host::api::write_behind::WriteBehind;
+    use soulshale_world::entity::Rotation;
+
+    struct Acting<'l, 'p> {
+        level: &'l mut Level,
+        uuid: u128,
+        inventory: &'p mut PlayerInventory,
+        survival: &'p mut Survival,
+    }
+    impl LentPlay for Acting<'_, '_> {
+        fn world(&self) -> HookWorld<'_> {
+            HookWorld {
+                level: Some(&*self.level),
+                ..HookWorld::NONE
+            }
+            .with_player(self.uuid, self.inventory)
+        }
+        fn level_mut(&mut self) -> Option<&mut Level> {
+            Some(self.level)
+        }
+        fn inventory_mut(&mut self) -> &mut PlayerInventory {
+            self.inventory
+        }
+        fn level_and_inventory(&mut self) -> Option<(&mut Level, &mut PlayerInventory)> {
+            Some((self.level, self.inventory))
+        }
+        fn survival_mut(&mut self) -> Option<&mut Survival> {
+            Some(self.survival)
+        }
+        fn entities_and_survival(
+            &mut self,
+        ) -> Option<(&soulshale_game::entities::Entities, &mut Survival)> {
+            Some((&self.level.entities, self.survival))
+        }
+        fn teleport(&mut self, _: Place) -> bool {
+            false
+        }
+        fn discover(&mut self, _: &str, _: bool) -> Option<bool> {
+            None
+        }
+        fn known_recipes(&self, _: &mut dyn FnMut(&str)) {}
+        fn break_block(&mut self, _: soulshale_base::BlockPos) -> bool {
+            false
+        }
+    }
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let mut spawn = |uuid| {
+        level.entities.spawn_player(
+            &ids,
+            uuid,
+            soulshale_base::Vec3::ZERO,
+            Rotation::default(),
+            PlayerData::placeholder(),
+        )
+    };
+    let me = spawn(1);
+    spawn(2);
+    let stacks = crate::items::Stacks::default();
+    let behind = WriteBehind::new(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        false,
+    )));
+    let killer = || super::entity_gaps::uuid(2);
+    {
+        let row = level.entities.player_row(me).expect("row");
+        let mut players = level.entities.lend_players();
+        let data = players.get_mut(row).expect("player");
+        let mut acting = Acting {
+            level: &mut level,
+            uuid: 1,
+            inventory: &mut data.inventory,
+            survival: &mut data.survival,
+        };
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.play = Some(&mut acting);
+        assert_eq!(
+            view.set(Uuid::from_u128(1), prop::KILLER, &killer())
+                .map_err(|e| e.code),
+            Err(soulshale_abi::status::WRONG_OWNER)
+        );
+        // What the host does with it: the write waits in the world's queue.
+        behind.push(
+            Subject::Entity(Uuid::from_u128(1)),
+            None,
+            Vec::new(),
+            Box::new(move |w| EntitiesWrite::set(w, Uuid::from_u128(1), prop::KILLER, &killer())),
+        );
+        let level = acting.level;
+        level.entities.restore_players(players);
+    }
+    // The apply point lends the whole level again.
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Level(&mut level));
+    behind.apply(&mut view, false, None);
+    assert!(!behind.is_pending());
+    let survival = &level.entities.player(me).expect("player").survival;
+    assert_eq!(survival.last_hurt_by_player_uuid, 2);
+    assert!(survival.last_hurt_by_player.is_some());
+}
+
+/// `PlayerDeathEvent` lends the world as the damage event does: one handler's `setKiller`
+/// applies at once, and every later handler of the event reads the new killer.
+#[test]
+fn death_handlers_read_the_killer_another_set() {
+    use soulshale_abi::entities::prop;
+    use soulshale_game::hooks::DamageWorld;
+    use soulshale_game::player::PlayerData;
+    use soulshale_world::entity::Rotation;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    for uuid in [1, 2] {
+        level.entities.spawn_player(
+            &ids,
+            uuid,
+            soulshale_base::Vec3::ZERO,
+            Rotation::default(),
+            PlayerData::placeholder(),
+        );
+    }
+    let stacks = crate::items::Stacks::default();
+    let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+    view.damage = Some(DamageWorld::Split(None, &mut *level.entities));
+    view.set(
+        Uuid::from_u128(1),
+        prop::KILLER,
+        &super::entity_gaps::uuid(2),
+    )
+    .expect("set the killer");
+    let seen = super::entity_gaps::get(&view, 1, prop::KILLER)
+        .expect("a property of the group")
+        .expect("readable");
+    assert_eq!(seen.uuid.to_u128(), 2);
+}
