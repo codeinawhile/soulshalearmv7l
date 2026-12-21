@@ -185,6 +185,10 @@ flowchart TD
     wait serves A.
   - An owner waits for a generation job, and the job's plugin generator reads that world: the
     join serves the job.
+  - An owner runs plugin code at a safe point (a command, a scheduled task, a plugin's
+    enable or disable) that blocks on the plugin's own threads, which wait for that world (a
+    Java plugin's `awaitTermination` while its threads read players): the world is open (see
+    *Open worlds* below), so those threads take it themselves.
 - **Order of a cross-world write.** In the `vanilla` profile the dimensions tick one after
   another on the server thread. The other worlds are not ticking then, so H lends them at once
   and the result is exactly Paper's. With `parallel-dimensions` (balanced, performance), the
@@ -231,6 +235,18 @@ flowchart TD
   a warning; a joining player's world publishes them as it spawns the player, before the join
   sends its tree. A part of a parallel tick phase never
   asks for its own world (debug assertion, refused in release).
+- **Open worlds.** Plugin code can block on what other threads do (a Java plugin waiting for
+  its own threads to end), and such a wait never serves. So a callback at a safe point of
+  the worlds its thread holds (a command, a scheduled task, a plugin's enable or disable, not
+  an event inside a step) runs with them open (`Slot::open`, `away`): while the plugin runs
+  its own code outside host calls, a thread that waits for one of them takes it itself for its
+  call, reads and writes as through H. Every host call of the holder takes the worlds back
+  first (`back`, in the host gate's context check), waiting for a call that uses one, and
+  opens them again when it returns; one atomic per host call, only on a thread with open
+  worlds. A callback inside a host call, a hold or a step opens nothing. A host call that
+  loads or unloads a world takes the open worlds off for the rest of the callback
+  (`withdraw`), since that may move them. The other worlds a console command reaches as
+  idle peers are not opened.
 - **Lock holders help.** An owner that waits for a plugin's lock while the lock's holder waits
   for it (directly or through other threads' waits) and cannot serve the holder does not decline
   the holder's call (reason `lock_holder`, left for waits without help). It hands its own call

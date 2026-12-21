@@ -229,6 +229,14 @@ pub trait GlobalWorlds {
     fn hold(&mut self, f: &mut dyn FnMut()) {
         f();
     }
+
+    /// Runs `f`, a callback of the global owner at a safe point (a scheduled task, a plugin's
+    /// enable or disable), with the worlds lent to this thread open: while the plugin runs its
+    /// own code outside host calls, a thread that waits for one of them takes it for its call
+    /// ([`soulshale_handover::Slot::open`]).
+    fn open(&mut self, f: &mut dyn FnMut()) {
+        f();
+    }
 }
 
 /// No worlds: a host without a game (tests, tools).
@@ -1075,8 +1083,10 @@ impl PluginHost {
             // callback's context (on the stack) at its address.
             let mut ctx = Box::new(context::CallCtx::lifecycle(worlds, &plugin));
             let result = plugin.call("enable", || {
-                // SAFETY: validated entry; the context lives for the call.
-                unsafe { (plugin.info.enable)(ctx.as_raw()) }
+                context::open_call(&mut ctx, |raw| {
+                    // SAFETY: validated entry; the context lives for the call.
+                    unsafe { (plugin.info.enable)(raw) }
+                })
             });
             if result == status::OK {
                 log::info!(
@@ -1123,8 +1133,10 @@ impl PluginHost {
             let mut ctx = context::CallCtx::lifecycle(worlds, plugin);
             log::info!("Disabling plugin {}", plugin.id());
             plugin.call("disable", || {
-                // SAFETY: validated entry; the context lives for the call.
-                unsafe { (plugin.info.disable)(ctx.as_raw()) }
+                context::open_call(&mut ctx, |raw| {
+                    // SAFETY: validated entry; the context lives for the call.
+                    unsafe { (plugin.info.disable)(raw) }
+                })
             });
             plugin.enabled.store(false, Ordering::Release);
             hang_report::remove_plugin(plugin.abi_id);

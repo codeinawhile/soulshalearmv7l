@@ -187,6 +187,13 @@ impl Handover for Server {
         }
     }
 
+    fn open(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
+        match self.slots.iter().find(|(i, _)| *i == world.handle().index) {
+            Some((_, slot)) => slot.open(world, false, f),
+            None => f(),
+        }
+    }
+
     fn published(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
         if matches!(*subject, Subject::World(w) if w.index == OTHER.index) {
             self.published.fetch_add(1, Ordering::Relaxed);
@@ -1245,4 +1252,74 @@ fn a_read_answered_by_what_the_world_publishes_asks_no_owner() {
     assert!(server.asked.lock().expect("asked").is_empty());
     let _ = super::read_published_first(&mut ctx, &world, |w| Err(w.missing_write()));
     assert_eq!(*server.asked.lock().expect("asked"), [(OTHER.index, false)]);
+}
+
+/// Runs `callback` as a command of world [`OTHER`] (its own thread's) whose plugin code waits
+/// for its own thread to end, as a Java plugin's `awaitTermination` does: the thread reads a
+/// player of that world. `nested`: the command runs inside a host call (no safe point). Whether
+/// the thread's read ended within `limit`.
+fn command_waiting_for_its_thread(nested: bool, limit: std::time::Duration) -> bool {
+    let mut server = Server::default();
+    server.slots.push((OTHER.index, Slot::new("other")));
+    let (_host, plugin, server) = host_with(server);
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let mut world = Turn {
+        handle: OTHER,
+        whole: true,
+        behind: &behind,
+    };
+    let done = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let (plugin, done) = (Arc::clone(&plugin), Arc::clone(&done));
+        move || {
+            let mut ctx = CallCtx::thread(&plugin);
+            let read = read_on_owner(&mut ctx, &player_in(OTHER.index), |_| Ok(()));
+            done.store(true, Ordering::Release);
+            read
+        }
+    };
+    let mut thread = None;
+    let mut ended = false;
+    {
+        let _inside = nested.then(|| crate::context::Calling::new(plugin.abi_id, 0));
+        let mut ctx = CallCtx::new(Some(&mut world), &plugin);
+        crate::context::open_call(&mut ctx, |_| {
+            thread = Some(std::thread::spawn(reader));
+            let start = std::time::Instant::now();
+            while !done.load(Ordering::Acquire) && start.elapsed() < limit {
+                std::thread::yield_now();
+            }
+            ended = done.load(Ordering::Acquire);
+            status::OK
+        });
+    }
+    // Then the world's owner reaches its next safe point.
+    while !done.load(Ordering::Acquire) {
+        server.slot(OTHER).serve(&mut world, true);
+        std::thread::yield_now();
+    }
+    let read = thread.map(|t| t.join().expect("reader"));
+    assert!(matches!(read, Some(Ok(()))), "{read:?}");
+    ended
+}
+
+/// A command whose plugin code waits for its own thread, which reads a player of the
+/// command's world (TAB's `/tab reload` shutting down its threads): the thread takes the open
+/// world and ends, so the command goes on, as on Paper.
+#[test]
+fn a_command_waiting_for_its_plugin_thread_lends_its_world_to_it() {
+    assert!(command_waiting_for_its_thread(
+        false,
+        std::time::Duration::from_secs(20)
+    ));
+}
+
+/// A callback inside a host call (an event the call fires) is no safe point of its world:
+/// nobody takes the world while its plugin code runs; the owner serves the read after it.
+#[test]
+fn a_callback_inside_a_host_call_does_not_open_its_world() {
+    assert!(!command_waiting_for_its_thread(
+        true,
+        std::time::Duration::from_millis(200)
+    ));
 }

@@ -322,6 +322,8 @@ impl LentWorlds<'_> {
             self.save_checked(handle, true, true)?;
             self.removable(handle, false)?;
         }
+        // The world goes: the worlds this callback opened are its alone from now on.
+        soulshale_handover::withdraw();
         let (world, thread) = match &mut self.server.worlds {
             Worlds::Sequential(worlds) => {
                 let world = worlds

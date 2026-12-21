@@ -64,6 +64,13 @@ pub trait Handover: Send + Sync {
     /// world, a plugin's lock) lend it to the threads that wait for it, so no wait cycle can
     /// form.
     fn hold(&self, world: &mut dyn api::World, f: &mut dyn FnMut());
+    /// Runs `f`, a callback at a safe point of `world` (a command, a scheduled task), with
+    /// `world` open: while the plugin runs its own code in it outside host calls, a thread
+    /// that waits for the world takes it for its call
+    /// ([`soulshale_handover::Slot::open`]).
+    fn open(&self, _world: &mut dyn api::World, f: &mut dyn FnMut()) {
+        f();
+    }
     /// Runs `visitor` with what the world of `subject` publishes for every thread (its spawn),
     /// read-only: the answer of a read whose owner cannot lend the world now, as Paper reads
     /// that data from any thread. Nothing runs when the server keeps nothing of `subject`.

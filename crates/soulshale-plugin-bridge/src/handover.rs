@@ -83,6 +83,15 @@ impl Handover for Services {
         }
     }
 
+    fn open(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
+        match self.slot(world.handle().index) {
+            // A callback's view, as in `hold`: calls that need the whole world wait for the
+            // owner's next point that has it.
+            Some(slot) => slot.handover.open(world, false, f),
+            None => f(),
+        }
+    }
+
     fn published(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
         let Subject::World(world) = *subject else {
             return;

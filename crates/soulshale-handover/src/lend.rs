@@ -59,6 +59,28 @@
 //!    never overlap and every write of one happens before the other's next access. Frames
 //!    busy for B (a call of B up its stack uses them) stay with B.
 //!
+//! # Open worlds
+//!
+//! A thread that holds worlds at a safe point (a command, a scheduled task, a plugin's enable
+//! or disable) and runs plugin code with them may block in that code on what the world's
+//! callers do (a Java plugin waiting for its own threads to end), where it serves nothing. It
+//! opens them for that code ([`Slot::open`], [`away`]); a thread that waits for one of them
+//! takes it itself for one call while the holder runs plugin code outside host calls, and the
+//! holder takes them back at each host call ([`back`]) and when the code ends:
+//!
+//! 6. **The holder keeps the borrow alive and does not use it while it is open.** [`Slot::open`]
+//!    moves the `&mut` world into a local as a hold does (point 1) and publishes the local's
+//!    address in the slot's state under its mutex; it takes the entry off again (under the
+//!    mutex) before the local ends, after the gate is shut. The holder's gate is AWAY only
+//!    while the holder runs plugin code that reaches the world only through host calls, and
+//!    every host call shuts it first (CAS AWAY → SHUT, Acquire) and opens it again when it
+//!    returns (Release). A taker reads the address under the slot's mutex and uses it only
+//!    after its CAS AWAY → TAKEN (Acquire) under that mutex, until its Release store of AWAY;
+//!    the holder neither shuts the gate nor takes the entry off while it is TAKEN. So holder
+//!    and taker never use the world at the same time, and every write of one happens before
+//!    the other's next access. A world held mid-step is never opened: only the server's safe
+//!    points call [`Slot::open`], and it does nothing inside a hold or a host call.
+//!
 //! The protocol is model-checked with loom (`RUSTFLAGS="--cfg loom" cargo test -p
 //! soulshale-handover --release`) and the thread tests run under Miri.
 
@@ -71,6 +93,12 @@ use crate::sync::{
     Arc, AtomicBool, AtomicPtr, AtomicU8, AtomicU64, Duration, Mutex, Ordering, lock, now,
 };
 use crate::{IDLE_LEASE, Lend, Refused, Wait};
+
+#[path = "open.rs"]
+mod open;
+
+pub use open::{Back, away, back, withdraw};
+use open::{Gate, OpenWorld};
 
 /// The state of a world's slot shared by its owner and its callers.
 #[derive(Debug)]
@@ -93,6 +121,8 @@ struct State {
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     /// Raised by every request: the flag the owner's safe points check ([`Slot::raise`]).
     flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The scopes that opened the world ([`Slot::open`]), innermost last.
+    open: Vec<OpenWorld>,
     closed: bool,
 }
 
@@ -176,6 +206,8 @@ const DECLINED_LOAD: u8 = 4;
 /// The owner waits for the caller through a chain of waits and cannot lend what it needs
 /// ([`Refused::Cycle`]).
 const DECLINED_CYCLE: u8 = 5;
+/// Not a phase the owner sets: the caller took a world its holder opened ([`Slot::open`]).
+const TOOK: u8 = 6;
 
 /// [`Request::lease`], low bits: the caller is inside a call on the world.
 const IN_CALL: u64 = 0;
@@ -340,6 +372,16 @@ struct Local {
     job: Cell<u64>,
     /// Whether this thread runs a part of a parallel tick phase ([`as_part`]).
     part: Cell<bool>,
+    /// The gate of the worlds this thread opens ([`Slot::open`]), made at the first.
+    gate: RefCell<Option<Arc<Gate>>>,
+    /// The slots of the worlds this thread has open now.
+    opened: RefCell<Vec<Arc<Core>>>,
+    /// Whether this thread runs plugin code with its worlds open ([`away`]).
+    away: Cell<bool>,
+    /// How many host calls this thread is in ([`back`]).
+    back: Cell<u32>,
+    /// The slots of the open worlds of other threads this thread uses now ([`Slot::call`]).
+    took: RefCell<Vec<Arc<Core>>>,
 }
 
 impl Drop for Local {
@@ -762,6 +804,9 @@ impl<L: Lend> Slot<L> {
             // SAFETY: a frame of this slot this thread marked busy (module docs, point 2).
             return Ok(f(unsafe { world_of::<L>(frame.world) }, frame.whole));
         }
+        if local(|l| l.took.borrow().iter().any(|c| Arc::ptr_eq(c, &self.core))) == Some(true) {
+            return Err(Refused::Reentrant);
+        }
         if let Some(lease) = self.lease() {
             if whole && !lease.lent_whole.load(Ordering::Relaxed) {
                 lease.finish();
@@ -777,6 +822,9 @@ impl<L: Lend> Slot<L> {
         if local(|l| l.owned.borrow().iter().any(|c| Arc::ptr_eq(c, &self.core))) == Some(true) {
             return Err(Refused::Reentrant);
         }
+        if let Some(took) = self.take_open(whole, None) {
+            return Ok(took.run::<L, R>(f));
+        }
         loop {
             let request = self.request(whole);
             // In the wait chains before the owner sees the request: it looks whether the
@@ -789,13 +837,24 @@ impl<L: Lend> Slot<L> {
             );
             self.core.post(&request)?;
             let previous = local(|l| l.waiting.replace(Some(Arc::clone(&request)))).flatten();
+            let mut took = None;
             let phase = bell::wait_watched(watch, || match request.phase.load(Ordering::Acquire) {
-                WAITING => Check::Sleep(crate::REPORT_AFTER),
+                // A world its holder opened while it runs plugin code: taken at once.
+                WAITING => match self.take_open(whole, Some(&request)) {
+                    Some(t) => {
+                        took = Some(t);
+                        Check::Done(TOOK)
+                    }
+                    None => Check::Sleep(crate::REPORT_AFTER),
+                },
                 // Take the offer; a withdrawn one means asking again.
                 LENT => Check::Done(request.resume().map_or(WAITING, |()| LENT)),
                 phase => Check::Done(phase),
             });
             local(|l| l.waiting.replace(previous));
+            if let Some(took) = took {
+                return Ok(took.run::<L, R>(f));
+            }
             match phase {
                 LENT => {
                     local(|l| l.leases.borrow_mut().push(Arc::clone(&request)));
@@ -864,7 +923,9 @@ fn run<L: Lend, R>(lease: &Request, f: impl for<'x> FnOnce(&'x mut L::World<'x>,
     let world = lease.world.load(Ordering::Relaxed);
     let whole = lease.lent_whole.load(Ordering::Relaxed);
     // SAFETY: the lease is IN_CALL for this thread, entered with Acquire after the lender
-    // published the address (module docs, point 2); `L` is the slot's family (point 3).
+    // published the address (module docs, point 2), or the call took an open world, whose
+    // gate this thread holds TAKEN since its Acquire CAS (point 6); `L` is the slot's family
+    // (point 3).
     f(unsafe { world_of::<L>(world) }, whole)
 }
 
