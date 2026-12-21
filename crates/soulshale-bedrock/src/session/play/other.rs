@@ -53,6 +53,7 @@ impl Session {
             }
             ids::SET_ACTION_BAR_TEXT => {
                 if let Some(t) = text(&mut r) {
+                    self.server_action_bar();
                     self.send(id::SET_TITLE, &bp::set_title(4, &t, [0; 3]));
                 }
             }

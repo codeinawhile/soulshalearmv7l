@@ -385,7 +385,11 @@ impl Session {
                 self.try_stab();
             }
             self.java_send(&psb::Punch);
-            self.reset_attack_strength();
+            // The Java client's attack strength starts again on swings at nothing, not on
+            // mining swings (attacks reset it themselves).
+            if missed {
+                self.reset_attack_strength();
+            }
         }
         self.interacted = false;
     }
