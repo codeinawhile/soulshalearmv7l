@@ -447,6 +447,10 @@ impl ServerWorld {
             let level = self.server.world(*id).level_mut();
             level.set_defer_ticking(ordered);
         }
+        // The recorder holds back the stored entities until its chunks start ticking: a chunk
+        // waiting to tick holds back the status change that asks for them. What the start
+        // of ticking drops (post-processed leaf litter) takes the ids before them.
+        let mut ticking = !ordered;
         for _ in 0..SETTLE_LIMIT {
             if spec.snapshot.is_some() {
                 // A snapshot loads without game ticks (`ScenarioRecorder.settle`): its scheduled
@@ -454,8 +458,19 @@ impl ServerWorld {
                 for (id, _) in areas {
                     let level = self.server.world(*id).level_mut();
                     level.tick_chunk_runtime();
-                    level.load_pending_entities();
+                    if ticking {
+                        level.load_pending_entities();
+                    }
                     level.post_process();
+                }
+                if !ticking && self.chunks_loaded(areas) {
+                    // `ParityHooks.flushTicking`, then the entity loads, a level after another.
+                    for (id, _) in areas {
+                        let level = self.server.world(*id).level_mut();
+                        level.start_ticking_in_order();
+                        level.load_pending_entities();
+                    }
+                    ticking = true;
                 }
             } else {
                 self.server.step();
@@ -498,6 +513,18 @@ impl ServerWorld {
             return Err(format!("the scenario regions do not become ticking: {why}"));
         }
         Ok(())
+    }
+
+    /// Whether the chunks of `areas` are loaded and wait to tick (`ScenarioRecorder.chunksLoaded`
+    /// without the entities).
+    fn chunks_loaded(&self, areas: &[(WorldId, Vec<ChunkPos>)]) -> bool {
+        areas.iter().all(|(id, chunks)| {
+            let level = self.server.world_ref(*id).level();
+            chunks.iter().all(|&pos| {
+                level.chunks.visibility(pos) == Visibility::Ticking
+                    && level.chunks.is_ticking_chunk(pos)
+            })
+        })
     }
 
     /// The level random of every world (and with `rand_value` the LCG of random tick
