@@ -445,6 +445,7 @@ impl Server {
             spawn: saved_spawn.is_none().then(|| NewSpawn {
                 flat_height: world_gen.flat_spawn_height_of(key),
                 plugin_generator,
+                has_ceiling: crate::dimensions::facts_of(packs.as_deref(), kind).has_ceiling,
                 key: key.to_owned(),
                 level_data: level_data
                     .unwrap_or_else(|| soulshale_storage::level_dat::LevelData::new(&name)),
