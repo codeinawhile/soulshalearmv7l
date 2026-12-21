@@ -23,6 +23,16 @@ impl crate::world::ServerWorld {
         let id = self.id();
         let entities = &mut self.level_mut().entities;
         crate::commands::answer_suggestions(entities, &global.parts(), &**frame, id);
+        self.close_left(global, frame);
+    }
+
+    /// The players who left this world leave the player list (Paper's
+    /// `PlayerConnectionCloseEvent`), as [`Self::close_connections`] does.
+    pub(crate) fn close_left(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+    ) {
         for (uuid, reconfigured) in std::mem::take(&mut self.players.left) {
             crate::scoreboard::left(&global.parts(), uuid);
             crate::client_views::left(&**frame, uuid, reconfigured);

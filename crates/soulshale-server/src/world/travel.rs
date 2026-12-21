@@ -35,7 +35,8 @@ mod landing;
 mod placement;
 mod stop;
 use landing::respawn_dimension;
-use placement::{containing, valid_destination};
+use placement::containing;
+pub(crate) use placement::valid_destination;
 
 mod arrival;
 mod departure;

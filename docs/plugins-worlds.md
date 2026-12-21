@@ -120,6 +120,23 @@ Players are entities too: `ctx.player(uuid)` adds their movement state, statisti
 advancements, inventories and menus; `Player::new(uuid)` works from any thread for messages,
 titles, sounds, particles, kicks, transfers and moves to other worlds (`move_to`).
 
+### Players without a client
+
+`raw::fakeplayers::place` (`soulshale.fakeplayers` 1.0) joins a player that has no client, as
+bot plugins do with `PlayerList.placeNewPlayer` on Paper: a real player in every respect (saved
+data, join and quit events, tab list, player count, chunk loading and ticking, mobs and
+redstone see them) without the login checks. It is synchronous: when it returns `OK` the player
+is in its world. It needs every world, so call it from a global event (a command, chat) or a
+global task; elsewhere it returns `WRONG_OWNER`. It returns `DENIED` while a player with that
+id is online and `NOT_LOADED` if the spawn chunks cannot load. A later real login with the same
+id takes the normal duplicate path (the placed player leaves first).
+
+The player's input is client packets: `network::receive` handles them with the same checks as
+a real client's (movement, interactions, chat). The only thing the server answers on its own is
+a teleport confirmation, so a teleport of the server (or a plugin) lands at once.
+`raw::fakeplayers::remove` lets the player quit (saved, quit event, out of the tab list) and
+returns `NOT_FOUND` for players that were not placed this way.
+
 ## Loot and raids
 
 `raw::loot::roll` rolls a loot table of the loaded data packs in a world: a chest-like context

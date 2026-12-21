@@ -32,6 +32,7 @@ pub mod commands;
 pub mod data;
 pub mod entities;
 pub mod events;
+pub mod fakeplayers;
 pub mod hosting;
 pub mod inventories;
 pub mod items;

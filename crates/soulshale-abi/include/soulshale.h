@@ -383,6 +383,7 @@ typedef struct SoulGroupsListener SoulGroupsListener;
 typedef struct SoulProtectionQuery SoulProtectionQuery;
 typedef struct SoulProtectionSpec SoulProtectionSpec;
 typedef struct SoulServiceProvider SoulServiceProvider;
+typedef struct SoulFakePlayerSpec SoulFakePlayerSpec;
 typedef struct SoulLifecycle SoulLifecycle;
 typedef struct SoulData SoulData;
 typedef struct SoulEvents SoulEvents;
@@ -415,6 +416,7 @@ typedef struct SoulClient SoulClient;
 typedef struct SoulStructures SoulStructures;
 typedef struct SoulTrim SoulTrim;
 typedef struct SoulServices SoulServices;
+typedef struct SoulFakePlayers SoulFakePlayers;
 
 /**
  * Result of a call: `status::OK` or an error code of `status`.
@@ -12204,6 +12206,38 @@ struct SoulServiceProvider {
 };
 
 /**
+ * A player to place (`FakePlayers::place`).
+ */
+struct SoulFakePlayerSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The player's UUID; no player with it may be online.
+     */
+    SoulUuid id;
+    /**
+     * The player's name (1 to 16 characters).
+     */
+    SoulStr name;
+    /**
+     * The profile's properties (skin) as a JSON array of `name`, `value` and
+     * `signature`; empty for none.
+     */
+    SoulStr properties;
+    /**
+     * Where a player without saved data stands; one with saved data joins where it
+     * left, as on joining.
+     */
+    SoulLocation at;
+    /**
+     * The client's view distance in chunks; 0 for the server's.
+     */
+    int32_t view_distance;
+};
+
+/**
  * The plugin's folder, the other plugins and services.
  */
 /* Tier: core. */
@@ -15899,6 +15933,34 @@ struct SoulServices {
      * The providers of a contract (one of `contract`), the one that answers first.
      */
     SoulStatus (*providers)(SoulPluginId plugin, uint32_t contract, const SoulListSink_ServiceProvider *out);
+};
+
+/**
+ * Players a plugin places itself.
+ */
+/* Tier: common. */
+#define SOUL_FAKE_PLAYERS_NAME "soulshale.fakeplayers"
+#define SOUL_FAKE_PLAYERS_MAJOR 1
+#define SOUL_FAKE_PLAYERS_MINOR 0
+struct SoulFakePlayers {
+    uint32_t size;
+    uint16_t major;
+    uint16_t minor;
+    /**
+     * Places a player in its world at once, without the login checks (whitelist, bans,
+     * player limit), like `placeNewPlayer`: when the call returns it is online and in the
+     * world. `status::DENIED` when a player with its id is online,
+     * `status::NOT_LOADED` when its spawn chunks cannot be loaded,
+     * `status::WRONG_OWNER` outside a callback that holds every world (global tasks,
+     * the player command, chat and join events).
+     */
+    SoulStatus (*place)(SoulContext *ctx, const SoulFakePlayerSpec *spec);
+    /**
+     * Lets a placed player quit at once (`PlayerList.remove`): quit event, saved data,
+     * out of the player list. `status::NOT_FOUND` for a player this interface did not
+     * place or one no longer online.
+     */
+    SoulStatus (*remove)(SoulContext *ctx, SoulUuid player);
 };
 
 /**
