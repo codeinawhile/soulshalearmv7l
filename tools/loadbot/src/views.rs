@@ -20,7 +20,7 @@ use soulshale_protocol::packets::play::clientbound::{
     RemoveEntities, RemoveMobEffect, ResetScore, ServerLinks, SetBorderCenter, SetBorderLerpSize,
     SetBorderSize, SetBorderWarningDelay, SetBorderWarningDistance, SetDisplayObjective,
     SetEntityData, SetExperience, SetHealth, SetObjective, SetPlayerTeam, SetScore, StoreCookie,
-    TakeItemEntity, TeamAction, TeamParameters, UpdateMobEffect, info_action,
+    SwingAnimation, TakeItemEntity, TeamAction, TeamParameters, UpdateMobEffect, info_action,
 };
 use soulshale_protocol::packets::play::clientbound::{ObjectiveAction, ObjectiveParameters};
 use soulshale_protocol::text::Component;
@@ -437,6 +437,16 @@ impl ClientView {
             id::ANIMATE => {
                 let a = Animate::decode(r)?;
                 format!("animate {} action={}", self.who(a.entity_id), a.action)
+            }
+            id::SWING_ANIMATION => {
+                let a = SwingAnimation::decode(r)?;
+                format!(
+                    "swing {} hand={:?} kind={} duration={}",
+                    self.who(a.entity_id),
+                    a.hand,
+                    a.kind,
+                    a.duration
+                )
             }
             id::HURT_ANIMATION => {
                 let a = HurtAnimation::decode(r)?;
