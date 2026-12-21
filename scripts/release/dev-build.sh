@@ -7,7 +7,7 @@
 #
 #   scripts/release/dev-build.sh layer <layer clone> <layer rev> <server rev>
 #       The newest commit from <layer rev> back whose plugin ABI <server rev> offers (the rule
-#       of the builder's "Matching", tools/builder/src/fit.rs); fails when none of the last pins
+#       of the builder's "Matching", src/fit.rs of hthoene/soulshale-builder); fails when none of the last pins
 #       fits.
 #   scripts/release/dev-build.sh notes <server sha> <previous server sha or ""> <layer sha or ""> <signed>
 #       The release notes (Markdown) on stdout; the line "Version: <version>+mc<minecraft>" is

@@ -78,7 +78,3 @@ repository; they are downloaded when the tools are built or run.
   crates/soulshale-datagen.
 - cargo xtask parity coverage uses the JaCoCo agent and CLI (https://www.jacoco.org, Eclipse
   Public License 2.0), downloaded from Maven Central into target/vanilla/jacoco/.
-- tools/builder (the builder app) ships the Inter font (https://rsms.me/inter, Copyright (c)
-  2016 The Inter Project Authors, SIL Open Font License 1.1; tools/builder/assets/
-  Inter-LICENSE.txt) inside its binary; its Rust dependencies are listed in
-  tools/builder/Cargo.lock.

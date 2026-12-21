@@ -114,7 +114,7 @@ the plugins. The single Linux program loads plugins only together with it; it do
 own release on the first start with plugins.
 On the first start, accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
 
-To test a development version, the [Soulshale Builder](docs/builder.md), a small window app,
+To test a development version, the [Soulshale Builder](https://github.com/hthoene/soulshale-builder), a small window app,
 builds any branch or commit together with the matching Open Bukkit Layer; download it for your
 system from [soulshale.org/downloads](https://soulshale.org/downloads#builder). Ready-made
 [dev builds](https://soulshale.org/dev-builds) appear twice a day (00:00 and 12:00 Berlin time);
