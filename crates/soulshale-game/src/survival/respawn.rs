@@ -12,6 +12,7 @@ use crate::actions::{Game, MobActions, PortalActions};
 use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{Aabb, BlockPos, ChunkPos, Vec3};
 use soulshale_chunk::HeightmapKind;
+use soulshale_config::GameMode;
 use soulshale_data::block::property::CHARGES;
 use soulshale_data::block::{BlockState, ids};
 use soulshale_world::entity::Dimensions;
@@ -183,7 +184,8 @@ fn top_face_full(state: BlockState) -> bool {
 /// `PlayerSpawnFinder.getLevelRespawnPos`: the block above the highest full top face of the
 /// column, unless the column is under water or the top is a fluid.
 fn level_respawn_pos(level: &Level, x: i32, z: i32, spawn_height: i32) -> Option<BlockPos> {
-    let height = |kind| Game::height_at(level, kind, x, z);
+    // `ChunkAccess.getHeight`: the highest block of the heightmap, one below its first free one.
+    let height = |kind| Game::height_at(level, kind, x, z) - 1;
     let top = if level.spawner_env.env.has_ceiling {
         spawn_height
     } else {
@@ -252,17 +254,26 @@ fn fixup_spawn_height(level: &Level, spawn: BlockPos) -> Vec3 {
 const SEARCH_LOAD_CHUNKS: i32 = 2;
 
 /// `PlayerSpawnFinder.findSpawn(level, suggestion)` with the `respawn_radius` rule: a random
-/// free column within the radius (clamped to the world border), in adventure mode (the
-/// server's default game mode) or when none is free the suggestion on the ground.
+/// free column within the radius (clamped to the world border); with the server's default
+/// game mode (`default_mode`) spectator the suggestion as it is, adventure or when no column
+/// is free the suggestion on the ground.
 pub fn find_spawn(
     level: &mut Level,
     suggestion: BlockPos,
     respawn_radius: i32,
-    adventure: bool,
+    default_mode: Option<GameMode>,
 ) -> Vec3 {
     load_around(level, suggestion, 0);
-    if adventure {
-        return fixup_spawn_height(level, suggestion);
+    match default_mode {
+        Some(GameMode::Spectator) => {
+            return Vec3::new(
+                f64::from(suggestion.x) + 0.5,
+                f64::from(suggestion.y),
+                f64::from(suggestion.z) + 0.5,
+            );
+        }
+        Some(GameMode::Adventure) => return fixup_spawn_height(level, suggestion),
+        _ => {}
     }
     let mut radius = respawn_radius.max(0);
     let to_border = soulshale_base::math::floor(
@@ -311,4 +322,109 @@ pub fn find_spawn(
         }
     }
     fixup_spawn_height(level, suggestion)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soulshale_chunk::slots::{ChunkGenerator, ChunkStatus, FlatGenerator, Neighbours};
+
+    /// The flat world (grass at Y -61) with an oak canopy over columns 0..=2, 0..=2 two blocks
+    /// above the grass (`-60`, `-59` free, as under a tree at the world spawn), and column
+    /// 5, 5 topped by stone at 63 and a poppy at 64. It fills the heightmaps Vanilla keeps (the
+    /// test block facts know no motion blocking blocks).
+    struct CanopyGenerator(FlatGenerator);
+
+    impl ChunkGenerator for CanopyGenerator {
+        fn new_chunk(&self, pos: ChunkPos) -> soulshale_chunk::ProtoChunk {
+            let mut chunk = self.0.new_chunk(pos);
+            let first_free = |chunk: &mut soulshale_chunk::ProtoChunk, x: u32, z: u32, y: i32| {
+                for kind in [HeightmapKind::MotionBlocking, HeightmapKind::OceanFloor] {
+                    if let Some(map) = chunk.chunk.heightmaps_mut().get_mut(kind) {
+                        map.set(x, z, (y + 64).cast_unsigned());
+                    }
+                }
+            };
+            for x in 0..16 {
+                for z in 0..16 {
+                    first_free(&mut chunk, x, z, -60);
+                }
+            }
+            if pos != ChunkPos::new(0, 0) {
+                return chunk;
+            }
+            for x in 0..=2 {
+                for z in 0..=2 {
+                    for y in -58..=-57 {
+                        chunk
+                            .chunk
+                            .set_block(x, y, z, ids::OAK_LEAVES.default_state().0);
+                    }
+                    first_free(&mut chunk, x, z, -56);
+                }
+            }
+            chunk
+                .chunk
+                .set_block(5, 63, 5, ids::STONE.default_state().0);
+            chunk
+                .chunk
+                .set_block(5, 64, 5, ids::POPPY.default_state().0);
+            first_free(&mut chunk, 5, 5, 64);
+            chunk
+        }
+
+        fn generate(
+            &self,
+            status: ChunkStatus,
+            targets: &mut [soulshale_chunk::ProtoChunk],
+            n: &mut Neighbours<'_>,
+        ) {
+            self.0.generate(status, targets, n);
+        }
+    }
+
+    fn canopy_level() -> Level {
+        crate::level::tests::level_with(crate::block::Behaviours::vanilla(), |info| {
+            std::sync::Arc::new(CanopyGenerator(FlatGenerator::classic(info)))
+        })
+    }
+
+    /// `PlayerSpawnFinder`: a column's respawn position is above its highest full top face of
+    /// `MOTION_BLOCKING` (leaves count), so Vanilla puts the player on the canopy; only
+    /// adventure mode's `fixupSpawnHeight` keeps the free space under it, spectator mode the
+    /// suggestion as it is.
+    #[test]
+    fn spawn_under_a_canopy_lands_like_vanilla() {
+        let mut level = canopy_level();
+        let under = BlockPos::new(1, -60, 1);
+        let on_top = Vec3::new(1.5, -56.0, 1.5);
+        assert_eq!(find_spawn(&mut level, under, 0, None), on_top);
+        assert_eq!(
+            find_spawn(&mut level, under, 0, Some(GameMode::Survival)),
+            on_top
+        );
+        assert_eq!(
+            find_spawn(&mut level, under, 0, Some(GameMode::Adventure)),
+            Vec3::new(1.5, -60.0, 1.5)
+        );
+        let in_leaves = BlockPos::new(1, -58, 1);
+        assert_eq!(
+            find_spawn(&mut level, in_leaves, 0, Some(GameMode::Spectator)),
+            Vec3::new(1.5, -58.0, 1.5)
+        );
+    }
+
+    /// `getLevelRespawnPos` in a dimension with a ceiling compares `ChunkAccess.getHeight`
+    /// (the highest block, not the first free one) with the spawn height: a column whose
+    /// highest block is a flower at the spawn height above a lower floor has no position.
+    #[test]
+    fn ceiling_column_topped_at_spawn_height_has_no_position() {
+        let mut level = canopy_level();
+        level.spawner_env.env.has_ceiling = true;
+        assert_eq!(level_respawn_pos(&level, 5, 5, 64), None);
+        assert_eq!(
+            level_respawn_pos(&level, 8, 8, 64),
+            Some(BlockPos::new(8, -60, 8))
+        );
+    }
 }

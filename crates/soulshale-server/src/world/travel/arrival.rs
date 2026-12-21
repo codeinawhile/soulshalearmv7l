@@ -863,8 +863,7 @@ impl ServerWorld {
                     &mut self.level,
                     BlockPos::containing(spawn.x, spawn.y, spawn.z),
                     radius,
-                    crate::players::game_mode_by_id(global.world.level.default_game_type())
-                        == Some(GameMode::Adventure),
+                    crate::players::game_mode_by_id(global.world.level.default_game_type()),
                 );
                 Some(Landing {
                     pos,
