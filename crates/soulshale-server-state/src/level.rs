@@ -147,6 +147,23 @@ pub struct LevelState {
     pub level_writes: soulshale_storage::writer::WriteGroup,
 }
 
+/// Whether the world in `level_dir` has saved chunks or players: a file below one of their
+/// folders. A new world creates these folders empty before its level data is written.
+fn has_saved_progress(level_dir: &Path) -> bool {
+    fn has_files(dir: &Path) -> bool {
+        soulshale_platform::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => has_files(&e.path()),
+                Ok(_) => true,
+                Err(_) => false,
+            })
+        })
+    }
+    ["dimensions", "region", "players", "playerdata"]
+        .iter()
+        .any(|d| has_files(&level_dir.join(d)))
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -167,10 +184,7 @@ impl LevelState {
             })
             .unwrap_or_else(|| {
                 // An existing world without level data: say so, Vanilla stays silent (#713).
-                if ["dimensions", "region", "players", "playerdata"]
-                    .iter()
-                    .any(|d| level_dir.join(d).is_dir())
-                {
+                if has_saved_progress(level_dir) {
                     log::warn!(
                         "{} and level.dat_old are missing, but the world has saved chunks or \
                          players: starting with new level data (spawn point, time, weather and \
@@ -656,6 +670,21 @@ mod tests {
     use soulshale_game::survival::Rule;
 
     use super::*;
+
+    /// The empty folders of a new world are no saved progress: no warning about a missing
+    /// level.dat on a first start.
+    #[test]
+    fn empty_world_folders_are_no_saved_progress() {
+        let dir = std::env::temp_dir().join(format!("vl-new-level-{}", std::process::id()));
+        let _ = soulshale_platform::fs::remove_dir_all(&dir);
+        let region = dir.join("dimensions/minecraft/overworld/region");
+        soulshale_platform::fs::create_dir_all(&region).unwrap();
+        soulshale_platform::fs::create_dir_all(dir.join("players/data")).unwrap();
+        assert!(!has_saved_progress(&dir));
+        soulshale_platform::fs::write(region.join("r.0.0.vwr"), b"x").unwrap();
+        assert!(has_saved_progress(&dir));
+        let _ = soulshale_platform::fs::remove_dir_all(&dir);
+    }
 
     /// A Paper 26 world keeps its rules, weather and clocks in the overworld's folder (its
     /// world-wide files are stale): they are read from there and written back there too (#461).
