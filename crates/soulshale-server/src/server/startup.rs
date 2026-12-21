@@ -95,6 +95,10 @@ pub(super) fn prepare_levels(worlds: &mut [ServerWorld]) {
             log::info!("Loading the chunks of the saved chunk tickets: {pending} left");
             next_report += Duration::from_secs(5);
         }
+        // An owner's wait (the callers own the worlds): it declines the calls of the generators
+        // it waits for and lends what this thread holds. One per pause, so a long start reports
+        // no slow wait.
+        soulshale_handover::PollingWait::new(soulshale_handover::Wait::ChunkLoad).serve();
         soulshale_platform::thread::sleep(Duration::from_millis(5));
     }
     log::info!(
