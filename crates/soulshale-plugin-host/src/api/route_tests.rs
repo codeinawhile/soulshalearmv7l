@@ -575,7 +575,8 @@ impl Drop for Free<'_> {
 
 /// A plugin's call from a generation job (a structure event) reads a world whose owner waits
 /// for that job's chunk with the world in use: the owner declines it instead of both waiting
-/// for each other, and the read is answered from what the world published (its spawn).
+/// for each other, and the read is answered from what the world published (its spawn), without
+/// a warning; a read that cannot be answered there is refused and reported.
 #[test]
 fn a_generator_read_of_a_world_waiting_for_its_chunk_is_answered_from_what_it_published() {
     let mut server = Server::default();
@@ -593,20 +594,28 @@ fn a_generator_read_of_a_world_waiting_for_its_chunk_is_answered_from_what_it_pu
             });
         });
         owns.recv().expect("owned");
-        let read = soulshale_handover::as_generator(|| {
+        let (read, block) = soulshale_handover::as_generator(|| {
             let mut ctx = CallCtx::thread(&plugin);
-            read_on_owner(&mut ctx, &Subject::World(OTHER), |_| Ok(()))
+            let read = read_on_owner(&mut ctx, &Subject::World(OTHER), |_| Ok(()));
+            let reported = plugin.gate.generator.load(Ordering::Relaxed);
+            let block = Subject::Block(OTHER, BlockPos { x: 1, y: 2, z: 3 });
+            let block = read_on_owner(&mut ctx, &block, |_| Ok(())).map_err(|e| e.code);
+            (read.map(|()| reported), block)
         });
         loaded.store(true, Ordering::Release);
-        assert!(read.is_ok(), "{read:?}");
+        assert_eq!(
+            read.map_err(|e| e.code),
+            Ok(0),
+            "answered without a warning"
+        );
+        assert_eq!(block, Err(status::WRONG_OWNER));
     });
-    assert_eq!(server.published.load(Ordering::Relaxed), 1);
     assert_eq!(plugin.gate.generator.load(Ordering::Relaxed), 1);
 }
 
 /// A callback that wrote into a world (through a handover) reads it again while the owner
 /// waits for this plugin's lock: what the world publishes is updated by the writes themselves
-/// (its spawn), so it still answers the read.
+/// (its spawn), so it still answers the read, without a warning.
 #[test]
 fn a_read_after_a_write_into_a_world_waiting_for_the_lock_is_answered_from_what_it_published() {
     let mut server = Server::default();
@@ -632,7 +641,7 @@ fn a_read_after_a_write_into_a_world_waiting_for_the_lock_is_answered_from_what_
         assert!(read.is_ok(), "{read:?}");
     });
     assert_eq!(server.published.load(Ordering::Relaxed), 1);
-    assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 1);
+    assert_eq!(plugin.gate.lock_holder.load(Ordering::Relaxed), 0);
 }
 
 /// A write that waits in a world's queue and changes nothing when it applies.
@@ -1324,4 +1333,18 @@ fn a_callback_inside_a_host_call_does_not_open_its_world() {
         true,
         std::time::Duration::from_millis(200)
     ));
+}
+
+/// A refused call's warning waits for the host function it was made in and is logged with
+/// its name when that ends (the log guard's key names the call).
+#[test]
+fn a_refusal_is_reported_when_its_host_function_ends() {
+    use crate::api::generate::{LAST_ERROR, report_refusal, run};
+    report_refusal("plugin p: a call was refused".to_owned());
+    assert!(LAST_ERROR.with_borrow(|last| last.2.is_some()));
+    let code = run("worlds.chunk_state", || {
+        Err(crate::api::Error::code(status::WRONG_OWNER))
+    });
+    assert_eq!(code, status::WRONG_OWNER);
+    assert!(LAST_ERROR.with_borrow(|last| last.2.is_none()));
 }

@@ -323,12 +323,13 @@ fn or_published(
             // The owner is this thread, in a use it cannot lend (a permission check while it
             // sends a command tree, which Paper builds off its main thread): the player as its
             // world published it last.
-            let own = e.message == REENTRANT;
+            let why = refusal_of(&e);
+            let own = why == Some(Refused::Reentrant);
             last_tick(ctx, subject, f)
                 .or_else(|| published(ctx, subject, f, own))
                 .unwrap_or_else(|| {
-                    if own {
-                        refused(ctx.plugin, subject, Refused::Reentrant, true);
+                    if let Some(why) = why {
+                        report_refused(ctx.plugin, subject, why);
                     }
                     Err(e)
                 })
@@ -625,44 +626,69 @@ thread_local! {
 /// Why a read this thread's own world could not serve failed ([`refused`]).
 const REENTRANT: &str = "this thread holds the world in a use it cannot lend";
 
-/// The error of a call another world's owner did not serve, counted and reported at every
-/// power of two by reason (the plugin gets `WRONG_OWNER`, which Paper never answers there).
-/// A read (`write` false) this thread's own world cannot serve is reported only when the
-/// player's published values cannot answer it either ([`or_published`]).
+/// The reasons an owner refuses a call: (reason, what it means), by [`Refused`].
+const REASONS: [(Refused, &str, &str); 4] = [
+    (
+        Refused::LockHolder,
+        "lock_holder",
+        "its owner waits for this plugin's lock and has no view that can make the call",
+    ),
+    (
+        Refused::Generator,
+        "generator",
+        "its owner waits for a chunk this generator makes",
+    ),
+    (Refused::Reentrant, "reentrant", REENTRANT),
+    (
+        Refused::Cycle,
+        "cycle",
+        "its owner waits for this thread through other worlds and has no view that can \
+         make the call",
+    ),
+];
+
+/// The error of a call another world's owner did not serve (the plugin gets `WRONG_OWNER`,
+/// which Paper never answers there). A write is reported at once ([`report_refused`]); a read
+/// only when the player's last tick and what its world publishes cannot answer it either
+/// ([`or_published`]), as Paper answers it.
 fn refused(plugin: &Plugin, subject: &Subject, why: Refused, write: bool) -> Error {
-    if why == Refused::Reentrant && !write {
-        return Error::new(status::WRONG_OWNER, REENTRANT);
+    let Some(&(_, _, what)) = REASONS.iter().find(|r| r.0 == why) else {
+        return Error::code(status::NOT_FOUND);
+    };
+    if write {
+        report_refused(plugin, subject, why);
     }
+    Error::new(status::WRONG_OWNER, what)
+}
+
+/// The refusal a [`refused`] error names.
+fn refusal_of(error: &Error) -> Option<Refused> {
+    (error.code == status::WRONG_OWNER)
+        .then(|| REASONS.iter().find(|r| r.2 == error.message))
+        .flatten()
+        .map(|r| r.0)
+}
+
+/// Counts a refused call by reason and reports it at every power of two.
+fn report_refused(plugin: &Plugin, subject: &Subject, why: Refused) {
+    let Some(&(_, reason, what)) = REASONS.iter().find(|r| r.0 == why) else {
+        return;
+    };
     let counts = &plugin.gate;
-    let (count, reason, what) = match why {
-        Refused::Closed => return Error::code(status::NOT_FOUND),
-        Refused::LockHolder => (
-            &counts.lock_holder,
-            "lock_holder",
-            "its owner waits for this plugin's lock and has no view that can make the call",
-        ),
-        Refused::Generator => (
-            &counts.generator,
-            "generator",
-            "its owner waits for a chunk this generator makes",
-        ),
-        Refused::Reentrant => (&counts.reentrant, "reentrant", REENTRANT),
-        Refused::Cycle => (
-            &counts.cycle,
-            "cycle",
-            "its owner waits for this thread through other worlds and has no view that can \
-             make the call",
-        ),
+    let count = match why {
+        Refused::LockHolder => &counts.lock_holder,
+        Refused::Generator => &counts.generator,
+        Refused::Cycle => &counts.cycle,
+        Refused::Reentrant | Refused::Closed => &counts.reentrant,
     };
     let count = count.fetch_add(1, Ordering::Relaxed) + 1;
     if count.is_power_of_two() {
-        log::warn!(
+        super::generate::report_refusal(format!(
             "plugin {}: a call on {subject:?} was refused (reason={reason}, {count} so far for \
              this plugin and reason): {what}",
             plugin.id()
-        );
+        ));
     }
-    Error::new(status::WRONG_OWNER, what)
 }
 
 /// The world index a subject names; `None` for entities (they move) and [`Subject::Any`].
