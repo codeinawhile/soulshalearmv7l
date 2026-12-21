@@ -41,7 +41,8 @@ pub(super) const ENTITY_STAND_INS: &[(&str, &[&str])] = &[
 /// Spears show as the sword of their material, music discs as a music disc, harnesses as a
 /// saddle, spawn eggs as the egg of the entity's stand-in, the sulfur and cinnabar stone families
 /// as sandstone and red sandstone, plants as plants of the same shape, poplar as oak, wool and
-/// concrete slabs and stairs as those of a material of the closest colour, everything else as
+/// concrete slabs and stairs as those of a material of the closest colour, tuff as andesite and
+/// stone bricks, copper blocks as copper of the same oxidation, everything else as
 /// a block of the same shape and a close colour (spikes as pointed dripstone).
 pub(super) fn stand_ins(name: &str) -> Vec<String> {
     const EXACT: &[(&str, &[&str])] = &[
@@ -141,9 +142,21 @@ pub(super) fn stand_ins(name: &str) -> Vec<String> {
     copper_and_stones(path).unwrap_or_default()
 }
 
-/// The 26.4 ice and calcite families and the wool and concrete slabs and stairs.
+/// The tuff, 26.4 ice and calcite families and the wool and concrete slabs and stairs.
 fn families(path: &str) -> Option<Vec<String>> {
     let mc = |p: &str| format!("minecraft:{p}");
+    // Tuff slabs, stairs and walls as andesite ones, tuff bricks as stone bricks.
+    if path.contains("tuff") {
+        if let Some(shape) = ["_slab", "_stairs", "_wall"]
+            .into_iter()
+            .find(|s| path.ends_with(s))
+        {
+            return Some(vec![mc(&format!("andesite{shape}"))]);
+        }
+        if path.ends_with("tuff_bricks") {
+            return Some(vec![mc(&path.replace("tuff", "stone"))]);
+        }
+    }
     // The 26.4 ice and calcite families by shape: white and light blue where the older version
     // has such slabs and stairs.
     for (family, like, wall) in [
@@ -197,10 +210,14 @@ fn families(path: &str) -> Option<Vec<String>> {
     None
 }
 
-/// Copper blocks as the copper block of the same oxidation, the sulfur and cinnabar stone
+/// Copper blocks as copper of the same oxidation, the sulfur and cinnabar stone
 /// families as sandstone and red sandstone.
 fn copper_and_stones(path: &str) -> Option<Vec<String>> {
     let mc = |p: &str| format!("minecraft:{p}");
+    if path.ends_with("chiseled_copper") {
+        // The cut copper of the same oxidation.
+        return Some(vec![mc(&path.replace("chiseled", "cut")), mc("cut_copper")]);
+    }
     if let Some(prefix) = path.strip_suffix("copper_golem_statue") {
         // The copper block of the same oxidation.
         let block = match prefix {
