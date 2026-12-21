@@ -14245,7 +14245,7 @@ struct SoulWorlds {
 /* Tier: common. */
 #define SOUL_BLOCKS_NAME "soulshale.blocks"
 #define SOUL_BLOCKS_MAJOR 1
-#define SOUL_BLOCKS_MINOR 13
+#define SOUL_BLOCKS_MINOR 14
 struct SoulBlocks {
     uint32_t size;
     uint16_t major;
@@ -14461,6 +14461,12 @@ struct SoulBlocks {
      * a type or identity mismatch. A later physics change does not undo success.
      */
     SoulStatus (*update_state)(SoulContext *ctx, SoulWorldHandle world, SoulBlockPos pos, const SoulBlockUpdate *spec, SoulBool *out);
+    /**
+     * Since 1.14. The outline (selection) boxes of a state at `pos` without an entity
+     * (`getShape`, Bukkit's `Block.getBoundingBox`), relative to the block's corner: the
+     * random offset of flowers and other offset outlines at `pos` included.
+     */
+    SoulStatus (*state_outline)(SoulPluginId plugin, SoulBlockState state, SoulBlockPos pos, const SoulListSink_Aabb *out);
 };
 
 /**
