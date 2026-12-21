@@ -470,7 +470,8 @@ impl ServerWorld {
             }
         }
         // `sendPlayerPermissionLevel` of a respawn: the operator level and the command tree
-        // (a dimension change sent them before the player moved).
+        // (a dimension change sent them before the player moved). A tree [`defers_tree`]
+        // holds back goes out in the next tick only, so the player gets one tree.
         if keep_all.is_some()
             && let Some(source) = crate::commands::player_source(
                 &self.level.entities,
@@ -480,7 +481,16 @@ impl ServerWorld {
                 self.id,
             )
         {
-            crate::commands::send_permissions(&global.parts(), sink.as_ref(), network_id, &source);
+            if defers_tree(global) {
+                sink.send(&crate::commands::permission_event(network_id, source.level));
+            } else {
+                crate::commands::send_permissions(
+                    &global.parts(),
+                    sink.as_ref(),
+                    network_id,
+                    &source,
+                );
+            }
         }
         let anchor = self.respawn_anchor_sound(keep_all, id);
         let Some(player) = self.level.entities.player_mut(id) else {
