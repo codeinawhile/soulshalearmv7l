@@ -179,10 +179,14 @@ slot_check() {
     # A process working in the target directory while the check runs: a disk cleanup counts a
     # folder with one as busy and leaves it alone (it deleted the slots' target directories
     # under running checks, which then failed on missing dep-info files or rebuilt cold). It
-    # ends at the latest 5 s after this script.
+    # ends at the latest 5 s after this script, also when this script is left a zombie (here no
+    # process reaps orphans, and `kill -0` counts a zombie as alive), and holds neither the
+    # slot's lock (fd 9) nor the init lock (fd 8): it kept a dead check's slot busy for hours.
     mkdir -p "$target" || return 76
-    (cd "$target" && exec -a soulshale-check-busy bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 5; done' hold $$) \
-        </dev/null >/dev/null 2>&1 &
+    # shellcheck disable=SC2016
+    (cd "$target" && exec -a soulshale-check-busy bash -c \
+        'while ps -o stat= -p "$1" | grep -qv "^Z"; do sleep 5; done' hold $$) \
+        </dev/null >/dev/null 2>&1 8>&- 9>&- &
     git -C "$root/repo.git" fetch -q --no-tags "$src" "+HEAD:refs/slots/$i" || return 76
     merge_onto_dev "$root/repo.git" "$src" "$i" || return $?
     # A slot whose worktree entry in repo.git is gone (pruned, cleaned up) is made anew.
