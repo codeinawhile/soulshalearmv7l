@@ -879,6 +879,8 @@ pub struct Items {
     lore_component: Option<u16>,
     /// Bedrock item names by Bedrock item id (`item_registry`).
     names: rustc_hash::FxHashMap<i16, Box<str>>,
+    /// Bedrock items several Java items map to (told apart by the metadata: beds, banners).
+    shared: rustc_hash::FxHashSet<i16>,
     /// Bedrock id of the shield (its user data carries the blocking tick).
     shield: i16,
     /// Java tipped arrow, potion, splash potion and lingering potion: their metadata is the
@@ -984,6 +986,12 @@ impl Items {
             item("minecraft:lingering_potion"),
         ];
         let names = registry_names(registry);
+        let mut seen = rustc_hash::FxHashSet::default();
+        let shared = to_bedrock
+            .iter()
+            .filter(|&&(id, _)| id != 0 && !seen.insert(id))
+            .map(|&(id, _)| id)
+            .collect();
         let lodestone_compass = names
             .iter()
             .find(|(_, n)| &***n == "minecraft:lodestone_compass")
@@ -995,6 +1003,7 @@ impl Items {
             damage_component,
             lore_component,
             names,
+            shared,
             shield,
             potions,
             lodestone_compass,
@@ -1015,6 +1024,22 @@ impl Items {
         let (id, meta) = self.bedrock(java);
         (id != 0).then_some(())?;
         Some((self.names.get(&id)?, meta))
+    }
+
+    /// The Bedrock name and metadata a recipe ingredient of a Java item names: any metadata
+    /// (32767) unless several Java items share the Bedrock item. The mappings keep legacy
+    /// metadata of flattened items (birch planks 2) that Bedrock's own stacks of them, e.g.
+    /// from the creative inventory, do not have (0).
+    pub fn ingredient(&self, java: u16) -> Option<(&str, u16)> {
+        let (name, meta) = self.name(java)?;
+        let shared = self.shared.contains(&self.bedrock(java).0);
+        Some((name, if shared { meta } else { 32767 }))
+    }
+
+    /// Whether the Bedrock item registry has an item of this name.
+    #[cfg(test)]
+    pub fn knows(&self, name: &str) -> bool {
+        self.names.values().any(|n| &**n == name)
     }
 
     /// The Java stack (count 1) of a creative item network id, with the components of its

@@ -35,3 +35,10 @@ them per protocol). For a new Bedrock release add its palette version to the com
 `Palette` in `src/data.rs` and a `Version` in `src/version.rs`, plus a layout method there for
 each packet the release changed (compare the release's packet changes, e.g. in gophertunnel or
 CloudburstMC Protocol). Drop the oldest release the same way when Geyser drops it.
+
+The Bedrock item tags recipe ingredients name (`BEDROCK_TAGS` in `src/recipes.rs`) must have
+exactly the items the newest release gives them. Check them against a dump of that release's
+item tags (a JSON object of tag -> item names, dumped from the Bedrock Dedicated Server of
+that release):
+
+    python3 tools/bedrock-data/check_item_tags.py <item_tags.json>
