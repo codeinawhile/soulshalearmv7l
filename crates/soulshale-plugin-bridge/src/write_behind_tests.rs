@@ -518,3 +518,52 @@ fn fire_ticks_writes_lose_to_burning() {
     apply(&mut level, &stacks, &behind, None);
     assert_eq!(ticks(&level), 49);
 }
+
+/// An entity removed in an event is gone although the step moves it after that (a seat carried
+/// by a player who gets off a vehicle); a teleport queued in the same event loses to the move.
+#[test]
+fn removal_applies_after_the_step_moved_the_entity() {
+    use soulshale_plugin_host::api::write_behind::Queued;
+    let mut level = level_with(&[(PIG, names::entity_type::PIG), (9, names::entity_type::PIG)]);
+    let stacks = Stacks::default();
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let to = Location {
+        world: WORLD,
+        pos: velocity(-59.0),
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    let (removed, moved) = (Uuid::from_u128(PIG), Uuid::from_u128(9));
+    let writes: [(Uuid, Queued); 2] = [
+        (
+            removed,
+            (
+                Some(Take::Entity(removed)),
+                vec![(Aspect::Location(PIG), Seen::Removed)],
+                Box::new(move |w| EntitiesWrite::remove(w, removed)),
+            ),
+        ),
+        (
+            moved,
+            (
+                None,
+                vec![(Aspect::Location(9), Seen::Location(to))],
+                Box::new(move |_| panic!("the game's move wins")),
+            ),
+        ),
+    ];
+    for (entity, write) in writes {
+        let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+        behind
+            .queue(&view, Subject::Entity(entity), write)
+            .expect("queue");
+    }
+    for entity in [PIG, 9] {
+        let id = level.entities.store.by_uuid(entity).expect("pig");
+        let mut pig = level.entities.store.get_mut(id).expect("pig");
+        pig.set_pos(soulshale_base::Vec3::new(1.5, -59.0, 0.5));
+    }
+    apply(&mut level, &stacks, &behind, None);
+    assert!(level.entities.store.by_uuid(PIG).is_none());
+    assert!(level.entities.store.by_uuid(9).is_some());
+}

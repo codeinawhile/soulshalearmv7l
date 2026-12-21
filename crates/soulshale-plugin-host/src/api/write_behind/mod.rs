@@ -186,7 +186,11 @@ impl WriteBehind {
                 (now, now)
             };
             unchanged &= target.is_some() && now == target;
-            guard.push((aspect.clone(), base));
+            // An entity the game moves after its removal is gone all the same: only its take
+            // (another or no entity by then) stops a removal.
+            if !matches!(value, Seen::Removed) {
+                guard.push((aspect.clone(), base));
+            }
         }
         if unchanged {
             return Ok(());

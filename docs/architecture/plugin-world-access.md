@@ -142,7 +142,9 @@ flowchart TD
   are the later queued writes of that aspect in the same apply point. Changes of the writes
   applied before in the same apply point do not count as the game's. A write whose aspects
   already have its values (in the view, or by a queued write) is not queued at all, as on Paper
-  it changes nothing.
+  it changes nothing. The removal of an entity applies also when the game moved the entity
+  after it (a seat whose carrier gets off its own vehicle in the same step): on Paper it was
+  gone by then. Only its transfer guard (below) stops it.
 - **Transfer guard (no dupes).** A taking write (`entities.remove`, `inventories.set_slot`,
   `set_slots`, `set_slot_contents`, `entities.drop_slot`, `blocks.destroy`) records a stamp of what it takes
   when it is queued: the entity's id with its generation, the slots' contents, the block's state. A take of
