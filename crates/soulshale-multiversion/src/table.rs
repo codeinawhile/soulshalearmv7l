@@ -57,7 +57,7 @@ impl Remap {
     }
 }
 
-fn lookup(table: &[u16], id: i32) -> Option<i32> {
+pub(crate) fn lookup(table: &[u16], id: i32) -> Option<i32> {
     let v = *table.get(usize::try_from(id).ok()?)?;
     (v != NONE).then_some(i32::from(v))
 }

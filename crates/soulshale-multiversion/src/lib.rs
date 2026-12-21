@@ -67,6 +67,7 @@ mod items;
 mod legacy;
 mod portable;
 mod recipe;
+mod stand_ins;
 mod step;
 pub mod table;
 mod v26_2;
@@ -75,6 +76,7 @@ mod v26_4;
 
 pub use chain::{Adapter, ClientboundHalf, ServerboundHalf};
 pub use soulshale_protocol::State;
+pub use stand_ins::{FILE as STAND_INS_FILE, StandIns};
 
 /// A supported older version: one protocol, possibly several releases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,9 +227,18 @@ pub type Error = soulshale_protocol::Error;
 /// Result of a translation.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// The older versions a server or proxy accepts (config `multiversion.versions`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Accepted(Vec<Version>);
+/// The older versions a server or proxy accepts (config `multiversion.versions`), and the
+/// server owner's stand-in blocks their clients see.
+#[derive(Debug, Clone, Default)]
+pub struct Accepted(Vec<Version>, StandIns);
+
+impl PartialEq for Accepted {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Accepted {}
 
 impl Accepted {
     /// Parses the setting: `all` (every supported version), `none` or empty (off), or a
@@ -237,7 +248,7 @@ impl Accepted {
         let setting = setting.trim();
         match setting {
             "" | "none" => return Ok(Self::default()),
-            "all" => return Ok(Self(SUPPORTED.to_vec())),
+            "all" => return Ok(Self::all()),
             _ => {}
         }
         let mut out = Vec::new();
@@ -259,12 +270,18 @@ impl Accepted {
                 out.push(*v);
             }
         }
-        Ok(Self(out))
+        Ok(Self(out, StandIns::default()))
     }
 
     /// Every supported version.
     pub fn all() -> Self {
-        Self(SUPPORTED.to_vec())
+        Self(SUPPORTED.to_vec(), StandIns::default())
+    }
+
+    /// The same versions whose clients see the stand-in blocks of `stand_ins`.
+    #[must_use]
+    pub fn with_stand_ins(self, stand_ins: StandIns) -> Self {
+        Self(self.0, stand_ins)
     }
 
     /// Whether no older version is accepted.
@@ -285,7 +302,8 @@ impl Accepted {
     /// An adapter for a client of `protocol` that starts in `state` (login or configuration),
     /// if that version is accepted.
     pub fn adapter(&self, protocol: i32, state: State) -> Option<Adapter> {
-        self.version(protocol).map(|v| Adapter::new(v, state))
+        self.version(protocol)
+            .map(|v| Adapter::new(v, state, self.1.blocks(v.protocol)))
     }
 
     /// The accepted versions.
