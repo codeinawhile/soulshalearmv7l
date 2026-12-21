@@ -44,15 +44,13 @@ jiff.workspace = true
 sha2.workspace = true
 tar.workspace = true
 zip.workspace = true
+lzma-rs.workspace = true
 
 [features]
 embedding = ["soulshale-game/embedding", "soulshale-chunk/embedding", "soulshale-protocol/embedding", "soulshale-platform/embedding", "soulshale-config/embedding", "soulshale-datapack/embedding"]
 # What the parity harness of soulshale-test drives (`Server::step`, `Server::world`, players
 # without a network, blocking chunk tickets).
 test-support = ["soulshale-command-exec/test-support"]
-[target.'cfg(target_os = "linux")'.dependencies]
-lzma-rs.workspace = true
-
 [target.'cfg(unix)'.dev-dependencies]
 # The thread CPU clock of the chunk benchmark (`examples/chunk_bench.rs`).
 nix = { workspace = true, features = ["time"] }

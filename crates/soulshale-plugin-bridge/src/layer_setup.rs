@@ -106,8 +106,8 @@ impl Layer {
     }
 
     /// Installs the pinned layer `archive` into `plugins/<id>/`, as far as `auto_setup`
-    /// allows.
-    pub fn install(&self, plugins: &Path, auto_setup: bool, archive: Option<Archive>) {
+    /// allows; whether it is installed.
+    pub fn install(&self, plugins: &Path, auto_setup: bool, archive: Option<Archive>) -> bool {
         let layer = self.dir(plugins);
         let Some(archive) = archive else {
             log::warn!(
@@ -119,7 +119,7 @@ impl Layer {
                 self.id,
                 layer.display()
             );
-            return;
+            return false;
         };
         if !auto_setup {
             log::warn!(
@@ -131,24 +131,30 @@ impl Layer {
                 archive.sha256,
                 plugins.display()
             );
-            return;
+            return false;
         }
         log::info!("Installing the {} {} ...", self.name, archive.version);
         match self.install_archive(plugins, &archive) {
-            Ok(()) => log::info!(
-                "{} {} installed in {}.",
-                self.name,
-                archive.version,
-                layer.display()
-            ),
-            Err(e) => log::error!(
-                "Cannot install the {}: {e}. Download {} (SHA-256 {}) and put it into {}; the next \
-                 start unpacks it.",
-                self.name,
-                archive.url,
-                archive.sha256,
-                plugins.display()
-            ),
+            Ok(()) => {
+                log::info!(
+                    "{} {} installed in {}.",
+                    self.name,
+                    archive.version,
+                    layer.display()
+                );
+                true
+            }
+            Err(e) => {
+                log::error!(
+                    "Cannot install the {}: {e}. Download {} (SHA-256 {}) and put it into {}; the \
+                     next start unpacks it.",
+                    self.name,
+                    archive.url,
+                    archive.sha256,
+                    plugins.display()
+                );
+                false
+            }
         }
     }
 
@@ -172,14 +178,14 @@ impl Layer {
     }
 
     /// Replaces the installed layer `old` with the pinned `archive`, as far as `auto_setup` and
-    /// `auto_update` allow.
+    /// `auto_update` allow; whether it is replaced.
     pub fn update(
         &self,
         plugins: &Path,
         (auto_setup, auto_update): (bool, bool),
         old: &str,
         archive: &Archive,
-    ) {
+    ) -> bool {
         let layer = self.dir(plugins);
         if !auto_update {
             log::info!(
@@ -190,7 +196,7 @@ impl Layer {
                 archive.version,
                 self.settings
             );
-            return;
+            return false;
         }
         if !auto_setup && !plugins.join(&archive.file).is_file() {
             log::warn!(
@@ -204,7 +210,7 @@ impl Layer {
                 archive.sha256,
                 plugins.display()
             );
-            return;
+            return false;
         }
         log::info!(
             "Updating the {} in {} from {old} to {}, the release made for this Soulshale version \
@@ -218,16 +224,20 @@ impl Layer {
             Ok(()) => {
                 let line = format!("{} updated from {old} to {}.", self.name, archive.version);
                 log::info!("{}", style::console(style::SUCCESS, line));
+                true
             }
-            Err(e) => log::error!(
-                "Cannot update the {} to {}: {e}. It stays on {old}. Download {} (SHA-256 {}) into \
-                 {}; the next start updates it.",
-                self.name,
-                archive.version,
-                archive.url,
-                archive.sha256,
-                plugins.display()
-            ),
+            Err(e) => {
+                log::error!(
+                    "Cannot update the {} to {}: {e}. It stays on {old}. Download {} (SHA-256 {}) \
+                     into {}; the next start updates it.",
+                    self.name,
+                    archive.version,
+                    archive.url,
+                    archive.sha256,
+                    plugins.display()
+                );
+                false
+            }
         }
     }
 
@@ -331,7 +341,7 @@ fn copy_link(source: &Path, target: &Path) -> Result<()> {
     fs::symlink(&link, target, source.is_dir()).map_err(|e| format!("{}: {e}", target.display()))
 }
 
-fn agent() -> soulshale_platform::http::Client {
+pub(crate) fn agent() -> soulshale_platform::http::Client {
     soulshale_platform::http::Client::new(&soulshale_platform::http::Config {
         connect: Some(std::time::Duration::from_secs(30)),
         send: Some(std::time::Duration::from_secs(30)),

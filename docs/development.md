@@ -634,9 +634,12 @@ x86_64, Windows x86_64, macOS aarch64 and x86_64, built and packed like a releas
 Bukkit Layer as `openbukkit-<os>-<arch>.zip` (the newest layer `main` commit whose plugin ABI the
 server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`) and `SHA256SUMS`
 (the builder app comes only with releases); the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
-the changes since the previous dev build. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
-`v*`: install.sh, the server's updater, the website's release and the release train only take
-`v…` tags. Dev builds are never marked latest, and only the newest ten are kept (older ones lose
+the changes since the previous dev build, and a line `Version: <version>+mc<minecraft>` that
+the server's updater reads. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
+`v*`: install.sh, the website's release and the release train only take `v…` tags; the
+server's updater takes dev builds only with `updates.channel = "dev"` ([Updating](updating.md#update-channels)).
+The programs are built with `SOULSHALE_DEV_BUILD=<tag>`: their version line names the tag, the
+updater compares by it, and the Open Bukkit Layer setup takes the layer of that dev build. Dev builds are never marked latest, and only the newest ten are kept (older ones lose
 their pre-release and tag). Windows is signed only when the repository variable
 `DEV_BUILD_SIGNING` is `true` and the `release-signing` environment admits `dev`; otherwise the
 build is unsigned and its notes say so.

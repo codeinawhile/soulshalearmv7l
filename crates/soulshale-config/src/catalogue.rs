@@ -6,7 +6,8 @@
 
 use crate::rule::{
     AttackIndicator, AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages,
-    JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
+    JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, UpdateChannel, VanillaOr,
+    WorldFormat,
 };
 use crate::rules;
 
@@ -316,12 +317,23 @@ rules! {
         /// (`https://api.github.com/repos/hthoene/soulshale/releases`, a plain request with
         /// `Soulshale/<version>` as its User-Agent; nothing else is sent).
         updates: UpdateRules = "updates" {
-            /// Say in the console when a newer release is out (once per release). Asks
+            /// Say in the console when a newer build of `channel` is out (once per build). Asks
             /// `https://api.github.com/repos/hthoene/soulshale/releases` shortly after the start
             /// and then once a day; nothing is sent but the request, with `Soulshale/<version>`
-            /// as its User-Agent. Off: no request at all.
+            /// as its User-Agent. Off: no automatic request at all (`/soulshale update` still
+            /// asks when it is run).
             check: bool = "check", Setting, vanilla = true;
-            /// Also download a newer release for the same Minecraft version in the
+            /// Which builds the check, `auto-update` and `/soulshale update` offer; each
+            /// channel also gets those of the more stable ones. "release": stable releases
+            /// only. "beta": also pre-releases (`-beta.N`, `-rc.N`); the default while every
+            /// release is a pre-release (it may become "release" once stable releases exist).
+            /// "dev": also the development builds of the `dev` branch (unstable, for testing;
+            /// every 12 hours), the newest for the same Minecraft version; a release published
+            /// after it wins. Going to a more stable channel updates only once one of its
+            /// builds is newer than the running one. An unknown channel is "beta", with a
+            /// warning.
+            channel: UpdateChannel = "channel", Setting, vanilla = UpdateChannel::Beta;
+            /// Also download a newer build of `channel` for the same Minecraft version in the
             /// background, verified against the checksums the release publishes, as
             /// `<program>.new` next to the server program: it replaces the program on the next
             /// start or restart (or at once with `/soulshale restart update`); the previous one

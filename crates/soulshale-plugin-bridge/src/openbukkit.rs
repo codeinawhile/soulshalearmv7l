@@ -5,13 +5,16 @@
 //! runtime, Eclipse Temurin from Adoptium (`java-runtime.txt`, the newest feature release; a
 //! runtime in `plugins/openbukkit/runtime/` older than that is replaced). An installed layer older than
 //! the pinned release is replaced by it (`plugins.openbukkit.auto-update`), as a whole: a start
-//! after an interrupted update finds the old layer. Without Bukkit jars nothing happens; with
+//! after an interrupted update finds the old layer. A development build (`dev-…`) installs the
+//! layer of its own dev build instead (`openbukkit-<os>-<arch>.zip`, checked against that
+//! build's `SHA256SUMS`), which fits its plugin ABI, and marks it in `dev-build.txt`; a release
+//! replaces such a layer with its pinned one. Without Bukkit jars nothing happens; with
 //! `plugins.openbukkit.pins` set, the layer only starts when every jar is pinned.
 
 use soulshale_platform::fs;
 use std::path::{Path, PathBuf};
 
-use crate::layer_setup::{Layer, Result, download, remove_dir, sha256_file, unpack};
+use crate::layer_setup::{Archive, Layer, Result, download, remove_dir, sha256_file, unpack};
 use soulshale_config::OpenBukkitRules;
 use soulshale_plugin_host::loader;
 
@@ -33,6 +36,11 @@ const LAYER: Layer = Layer {
     // Its adapters are all its own: older ones are not carried over.
     own: &["compat"],
 };
+
+/// The file in the layer's folder that names the development build whose layer it is.
+const DEV_MARK: &str = "dev-build.txt";
+/// Where the development builds are published (`<tag>/<file>` appended).
+const DEV_DOWNLOADS: &str = "https://github.com/hthoene/soulshale/releases/download/";
 
 /// The plugin id and folder of the layer before its rename (layer 0.1.30 and older).
 pub const FORMER_LAYER_ID: &str = "bukkit";
@@ -66,6 +74,78 @@ const fn leading_number(mut digits: &[u8]) -> u32 {
         digits = tail;
     }
     n
+}
+
+/// Installs the layer of the development build `tag` (the layer in `installed`, if any, is
+/// another one) and marks it with [`DEV_MARK`].
+fn install_dev(plugins: &Path, rules: &OpenBukkitRules, tag: &str, installed: Option<&PathBuf>) {
+    let archive = match dev_archive(tag) {
+        Ok(archive) => archive,
+        Err(e) => {
+            log::error!(
+                "Cannot find the Open Bukkit Layer of the development build {tag}: {e}. Download \
+                 openbukkit-<os>-<arch>.zip of {tag} from https://github.com/hthoene/soulshale/\
+                 releases and unpack it into {}.",
+                plugins.display()
+            );
+            return;
+        }
+    };
+    let done = match installed {
+        Some(layer) => {
+            let old = fs::read_to_string(layer.join(DEV_MARK))
+                .map_or_else(|_| "a release's layer".to_owned(), |t| t.trim().to_owned());
+            LAYER.update(
+                plugins,
+                (rules.auto_setup, rules.auto_update),
+                &old,
+                &archive,
+            )
+        }
+        None => LAYER.install(plugins, rules.auto_setup, Some(archive)),
+    };
+    if done {
+        let mark = LAYER.dir(plugins).join(DEV_MARK);
+        if let Err(e) = fs::write(&mark, format!("{tag}\n")) {
+            log::warn!("{}: {e}", mark.display());
+        }
+    }
+}
+
+/// The layer archive of the development build `tag` for this platform, with its SHA-256 from
+/// the build's `SHA256SUMS`.
+fn dev_archive(tag: &str) -> Result<Archive> {
+    let file = dev_file();
+    let sums = crate::layer_setup::agent()
+        .get(format!("{DEV_DOWNLOADS}{tag}/SHA256SUMS"))
+        .call()
+        .and_then(|r| r.read_to_string(1 << 20))
+        .map_err(|e| format!("SHA256SUMS: {e}"))?;
+    let sha256 = dev_checksum(&sums, &file).ok_or_else(|| format!("{tag} has no {file}"))?;
+    Ok(Archive {
+        version: tag.to_owned(),
+        url: format!("{DEV_DOWNLOADS}{tag}/{file}"),
+        file,
+        sha256,
+    })
+}
+
+/// `openbukkit-<os>-<arch>.zip`, the layer of a development build for this platform.
+fn dev_file() -> String {
+    format!(
+        "openbukkit-{}-{}.zip",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
+/// The SHA-256 `SHA256SUMS` names for `file`.
+fn dev_checksum(sums: &str, file: &str) -> Option<String> {
+    sums.lines()
+        .filter_map(|line| line.split_once(char::is_whitespace))
+        .find(|(_, name)| name.trim_start().trim_start_matches('*') == file)
+        .map(|(hash, _)| hash.to_ascii_lowercase())
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Whether the Bukkit jars in `plugins` may run: always without `plugins.openbukkit.pins`, else only
@@ -165,10 +245,17 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
     LAYER.recover(plugins);
     let layer = plugins.join(LAYER_ID);
     let installed = layer.join("plugin.toml").is_file();
-    let outdated = if installed {
-        LAYER.outdated(plugins)
-    } else {
-        None
+    let dev = soulshale_server_state::host::DEV_BUILD;
+    let marked = fs::read_to_string(layer.join(DEV_MARK))
+        .ok()
+        .map(|tag| tag.trim().to_owned())
+        .filter(|_| installed);
+    // A development build wants its own layer; a release replaces a development build's.
+    let dev_due = dev.filter(|tag| marked.as_deref() != Some(*tag));
+    let outdated = match (installed, dev, &marked) {
+        (false, ..) | (true, Some(_), _) => None,
+        (true, None, Some(tag)) => LAYER.pinned(loader::TARGET).map(|a| (tag.clone(), a)),
+        (true, None, None) => LAYER.outdated(plugins),
     };
     // The layer's archive holds no runtime and no `config.toml`: a layer installed now finds
     // the same Java as before.
@@ -177,7 +264,7 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
     let pinned_java = pinned_runtime(RUNTIME_PINS, loader::TARGET)
         .map_or_else(|_| JAVA.to_string(), |(version, ..)| version);
     let stale = rules.auto_setup && java && runtime_outdated(&layer, &pinned_java);
-    if installed && java && !stale && outdated.is_none() {
+    if installed && java && !stale && outdated.is_none() && dev_due.is_none() {
         return;
     }
     let names = jars
@@ -190,7 +277,7 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
         jars.len()
     );
     let pinned = LAYER.pinned(loader::TARGET);
-    let will_have_layer = installed || (rules.auto_setup && pinned.is_some());
+    let will_have_layer = installed || (rules.auto_setup && (pinned.is_some() || dev.is_some()));
     let java_job = ((!java || stale) && will_have_layer && rules.auto_setup).then(|| {
         if stale {
             log::info!(
@@ -217,13 +304,18 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
         let _ = fetched.recv();
         job
     });
-    if let Some((old, archive)) = outdated {
-        LAYER.update(
+    if let Some(tag) = dev_due {
+        install_dev(plugins, rules, tag, installed.then_some(&layer));
+    } else if let Some((old, archive)) = outdated {
+        let updated = LAYER.update(
             plugins,
             (rules.auto_setup, rules.auto_update),
             &old,
             &archive,
         );
+        if updated {
+            let _ = fs::remove_file(layer.join(DEV_MARK));
+        }
     } else if !installed {
         LAYER.install(plugins, rules.auto_setup, pinned);
     }

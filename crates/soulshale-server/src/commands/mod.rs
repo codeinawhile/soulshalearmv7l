@@ -18,6 +18,7 @@ pub(crate) mod schedule_cmd;
 pub(crate) mod soulshale_cmd;
 mod soulshale_debug;
 mod tunnel_cmd;
+mod update_cmd;
 
 pub(crate) use lag_cmd::lag_finished;
 pub(crate) use operator::handle as handle_admin;
