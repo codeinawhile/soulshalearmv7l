@@ -83,6 +83,11 @@ impl super::Server {
         }
     }
 
+    /// The update check, in the server binary (see [`Self::check_updates`]).
+    pub(crate) fn updates(&self) -> Option<&crate::updates::Updates> {
+        self.net.as_ref()?.updates.as_ref()
+    }
+
     /// The tunnel, while it is on.
     pub(crate) fn tunnel(&self) -> Option<&soulshale_net::tunnel::Tunnel> {
         self.net.as_ref()?.tunnel.as_ref()

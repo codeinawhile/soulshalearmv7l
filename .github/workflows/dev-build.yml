@@ -5,8 +5,9 @@ name: Dev build
 # Open Bukkit Layer that fits it, with SHA256SUMS. Tag dev-YYYYMMDD-HHMM
 # (Europe/Berlin time), title "Dev build <date> (dev@<sha>)", never marked latest; only the
 # newest ten are kept (older pre-releases and their tags are deleted). The tags never match the
-# release tags v*, so nothing that reads the releases (install.sh, the server's updater, the
-# website's release, the release train) takes a dev build for a release.
+# release tags v*, so nothing that reads the releases (install.sh, the website's release, the
+# release train) takes a dev build for a release; the server's updater takes them only with
+# updates.channel = "dev" (the notes' line "Version: <version>+mc<mc>" names their version).
 #
 # Night (night.yml, on the default branch) starts it at 00:00 and 12:00 Berlin time with the slot
 # as input; a manual run without a slot takes the current Berlin time. It builds only when dev has
@@ -135,7 +136,7 @@ jobs:
   # The server binaries, built like release.yml's job build (one job per binary).
   build:
     name: Build ${{ matrix.os }}-${{ matrix.arch }} ${{ matrix.file }}
-    needs: vanilla-data
+    needs: [plan, vanilla-data]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -197,6 +198,9 @@ jobs:
         env:
           SOULSHALE_DATA_DIR: ${{ runner.temp }}/vanilla-data
           EXTRA_RUSTFLAGS: ${{ matrix.rustflags }}
+          # The program knows its dev build: its version line names the tag, the updater
+          # (updates.channel = "dev") compares by it and the Open Bukkit Layer comes from it.
+          SOULSHALE_DEV_BUILD: ${{ needs.plan.outputs.tag }}
         run: |
           build=build
           [[ "${{ matrix.zig }}" == true ]] && build=zigbuild

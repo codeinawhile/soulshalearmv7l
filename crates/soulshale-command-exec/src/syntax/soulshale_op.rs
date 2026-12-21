@@ -68,6 +68,13 @@ pub enum SoulshaleOp {
     /// `soulshale restart update [<seconds> [<reason>]]`: a restart onto the new server
     /// program waiting next to the running one.
     RestartUpdate,
+    /// `soulshale update [<seconds> [<reason>]]`: asks GitHub at once for a newer build of
+    /// `updates.channel`, downloads and verifies it, then restarts onto it like `restart update`.
+    Update,
+    /// `soulshale update cancel`: like `restart cancel`.
+    UpdateCancel,
+    /// `soulshale update download`: only downloads it, for the next start or restart.
+    UpdateDownload,
     /// `soulshale backup status`.
     BackupStatus,
     /// `soulshale backup [now] [<name>]`.
@@ -162,6 +169,9 @@ impl SoulshaleOp {
             | Self::Restart
             | Self::RestartCancel
             | Self::RestartUpdate
+            | Self::Update
+            | Self::UpdateCancel
+            | Self::UpdateDownload
             | Self::BackupStatus
             | Self::BackupNow
             | Self::BackupList
@@ -198,7 +208,7 @@ impl SoulshaleOp {
 
     /// The subcommands with their permission nodes and default permission levels, in help
     /// order.
-    pub const SUBCOMMANDS: [(SoulshaleOp, &'static str, &'static str, u8); 21] = [
+    pub const SUBCOMMANDS: [(SoulshaleOp, &'static str, &'static str, u8); 22] = [
         (
             SoulshaleOp::Version,
             "version",
@@ -293,6 +303,12 @@ impl SoulshaleOp {
             SoulshaleOp::Restart,
             "restart",
             "soulshale.command.restart",
+            level::OWNERS,
+        ),
+        (
+            SoulshaleOp::Update,
+            "update",
+            "soulshale.command.update",
             level::OWNERS,
         ),
         (

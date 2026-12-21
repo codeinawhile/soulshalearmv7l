@@ -39,6 +39,9 @@ pub(crate) fn run(
         SoulshaleOp::Restart | SoulshaleOp::RestartCancel | SoulshaleOp::RestartUpdate => {
             super::restart_cmd::run(op, parsed, source, frame)
         }
+        SoulshaleOp::Update | SoulshaleOp::UpdateCancel | SoulshaleOp::UpdateDownload => {
+            super::update_cmd::run(op, parsed, source, frame)
+        }
         SoulshaleOp::BackupNow
         | SoulshaleOp::BackupStatus
         | SoulshaleOp::BackupList

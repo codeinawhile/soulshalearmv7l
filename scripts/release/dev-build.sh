@@ -2,14 +2,16 @@
 # Helpers of the dev build workflow (.github/workflows/dev-build.yml; docs/development.md,
 # "Dev builds"): unstable builds of dev, published as GitHub pre-releases tagged
 # dev-YYYYMMDD-HHMM (Europe/Berlin time). The tags never match the release tags v*, so every
-# reader of the releases (install.sh, the server's updater, the release train) passes them over.
+# reader of the releases (install.sh, the release train) passes them over; the server's updater
+# takes them only with updates.channel = "dev".
 #
 #   scripts/release/dev-build.sh layer <layer clone> <layer rev> <server rev>
 #       The newest commit from <layer rev> back whose plugin ABI <server rev> offers (the rule
 #       of the builder's "Matching", tools/builder/src/fit.rs); fails when none of the last pins
 #       fits.
 #   scripts/release/dev-build.sh notes <server sha> <previous server sha or ""> <layer sha or ""> <signed>
-#       The release notes (Markdown) on stdout.
+#       The release notes (Markdown) on stdout; the line "Version: <version>+mc<minecraft>" is
+#       read by the server's updater.
 #   scripts/release/dev-build.sh prune <repository> <keep>
 #       Deletes all but the newest <keep> dev builds: their pre-releases and their tags.
 set -euo pipefail
@@ -60,6 +62,10 @@ notes() {
     echo
     echo "Server: $sha"
     echo "Layer: ${layer:-none}"
+    # Read by the server's updater (updates.channel = "dev"): the version and Minecraft version.
+    local version mc
+    eval "$("$root/scripts/release/meta.sh" | grep -E '^(version|mc)=')"
+    echo "Version: $version+mc$mc"
     echo
     echo "## Changes"
     # One line per change that landed on dev (its first-parent commit), without the "Merge: ".

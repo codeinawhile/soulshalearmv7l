@@ -46,7 +46,7 @@ const fn sub(
 }
 
 /// Every subcommand of [`SoulshaleOp::SUBCOMMANDS`]; a list line stays within the chat width.
-const SUBS: [Sub; 21] = [
+const SUBS: [Sub; 22] = [
     sub("version", "", &[""], "Server version"),
     sub("status", "", &[""], "TPS, tick times, memory"),
     sub("memory", "", &[""], "Memory use"),
@@ -117,6 +117,12 @@ const SUBS: [Sub; 21] = [
             "cancel",
         ],
         "Restart the server",
+    ),
+    sub(
+        "update",
+        "[<seconds>]",
+        &["[<seconds> [<reason>]]", "download", "cancel"],
+        "Update the server",
     ),
     sub(
         "backup",
