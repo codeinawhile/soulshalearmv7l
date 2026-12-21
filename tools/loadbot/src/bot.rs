@@ -20,9 +20,9 @@ use soulshale_protocol::packets::login::{
     CookieResponse, CustomQueryAnswer, Hello, LoginAcknowledged,
 };
 use soulshale_protocol::packets::play::clientbound::{
-    AddEntity, DisguisedChat, EntityPositionSync, MoveEntityPos, MoveEntityPosRot, OpenScreen,
-    PlayerChat, PlayerPosition, PositionPath, RemoveEntities, SetActionBarText, SetTitleText,
-    SystemChat, TabList, TeleportEntity, VecDelta,
+    AddEntity, CustomPayload, DisguisedChat, EntityPositionSync, MoveEntityPos, MoveEntityPosRot,
+    OpenScreen, PlayerChat, PlayerPosition, PositionPath, RemoveEntities, SetActionBarText,
+    SetTitleText, SystemChat, TabList, TeleportEntity, VecDelta,
 };
 use soulshale_protocol::packets::play::serverbound::{Attack, MoveFlags, MovePlayerPosRot, Punch};
 use soulshale_protocol::sets::{ClientboundConfiguration, ClientboundLogin};
@@ -200,6 +200,8 @@ enum Action {
     Screen(i32, String),
     /// The server sends the player to another address.
     Transfer(String, i32),
+    /// A plugin message (`--log-chat`): channel and data.
+    Payload(String, Vec<u8>),
 }
 
 /// A survival bot's building round: place a block next to it, then dig it away.
@@ -372,6 +374,7 @@ impl Bot {
             cheat,
             teleported,
             transferred: self.transfer.is_some(),
+            voice: crate::voice::Voice::default(),
             pattern: pattern::Pattern::new(yaw, movement, &mut self.rng),
         };
         let mut bot = BotRefs {
@@ -1007,6 +1010,10 @@ impl Conn {
                     let m = DisguisedChat::decode(&mut r)?;
                     let name = m.chat_type.name.to_json_string();
                     Action::Chat("player", m.message.to_json_string(), Some(name))
+                }
+                id::CUSTOM_PAYLOAD if chat => {
+                    let p = CustomPayload::decode(&mut r)?;
+                    Action::Payload(p.channel.to_string(), p.data.0)
                 }
                 id::OPEN_SCREEN if chat => {
                     let o = OpenScreen::decode(&mut r)?;

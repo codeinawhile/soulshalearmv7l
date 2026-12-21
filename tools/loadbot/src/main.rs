@@ -58,7 +58,9 @@
 //! received chat message, action bar, title, tab list header/footer and kick goes to stdout as
 //! one JSON line `{"bot", "kind", "json"}` (the component as JSON; player chat also `name`), and
 //! `say !view` prints what each bot sees of the per-player views (kind `view`, see [`views`];
-//! `say !names` the names in other entities' data and the open container).
+//! `say !names` the names in other entities' data and the open container; `say !voice svc`,
+//! `!voice plasmo` and `!voice report` connect and read the bot's voice listeners, kind `voice`,
+//! see [`voice`]).
 //! Every second one JSON line with the
 //! metrics of that second goes to stdout (see [`Metrics::report`]). Driven by
 //! `cargo xtask loadtest`.
@@ -75,6 +77,7 @@ mod bot;
 mod control;
 mod near;
 mod views;
+mod voice;
 
 use std::collections::HashMap;
 use std::io::BufRead;
