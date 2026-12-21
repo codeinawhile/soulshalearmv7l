@@ -212,7 +212,11 @@ flowchart TD
   declined calls by reason per plugin and warns at every power of two, with the reason, the
   plugin and the subject. A declined read is answered from what the world publishes for every
   thread when that answers it (its spawn, as Paper reads it from any thread); a callback that
-  wrote into that world does not read it from there. A part of a parallel tick phase never
+  wrote into that world does not read it from there. A read of a player on the thread of its
+  own world while that thread uses the world in a way it cannot lend (`reentrant`: a
+  permission check while it sends a command tree, which Paper builds off its main thread) is
+  answered from the player's values its world published at the end of its last tick, without
+  a warning. A part of a parallel tick phase never
   asks for its own world (debug assertion, refused in release).
 - **Lock holders help.** An owner that waits for a plugin's lock while the lock's holder waits
   for it (directly or through other threads' waits) and cannot serve the holder does not decline

@@ -121,6 +121,29 @@ pub(crate) fn visit(
     }
 }
 
+/// Runs `visitor` with the online player `subject` as its world published it last
+/// ([`soulshale_plugin_host::Handover::published_player`]).
+pub(crate) fn visit_published(
+    players: &soulshale_server_state::player_list::PlayerList,
+    subject: &Subject,
+    visitor: &mut dyn FnMut(&mut dyn api::World),
+) {
+    let Subject::Entity(uuid) = *subject else {
+        return;
+    };
+    let player = soulshale_server_state::player_list::Uuid(uuid.to_u128());
+    let Some((_, presence)) = players.presence(player) else {
+        return;
+    };
+    if let Some(values) = presence.read_values(u64::MAX) {
+        visitor(&mut LastTick {
+            uuid,
+            values,
+            between_worlds: presence.in_transit(),
+        });
+    }
+}
+
 /// Runs `visitor` with the world `world` as it publishes itself to every thread: read-only,
 /// only its spawn `spawn` ([`crate::world_slots::WorldSlot::publish_spawn`]).
 pub(crate) fn visit_world(

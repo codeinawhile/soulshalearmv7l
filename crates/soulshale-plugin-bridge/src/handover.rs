@@ -109,6 +109,12 @@ impl Handover for Services {
         }
     }
 
+    fn published_player(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+        if let Some(frame) = self.frame.upgrade() {
+            crate::last_tick::visit_published(&frame.parts().roster.players, subject, visitor);
+        }
+    }
+
     fn hold(&self, world: &mut dyn World, f: &mut dyn FnMut()) {
         let frame = self.frame.upgrade();
         let mut f = || match &frame {
