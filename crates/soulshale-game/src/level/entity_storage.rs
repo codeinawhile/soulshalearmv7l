@@ -349,6 +349,11 @@ impl Level {
             if !self.entities.finish_spawn_event(id, data, keep) {
                 return false;
             }
+            // `/summon` of a projectile (`addFreshEntity`): Paper's launch event. Shot ones
+            // fire theirs where they are shot (`Entities::launched`).
+            if reason == crate::hooks::codes::spawn_reason::COMMAND && !self.launch_event(id) {
+                return false;
+            }
         }
         self.entities.added_fresh(id, reason);
         true

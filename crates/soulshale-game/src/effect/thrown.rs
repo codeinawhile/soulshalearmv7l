@@ -409,7 +409,7 @@ fn on_hit(
         margin,
         hit_entity,
     );
-    t.cx.discarded.push(id);
+    t.cx.discard_hit(id);
 }
 
 /// `AbstractThrownPotion.douseFire`: fire goes out, lit candles and campfires are put out.

@@ -39,6 +39,18 @@ pub fn is_arrow_kind(kind: soulshale_data::entity::EntityTypeId) -> bool {
     kind == entity_ids::ARROW || kind == entity_ids::SPECTRAL_ARROW
 }
 
+/// Whether `kind` is a `Projectile` (arrows, tridents, thrown items and potions, fireballs,
+/// skulls, wind charges, llama spit, shulker bullets, fishing hooks, fireworks): Paper fires
+/// `ProjectileLaunchEvent` when one is added to the world.
+pub fn is_projectile_kind(kind: soulshale_data::entity::EntityTypeId) -> bool {
+    use crate::mob::missile::MissileKind;
+    is_arrow_kind(kind)
+        || kind == entity_ids::WITHER_SKULL
+        || kind == entity_ids::DRAGON_FIREBALL
+        || MissileKind::of(kind)
+            .is_some_and(|k| !matches!(k, MissileKind::EvokerFangs | MissileKind::EyeOfEnder))
+}
+
 pub use crate::state::mob::projectile::{ArrowData, StuckArrows};
 
 impl ArrowData {
