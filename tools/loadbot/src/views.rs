@@ -7,7 +7,8 @@
 //! `!players` say command prints the player entities the client has and whether each is
 //! invisible, and whether the bot's own player is (kind `view`). `!names` prints the texts of
 //! the other entities' data the client has: custom names (`name`) and the names of item stacks
-//! (`item`, e.g. in item frames), sorted (kind `view`).
+//! (`item`, e.g. in item frames), and the names of the items in the open container (`slot`),
+//! sorted (kind `view`).
 
 use std::collections::BTreeMap;
 
@@ -48,6 +49,8 @@ pub(crate) struct ClientView {
     shared_flags: BTreeMap<i32, u8>,
     /// The texts of other entities' data by entity id and data index.
     names: BTreeMap<(i32, i8), String>,
+    /// The names of the items in the open container (not the player's inventory) by slot.
+    container: BTreeMap<i64, String>,
     events: Vec<String>,
     violations: Vec<String>,
 }
@@ -83,6 +86,12 @@ impl ClientView {
         let mut r = Reader::new(frame);
         if r.varint().is_err() {
             return;
+        }
+        if matches!(
+            packet_id,
+            id::OPEN_SCREEN | id::CONTAINER_SET_CONTENT | id::CONTAINER_SET_SLOT
+        ) {
+            self.container_items(packet_id, frame);
         }
         if let Err(e) = self.read(packet_id, &mut r) {
             self.violations
@@ -224,9 +233,52 @@ impl ClientView {
         }
     }
 
-    /// Prints the texts of the other entities' data (`!names`), sorted.
+    /// Keeps the names of the items in the open container: a new screen starts empty.
+    fn container_items(&mut self, packet_id: i32, frame: &[u8]) {
+        if packet_id == id::OPEN_SCREEN {
+            self.container.clear();
+            return;
+        }
+        let names = &soulshale_protocol::item::InstalledRegistries;
+        let Ok(value) = soulshale_protocol::value::decode_body(
+            soulshale_protocol::State::Play,
+            soulshale_protocol::Direction::Clientbound,
+            frame,
+            names,
+        ) else {
+            return;
+        };
+        if value.get("container_id").and_then(Tag::as_i64).unwrap_or(0) == 0 {
+            return;
+        }
+        let stack = |t: &Tag| t.as_compound().and_then(stack_name);
+        match (value.get("items"), value.get("item")) {
+            (Some(Tag::List(items)), _) => {
+                self.container = (0i64..)
+                    .zip(&items.0)
+                    .filter_map(|(slot, t)| Some((slot, stack(t)?)))
+                    .collect();
+            }
+            (_, Some(item)) => {
+                let slot = value.get("slot").and_then(Tag::as_i64).unwrap_or(-1);
+                match stack(item) {
+                    Some(name) => self.container.insert(slot, name),
+                    None => self.container.remove(&slot),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// Prints the texts of the other entities' data and the open container's items (`!names`),
+    /// sorted.
     pub(crate) fn print_names(&self, bot: &str) {
-        let mut lines: Vec<&String> = self.names.values().collect();
+        let slots: Vec<String> = self
+            .container
+            .iter()
+            .map(|(slot, name)| format!("slot {slot} {name}"))
+            .collect();
+        let mut lines: Vec<&String> = self.names.values().chain(&slots).collect();
         lines.sort();
         for line in lines {
             let json = serde_json::Value::String(line.clone()).to_string();
