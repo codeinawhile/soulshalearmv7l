@@ -71,7 +71,7 @@ mod tickets;
 mod track_events;
 pub(crate) use track_events::{untrack_seen, untrack_viewers};
 mod tracker_overload;
-mod travel;
+pub(crate) mod travel;
 mod viewers;
 use tracker_overload::Overload;
 
@@ -202,8 +202,11 @@ pub struct ServerWorld {
     tickets_dirty: bool,
     /// The generator is not built: not used yet, or [`ServerWorld::release_memory`] ran.
     memory_released: bool,
-    /// Players arriving from other worlds or respawning, waiting for their destination.
-    arrivals: Vec<travel::Waiting>,
+    /// Players (and vehicles carrying players) of this world about to leave it, waiting for
+    /// their destination's chunks ([`travel::step`]).
+    departures: Vec<travel::Departure>,
+    /// The chunks departures of other worlds (and of this one) need here.
+    travel_areas: Vec<travel::TravelArea>,
     /// Entities besides players arriving through portals, waiting for their destination.
     entity_arrivals: Vec<travel::EntityWaiting>,
     /// Players in End gateways waiting for the exit's chunks.
@@ -400,7 +403,8 @@ impl ServerWorld {
             kept_tickets: Vec::new(),
             tickets_dirty: false,
             memory_released: true,
-            arrivals: Vec::new(),
+            departures: Vec::new(),
+            travel_areas: Vec::new(),
             entity_arrivals: Vec::new(),
             gateway_waits: Vec::new(),
             portal_tickets: Vec::new(),
@@ -1194,7 +1198,7 @@ impl ServerWorld {
     }
 
     pub(crate) fn in_transit(&self) -> bool {
-        !self.arrivals.is_empty() || !self.entity_arrivals.is_empty()
+        !self.entity_arrivals.is_empty()
     }
 
     /// All world-save callbacks ran before the cut. Only refresh persistence state here.
@@ -1245,7 +1249,7 @@ impl ServerWorld {
             || !self.plugin_tickets.requests.is_empty()
             || !self.spawn_waiting.is_empty()
             || !self.spawn_prepared.is_empty()
-            || !self.arrivals.is_empty()
+            || !self.travel_areas.is_empty()
             || !self.entity_arrivals.is_empty()
             || !self.gateway_waits.is_empty()
     }

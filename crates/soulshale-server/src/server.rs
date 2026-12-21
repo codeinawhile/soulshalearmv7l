@@ -683,6 +683,7 @@ impl Server {
                 other => self.dispatch(other),
             }
         }
+        self.travel_step();
         lent::LentWorlds::new(self).menu_clicks();
     }
 
@@ -1041,9 +1042,9 @@ impl Server {
                 }
             }
         }
-        for (target, op) in outboxes.into_iter().flatten() {
-            self.run_in_world(target, op);
-        }
+        let outboxes = outboxes.into_iter().flatten();
+        outboxes.for_each(|(target, op)| self.run_in_world(target, op));
+        self.travel_step();
     }
 
     /// G2: console commands, player list and autosave.

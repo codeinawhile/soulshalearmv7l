@@ -284,7 +284,9 @@ flowchart TD
   is refused at once (`Reentrant`), as the server thread owns all worlds there. Global phases
   do the same: a remote menu's tick (`LentWorlds::tick_menus`) leaves the worlds it does not
   use idle and its storage's world idle while the menu closes, and a world a global callback
-  opens fires its first events while the server thread holds the lent worlds. Other threads'
+  opens fires its first events while the server thread holds the lent worlds, and the travel
+  step (`LentWorlds::travel`, [travel](travel.md)) borrows the pair of a change of world the
+  same way. Other threads'
   calls are served at each phase boundary for every world and between ticks.
 
 ```mermaid
@@ -355,7 +357,7 @@ microseconds.
 | Entity tick events (7, 8, 9, 11, 12) | EntityDamage, EntityTarget, ProjectileHit, EntityChangeBlock, EntityDeath, VehicleEnter, EntitySpawn | W after the entity's tick; L where entities are lent (`Split`, `event_entities`: death drops, vehicle enter and exit, item pickup of mobs and players) |
 | Player actions in packets (13, 15, 16) | PlayerInteract(Entity), BlockPlace, BlockBreak, PrepareAnvil, InventoryOpen | L where lent (interaction with and attack on an entity lend the entities); W after the packet everywhere else |
 | Furnaces, brewing, beds (6, 18) | FurnaceSmelt, BrewingStand, PlayerBedEnter | W after the block entity or player step |
-| Portals, orbs, save (19) | EntityPortal, PlayerTeleport, WorldSave | W; travel itself as before |
+| Portals, orbs, save (19) | EntityPortal, PlayerTeleport, WorldSave | W; a change of world's own events (PortalCreate, the portal PlayerTeleport, PlayerChangedWorld) fire in its hand-over step with the other world of the pair held (H), while the player is still in its world (`travel.md`). No player is ever between worlds: the bridge's `between_worlds` is always false |
 | Joint input, joins, chat, commands, plugin messages (20, 21, 22) | PlayerJoin, AsyncChatEvent, PlayerCommandPreprocess | L (all worlds) as before; own-view fallback W plus H |
 | Detached and global events (17, 23) | WorldLoad, WeatherChange, ServerListPing, AsyncPlayerPreLogin | H (between ticks: immediate) |
 | Tracking (PlayerTrackEntityEvent, untrack) | #1832 | W after the tracking step, others H |

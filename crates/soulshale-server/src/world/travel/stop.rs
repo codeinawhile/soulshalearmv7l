@@ -7,10 +7,11 @@ use crate::global::Global;
 use crate::world::ServerWorld;
 
 impl ServerWorld {
-    /// Stops the world. With `save`, the travellers still waiting for the chunks of their
+    /// Stops the world. With `save`, the entities still waiting for the chunks of their
     /// destination are placed first (Vanilla teleports them in the tick they enter the portal),
-    /// then the players leave like at a disconnect (`PlayerList.removeAll`: their crafting
-    /// grid and cursor drop, they and their vehicle are saved) before the world saves.
+    /// players waiting to leave stay, then the players leave like at a disconnect
+    /// (`PlayerList.removeAll`: their crafting grid and cursor drop, they and their vehicle are
+    /// saved) before the world saves.
     pub(crate) fn stop(
         &mut self,
         global: &Global,
@@ -28,9 +29,10 @@ impl ServerWorld {
         }
     }
 
-    /// The first half of a saving stop (`PlayerList.removeAll`): the waiting travellers are
-    /// placed, then every player of this world leaves like at a disconnect. A leave asks the
-    /// other worlds to add the player's ender pearls there to its data
+    /// The first half of a saving stop (`PlayerList.removeAll`): the waiting entities are
+    /// placed and the waiting departures dropped (their players are still here), then every
+    /// player of this world leaves like at a disconnect. A leave asks the other worlds to add
+    /// the player's ender pearls there to its data
     /// ([`crate::players::WorldPlayers::add_pearls`]), so the server runs this in every world and
     /// lets those requests run before any world stops; a world that had already stopped would
     /// save the pearls in its chunks, apart from their owner. Leaves nobody to a later call.
@@ -40,6 +42,7 @@ impl ServerWorld {
         frame: &std::sync::Arc<crate::frame::Frame>,
     ) {
         self.place_waiting_arrivals(global);
+        self.drop_travel();
         let players: Vec<_> = self
             .level
             .entities
@@ -51,13 +54,12 @@ impl ServerWorld {
         }
     }
 
-    /// Loads the chunks the waiting travellers need now and places them.
+    /// Loads the chunks the waiting entities need now and places them.
     fn place_waiting_arrivals(&mut self, global: &Global) {
         let areas: Vec<(ChunkPos, i32)> = self
             .entity_arrivals
             .iter()
             .filter_map(|wait| wait.area)
-            .chain(self.arrivals.iter().filter_map(|wait| wait.area))
             .map(|(center, radius, _)| (center, radius))
             .collect();
         for (center, radius) in areas {

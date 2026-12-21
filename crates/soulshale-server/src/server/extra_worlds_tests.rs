@@ -1167,6 +1167,9 @@ mod console;
 #[path = "extra_worlds_tests/tracking.rs"]
 mod tracking;
 
+#[path = "extra_worlds_tests/travel.rs"]
+mod travel;
+
 #[path = "extra_worlds_tests/player_ping.rs"]
 mod player_ping;
 

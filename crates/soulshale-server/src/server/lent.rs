@@ -238,6 +238,18 @@ impl<'a> LentWorlds<'a> {
     }
 }
 
+impl Server {
+    /// The hand-over steps of the players that leave their world ([`LentWorlds::travel`]):
+    /// after the world phase (portals, and destinations whose chunks came meanwhile) and in the
+    /// global phase (commands and plugin tasks between the ticks). Nothing while no departure
+    /// exists.
+    pub(super) fn travel_step(&mut self) {
+        if self.global.departures.pending() {
+            LentWorlds::new(self).travel();
+        }
+    }
+}
+
 impl LentWorlds<'_> {
     /// Opens the world of `spec` while this thread holds the worlds the threads lent it
     /// (parallel mode): the plugin calls of the new world's events (its generator's
@@ -600,6 +612,69 @@ impl LentWorlds<'_> {
                     a.as_mut().and_then(LentWorld::world),
                     b.as_mut().and_then(LentWorld::world),
                 )
+            }
+        }
+    }
+
+    /// The hand-over steps of the departures waiting in every world
+    /// ([`crate::world::travel::step`]): each with its two worlds at hand and the other worlds
+    /// idle meanwhile, so the plugin calls of the step's events reach every world.
+    pub(super) fn travel(&mut self) {
+        use crate::world::travel::step::{Pair, step};
+        self.lend();
+        let global = Arc::clone(&self.global);
+        let mut worlds = self.worlds_by_index();
+        debug_assert_eq!(
+            worlds
+                .iter()
+                .flatten()
+                .map(|w| w.departure_count())
+                .sum::<usize>(),
+            global.departures.count(),
+            "every departure is in its world"
+        );
+        let mut waiting: Vec<Vec<crate::world::travel::Departure>> = worlds
+            .iter_mut()
+            .map(|w| w.as_mut().map(|w| w.take_departures()).unwrap_or_default())
+            .collect();
+        drop(worlds);
+        for (source, departures) in waiting.iter_mut().enumerate() {
+            for departure in std::mem::take(departures) {
+                let target = departure.target().index();
+                let mut worlds = self.worlds_by_index();
+                let kept = if target == source {
+                    let Some(world) = worlds.get_mut(source).and_then(Option::take) else {
+                        continue;
+                    };
+                    let others = crate::world::idle::IdleWorlds::of(worlds.into_iter());
+                    crate::world::idle::with_registered(&others, || {
+                        step(&global, Pair::One(world), departure)
+                    })
+                } else {
+                    let Some(a) = worlds.get_mut(source).and_then(Option::take) else {
+                        continue;
+                    };
+                    // A target gone meanwhile drops the departure: its player stays.
+                    let Some(b) = worlds.get_mut(target).and_then(Option::take) else {
+                        continue;
+                    };
+                    let others = crate::world::idle::IdleWorlds::of(worlds.into_iter());
+                    crate::world::idle::with_registered(&others, || {
+                        step(
+                            &global,
+                            Pair::Two {
+                                source: a,
+                                target: b,
+                            },
+                            departure,
+                        )
+                    })
+                };
+                if let Some(departure) = kept
+                    && let Some(Some(world)) = self.worlds_by_index().get_mut(source)
+                {
+                    world.keep_departure(departure);
+                }
             }
         }
     }

@@ -1038,6 +1038,7 @@ fn new_global(
             broadcast_rcon_to_ops: config.properties.broadcast_rcon_to_ops,
         },
         host: parts.host.clone(),
+        departures: crate::world::travel::Departures::default(),
         this: this.clone(),
     });
     phases.lap("global");

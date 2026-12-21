@@ -27,6 +27,9 @@ pub struct Global {
     pub edge: Edge,
     /// The program around the server ([`crate::ServerBuilder::host`]).
     pub(crate) host: crate::Host,
+    /// How many players wait in their world to leave it ([`crate::world::travel::Departure`]).
+    /// Owner: the departures themselves, by their drop guard.
+    pub(crate) departures: crate::world::travel::Departures,
     /// This value itself, for work handed to other worlds.
     pub(crate) this: Weak<Global>,
 }
