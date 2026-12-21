@@ -9,6 +9,7 @@ use crate::global::Global;
 use crate::world::{ServerWorld, WorldId};
 
 /// Where a player lands and what the teleport keeps (`TeleportTransition`).
+#[derive(Clone, Copy)]
 pub(super) struct Landing {
     pub(super) pos: Vec3,
     pub(super) y_rot: f32,
@@ -45,26 +46,30 @@ impl ServerWorld {
 }
 
 impl ServerWorld {
-    /// Paper's `PlayerTeleportEvent` (`NETHER_PORTAL`, `END_PORTAL`) of a player arriving
-    /// through a portal once its exit is found or built (`ServerPlayer.teleport`): `false` when
-    /// a plugin cancelled it (the player stays where it was). A plugin may move the landing
-    /// within this world: the player then keeps neither its motion nor a relative rotation
-    /// (`withChangedLocation`, `withVelocity(ZERO)`, no relatives). Without listeners one branch.
+    /// Paper's `PlayerTeleportEvent` (`NETHER_PORTAL`, `END_PORTAL`) of a player about to go
+    /// through a portal once its exit in `target` is found or built (`ServerPlayer.teleport`),
+    /// fired in this world, which the player has not left yet: `None` when a plugin cancelled
+    /// it (the player stays where it is), else whether a handler moved the landing within
+    /// `target`: the player then keeps neither its motion nor a relative rotation
+    /// (`withChangedLocation`, `withVelocity(ZERO)`, no relatives). Without listeners one
+    /// branch.
     pub(super) fn portal_teleport(
         &self,
-        traveller: &mut super::Traveller,
+        route: &super::Route,
+        leaver: &super::step::Leaver,
+        target: WorldId,
         landing: &mut Landing,
-    ) -> bool {
+    ) -> Option<bool> {
         use soulshale_abi::events::teleport_cause;
         use soulshale_game::hooks::{Event, EventKind, HookWorld, Place};
         use soulshale_protocol::packets::play::clientbound::relative;
-        let cause = match traveller.route {
+        let cause = match route {
             super::Route::NetherPortal { .. } => teleport_cause::NETHER_PORTAL,
             super::Route::EndPlatform | super::Route::Spawn => teleport_cause::END_PORTAL,
-            _ => return true,
+            _ => return Some(false),
         };
         let Some(hooks) = self.level.hooks_for(EventKind::PlayerTeleport) else {
-            return true;
+            return Some(false);
         };
         // `PositionMoveRotation.calculateAbsolute`.
         let absolute = |bit: i32, old: f32, new: f32| {
@@ -74,33 +79,35 @@ impl ServerWorld {
                 new
             }
         };
-        let to = Place::looking(
-            landing.pos,
-            absolute(relative::Y_ROT, traveller.y_rot, landing.y_rot),
-            absolute(relative::X_ROT, traveller.x_rot, landing.x_rot),
-        );
+        let to = Place {
+            world: (target != self.id).then_some(u32::from(target.0)),
+            ..Place::looking(
+                landing.pos,
+                absolute(relative::Y_ROT, leaver.y_rot, landing.y_rot),
+                absolute(relative::X_ROT, leaver.x_rot, landing.x_rot),
+            )
+        };
         let mut ev = Event {
-            entity: traveller.uuid,
+            entity: leaver.uuid,
             entity_type: soulshale_data::names::entity_type::PLAYER.to_owned(),
             cause,
             from: Place {
-                world: Some(u32::from(traveller.from.0)),
-                ..Place::looking(traveller.pos, traveller.y_rot, traveller.x_rot)
+                world: Some(u32::from(leaver.from.0)),
+                ..Place::looking(leaver.pos, leaver.y_rot, leaver.x_rot)
             },
             to,
             ..Event::new(EventKind::PlayerTeleport)
         };
-        // The player is in no world until it lands: plugins read its inventory from here and
-        // the rest from what its world published last.
-        let world =
-            HookWorld::of(&self.level).with_player(traveller.uuid, &traveller.data.inventory);
-        hooks.event(world, &mut ev);
+        hooks.event(HookWorld::of(&self.level), &mut ev);
         if ev.cancelled {
-            return false;
+            return None;
         }
-        let here = ev.to.world.is_none_or(|w| w == u32::from(self.id.0));
+        let to_world = ev
+            .to
+            .world
+            .map_or(self.id, |w| WorldId(u16::try_from(w).unwrap_or(u16::MAX)));
         if ev.to != to
-            && here
+            && to_world == target
             && super::placement::valid_destination(ev.to.vec())
             && ev.to.yaw.is_finite()
             && ev.to.pitch.is_finite()
@@ -109,9 +116,9 @@ impl ServerWorld {
             landing.y_rot = ev.to.yaw;
             landing.x_rot = ev.to.pitch;
             landing.relatives = 0;
-            traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
+            return Some(true);
         }
-        true
+        Some(false)
     }
 }
 

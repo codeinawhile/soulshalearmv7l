@@ -1038,6 +1038,8 @@ fn new_global(
             broadcast_rcon_to_ops: config.properties.broadcast_rcon_to_ops,
         },
         host: parts.host.clone(),
+        departures: crate::world::travel::Departures::default(),
+        server_tick: std::sync::atomic::AtomicU64::new(0),
         this: this.clone(),
     });
     phases.lap("global");

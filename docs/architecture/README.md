@@ -11,6 +11,7 @@ blurring the structure. The pages next to it go into detail:
 - [Parallel chunk ticks](parallel-chunk-ticks.md): parallel work inside one world's tick
 - [Plugin world access](plugin-world-access.md): how plugin calls reach the world that owns their subject
 - [Journal cut](journal-cut.md): what a commit writes of entities and block entities
+- [Players changing worlds](travel.md): portals, respawns, pearls and teleports in one hand-over step
 - [Worlds: formats, layouts, saving and backups](../worlds.md)
 - [Plugin development](../plugins.md) and [plugin concepts](../plugins-concepts.md)
 

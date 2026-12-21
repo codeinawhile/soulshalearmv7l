@@ -1,6 +1,5 @@
 //! Startup, the tick loop (a port of Vanilla's `MinecraftServer.runServer`), world threads,
 //! global phases, autosave, config reload and shutdown.
-use soulshale_base::jcast;
 use soulshale_platform::fs::{self, File};
 use soulshale_platform::thread::mailbox::{Receiver, Sender};
 use soulshale_platform::time::{Duration, Instant};
@@ -17,7 +16,7 @@ use std::{fmt, io};
 use soulshale_chunk::slots::{
     ChunkGeneratorProvider, ChunkStoreProvider, DimensionId, LightEngineProvider,
 };
-use soulshale_config::{Config, Profile, SOULSHALE_FILE, VanillaOr};
+use soulshale_config::{Config, Profile, SOULSHALE_FILE};
 use soulshale_light::BfsLightEngineProvider;
 use soulshale_storage::player_data::{
     PlayerDataStore, PlayerDataStoreProvider, PlayerDataWorld, PlayerFilesProvider,
@@ -51,8 +50,6 @@ const MEMORY_RELEASE_TICKS: u64 = 600;
 const MEMORY_RELEASE_PRIORITY: u32 = 0;
 /// Minimum time between two "Can't keep up!" warnings (plus 100 ticks).
 const OVERLOADED_WARNING_INTERVAL: u64 = 10 * NANOS_PER_SECOND;
-/// Vanilla's autosave period in seconds of game time.
-const AUTOSAVE_SECONDS: f32 = 300.0;
 
 /// Work that runs on the server thread in the global pre-phase, with `&mut` to everything.
 pub type GlobalTask = Box<dyn FnOnce(&mut Server) + Send + 'static>;
@@ -570,7 +567,7 @@ impl Server {
             return self.held_tick(started, false);
         }
 
-        self.tick_count += 1;
+        self.count_tick();
         self.global.diagnostics.session.begin_server_tick(
             self.tick_count,
             &self.loaded_worlds(),
@@ -684,6 +681,7 @@ impl Server {
                 other => self.dispatch(other),
             }
         }
+        self.travel_step();
         lent::LentWorlds::new(self).menu_clicks();
     }
 
@@ -1042,9 +1040,9 @@ impl Server {
                 }
             }
         }
-        for (target, op) in outboxes.into_iter().flatten() {
-            self.run_in_world(target, op);
-        }
+        let outboxes = outboxes.into_iter().flatten();
+        outboxes.for_each(|(target, op)| self.run_in_world(target, op));
+        self.travel_step();
     }
 
     /// G2: console commands, player list and autosave.
@@ -1389,28 +1387,6 @@ impl Server {
             }
             global.diagnostics.stats.profiler.collected();
         });
-    }
-
-    /// Ticks until the next autosave (Vanilla's `computeNextAutosaveInterval`).
-    fn autosave_interval(&self) -> i64 {
-        match self.config.server.autosave.interval {
-            VanillaOr::Value(ticks) => i64::from(ticks),
-            VanillaOr::Vanilla => {
-                let tick_rate = self.global.ticking.tick_rate();
-                let rate = if tick_rate.is_sprinting() {
-                    1e9 / (jcast::d2f(self.average_tick_nanos) + 1.0)
-                } else {
-                    tick_rate.tick_rate()
-                };
-                jcast::f2l(rate * AUTOSAVE_SECONDS).max(100)
-            }
-        }
-    }
-
-    fn autosave(&mut self) {
-        self.ticks_until_autosave = self.autosave_interval();
-        log::debug!("Autosave started");
-        self.save_everything(false, false, None);
     }
 
     /// The ids of the loaded worlds.

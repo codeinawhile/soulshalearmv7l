@@ -518,6 +518,7 @@ impl ServerWorld {
         // `applyEffectsFromBlocks` in the players' `aiStep`: Vanilla ticks the players in the
         // connection tick after the level tick, on the new game time.
         self.players_inside_blocks(ctx.compute);
+        self.mark_departing(true);
         self.survival.do_tick(
             &mut self.level,
             self.mobs.cx_mut(),
@@ -526,6 +527,7 @@ impl ServerWorld {
             &self.dimension,
             &mut portals,
         );
+        self.mark_departing(false);
         // `BrushItem.onUseTick` in the players' `updateUsingItem`, after this tick's use tick.
         soulshale_game::player::using::tick_brushes(&mut self.level);
         self.mobs.after_player_ticks(

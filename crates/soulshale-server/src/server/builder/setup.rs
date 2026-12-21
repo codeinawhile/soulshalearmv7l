@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use soulshale_config::VanillaOr;
 use soulshale_data::names;
 
 /// The allocator's hooks of the builder ([`ServerBuilder::memory_release`],

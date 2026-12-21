@@ -169,8 +169,10 @@ pub(super) fn enter_portals(
         now.offset(step.x, step.y, step.z),
         Some(blocks::swept_box(now, player.survival.last_box)),
     );
-    // `canUsePortal(false)` of the portal blocks' `entityInside`: riders stay out.
-    if entity.as_ref().flags().contains(EntityFlags::PASSENGER) {
+    // `canUsePortal(false)` of the portal blocks' `entityInside`: riders stay out, and so does
+    // a player on its way to another place.
+    if entity.as_ref().flags().contains(EntityFlags::PASSENGER) || player.survival.portal.departing
+    {
         return false;
     }
     let mut portals = blocks::inside_portals(env.blocks, swept);

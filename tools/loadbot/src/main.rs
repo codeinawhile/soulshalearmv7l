@@ -25,6 +25,8 @@
 //! dives speed it up (13 to 54 blocks per second, 20 s a dive); `hop:<blocks>:<s>` sends
 //! `/tp @s ~<dx> ~ ~<dz>` (`<blocks>` in a random direction) every `<s>` seconds, like a
 //! teleport, an ender pearl or a nether portal, and hovers in between (the bots must be op);
+//! `worlds:<s>` changes the world every `<s>` seconds, between the overworld and the Nether in
+//! turns (`/execute in <dimension> run tp @s ~ ~ ~`, the load of portal travel; op too);
 //! `to:<speed>:<dx>:<dz>` flies to the point `<dx>`, `<dz>` blocks from where the mode started
 //! and hovers there (`to_ms`: from the start until it is there with its whole view);
 //! `look` stands and turns its head all the time; `mix` gives each bot one of four: a random
@@ -170,6 +172,9 @@ pub enum Movement {
     /// A `/tp` of `distance` blocks in a random direction every `every` seconds; hovering in
     /// between.
     Hop { distance: f64, every: f64 },
+    /// A change of world every `every` seconds, between the overworld and the Nether in turns,
+    /// at the same coordinates; hovering in between.
+    Worlds { every: f64 },
     /// Flight at `speed` to the point `dx`, `dz` blocks from where the mode started, then
     /// hovering there.
     To { speed: f64, dx: f64, dz: f64 },
@@ -315,6 +320,9 @@ impl Movement {
             ["backforth", speed, length] => Ok(Self::BackForth {
                 speed: Self::speed(speed).ok_or_else(bad)?,
                 length: positive(length)?,
+            }),
+            ["worlds", every] => Ok(Self::Worlds {
+                every: positive(every)?,
             }),
             ["hop", distance, every] => Ok(Self::Hop {
                 distance: positive(distance)?.min(Self::MAX_HOP),

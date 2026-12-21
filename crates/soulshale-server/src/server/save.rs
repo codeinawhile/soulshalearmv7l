@@ -4,7 +4,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{FileWriter, Server, ServerHandle, lent::LentWorlds};
+use soulshale_base::jcast;
+use soulshale_config::VanillaOr;
 use soulshale_plugin_host::GlobalWorlds;
+
+/// Vanilla's autosave period in seconds of game time.
+const AUTOSAVE_SECONDS: f32 = 300.0;
 
 pub(crate) type AfterSave = Box<dyn FnOnce(bool) + Send + 'static>;
 
@@ -60,6 +65,28 @@ impl SaveDone {
 }
 
 impl Server {
+    /// Ticks until the next autosave (Vanilla's `computeNextAutosaveInterval`).
+    pub(super) fn autosave_interval(&self) -> i64 {
+        match self.config.server.autosave.interval {
+            VanillaOr::Value(ticks) => i64::from(ticks),
+            VanillaOr::Vanilla => {
+                let tick_rate = self.global.ticking.tick_rate();
+                let rate = if tick_rate.is_sprinting() {
+                    1e9 / (jcast::d2f(self.average_tick_nanos) + 1.0)
+                } else {
+                    tick_rate.tick_rate()
+                };
+                jcast::f2l(rate * AUTOSAVE_SECONDS).max(100)
+            }
+        }
+    }
+
+    pub(super) fn autosave(&mut self) {
+        self.ticks_until_autosave = self.autosave_interval();
+        log::debug!("Autosave started");
+        self.save_everything(false, false, None);
+    }
+
     /// Vanilla's `saveEverything`: the players, `level.dat`, the saved data and the chunks of
     /// every world; after `/save-off` the chunks only when `force`d. Each world saves between
     /// its ticks. `then` receives the result after the chunk commits and small file writes.
