@@ -18,6 +18,8 @@ pub(super) struct NewSpawn {
     pub(super) flat_height: Option<i32>,
     /// Whether a plugin generates it (the search starts at chunk 0, 0).
     pub(super) plugin_generator: bool,
+    /// Whether its dimension type has a ceiling (`hasCeiling`, a Nether's).
+    pub(super) has_ceiling: bool,
     /// The dimension key the spawn is stored for.
     pub(super) key: String,
     /// Its `level.dat`, written with the spawn into `folder`.
@@ -46,7 +48,11 @@ impl WorldPrep {
             let (pos, yaw) = match new.fixed {
                 Some(([x, y, z], yaw)) => (soulshale_base::BlockPos::containing(x, y, z), yaw),
                 None => (
-                    world.search_initial_spawn(new.flat_height, new.plugin_generator),
+                    world.search_dimension_spawn(
+                        new.has_ceiling,
+                        new.flat_height,
+                        new.plugin_generator,
+                    ),
                     0.0,
                 ),
             };

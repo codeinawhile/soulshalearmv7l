@@ -439,7 +439,10 @@ fn type_facts(packs: Option<&LoadedPacks>, kind: &str) -> (DimensionFacts, Optio
                 names::dimension::THE_END => 256,
                 _ => 384,
             }),
-        has_ceiling: flag("has_ceiling"),
+        // Without the registry: the Vanilla Nether's roof.
+        has_ceiling: field("has_ceiling")
+            .and_then(Value::as_bool)
+            .unwrap_or(json.is_none() && kind == names::dimension::THE_NETHER),
         has_ender_dragon_fight: flag("has_ender_dragon_fight"),
         ..environment_facts(packs, kind, json.as_ref())
     };

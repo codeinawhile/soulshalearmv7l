@@ -46,7 +46,7 @@ pub(super) fn prepare_dimensions(worlds: &mut [ServerWorld], global: &crate::glo
             let keys = global.world.extra_data;
             searches.push(scope.spawn(move || {
                 let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
-                let pos = world.search_dimension_spawn(has_ceiling);
+                let pos = world.search_dimension_spawn(has_ceiling, None, false);
                 let spawn = crate::plugins::block_spawn::init_own_spawn(
                     &world.data,
                     keys,

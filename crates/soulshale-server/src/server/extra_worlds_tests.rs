@@ -694,6 +694,9 @@ mod world_save;
 #[path = "extra_worlds_tests/kills.rs"]
 mod kills;
 
+#[path = "extra_worlds_tests/nether_spawn.rs"]
+mod nether_spawn;
+
 #[test]
 fn failed_save_keeps_a_lent_world_and_its_generation() {
     use soulshale_plugin_host::GlobalWorlds;
