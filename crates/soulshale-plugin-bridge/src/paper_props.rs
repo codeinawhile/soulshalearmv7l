@@ -82,7 +82,8 @@ fn cart_factor(c: &mut CartMods, p: u32) -> Option<&mut f64> {
 }
 
 fn living(entities: &Entities, id: EntityId) -> bool {
-    entities.mob(id).is_some() || entities.player(id).is_some()
+    // A player's row, not its data: the data is out of the level while a player acts.
+    entities.mob(id).is_some() || entities.player_row(id).is_some()
 }
 
 /// A `Mob` (no armor stand or mannequin).

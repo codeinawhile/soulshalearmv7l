@@ -342,3 +342,26 @@ fn death_handlers_read_the_killer_another_set() {
         .expect("readable");
     assert_eq!(seen.uuid.to_u128(), 2);
 }
+
+/// `Player.isCollidable()` in `PlayerMoveEvent`: the players' data is out of the level while one
+/// of them acts, and the player still collides.
+#[test]
+fn acting_players_read_whether_they_collide() {
+    use soulshale_abi::entities::prop;
+    use soulshale_game::player::PlayerData;
+    use soulshale_world::entity::Rotation;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let me = level.entities.spawn_player(
+        &ids,
+        1,
+        soulshale_base::Vec3::ZERO,
+        Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    let players = level.entities.lend_players();
+    let seen = super::paper_props::get(&level.entities, me, prop::COLLIDABLE);
+    level.entities.restore_players(players);
+    assert_eq!(seen.map(Result::ok), Some(Some(1.0)));
+}
