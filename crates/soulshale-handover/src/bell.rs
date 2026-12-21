@@ -7,7 +7,7 @@ use crate::lend::{self, Core, Help};
 use crate::sync::{
     Arc, AtomicBool, AtomicU32, Duration, Instant, Mutex, Ordering, Sleep, lock, now,
 };
-use crate::{LOG_AFTER, REPORT_AFTER, Wait};
+use crate::{HANG_AFTER, LOG_AFTER, REPORT_AFTER, Wait};
 
 /// What wakes a thread from its waits: a request for a world it holds, a lender that hands a
 /// world over, a caller that hands one back or goes idle.
@@ -336,8 +336,9 @@ impl PollingWait {
 }
 
 /// The diagnostics of one blocking wait: what the thread waits for while it sleeps (for the
-/// wait chains), a warning with the chain after [`REPORT_AFTER`], and a debug log of a wait
-/// over [`LOG_AFTER`] when it ends.
+/// wait chains), the chain after [`REPORT_AFTER`] (a warning if it is a cycle, else at debug
+/// level) and a warning with it after [`HANG_AFTER`], and a debug log of a wait over
+/// [`LOG_AFTER`] when it ends.
 #[derive(Debug)]
 pub(crate) struct Watch {
     bell: Arc<Doorbell>,
@@ -346,7 +347,8 @@ pub(crate) struct Watch {
     holder: Option<u64>,
     helper: Option<Arc<Doorbell>>,
     since: Option<Instant>,
-    reported: bool,
+    /// How far the wait has been reported: 0 not yet, 1 at debug level, 2 as a warning.
+    reported: u8,
     /// What the thread waited for before this wait (an outer wait this one is nested in, as a
     /// lend in a wait for a world): it shows in the wait chains again when this one ends.
     outer: Option<Waiting>,
@@ -379,7 +381,7 @@ impl Watch {
             holder,
             helper,
             since: None,
-            reported: false,
+            reported: 0,
             outer,
         }
     }
@@ -396,9 +398,32 @@ impl Watch {
             });
             at
         });
-        if !self.reported && self.wait.reported() && at.duration_since(since) >= REPORT_AFTER {
-            self.reported = true;
-            log::warn!("A thread waits longer than 1 s: {}", chain(&self.bell));
+        if self.reported < 2 && self.wait.reported() {
+            self.report(at.duration_since(since));
+        }
+    }
+
+    /// Reports a long wait. Most waits over [`REPORT_AFTER`] are a slow tick (an overloaded
+    /// machine, a long chunk generation, a plugin's long task) that the tick time and "Can't
+    /// keep up!" show already, as on Paper: they go to the debug log. A cycle of waits or a wait
+    /// over [`HANG_AFTER`] is a hang: a warning with the chain.
+    fn report(&mut self, waited: Duration) {
+        if waited >= HANG_AFTER {
+            self.reported = 2;
+            let (chain, _) = chain(&self.bell);
+            log::warn!(
+                "A thread waits longer than {} s: {chain}",
+                HANG_AFTER.as_secs()
+            );
+        } else if self.reported == 0 && waited >= REPORT_AFTER {
+            let (chain, cycle) = chain(&self.bell);
+            if cycle {
+                self.reported = 2;
+                log::warn!("A thread waits longer than 1 s: {chain}");
+            } else {
+                self.reported = 1;
+                log::debug!("A thread waits longer than 1 s: {chain}");
+            }
         }
     }
 }
@@ -436,15 +461,15 @@ impl Target {
 }
 
 /// The chain of waits from `start`: whom it waits for, whom that one waits for, … until a
-/// thread that runs, a wait for no known thread, or a cycle.
-fn chain(start: &Arc<Doorbell>) -> String {
+/// thread that runs, a wait for no known thread, or a cycle (then with `true`).
+fn chain(start: &Arc<Doorbell>) -> (String, bool) {
     let mut out = String::new();
     let mut seen: Vec<*const Doorbell> = Vec::new();
     let mut at = Arc::clone(start);
     loop {
         if seen.contains(&std::ptr::from_ref(&*at)) {
             out.push_str(" (a cycle)");
-            break;
+            return (out, true);
         }
         seen.push(std::ptr::from_ref(&*at));
         let waiting = lock(&at.waiting).clone();
@@ -469,7 +494,7 @@ fn chain(start: &Arc<Doorbell>) -> String {
         };
         out.push_str(" → ");
     }
-    out
+    (out, false)
 }
 
 /// The threads the thread of `start` waits for, directly or through their own waits, as far
