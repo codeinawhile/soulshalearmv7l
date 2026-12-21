@@ -632,8 +632,8 @@ workflow or `scripts/release/dev-build.sh` runs it as a dry run (nothing publish
 dev build, while none exists, is published). Each holds the server archives `soulshale-<os>-<arch>.tar.xz` (`.zip` on Windows; Linux
 x86_64, Windows x86_64, macOS aarch64 and x86_64, built and packed like a release), the Open
 Bukkit Layer as `openbukkit-<os>-<arch>.zip` (the newest layer `main` commit whose plugin ABI the
-server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`), the builder app
-zips and `SHA256SUMS`; the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
+server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`) and `SHA256SUMS`
+(the builder app comes only with releases); the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
 the changes since the previous dev build. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
 `v*`: install.sh, the server's updater, the website's release and the release train only take
 `v…` tags. Dev builds are never marked latest, and only the newest ten are kept (older ones lose

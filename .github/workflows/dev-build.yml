@@ -2,7 +2,7 @@ name: Dev build
 
 # Unstable builds of dev for testing, published as GitHub pre-releases (docs/development.md,
 # "Dev builds"): the server for Linux x86_64, Windows x86_64 and macOS (aarch64, x86_64), the
-# Open Bukkit Layer that fits it and the builder app, with SHA256SUMS. Tag dev-YYYYMMDD-HHMM
+# Open Bukkit Layer that fits it, with SHA256SUMS. Tag dev-YYYYMMDD-HHMM
 # (Europe/Berlin time), title "Dev build <date> (dev@<sha>)", never marked latest; only the
 # newest ten are kept (older pre-releases and their tags are deleted). The tags never match the
 # release tags v*, so nothing that reads the releases (install.sh, the server's updater, the
@@ -361,71 +361,12 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # The builder app, as release.yml's job builder.
-  builder:
-    name: Builder ${{ matrix.os }}-${{ matrix.arch }}
-    needs: plan
-    if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: linux, arch: x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", zig: true }
-          - { os: windows, arch: x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: macos, arch: aarch64, runner: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos, arch: x86_64, runner: macos-latest, target: x86_64-apple-darwin }
-    defaults:
-      run:
-        shell: bash
-    env:
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
-    steps:
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.target }}
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        if: matrix.zig
-        with:
-          version: 0.14.1
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        if: matrix.zig
-        with:
-          tool: cargo-zigbuild
-      - name: Build and pack
-        working-directory: tools/builder
-        run: |
-          build=build
-          [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
-          cargo "$build" --release --locked --target "${{ matrix.target }}${{ matrix.glibc }}"
-          name="soulshale-builder-${{ matrix.os }}-${{ matrix.arch }}"
-          exe=soulshale-builder
-          [[ "${{ matrix.os }}" == windows ]] && exe=soulshale-builder.exe
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/$exe" "dist/$name/"
-          cp ../../LICENSE ../../NOTICE "dist/$name/"
-          cp assets/Inter-LICENSE.txt "dist/$name/"
-          cd dist
-          if [[ "${{ matrix.os }}" == windows ]]; then
-            7z a -tzip "$name.zip" "$name" >/dev/null
-          else
-            zip -qr "$name.zip" "$name"
-          fi
-          rm -r "$name"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: builder-${{ matrix.os }}-${{ matrix.arch }}
-          path: tools/builder/dist/*
-          if-no-files-found: error
-          retention-days: 3
-
-  # Signs the Windows server and builder like release.yml's job sign, only when the repository
+  # Signs the Windows server like release.yml's job sign, only when the repository
   # variable DEV_BUILD_SIGNING is true (the release-signing environment must then admit dev). A
   # failure here leaves the dev build unsigned, it does not stop it.
   sign:
     name: Sign the Windows build
-    needs: [package, builder]
+    needs: [package]
     if: ${{ !cancelled() && vars.DEV_BUILD_SIGNING == 'true' && needs.package.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 20
@@ -443,11 +384,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-windows-x86_64
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.builder.result == 'success'
-        with:
-          name: builder-windows-x86_64
           path: dist
       - name: Install SimplySign Desktop
         run: |
@@ -480,11 +416,11 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # Publishes the pre-release once every server archive is there (the layer and the builder are
-  # optional: what failed is left out), then deletes all but the newest ten dev builds.
+  # Publishes the pre-release once every server archive is there (the layer is optional: when it
+  # failed, it is left out), then deletes all but the newest ten dev builds.
   publish:
     name: ${{ needs.plan.outputs.publish == 'true' && 'Publish the dev build' || 'Dry run (nothing published)' }}
-    needs: [plan, package, layer, builder, sign]
+    needs: [plan, package, layer, sign]
     if: ${{ !cancelled() && needs.plan.outputs.build == 'true' && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -498,13 +434,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: server-*
-          path: in
-          merge-multiple: true
-      # The builder app is optional: none of its archives may be there.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          pattern: builder-*
           path: in
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -535,7 +464,7 @@ jobs:
             cp "${found[0]}" "dist/soulshale-$platform.$ext"
           done
           shopt -s nullglob
-          for f in in/soulshale-builder-*.zip in/openbukkit-*.zip; do cp "$f" dist/; done
+          for f in in/openbukkit-*.zip; do cp "$f" dist/; done
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           scripts/release/dev-build.sh notes "$GITHUB_SHA" "$PREVIOUS" "$LAYER" "$SIGNED" > notes.md
           cat notes.md

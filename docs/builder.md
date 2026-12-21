@@ -8,9 +8,10 @@ with a few clicks: no clone, no command line, no toolchain to set up by hand. It
 
 ## Start
 
-Download `soulshale-builder-<os>-<arch>.zip` for your system from a
-[release](https://github.com/hthoene/soulshale/releases) (`windows-x86_64`, `linux-x86_64`,
-`macos-aarch64` or `macos-x86_64`), unpack it and start `soulshale-builder`
+Download `soulshale-builder-<os>-<arch>.zip` for your system from
+[soulshale.org/downloads](https://soulshale.org/downloads#builder), which offers it from the newest
+release (`windows-x86_64`, `linux-x86_64`, `macos-aarch64` or `macos-x86_64`; the dev builds do
+not include it), unpack it and start `soulshale-builder`
 (`soulshale-builder.exe` on Windows). It needs no installation. On macOS the app is not signed:
 run `xattr -d com.apple.quarantine soulshale-builder` once (or open it with right-click > Open).
 Build it yourself with:
