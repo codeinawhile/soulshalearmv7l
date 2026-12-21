@@ -1,6 +1,7 @@
 //! Enchantment effect requirements (`LootItemCondition`s of effect components).
 
 use super::{EnchantContext, FloatRandom, LevelBased, Target};
+use crate::advancements::predicate::StateMatcher;
 use crate::predicate::{DamageSourcePredicate, EntityPredicate};
 use serde_json::Value;
 use soulshale_data::names;
@@ -32,8 +33,8 @@ pub enum Requirement {
     /// `enchantment_active_check` (location based effects only).
     EnchantmentActive(bool),
     /// `match_block` on the hit block (`hit_block` only): the block holder set entries (any
-    /// block without) and the property values (an exact value or integer bounds).
-    MatchBlock(Option<Vec<String>>, Vec<(String, PropertyMatch)>),
+    /// block without) and the property values.
+    MatchBlock(Option<Vec<String>>, StateMatcher),
     /// A predicate of the data packs by id (a `Holder<LootItemCondition>` reference), read
     /// when tested.
     Reference(String),
@@ -42,35 +43,6 @@ pub enum Requirement {
     TableBonus(String, Vec<f32>),
     /// Never holds.
     Unsupported,
-}
-
-/// A value matcher of `StatePropertiesPredicate`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PropertyMatch {
-    Exact(String),
-    /// `{min, max}` of an integer property (or a string compared as text).
-    Range(Option<String>, Option<String>),
-}
-
-impl PropertyMatch {
-    fn matches(&self, value: &str) -> bool {
-        match self {
-            PropertyMatch::Exact(v) => v == value,
-            PropertyMatch::Range(min, max) => {
-                let Ok(v) = value.parse::<i64>() else {
-                    return false;
-                };
-                let bound = |b: &Option<String>| b.as_ref().map(|b| b.parse::<i64>());
-                match (bound(min), bound(max)) {
-                    (Some(Err(_)), _) | (_, Some(Err(_))) => false,
-                    (lo, hi) => {
-                        lo.is_none_or(|l| l.is_ok_and(|l| l <= v))
-                            && hi.is_none_or(|h| h.is_ok_and(|h| v <= h))
-                    }
-                }
-            }
-        }
-    }
 }
 
 impl Requirement {
@@ -110,10 +82,11 @@ impl Requirement {
             )),
             "all_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AllOf),
             "any_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AnyOf),
-            "inverted" => Requirement::Inverted(Box::new(
-                o.get("term")
-                    .map_or(Requirement::Unsupported, Requirement::parse),
-            )),
+            // The inversion of a term that is not understood does not hold either.
+            "inverted" => match o.get("term").map(Requirement::parse) {
+                None | Some(Requirement::Unsupported) => Requirement::Unsupported,
+                Some(term) => Requirement::Inverted(Box::new(term)),
+            },
             // `random_chance` with a number or an `enchantment_level` number provider.
             "random_chance" => {
                 o.get("chance")
@@ -181,27 +154,8 @@ impl Requirement {
             Some(b) => super::super::world::holder_entries(b).map(Some),
         };
         let properties = match o.get("state") {
-            None => Some(Vec::new()),
-            Some(Value::Object(p)) => p
-                .iter()
-                .map(|(k, v)| {
-                    let text = |v: &Value| match v {
-                        Value::String(s) => Some(s.clone()),
-                        Value::Number(n) => Some(n.to_string()),
-                        Value::Bool(b) => Some(b.to_string()),
-                        _ => None,
-                    };
-                    let m = match v {
-                        Value::Object(r) => PropertyMatch::Range(
-                            r.get("min").and_then(text),
-                            r.get("max").and_then(text),
-                        ),
-                        other => PropertyMatch::Exact(text(other)?),
-                    };
-                    Some((k.clone(), m))
-                })
-                .collect(),
-            Some(_) => None,
+            None => Some(StateMatcher::default()),
+            Some(state) => StateMatcher::parse(state).ok(),
         };
         match (known, blocks, properties) {
             (true, Some(b), Some(p)) => Requirement::MatchBlock(b, p),
@@ -296,9 +250,7 @@ impl Requirement {
                                 .contains(&u32::from(s.block().0))
                         })
                     })
-                }) && properties
-                    .iter()
-                    .all(|(k, m)| s.value_by_name(k).is_some_and(|v| m.matches(v)))
+                }) && properties.matches(s)
             }),
             Requirement::Reference(id) => Self::referenced(game_data, id)
                 .is_some_and(|r| r.test(game_data, cx, level, random)),

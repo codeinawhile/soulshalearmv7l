@@ -452,7 +452,9 @@ fn follow_ridden_tick(
 pub(super) fn can_use(t: &mut Tick<'_, '_>, g: &mut Goal) -> bool {
     match g {
         Goal::BreathAir => t.mob_ref().air < 140,
-        Goal::TryFindWater => t.on_ground() && !is_water(t.level.block(t.block_pos())),
+        Goal::TryFindWater => {
+            t.on_ground() && !crate::physics::is_water_source(t.level.block(t.block_pos()))
+        }
         Goal::DolphinSwimToTreasure { .. } => st(t.mob_ref()).got_fish && t.mob_ref().air >= 100,
         Goal::DolphinSwimWithPlayer { player, .. } => {
             *player = swimming_player(t);
@@ -580,12 +582,13 @@ pub(super) fn start(t: &mut Tick<'_, '_>, g: &mut Goal) {
             let p = t.pos();
             let (x0, y0, z0) = (floor(p.x - 2.0), floor(p.y - 2.0), floor(p.z - 2.0));
             let (x1, y1, z1) = (floor(p.x + 2.0), t.block_pos().y, floor(p.z + 2.0));
+            // `BlockPos.betweenClosed`: x fastest, then y, then z.
             let mut found = None;
-            'search: for y in y0..=y1 {
-                for z in z0..=z1 {
+            'search: for z in z0..=z1 {
+                for y in y0..=y1 {
                     for x in x0..=x1 {
                         let pos = BlockPos::new(x, y, z);
-                        if is_water(t.level.block(pos)) {
+                        if crate::physics::is_water_source(t.level.block(pos)) {
                             found = Some(pos);
                             break 'search;
                         }

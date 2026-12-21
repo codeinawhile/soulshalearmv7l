@@ -1034,6 +1034,34 @@ mod value_tests {
         }
     }
 
+    /// Every part of a block predicate is read; a part that is not understood is never dropped,
+    /// also not inside a `not`.
+    #[test]
+    fn block_predicates_drop_nothing() {
+        use super::super::world::BlockTest;
+        let fluid = |state: Value| {
+            BlockTest::parse(&serde_json::json!({"type": "minecraft:matching_fluids",
+                "fluids": "minecraft:water", "state": state}))
+        };
+        let source = fluid(serde_json::json!({"source": "true"}));
+        assert!(
+            matches!(&source, BlockTest::MatchingFluids(_, _, state) if state.len() == 1),
+            "{source:?}"
+        );
+        assert_eq!(
+            fluid(serde_json::json!({"source": [1]})),
+            BlockTest::Unsupported
+        );
+        assert!(matches!(
+            BlockTest::parse(&serde_json::json!({"type": "minecraft:below_heightmap",
+                "heightmap": "WORLD_SURFACE"})),
+            BlockTest::BelowHeightmap(_)
+        ));
+        let unknown = serde_json::json!({"type": "minecraft:not",
+            "predicate": {"type": "minecraft:unknown"}});
+        assert_eq!(BlockTest::parse(&unknown), BlockTest::Unsupported);
+    }
+
     #[test]
     fn exponential_value_effect() {
         let e = serde_json::json!({"type": "minecraft:exponential", "base": 2.0, "exponent": 3.0});
