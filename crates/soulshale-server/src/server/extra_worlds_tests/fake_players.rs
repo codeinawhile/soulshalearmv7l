@@ -12,11 +12,11 @@ fn placed_players_are_online_at_once_and_never_doubled() {
     let mut at = to(&services, WorldId(0));
     at.pos.y = 95.0;
     let uuid = 0xfa_4e;
-    let fake = |name| FakePlayer {
+    let fake = |name: &str| FakePlayer {
         id: uuid,
-        name,
-        properties: "",
-        at: &at,
+        name: name.to_owned(),
+        properties: String::new(),
+        at,
         view_distance: 2,
     };
     {
@@ -117,9 +117,9 @@ fn placed_players_keep_the_motion_of_their_hits() {
         worlds
             .place_fake(&FakePlayer {
                 id: uuid,
-                name: "Bot",
-                properties: "",
-                at: &at,
+                name: "Bot".to_owned(),
+                properties: String::new(),
+                at,
                 view_distance: 2,
             })
             .unwrap();
@@ -149,6 +149,94 @@ fn placed_players_keep_the_motion_of_their_hits() {
     assert!(pushed, "the hit's motion is kept");
     assert_eq!(worlds.take_fake_packet(0xfa_51), Err(status::NOT_FOUND));
     drop(worlds);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A world's owner places a plugin's player itself (a world's own callbacks, handed worlds):
+/// the player list entry reserves the UUID before the saved data is read, so a second world
+/// is refused and only one player with one copy of the data exists; a player whose saved data
+/// is in another world is left to that world without a trace here.
+#[test]
+fn worlds_place_their_own_players_once_and_hand_saved_ones_on() {
+    let (dir, mut server) = start(
+        "fake-players-worlds",
+        "[extra-worlds.lobby]\ngenerator = \"flat\"\nseed = \"42\"\n",
+    );
+    server.step_until_loaded(WorldId(1));
+    let services = server.services();
+    let mut at = to(&services, WorldId(0));
+    at.pos.y = 95.0;
+    let mut lobby = to(&services, WorldId(1));
+    lobby.pos.y = 5.0;
+    let (first, second) = (0xfa_60, 0xfa_61);
+    let fake = |id, at| FakePlayer {
+        id,
+        name: "Bot".to_owned(),
+        properties: String::new(),
+        at,
+        view_distance: 2,
+    };
+    let placed =
+        |r: Result<Option<WorldHandle>, i32>| r.map(|w| w.map(|w| (w.index, w.generation)));
+    let count = |server: &Server, uuid: u128| {
+        let listed = (server.global.roster.players.snapshot().iter())
+            .filter(|p| p.uuid.0 == uuid)
+            .count();
+        let held = [WorldId(0), WorldId(1)]
+            .into_iter()
+            .filter(|&w| server.holds_player(w, uuid))
+            .count();
+        (listed, held)
+    };
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let overworld = worlds.world(0).unwrap();
+        assert_eq!(
+            placed(overworld.place_fake(&fake(first, at), false)),
+            Ok(None)
+        );
+        let other = worlds.world(1).unwrap();
+        let again = other.place_fake(&fake(first, lobby), true);
+        assert_eq!(placed(again), Err(status::DENIED));
+    }
+    assert_eq!(count(&server, first), (1, 1));
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let other = worlds.world(1).unwrap();
+        assert_eq!(other.remove_fake(first), Err(status::NOT_FOUND));
+        worlds.world(0).unwrap().remove_fake(first).unwrap();
+        // A new player stays where the plugin puts it and is saved there.
+        worlds.place_fake(&fake(second, lobby)).unwrap();
+        assert_eq!(worlds.entity_world(second), Some(1));
+        worlds.remove_fake(second).unwrap();
+    }
+    assert_eq!(count(&server, first), (0, 0));
+    assert_eq!(count(&server, second), (0, 0));
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let lobby_handle = handle(&services, WorldId(1));
+        let overworld = worlds.world(0).unwrap();
+        assert_eq!(
+            placed(overworld.place_fake(&fake(second, at), false)),
+            Ok(Some((lobby_handle.index, lobby_handle.generation)))
+        );
+    }
+    assert_eq!(
+        count(&server, second),
+        (0, 0),
+        "nothing stays of a handed player"
+    );
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        worlds.place_fake(&fake(second, at)).unwrap();
+        assert_eq!(worlds.entity_world(second), Some(1));
+    }
+    assert_eq!(count(&server, second), (1, 1));
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

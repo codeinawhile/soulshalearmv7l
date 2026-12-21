@@ -17,6 +17,8 @@ use soulshale_abi::{
     WorldHandle,
 };
 
+use crate::api::Subject;
+
 soulshale_abi::soulshale_fakeplayers!(crate::api::generate::host_interface {
     global FakePlayersGlobal, read FakePlayersRead, write FakePlayersWrite, host FakePlayersHost;
 });
@@ -36,6 +38,84 @@ fn all_worlds<'c, 'w>(
     } else {
         ctx.exclusive()
     }
+}
+
+/// What places and removes players without a client in one world: only the whole world, its
+/// owner's between its steps; a view of a step answers `WRONG_OWNER`.
+pub trait FakePlayersWorld {
+    /// Places `player` in this world now, as [`crate::GlobalWorlds::place_fake`]. When its
+    /// saved data puts it into another loaded world and not `here`, nothing changes and the
+    /// answer is that world.
+    fn place_fake(
+        &mut self,
+        _player: &FakePlayer,
+        _here: bool,
+    ) -> Result<Option<WorldHandle>, soulshale_abi::Status> {
+        Err(soulshale_abi::status::WRONG_OWNER)
+    }
+
+    /// Lets the player `player` of this world quit now, as [`crate::GlobalWorlds::remove_fake`].
+    fn remove_fake(&mut self, _player: u128) -> Result<(), soulshale_abi::Status> {
+        Err(soulshale_abi::status::WRONG_OWNER)
+    }
+}
+
+impl crate::api::HostCall<'_> {
+    /// Runs `f` on the world that owns `subject`, reached from `ctx` as a `[write]` call. A
+    /// callback in its own world's step, which cannot have the whole world before it returns,
+    /// leaves it to `later`: the world's owner runs it between its ticks (as the writes of
+    /// events wait for their step's end), and the call answers at once.
+    fn on_whole_world<R>(
+        &self,
+        ctx: &mut crate::context::CallCtx<'_, '_>,
+        subject: &Subject,
+        f: impl FnMut(&mut dyn crate::api::World) -> crate::api::Result<R>,
+        later: impl FnOnce(u32) -> crate::WorldTask,
+    ) -> crate::api::Result<Option<R>> {
+        let own = ctx
+            .world
+            .as_deref()
+            .filter(|w| w.owns(subject))
+            .map(|w| w.handle().index);
+        match crate::api::route::on_owner(ctx, subject, f) {
+            Err(e) if e.code == soulshale_abi::status::WRONG_OWNER && own.is_some() => {
+                let index = own.unwrap_or_default();
+                let server = self
+                    .inner
+                    .server()
+                    .ok_or_else(crate::api::Error::wrong_owner)?;
+                if server.run_on_world(index, later(index)) {
+                    Ok(None)
+                } else {
+                    Err(crate::api::Error::not_found("the world is not loaded"))
+                }
+            }
+            result => result.map(Some),
+        }
+    }
+}
+
+/// Places `player` on the world it is handed between that world's ticks ([`FakePlayersWorld`]),
+/// for a call that already answered; a player whose saved data is in another world goes there
+/// the same way.
+fn place_later(plugin: u32, player: FakePlayer, here: bool) -> crate::WorldTask {
+    Box::new(move |world| match world.place_fake(&player, here) {
+        Ok(None) => {}
+        Ok(Some(other)) => {
+            let queued = crate::Inner::resolve(plugin)
+                .and_then(|(inner, _)| inner.server().cloned())
+                .is_some_and(|server| {
+                    server.run_on_world(other.index, place_later(plugin, player.clone(), true))
+                });
+            if !queued {
+                log::warn!("The player {} a plugin placed found no world", player.name);
+            }
+        }
+        Err(code) => log::warn!(
+            "The player {} a plugin placed could not join (status {code})",
+            player.name
+        ),
+    })
 }
 
 impl FakePlayersHost for crate::api::HostCall<'_> {
@@ -65,12 +145,31 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
         let view_distance = u8::try_from(spec.view_distance.clamp(0, 32)).unwrap_or(0);
         let player = crate::FakePlayer {
             id,
-            name,
-            properties,
-            at: &spec.at,
+            name: name.to_owned(),
+            properties: properties.to_owned(),
+            at: spec.at,
             view_distance,
         };
-        all_worlds(ctx)?.place_fake(&player).map_err(Error::from)
+        if let Ok(worlds) = all_worlds(ctx) {
+            return worlds.place_fake(&player).map_err(Error::from);
+        }
+        // A world's own callbacks and other threads: the world it goes to places it, handed
+        // over, or after the step this callback runs in.
+        let plugin = self.plugin.abi_id;
+        let mut subject = Subject::World(spec.at.world);
+        for here in [false, true] {
+            let placed = self.on_whole_world(
+                ctx,
+                &subject,
+                |w| w.place_fake(&player, here).map_err(Error::from),
+                |_| place_later(plugin, player.clone(), here),
+            )?;
+            match placed {
+                Some(Some(other)) if !here => subject = Subject::World(other),
+                _ => return Ok(()),
+            }
+        }
+        Ok(())
     }
 
     fn remove(
@@ -78,9 +177,25 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
         ctx: &mut crate::context::CallCtx<'_, '_>,
         player: Uuid,
     ) -> crate::api::Result<()> {
-        all_worlds(ctx)?
-            .remove_fake(player.to_u128())
-            .map_err(crate::api::Error::from)
+        if let Ok(worlds) = all_worlds(ctx) {
+            return worlds
+                .remove_fake(player.to_u128())
+                .map_err(crate::api::Error::from);
+        }
+        let id = player.to_u128();
+        self.on_whole_world(
+            ctx,
+            &Subject::Entity(player),
+            |w| w.remove_fake(id).map_err(crate::api::Error::from),
+            |_| {
+                Box::new(move |w| {
+                    if let Err(code) = w.remove_fake(id) {
+                        log::debug!("A player a plugin placed did not quit (status {code})");
+                    }
+                })
+            },
+        )
+        .map(drop)
     }
 
     fn take_packet(
@@ -88,7 +203,16 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
         ctx: &mut crate::context::CallCtx<'_, '_>,
         player: Uuid,
     ) -> crate::api::Result<Vec<u8>> {
-        all_worlds(ctx)?
+        if let Ok(worlds) = all_worlds(ctx) {
+            return worlds
+                .take_fake_packet(player.to_u128())
+                .map(Option::unwrap_or_default)
+                .map_err(crate::api::Error::from);
+        }
+        // The kept packets belong to the player's connection, not to its world.
+        self.inner
+            .server()
+            .ok_or_else(crate::api::Error::wrong_phase)?
             .take_fake_packet(player.to_u128())
             .map(Option::unwrap_or_default)
             .map_err(crate::api::Error::from)
@@ -96,16 +220,16 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
 }
 
 /// A player a plugin places without a client ([`crate::GlobalWorlds::place_fake`]), checked.
-#[derive(Debug)]
-pub struct FakePlayer<'a> {
+#[derive(Clone, Debug)]
+pub struct FakePlayer {
     /// Its UUID (not 0).
     pub id: u128,
     /// Its profile name.
-    pub name: &'a str,
+    pub name: String,
     /// Its profile properties as JSON, empty for none.
-    pub properties: &'a str,
+    pub properties: String,
     /// Where it stands without saved data.
-    pub at: &'a soulshale_abi::Location,
+    pub at: soulshale_abi::Location,
     /// The client's view distance, 0 for the server's.
     pub view_distance: u8,
 }

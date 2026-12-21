@@ -11,7 +11,6 @@ use soulshale_handover::{Owned, PollingWait, Wait, Waker};
 use soulshale_plugin_host::{GlobalWorlds, WorldCreator};
 
 mod fake_players;
-pub(super) use fake_players::FakePlayers;
 pub(in crate::server) mod input;
 mod joint_input;
 mod persistence;
@@ -365,7 +364,7 @@ impl GlobalWorlds for LentWorlds<'_> {
         self.save_sessions()
     }
 
-    fn place_fake(&mut self, player: &soulshale_plugin_host::FakePlayer<'_>) -> Result<(), Status> {
+    fn place_fake(&mut self, player: &soulshale_plugin_host::FakePlayer) -> Result<(), Status> {
         self.place_fake_now(player)
     }
 

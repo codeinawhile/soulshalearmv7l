@@ -28,6 +28,12 @@ pub trait ServerHost: api::Server {
     ) -> Result<(), soulshale_abi::Status> {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
+    /// Takes the oldest packet kept for the online player `player` a plugin placed without a
+    /// client (`soulshale.fakeplayers`), from any thread; `None` when none is left,
+    /// `NOT_FOUND` for other players.
+    fn take_fake_packet(&self, _player: u128) -> Result<Option<Vec<u8>>, soulshale_abi::Status> {
+        Err(soulshale_abi::status::UNSUPPORTED)
+    }
     /// How a thread reaches a world it does not own (way H); `None` while the server offers
     /// none (such calls answer `WRONG_OWNER`).
     fn handover(&self) -> Option<&dyn Handover> {

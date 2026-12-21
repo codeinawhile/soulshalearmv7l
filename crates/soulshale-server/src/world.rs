@@ -53,6 +53,7 @@ const EMPTY_WORLD_RELEASE_TICKS: u64 = 60 * 20;
 
 mod entity_phase;
 mod entry;
+mod fake_players;
 pub(crate) mod idle;
 mod initial_spawn;
 mod joining;

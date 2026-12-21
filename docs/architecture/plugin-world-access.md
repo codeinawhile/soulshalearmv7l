@@ -195,6 +195,13 @@ flowchart TD
   write lands at B's next step boundary, inside B's tick. Paper lands it before or after B's
   whole tick. This extends the documented rule D2 (cross-dimension effects) and changes nothing
   for redstone or farms, because every step of B stays atomic.
+- **Players without a client.** Placing and removing a plugin's player (`soulshale.fakeplayers`,
+  Paper's `placeNewPlayer`) needs the whole world it joins or leaves: a callback that holds it
+  does it at once, another world's thread or a plugin thread gets it through H. A listener in
+  the middle of its own world's step cannot have it before it returns, so the world does it
+  after its tick (a world task) and the call answers `OK` at once. The one deviation from
+  Paper: the join (or quit) event comes then, not inside the call; the Layer answers the
+  player's reads and writes until then from its spawn data (#1975).
 - **What stays as it is.** A teleport into another world keeps finishing at the end of the
   world phase (D2), and the caller sees the target location at once. Reads of another world's
   players keep using the published end-of-tick values (fast and Paper-plausible). Once a
