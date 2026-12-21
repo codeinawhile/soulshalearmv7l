@@ -132,6 +132,19 @@ pub struct BedrockConfig {
     pub log_ips: bool,
     /// Where to answer NetherNet LAN discovery (`None`: off, nothing is bound).
     pub lan_discovery: Option<SocketAddr>,
+    /// Where the attack cooldown shows (`bedrock.attack-indicator`).
+    pub attack_indicator: AttackIndicator,
+}
+
+/// Where the attack cooldown indicator shows (the Java client draws it at the crosshair).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AttackIndicator {
+    /// The action bar above the hotbar; the server's action bar texts win.
+    #[default]
+    ActionBar,
+    /// One title above the crosshair.
+    Title,
+    Off,
 }
 
 impl Default for BedrockConfig {
@@ -161,6 +174,7 @@ impl Default for BedrockConfig {
             packet_dump: dump::dir_from_env(),
             log_ips: true,
             lan_discovery: None,
+            attack_indicator: AttackIndicator::default(),
         }
     }
 }

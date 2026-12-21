@@ -722,6 +722,13 @@ fn start_bedrock(
         language,
         log_ips: p.log_ips,
         lan_discovery: lan_discovery(b.lan_discovery, &b.lan_discovery_bind),
+        attack_indicator: match b.attack_indicator {
+            soulshale_config::AttackIndicator::ActionBar => {
+                soulshale_bedrock::AttackIndicator::ActionBar
+            }
+            soulshale_config::AttackIndicator::Title => soulshale_bedrock::AttackIndicator::Title,
+            soulshale_config::AttackIndicator::Off => soulshale_bedrock::AttackIndicator::Off,
+        },
         ..soulshale_bedrock::BedrockConfig::default()
     };
     let frontend = soulshale_bedrock::Frontend::start_inherited(

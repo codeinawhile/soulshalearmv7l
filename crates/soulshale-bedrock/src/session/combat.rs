@@ -10,6 +10,7 @@ use soulshale_protocol::packets::play::serverbound::{self as psb, DigAction, Han
 use soulshale_protocol::types::BlockPos;
 
 use super::{EYE, Kind, Session, f3, rid};
+use crate::AttackIndicator as CooldownIndicator;
 use crate::entity;
 use crate::packets::{self as bp, id, meta};
 
@@ -23,18 +24,6 @@ const JUMP_BOOST_STEP: f64 = 0.1;
 /// Glide boost of an attached rocket: ended when the rocket goes (Bedrock rejects much larger
 /// durations).
 const ROCKET_BOOST_TICKS: i32 = 1_000_000;
-
-/// Where the attack cooldown indicator shows (the Java client draws it at the crosshair).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[allow(dead_code, reason = "the other modes wait for a setting")]
-pub(super) enum CooldownIndicator {
-    /// The action bar above the hotbar; the server's action bar texts win.
-    #[default]
-    ActionBar,
-    /// One title above the crosshair.
-    Title,
-    Off,
-}
 
 /// Client ticks a Java action bar text stays (`Gui.overlayMessageTime`).
 const ACTION_BAR_TICKS: u64 = 60;
@@ -99,6 +88,15 @@ pub(super) struct Combat {
     pub(super) client_tick: u64,
     /// Firework rockets boosting the own player's elytra flight (Java ids).
     rockets: rustc_hash::FxHashSet<i32>,
+}
+
+impl Combat {
+    pub(super) fn new(indicator: CooldownIndicator) -> Self {
+        Self {
+            indicator,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for Combat {
