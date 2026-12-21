@@ -4,7 +4,9 @@
 //! the end of its tick ([`player_values`]); writes stay with the player's own world.
 
 use soulshale_abi::entities::prop;
+use soulshale_abi::worlds::{BiomeHit, BiomeSearch};
 use soulshale_abi::{Key, Location, Uuid, Value, Vec3, WorldHandle, value_tag};
+use soulshale_command_exec::systems::RegistryTags;
 use soulshale_game::entities::Entities;
 use soulshale_game::hooks::Place;
 use soulshale_game::presence::{PLAYER_PROPS, PlayerValues};
@@ -12,6 +14,7 @@ use soulshale_plugin_host::api::{self, EntitiesRead, Error, Owned, Result, Subje
 use soulshale_world::entity::{EntityFlags, EntityId};
 
 use super::entities::tagged;
+use crate::world_slots::PublishedTerrain;
 
 /// The properties a world publishes of its players, in [`PlayerValues::props`] order: the
 /// numbers and flags plugins commonly read of other players.
@@ -145,20 +148,27 @@ pub(crate) fn visit_published(
 }
 
 /// Runs `visitor` with the world `world` as it publishes itself to every thread: read-only,
-/// only its spawn `spawn` ([`crate::world_slots::WorldSlot::publish_spawn`]).
+/// its spawn `spawn` ([`crate::world_slots::WorldSlot::published_spawn`]) and its generator with
+/// the registry tags ([`crate::world_slots::WorldSlot::published_terrain`]).
 pub(crate) fn visit_world(
     world: WorldHandle,
-    spawn: Place,
+    spawn: Option<Place>,
+    terrain: Option<(PublishedTerrain, std::sync::Arc<RegistryTags>)>,
     visitor: &mut dyn FnMut(&mut dyn api::World),
 ) {
-    visitor(&mut Published { world, spawn });
+    visitor(&mut Published {
+        world,
+        spawn,
+        terrain,
+    });
 }
 
 /// A world as it publishes itself to every thread: what Paper reads of a world from any thread
 /// without its lock; everything else belongs to the world's owner.
 struct Published {
     world: WorldHandle,
-    spawn: Place,
+    spawn: Option<Place>,
+    terrain: Option<(PublishedTerrain, std::sync::Arc<RegistryTags>)>,
 }
 
 impl Owned for Published {
@@ -177,13 +187,25 @@ impl Owned for Published {
 
 impl api::WorldsRead for Published {
     fn spawn(&self, _world: WorldHandle) -> Result<Location> {
-        let [x, y, z] = self.spawn.pos;
+        let spawn = self.spawn.as_ref().ok_or_else(Error::wrong_owner)?;
+        let [x, y, z] = spawn.pos;
         Ok(Location {
             world: self.world,
             pos: Vec3 { x, y, z },
-            yaw: self.spawn.yaw,
-            pitch: self.spawn.pitch,
+            yaw: spawn.yaw,
+            pitch: spawn.pitch,
         })
+    }
+
+    /// On the world's generator, as Paper searches on the calling thread.
+    fn locate_biome(&self, _world: WorldHandle, search: &BiomeSearch) -> Result<BiomeHit> {
+        let (terrain, tags) = self.terrain.as_ref().ok_or_else(Error::wrong_owner)?;
+        crate::world_extras::locate_biome_in(
+            terrain.generation.as_ref(),
+            terrain.heights,
+            tags,
+            search,
+        )
     }
 }
 

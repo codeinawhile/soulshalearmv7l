@@ -166,6 +166,9 @@ flowchart TD
   the plugins' chunk requests and waits holding nothing; B's workers load or generate it while B
   ticks on, as Paper's off-main `getChunk` waits while its main thread ticks. Only then is B
   lent for the call itself, which finds the chunk loaded.
+- **Searches on B's generator.** A biome search (`worlds.locate_biome`) reads only B's
+  generator, build heights and registry tags, which B publishes in its slot: a caller outside B
+  searches there without B being lent, as Paper searches on the calling thread.
 - **Waiting always serves (deadlock freedom).** An owner never blocks without serving: every
   blocking wait of a world owner goes through one helper, `owner_wait`. That covers the
   serialized plugin lock, compute-pool joins, synchronous chunk loads, the phase barrier, H

@@ -209,6 +209,30 @@ pub(crate) fn read_on_owner(
     read_on(ctx, subject, false, f)
 }
 
+/// A `[read]` that the subject's world answers from what it publishes for every thread when it
+/// can (a biome search on the world's generator, which Paper runs on the calling thread): the
+/// owner lends its world only for a read that does not answer there. The context's own world
+/// answers its own reads.
+pub(crate) fn read_published_first(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
+    mut f: impl FnMut(&mut dyn World) -> Result<()>,
+) -> Result<()> {
+    if !ctx.world.as_deref().is_some_and(|w| w.owns(subject))
+        && let Some((inner, _)) = crate::Inner::resolve(ctx.plugin.abi_id)
+        && let Some(handover) = inner.server().and_then(|server| server.handover())
+    {
+        let mut result = None;
+        handover.published(subject, &mut |world| result = Some(f(world)));
+        match result {
+            Some(Err(e)) if matches!(e.code, status::UNSUPPORTED | status::WRONG_OWNER) => {}
+            Some(result) => return result,
+            None => {}
+        }
+    }
+    read_on(ctx, subject, false, f)
+}
+
 /// [`read_on_owner`] for a read of the inventory of `subject`, which a view that owns only
 /// that inventory answers too ([`super::Owned::owns_inventory_only`]).
 pub(crate) fn read_inventory_on_owner(

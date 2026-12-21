@@ -438,6 +438,18 @@ pub(crate) fn host_ctx(
     })
 }
 
+/// Runs a `[read]` function from what the world of `subject` publishes when it answers there,
+/// else on the world that owns it ([`route::read_published_first`]).
+pub(crate) fn read_published_first(
+    raw: abi::Ctx,
+    subject: Subject,
+    mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| {
+        route::read_published_first(ctx, &subject, |world| f(world))
+    })
+}
+
 /// Runs a `[read]` function on the world that owns `subject`.
 pub(crate) fn read(
     raw: abi::Ctx,

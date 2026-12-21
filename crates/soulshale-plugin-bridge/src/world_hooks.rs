@@ -50,6 +50,21 @@ impl WorldHooks {
         self
     }
 
+    /// With the level's generator and build heights: threads search them without the world
+    /// ([`world_slots::WorldSlot::published_terrain`]).
+    #[must_use]
+    pub fn with_terrain(
+        self,
+        generation: Option<soulshale_game::level::Generation>,
+        heights: (i32, i32),
+    ) -> Self {
+        self.slot.share_terrain(world_slots::PublishedTerrain {
+            generation,
+            heights,
+        });
+        self
+    }
+
     /// The hooks of the world `world`.
     pub fn new(plugin: &PluginParts, state: &WorldState, world: WorldId) -> Self {
         let generation = state.dimensions.generation(world).unwrap_or(0);

@@ -104,9 +104,9 @@ impl Handover for Services {
         let spawn = slot
             .published_spawn()
             .or_else(|| parts.world.level.spawn_reader().read());
-        if let Some(spawn) = spawn {
-            crate::last_tick::visit_world(world, spawn, visitor);
-        }
+        let terrain = slot.published_terrain().cloned();
+        let tags = terrain.as_ref().map(|_| parts.systems.game.tags());
+        crate::last_tick::visit_world(world, spawn, terrain.zip(tags), visitor);
     }
 
     fn building(&self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
@@ -124,7 +124,7 @@ impl Handover for Services {
             return;
         }
         if let Some(spawn) = dimensions.building_spawn(id) {
-            crate::last_tick::visit_world(world, spawn, visitor);
+            crate::last_tick::visit_world(world, Some(spawn), None, visitor);
         }
     }
 

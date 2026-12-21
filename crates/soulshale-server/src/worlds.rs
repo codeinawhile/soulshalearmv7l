@@ -613,7 +613,9 @@ impl WorldFactory {
         level.set_loot_access(Arc::new(crate::progress::ServerLootAccess::new(global)));
         if !global.plugin.plugins.plugins().is_empty() {
             level.set_hooks(Arc::new(
-                crate::plugins::world_hooks(global, id).with_own_spawn(level.own_spawn.clone()),
+                crate::plugins::world_hooks(global, id)
+                    .with_own_spawn(level.own_spawn.clone())
+                    .with_terrain(level.generation.clone(), (level.min_y(), level.max_y())),
             ));
         }
         level.set_structure_templates(Arc::clone(&global.world.templates));
