@@ -33,11 +33,12 @@ soulshale-storage.workspace = true
 soulshale-world.workspace = true
 soulshale-worldgen.workspace = true
 zstd.workspace = true
+# The allocator of `parity_fuzz` and the parity tests (see `tests/parity.rs`).
+mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
 soulshale-datagen.workspace = true
 microbench.workspace = true
-mimalloc = { version = "0.1", default-features = false }
 tokio.workspace = true
 
 [[bench]]

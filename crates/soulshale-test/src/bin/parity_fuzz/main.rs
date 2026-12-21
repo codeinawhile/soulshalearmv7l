@@ -122,6 +122,7 @@ use soulshale_test::vanilla_cache::VanillaCache;
 use soulshale_test::world::Execution;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod alloc;
 mod checks;
 mod determinism;
 mod progress;
