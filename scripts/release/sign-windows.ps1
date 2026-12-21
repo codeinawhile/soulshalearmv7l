@@ -5,8 +5,7 @@ Signs soulshale.exe in the Windows archives of a release build, before it is pub
 .DESCRIPTION
 The signing job of the release workflow runs this script on a Windows runner with the code
 signing certificate in Certum SimplySign (SimplySign Desktop, logged in). For every
-soulshale-*-windows-*.zip archive in -ArchiveDir (also the builder app's
-soulshale-builder-windows-*.zip, holding soulshale-builder.exe) it
+soulshale-*-windows-*.zip archive in -ArchiveDir it
 
   1. signs soulshale.exe in the archive with signtool (SHA-256 file digest, RFC 3161
      timestamp from Certum) and verifies the signature (signtool verify /pa),
@@ -190,7 +189,7 @@ foreach ($zip in $zips) {
     # The layout of package.sh: one folder named like the archive holding soulshale.exe.
     $roots = @(Get-ChildItem -LiteralPath $dir -Force)
     if ($roots.Count -ne 1 -or -not $roots[0].PSIsContainer) { throw "$($zip.Name): expected one top-level folder." }
-    $file = if ($zip.Name -like 'soulshale-embed-*') { 'soulshale.dll' } elseif ($zip.Name -like 'soulshale-builder-*') { 'soulshale-builder.exe' } else { 'soulshale.exe' }
+    $file = if ($zip.Name -like 'soulshale-embed-*') { 'soulshale.dll' } else { 'soulshale.exe' }
     $exe = Join-Path $roots[0].FullName $file
     if (-not (Test-Path -LiteralPath $exe)) { throw "$($zip.Name): $($roots[0].Name)\$file not found." }
 

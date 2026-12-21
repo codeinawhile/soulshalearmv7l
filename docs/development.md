@@ -633,7 +633,7 @@ dev build, while none exists, is published). Each holds the server archives `sou
 x86_64, Windows x86_64, macOS aarch64 and x86_64, built and packed like a release), the Open
 Bukkit Layer as `openbukkit-<os>-<arch>.zip` (the newest layer `main` commit whose plugin ABI the
 server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`) and `SHA256SUMS`
-(the builder app comes only with releases); the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
+(the [builder app](builder.md) has releases of its own); the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
 the changes since the previous dev build, and a line `Version: <version>+mc<minecraft>` that
 the server's updater reads. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
 `v*`: install.sh, the website's release and the release train only take `v…` tags; the
@@ -663,9 +663,6 @@ artifact, so SHA256SUMS and the release are made from it and the notes say
 
 - Without the secrets (forks, or before they are set) the job only notes that, and the release
   is published unsigned; its notes say that `soulshale.exe` is not code-signed.
-- The same job signs `soulshale-builder.exe` of the [builder app](builder.md) (job `builder`,
-  artifact `builder-windows-x86_64`, released as `soulshale-builder-windows-x86_64.zip`). A
-  failure there does not stop the release; the unsigned builder is then left out of it.
 - With the secrets, any failure (login rejected, no certificate, signing or verification
   failed) fails the job and nothing is published: re-run the failed jobs of the workflow run
   (Actions, the run, "Re-run failed jobs"). A rejected login is retried with a code of a later

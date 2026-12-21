@@ -42,8 +42,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       check: ${{ steps.diff.outputs.check }}
-      # The builder app (tools/builder) changed: its job runs.
-      builder: ${{ steps.diff.outputs.builder }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,23 +64,19 @@ jobs:
               ;;
           esac
           check=true
-          builder=true
           if [ -n "$base" ]; then
             # A failing diff fails the job (and so the run) instead of skipping the checks.
             files=$(git diff --name-only --no-renames "$base" HEAD)
             check=false
-            builder=false
             while IFS= read -r file; do
               case "$file" in
                 docs/configuration.md) check=true ;;
-                tools/builder/* | rust-toolchain.toml | rustfmt.toml) check=true builder=true ;;
                 benchmarks/* | *.md) ;;
                 *) check=true ;;
               esac
             done <<<"$files"
           fi
           echo "check=$check" | tee -a "$GITHUB_OUTPUT"
-          echo "builder=$builder" | tee -a "$GITHUB_OUTPUT"
 
   # The Vanilla data the build extracts from Mojang's server jars (#213): the current version and
   # the older ones of soulshale-multiversion. When the cache has no entry for this pipeline, this
@@ -172,7 +166,6 @@ jobs:
       - run: python3 scripts/ci-lint.py
       - run: cargo fmt --all --check
       - run: cargo fmt --check --manifest-path fuzz/Cargo.toml
-      - run: cargo fmt --check --manifest-path tools/builder/Cargo.toml
       # No foreign licence headers, decompiler artefacts or Minecraft assets (#534); about 1 s.
       - run: python3 scripts/provenance.py headers
       # The plugin ABI's C names have the prefix Soul/SOUL_; under 1 s.
@@ -202,38 +195,6 @@ jobs:
             fi
           fi
           python3 scripts/revert-guard.py "$(git rev-parse "$base")" HEAD
-
-  # The builder app (tools/builder, docs/builder.md): its own workspace, so no other job builds
-  # its window toolkit. Clippy and its tests, only when it, the toolchain or the format rules
-  # changed (its formatting is checked in fmt).
-  builder:
-    name: Builder app
-    needs: changes
-    if: needs.changes.outputs.builder == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The pinned toolchain (rust-toolchain.toml) from the cache: faster than rustup's download.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains/1.*
-            ~/.rustup/update-hashes/1.*
-          key: rustup-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}
-      - run: rustup toolchain install --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: tools/builder
-          key: builder
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Tools present
-        run: bash scripts/ci-tools.sh cargo-clippy
-      - name: Clippy and tests
-        working-directory: tools/builder
-        run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
 
   clippy:
     name: Clippy
