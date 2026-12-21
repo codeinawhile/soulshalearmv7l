@@ -331,3 +331,24 @@ fn a_level_an_execution_left_answers_the_plugin_calls_of_its_events() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_thread_waiting_for_a_world_that_goes_gets_no_world() {
+    use soulshale_handover::Refused;
+
+    let (_dir, mut server) = start("gone-world", "[extra-worlds.arena]\ngenerator = \"void\"\n");
+    server.step_once();
+    let global = server.global.clone();
+    let hooks = crate::plugins::world_hooks(&global, WorldId(0));
+    // The waiting thread keeps the slot alive while it waits, as every caller does.
+    let slot = crate::plugins::world_slot(&global, WorldId(0)).expect("a slot");
+    let answer = std::sync::OnceLock::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| answer.set(slot.handover.call(true, |_, _| ())));
+        // Nobody serves the world meanwhile; it goes with its hooks.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(hooks);
+    });
+    // The scope ended: the waiter did, too.
+    assert_eq!(answer.get(), Some(&Err(Refused::Closed)));
+}

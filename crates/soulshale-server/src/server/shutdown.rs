@@ -77,13 +77,22 @@ impl Server {
         let mut unsaved = Vec::new();
         match self.worlds {
             Worlds::Sequential(mut worlds) => {
-                for world in worlds.iter_mut().flatten() {
-                    log::info!("Saving chunks for level '{level}'/{}", world.dimension());
+                for index in 0..worlds.len() {
+                    let Some(dimension) = worlds[index].as_ref().map(|w| w.dimension().to_owned())
+                    else {
+                        continue;
+                    };
+                    log::info!("Saving chunks for level '{level}'/{dimension}");
                     let (global, frame) = (&self.global, &self.frame);
-                    if panic::catch_unwind(AssertUnwindSafe(|| world.stop(global, frame, true)))
-                        .is_err()
-                    {
-                        unsaved.push(world.dimension().to_owned());
+                    // Owning every world, as between ticks: the generator jobs its save waits
+                    // for and its save events' reads of the other worlds are answered.
+                    let stopped = panic::catch_unwind(AssertUnwindSafe(|| {
+                        crate::world::idle::run_on(global, &mut worlds, index, |world| {
+                            world.stop(global, frame, true);
+                        })
+                    }));
+                    if stopped.is_err() {
+                        unsaved.push(dimension);
                     }
                 }
             }
@@ -213,10 +222,12 @@ impl Server {
         let (global, frame) = (Arc::clone(&self.global), Arc::clone(&self.frame));
         for _ in 0..ROUNDS {
             if let Worlds::Sequential(worlds) = &mut self.worlds {
-                for world in worlds.iter_mut().flatten() {
+                for index in 0..worlds.len() {
                     // A world that panics here is saved (or reported unsaved) by its stop.
                     let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-                        world.leave_all(&global, &frame);
+                        crate::world::idle::run_on(&global, worlds, index, |world| {
+                            world.leave_all(&global, &frame);
+                        });
                     }));
                 }
             }
