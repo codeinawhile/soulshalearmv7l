@@ -492,6 +492,11 @@ macro_rules! shim {
         $crate::api::blocks::set_or_queue($first, $world, $pos, $state, $mode)
             .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
     };
+    // A chunk load from a thread without a world waits for the chunk without the world first.
+    (@owner [$g:ident $r:ident ChunksWrite $h:ident] [write ($s:ident)] $first:ident $out:ident load ($world:ident,$x:ident,$z:ident) [] $types:tt) => {{
+        $crate::api::chunks::await_off_owner($first, $world, $x, $z);
+        $crate::api::generate::shim!(@write_or_queue ChunksWrite ($s) $first load ($world, $x, $z) $types)
+    }};
     (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident get ($entity:ident,$prop:ident) $ret:tt $types:tt) => {
         $crate::api::generate::shim!(@overlaid $first $out (entity_prop($first, $entity, $prop)) EntitiesRead ($s) get ($entity, $prop) $ret)
     };
@@ -585,7 +590,10 @@ macro_rules! shim {
             |answer| $crate::api::generate::Deliver::deliver(answer, $out),
         )
     };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident ($($p:ident),*) [] { $([$($ty:tt)*])* }) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident ($($p:ident),*) [] $types:tt) => {
+        $crate::api::generate::shim!(@write_or_queue $w ($($s),+) $first $f ($($p),*) $types)
+    };
+    (@write_or_queue $w:ident ($($s:ident),+) $first:ident $f:ident ($($p:ident),*) { $([$($ty:tt)*])* }) => {
         $crate::api::write_or_queue(
             $first,
             $crate::api::Subject::from(($($s),+)),

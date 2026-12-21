@@ -101,6 +101,9 @@ pub enum Wait {
     Join,
     /// For the chunk jobs of a synchronous chunk load.
     ChunkLoad,
+    /// For a chunk a thread that holds no world requested from a world's chunk pipeline, which
+    /// loads it while the world ticks on.
+    ChunkRequest,
     /// For the other world threads at a phase barrier.
     Barrier,
     /// For a message.
@@ -116,15 +119,17 @@ impl Wait {
             Wait::Join => Duration::from_micros(200),
             Wait::ChunkLoad | Wait::Receive => Duration::from_millis(1),
             Wait::Barrier => Duration::from_millis(10),
+            Wait::ChunkRequest => Duration::from_millis(100),
         }
     }
 
     /// Whether a wait of this kind over [`REPORT_AFTER`] is reported with its chain. Not a wait
     /// for a lent world: the borrower runs plugin code as long as it needs (a plugin's
     /// `onEnable` at the start), the waiting thread holds nothing meanwhile, and a stuck
-    /// borrower shows in its own waits and the watchdog.
+    /// borrower shows in its own waits and the watchdog. Nor one for a requested chunk: it
+    /// generates as long as it takes while its world ticks on, and the thread holds nothing.
     fn reported(self) -> bool {
-        self != Wait::Lent
+        !matches!(self, Wait::Lent | Wait::ChunkRequest)
     }
 
     /// What the thread waits for, in the wait chains.
@@ -135,6 +140,7 @@ impl Wait {
             Wait::PluginLock => "a plugin's lock",
             Wait::Join => "the parts of a parallel phase",
             Wait::ChunkLoad => "a synchronous chunk load",
+            Wait::ChunkRequest => "a chunk it requested",
             Wait::Barrier => "the other worlds at a phase barrier",
             Wait::Receive => "a message",
         }

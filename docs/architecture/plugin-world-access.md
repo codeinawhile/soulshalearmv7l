@@ -161,6 +161,11 @@ flowchart TD
 - **Lease.** The lend lasts while the caller keeps calling into B, until its callback returns
   or it has been idle for a few microseconds. A callback that touches B a thousand times pays the
   wait once. A lent world also serves every other waiting caller in turn.
+- **Chunk loads of plugin threads.** A plugin's own thread (no callback, no world) that loads a
+  chunk of B (`chunks.load`, a queued chunk batch with `LOAD`) first requests the chunk through
+  the plugins' chunk requests and waits holding nothing; B's workers load or generate it while B
+  ticks on, as Paper's off-main `getChunk` waits while its main thread ticks. Only then is B
+  lent for the call itself, which finds the chunk loaded.
 - **Waiting always serves (deadlock freedom).** An owner never blocks without serving: every
   blocking wait of a world owner goes through one helper, `owner_wait`. That covers the
   serialized plugin lock, compute-pool joins, synchronous chunk loads, the phase barrier, H

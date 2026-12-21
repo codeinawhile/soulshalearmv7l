@@ -537,10 +537,12 @@ fn a_world_being_built_serves_its_builders_calls_at_once() {
 }
 
 /// A world thread waits for its lent world as long as the borrower's plugin code runs (an
-/// `onEnable` at the start): no warning, unlike the waits that can be part of a stall.
+/// `onEnable` at the start), and a plugin's thread for a chunk it requested as long as it
+/// generates: no warning, unlike the waits that can be part of a stall.
 #[test]
 fn only_waits_that_can_stall_are_reported() {
     assert!(!Wait::Lent.reported());
+    assert!(!Wait::ChunkRequest.reported());
     for wait in [
         Wait::Handover,
         Wait::PluginLock,
