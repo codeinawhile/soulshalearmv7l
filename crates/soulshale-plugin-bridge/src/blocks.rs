@@ -170,22 +170,45 @@ impl BlocksGlobal for Services {
         out: &mut dyn FnMut(&Aabb),
     ) -> Result<()> {
         let state = self::state(state)?;
-        let (dx, dz) = soulshale_game::mob::collision_offset(state, pos.x, pos.z);
-        for b in state.collision_shape() {
-            out(&Aabb {
-                min: Vec3 {
-                    x: b[0] + dx,
-                    y: b[1],
-                    z: b[2] + dz,
-                },
-                max: Vec3 {
-                    x: b[3] + dx,
-                    y: b[4],
-                    z: b[5] + dz,
-                },
-            });
-        }
+        let offset = soulshale_game::mob::collision_offset(state, pos.x, pos.z);
+        shape_out(state.collision_shape(), offset, out);
         Ok(())
+    }
+
+    fn state_outline(
+        &self,
+        _caller: &Caller<'_>,
+        state: BlockState,
+        pos: BlockPos,
+        out: &mut dyn FnMut(&Aabb),
+    ) -> Result<()> {
+        let state = self::state(state)?;
+        let offset = soulshale_game::mob::shape_offset(
+            state,
+            soulshale_data::block::flags::OUTLINE_OFFSET,
+            pos.x,
+            pos.z,
+        );
+        shape_out(state.outline_shape(), offset, out);
+        Ok(())
+    }
+}
+
+/// The boxes of a block-local shape moved by `(dx, dz)` into `out`.
+fn shape_out(shape: &[[f64; 6]], (dx, dz): (f64, f64), out: &mut dyn FnMut(&Aabb)) {
+    for b in shape {
+        out(&Aabb {
+            min: Vec3 {
+                x: b[0] + dx,
+                y: b[1],
+                z: b[2] + dz,
+            },
+            max: Vec3 {
+                x: b[3] + dx,
+                y: b[4],
+                z: b[5] + dz,
+            },
+        });
     }
 }
 

@@ -239,7 +239,7 @@ interface! {
     /// Blocks on their owner. States are numeric ([`BlockState`]); `parse_state` and
     /// `state_text` convert them from and to text. Block arrays over a [`BlockBox`] are indexed
     /// `((y - min.y) * size_z + (z - min.z)) * size_x + (x - min.x)`.
-    pub interface Blocks = "soulshale.blocks" (1, 13), export soulshale_blocks {
+    pub interface Blocks = "soulshale.blocks" (1, 14), export soulshale_blocks {
         /// The state of a text (`minecraft:stone`, `minecraft:oak_log[axis=x]`).
         fn parse_state(plugin: PluginId, text: Str) -> BlockState [global];
         /// The text of a state, e.g. `minecraft:oak_log[axis=y]`.
@@ -371,6 +371,10 @@ interface! {
         /// Since 1.12. Commit state and block entity together before physics. False for
         /// a type or identity mismatch. A later physics change does not undo success.
         fn update_state(ctx: Ctx, world: WorldHandle, pos: BlockPos, spec: In<BlockUpdate>) -> Bool [write(world, pos)];
+        /// Since 1.14. The outline (selection) boxes of a state at `pos` without an entity
+        /// (`getShape`, Bukkit's `Block.getBoundingBox`), relative to the block's corner: the
+        /// random offset of flowers and other offset outlines at `pos` included.
+        fn state_outline(plugin: PluginId, state: BlockState, pos: BlockPos) -> Each<Aabb> [global];
     }
 }
 
