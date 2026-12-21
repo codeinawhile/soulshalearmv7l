@@ -257,7 +257,11 @@ fn players_placed_in_a_step_join_at_its_next_phase_boundary() {
         let mut worlds = lent::LentWorlds::new(&mut server);
         worlds.lend();
         let hooks = crate::plugins::world_hooks(&global, WorldId(0));
-        worlds.world(0).unwrap().level_mut().set_hooks(Arc::new(hooks));
+        worlds
+            .world(0)
+            .unwrap()
+            .level_mut()
+            .set_hooks(Arc::new(hooks));
     }
     let slot = crate::plugins::world_slot(&global, WorldId(0)).expect("a slot");
     let (stays, leaves) = (0xfa_70_u128, 0xfa_71_u128);
