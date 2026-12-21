@@ -150,8 +150,57 @@ fn run_on_owner<R: Send + 'static>(
         .unwrap_or_else(|_| Err(Error::not_found("the world was unloaded")))
 }
 
-/// Runs a batch call on the world's owner from a plugin thread, waiting for it.
+/// Before `chunks.load` on a thread that holds no world and runs no callback (a plugin's own
+/// thread): waits until the chunk is full without holding the world
+/// ([`crate::scheduler::Tasks::await_chunk`]), so the load's handover finds it loaded instead
+/// of keeping the world lent while it generates. Every other caller loads as before.
+pub(crate) fn await_off_owner(raw: Ctx, world: WorldHandle, x: i32, z: i32) {
+    if crate::crash::in_plugin_call() {
+        return;
+    }
+    let Some(plugin) = crate::context::thread_plugin(raw) else {
+        return;
+    };
+    let Some(inner) = crate::Inner::resolve(plugin.abi_id).map(|(inner, _)| inner) else {
+        return;
+    };
+    inner.tasks.await_chunk(&inner, &plugin, world, (x, z));
+}
+
+/// Runs a batch call on the world's owner from a plugin thread, waiting for it. A call that
+/// loads its chunk ([`batch_flag::LOAD`]) first tries without loading; when the chunk is not
+/// loaded it waits for it outside the owner ([`crate::scheduler::Tasks::await_chunk`]), so
+/// the owner does not stand while the chunk generates.
 fn queued(
+    call: &crate::api::HostCall<'_>,
+    world: WorldHandle,
+    data: &mut ChunkData,
+    f: fn(&mut dyn crate::api::World, WorldHandle, &mut ChunkData) -> crate::api::Result<()>,
+) -> crate::api::Result<()> {
+    let load = data.flags & batch_flag::LOAD;
+    if load != 0 {
+        data.flags &= !batch_flag::LOAD;
+        let loaded = queued_once(call, world, data, f);
+        data.flags |= load;
+        match loaded {
+            Err(e)
+                if matches!(
+                    e.code,
+                    soulshale_abi::status::NOT_FOUND | soulshale_abi::status::NOT_LOADED
+                ) =>
+            {
+                call.inner
+                    .tasks
+                    .await_chunk(call.inner, call.plugin, world, (data.x, data.z));
+            }
+            done => return done,
+        }
+    }
+    queued_once(call, world, data, f)
+}
+
+/// [`queued`] once, as the call asks.
+fn queued_once(
     call: &crate::api::HostCall<'_>,
     world: WorldHandle,
     data: &mut ChunkData,

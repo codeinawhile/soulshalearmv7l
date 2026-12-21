@@ -274,6 +274,9 @@ pub(crate) struct Tasks {
     cancelled_count: AtomicUsize,
     /// Tasks that run once their chunk request ended, by task id ([`Tasks::request_chunk`]).
     chunk_requests: CheckedMutex<HashMap<u64, Task>>,
+    /// The chunk requests threads wait for, by token ([`Tasks::await_chunk`]): set and woken
+    /// once the request ended.
+    chunk_waits: CheckedMutex<HashMap<u64, (Arc<AtomicBool>, soulshale_handover::Waker)>>,
     /// Slow stop-the-world tasks per plugin id since its last log line ([`SLOW_REPORT`]).
     slow: CheckedMutex<HashMap<String, SlowTasks>>,
     /// Tasks wait on the queues between ticks and the server was woken for them.
@@ -742,6 +745,52 @@ impl Tasks {
         Ok(id)
     }
 
+    /// Loads chunk `x`/`z` of `world` for `plugin` (generating it when it never was) and waits
+    /// until it is full, from a thread that holds no world and runs no callback, as Paper's
+    /// off-main `getChunk` waits for its chunk system while the main thread ticks on. The chunk
+    /// is loaded by the world's parallel chunk pipeline, so the world keeps ticking meanwhile
+    /// instead of being lent to this thread for the whole load. Returns early when the world
+    /// unloads, the plugin is disabled or the request is refused; the caller's own load then
+    /// finds the chunk or makes it.
+    pub(crate) fn await_chunk(
+        &self,
+        inner: &Inner,
+        plugin: &Plugin,
+        world: abi::WorldHandle,
+        (x, z): (i32, i32),
+    ) {
+        let Some(server) = inner.server() else {
+            return;
+        };
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let done = Arc::new(AtomicBool::new(false));
+        self.chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, (Arc::clone(&done), soulshale_handover::waker()));
+        let request = ChunkRequest {
+            world: world.index,
+            plugin: plugin.id(),
+            x,
+            z,
+            generate: true,
+            token: id,
+        };
+        if server.request_chunk(request).is_ok() {
+            soulshale_handover::owner_wait(soulshale_handover::Wait::ChunkLoad, || {
+                let gone = server
+                    .current_handle(world.index)
+                    .is_none_or(|h| h.generation != world.generation);
+                (done.load(Ordering::Acquire) || gone || !plugin.enabled.load(Ordering::Relaxed))
+                    .then_some(())
+            });
+        }
+        self.chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+    }
+
     /// Runs the tasks of the chunk requests that ended in `world`.
     pub(crate) fn chunk_requests_done(
         &self,
@@ -750,6 +799,16 @@ impl Tasks {
         done: &[ChunkRequestDone],
     ) {
         for d in done {
+            let waiting = self
+                .chunk_waits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&d.token);
+            if let Some((ended, waker)) = waiting {
+                ended.store(true, Ordering::Release);
+                waker.wake();
+                continue;
+            }
             let task = self
                 .chunk_requests
                 .lock()
