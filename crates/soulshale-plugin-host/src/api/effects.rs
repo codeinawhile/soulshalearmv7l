@@ -108,6 +108,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "watch_removal",
         ],
     ),
+    // The motion packets kept for the plugin that holds the player, read off its connection.
+    ("FakePlayers", &["take_packet"]),
     ("MenuStorage", &["track", "deposits"]),
     (
         "Services",
