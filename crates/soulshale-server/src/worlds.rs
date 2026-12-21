@@ -253,6 +253,26 @@ impl WorldSpec {
     }
 }
 
+/// The level settings of `world` (of `dimension` and the dimension type `kind`). Its level
+/// stem (Bukkit's `getTypeKey`) is an extra world's environment's, other worlds' their own.
+fn level_settings(
+    global: &Global,
+    world: WorldId,
+    packs: Option<&LoadedPacks>,
+    info: &soulshale_chunk::slots::WorldInfo,
+    (dimension, kind): (&str, &str),
+    rules: &WorldRules,
+    config: &Config,
+) -> soulshale_game::level::LevelSettings {
+    let stem = match global.world.dimensions.extra_environment(world) {
+        Some(Environment::Normal) => names::dimension::OVERWORLD,
+        Some(Environment::Nether) => names::dimension::THE_NETHER,
+        Some(Environment::TheEnd) => names::dimension::THE_END,
+        None => dimension,
+    };
+    crate::world_setup::level_settings(packs, info, (kind, stem), rules, &config.properties)
+}
+
 /// Where a world's files are and what it was generated with.
 pub(crate) struct WorldPlace<'a> {
     /// The dimension folder (`region/`, `entities/`, `poi/`, `data/`).
@@ -422,7 +442,7 @@ impl WorldFactory {
         };
         let settings = self.chunk_settings(config, &rules, view_distance, id.0);
         let level_settings =
-            crate::world_setup::level_settings(packs, &info, kind, &rules, &config.properties);
+            level_settings(global, id, packs, &info, (dimension, kind), &rules, config);
         let climate =
             crate::world_setup::climate(packs, self.biomes.as_ref(), place.world_gen, dimension);
         let bounds = (info.min_y, info.height);

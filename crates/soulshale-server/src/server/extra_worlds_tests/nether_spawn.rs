@@ -88,3 +88,34 @@ fn entering_a_plugin_nether_counts_as_entering_the_nether() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Fire lights nether portals in an extra world of the normal or the nether environment and
+/// its End gateways make no exit; an extra world of the End's environment is the other way
+/// round (Bukkit's `getTypeKey`, Multiverse's `/mv create <name> normal|nether|end`).
+#[test]
+fn plugin_worlds_take_portal_rules_from_their_environment() {
+    let (dir, mut server) = start("portal-stem", "");
+    let services = server.services();
+    let cases = [
+        ("Normalw", environment::NORMAL, true, false),
+        ("Netherw", environment::NETHER, true, false),
+        ("Endw", environment::THE_END, false, true),
+    ];
+    let mut opened = Vec::new();
+    for (name, env, ..) in cases {
+        let handle = open_in(&services, name, world_create_flag::SEED, env).unwrap();
+        let world = WorldId(u16::try_from(handle.index).unwrap());
+        server.step_until_loaded(world);
+        opened.push(world);
+    }
+    let Worlds::Sequential(worlds) = &server.worlds else {
+        unreachable!("sequential test server")
+    };
+    for ((name, _, portal, end), world) in cases.into_iter().zip(opened) {
+        let settings = &worlds[world.index()].as_ref().unwrap().level().settings;
+        assert_eq!(settings.portal_dimension, portal, "{name} lights portals");
+        assert_eq!(settings.end_stem, end, "{name} is of the End's stem");
+    }
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

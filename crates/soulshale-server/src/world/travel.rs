@@ -47,8 +47,6 @@ const OVERWORLD: WorldId = WorldId(0);
 const NETHER: WorldId = WorldId(1);
 /// The End.
 const END: WorldId = WorldId(2);
-/// The End's dimension key (`Level.END`).
-const END_DIMENSION: &str = names::dimension::THE_END;
 
 /// Whether nether portals of `world` lead to the overworld: the Nether, or an extra world of
 /// the nether environment (Bukkit's `getTypeKey() == LevelStem.NETHER`).
@@ -249,7 +247,7 @@ impl ServerWorld {
         };
         let exit = gateway.exit;
         let needed = match (exit, gateway.exact) {
-            (None, _) if self.dimension == END_DIMENSION => {
+            (None, _) if self.level.settings.end_stem => {
                 block::gateway_exit_chunks(&self.level, wait.entry)
             }
             (None, _) => return true,

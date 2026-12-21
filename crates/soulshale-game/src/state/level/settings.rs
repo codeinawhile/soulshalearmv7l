@@ -101,9 +101,12 @@ pub struct LevelSettings {
     /// The bottom of the dimension's clouds (`visual/cloud_height`) where its
     /// `visual/cloud_color` is not transparent (the Overworld), for `Entity.isInClouds`.
     pub cloud_height: Option<f32>,
-    /// Fire lights nether portals here (`BaseFireBlock.inPortalDimension`: the Overworld and
-    /// the Nether).
+    /// Fire lights nether portals here (`BaseFireBlock.inPortalDimension`: a world of the
+    /// Overworld's or the Nether's level stem, Bukkit's `getTypeKey`).
     pub portal_dimension: bool,
+    /// The world is of the End's level stem (Bukkit's `getTypeKey() == LevelStem.END`): End
+    /// gateways without an exit make one (`TheEndGatewayBlockEntity.getPortalPosition`).
+    pub end_stem: bool,
     /// Exploit switches (D1).
     pub exploits: ExploitSettings,
     /// What the world hides of the items other players see (`anticheat.obfuscation.items`).

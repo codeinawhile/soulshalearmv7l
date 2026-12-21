@@ -224,9 +224,13 @@ impl ServerWorld {
         let Some((target, route)) = self.portal_route(ctx.global, id, kind, entry) else {
             return false;
         };
-        // `ThrownEnderpearl.canTeleport`: out of the End to the overworld only once its
-        // player owner has seen the credits.
-        if self.id == END && target == OVERWORLD {
+        // `ThrownEnderpearl.canTeleport`: out of the End to the overworld (Bukkit's
+        // `getTypeKey`) only once its player owner has seen the credits.
+        if super::main_dimension(ctx.global, self.id)
+            == Some(soulshale_data::names::dimension::THE_END)
+            && super::main_dimension(ctx.global, target)
+                == Some(soulshale_data::names::dimension::OVERWORLD)
+        {
             let entities = &self.level.entities;
             if entities.missile(id).is_some_and(|d| {
                 d.kind == soulshale_game::mob::MissileKind::EnderPearl

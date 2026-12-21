@@ -139,6 +139,7 @@ impl Default for LevelSettings {
             snow_golem_melts: false,
             cloud_height: Some(192.33),
             portal_dimension: true,
+            end_stem: false,
             exploits: ExploitSettings::default(),
             item_obfuscation: crate::item_obfuscation::ItemObfuscation::default(),
             writing: WritingSettings::default(),
