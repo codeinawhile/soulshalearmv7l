@@ -113,6 +113,7 @@ pub mod server_ping;
 mod slot_moves;
 #[cfg(test)]
 mod spawn_query_tests;
+mod stored_writes;
 pub mod structure_hook;
 mod structures;
 #[cfg(test)]

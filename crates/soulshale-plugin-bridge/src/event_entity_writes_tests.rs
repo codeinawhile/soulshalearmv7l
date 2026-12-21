@@ -109,3 +109,42 @@ fn merchant_offers_read_from_the_lent_entities() {
     }
     level.return_entities(ents);
 }
+
+/// Villager In A Bucket forgets the clicked villager's home (`setMemory(..., null)`) in its
+/// `PlayerInteractAtEntityEvent`: written as outside events, not refused as a number.
+#[test]
+fn interact_listeners_forget_a_memory_of_the_clicked_villager() {
+    use soulshale_abi::entities::prop;
+    use soulshale_abi::value_tag;
+    use soulshale_game::mob::MemoryType;
+    use soulshale_plugin_host::api::keys;
+
+    let mut level = crate::test_level::flat_level();
+    let villager = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d],Brain:{{memories:{{"minecraft:home":{{value:{{dimension:"minecraft:overworld",pos:[I;1,-60,2]}}}}}}}}}}"#,
+        names::entity_type::VILLAGER
+    ))
+    .expect("villager")
+    .with("UUID", Tag::uuid(11));
+    assert!(level.load_entity(villager));
+    let id = level.entities.store.by_uuid(11).expect("villager");
+    let has_home = |level: &soulshale_game::level::Level| {
+        level
+            .entities
+            .mob(id)
+            .and_then(|m| m.brain.as_deref())
+            .is_some_and(|b| b.has(MemoryType::Home))
+    };
+    assert!(has_home(&level));
+    let stacks = crate::items::Stacks::default();
+    {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.lent_entities = Some(&mut level.entities);
+        let mut home = super::entity_gaps::float(0.0);
+        home.tag = value_tag::KEY;
+        home.key = keys::intern("minecraft:home").expect("key");
+        view.set(Uuid::from_u128(11), prop::FORGET_MEMORY, &home)
+            .expect("forget home");
+    }
+    assert!(!has_home(&level));
+}
