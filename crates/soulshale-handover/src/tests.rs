@@ -891,3 +891,46 @@ fn a_world_opened_inside_a_hold_stays_with_its_holder() {
     assert_eq!(caller.join().expect("caller"), Ok(()));
     assert_eq!(world, ["caller"]);
 }
+
+#[test]
+fn a_host_call_uses_and_lends_the_worlds_it_opened() {
+    // A console command's other worlds (sequential dimensions, a player in the Nether): the
+    // command opened them and reaches them only through their slots. Its host calls use them,
+    // and a plugin lock wait inside one lends them to the threads that wait for them.
+    let overworld_slot = Slot::<Log>::new("overworld");
+    let nether_slot = Arc::new(Slot::<Log>::new("nether"));
+    let done = Arc::new(AtomicBool::new(false));
+    let mut overworld = Vec::new();
+    let mut nether = Vec::new();
+    overworld_slot.open(&mut overworld, true, || {
+        nether_slot.open(&mut nether, true, || {
+            crate::away(|| {
+                let _host_call = crate::back();
+                nether_slot
+                    .call(true, |w, _| w.push("holder"))
+                    .expect("its own open world");
+                let caller = {
+                    let (slot, done) = (Arc::clone(&nether_slot), Arc::clone(&done));
+                    spawn(move || {
+                        let result = slot.call(false, |w, _| w.push("caller"));
+                        end_leases();
+                        done.store(true, Ordering::Release);
+                        result
+                    })
+                };
+                assert!(nether_slot.opened_here());
+                nether_slot
+                    .call(true, |w, whole| {
+                        nether_slot.hold(w, whole, || {
+                            owner_wait(Wait::PluginLock, || {
+                                done.load(Ordering::Acquire).then_some(())
+                            });
+                        });
+                    })
+                    .expect("held through its slot");
+                assert_eq!(caller.join().expect("caller"), Ok(()));
+            });
+        });
+    });
+    assert_eq!(nether, ["holder", "caller"]);
+}

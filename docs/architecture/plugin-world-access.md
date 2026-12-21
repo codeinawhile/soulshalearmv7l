@@ -245,8 +245,11 @@ flowchart TD
   opens them again when it returns; one atomic per host call, only on a thread with open
   worlds. A callback inside a host call, a hold or a step opens nothing. A host call that
   loads or unloads a world takes the open worlds off for the rest of the callback
-  (`withdraw`), since that may move them. The other worlds a console command reaches as
-  idle peers are not opened.
+  (`withdraw`), since that may move them. The other worlds a world's callback has idle
+  meanwhile (a console command's Nether and End, sequential dimensions) are open with it; the
+  holder then reaches them only through their slots, so its host calls use them there while
+  its worlds are back (`Slot::own_open`), and a plugin lock wait inside one holds them through
+  their slots and lends them as the idle worlds of a hold.
 - **Lock holders help.** An owner that waits for a plugin's lock while the lock's holder waits
   for it (directly or through other threads' waits) and cannot serve the holder does not decline
   the holder's call (reason `lock_holder`, left for waits without help). It hands its own call

@@ -1278,29 +1278,31 @@ fn command_waiting_for_its_thread(nested: bool, limit: std::time::Duration) -> b
             read
         }
     };
-    let mut thread = None;
-    let mut ended = false;
-    {
-        let _inside = nested.then(|| crate::context::Calling::new(plugin.abi_id, 0));
-        let mut ctx = CallCtx::new(Some(&mut world), &plugin);
-        crate::context::open_call(&mut ctx, |_| {
-            thread = Some(std::thread::spawn(reader));
-            let start = std::time::Instant::now();
-            while !done.load(Ordering::Acquire) && start.elapsed() < limit {
-                std::thread::yield_now();
-            }
-            ended = done.load(Ordering::Acquire);
-            status::OK
-        });
-    }
-    // Then the world's owner reaches its next safe point.
-    while !done.load(Ordering::Acquire) {
-        server.slot(OTHER).serve(&mut world, true);
-        std::thread::yield_now();
-    }
-    let read = thread.map(|t| t.join().expect("reader"));
-    assert!(matches!(read, Some(Ok(()))), "{read:?}");
-    ended
+    std::thread::scope(|scope| {
+        let mut thread = None;
+        let mut ended = false;
+        {
+            let _inside = nested.then(|| crate::context::Calling::new(plugin.abi_id, 0));
+            let mut ctx = CallCtx::new(Some(&mut world), &plugin);
+            crate::context::open_call(&mut ctx, |_| {
+                thread = Some(scope.spawn(reader));
+                let start = std::time::Instant::now();
+                while !done.load(Ordering::Acquire) && start.elapsed() < limit {
+                    std::thread::yield_now();
+                }
+                ended = done.load(Ordering::Acquire);
+                status::OK
+            });
+        }
+        // Then the world's owner reaches its next safe point.
+        while !done.load(Ordering::Acquire) {
+            server.slot(OTHER).serve(&mut world, true);
+            std::thread::yield_now();
+        }
+        let read = thread.map(|t| t.join().expect("reader"));
+        assert!(matches!(read, Some(Ok(()))), "{read:?}");
+        ended
+    })
 }
 
 /// A command whose plugin code waits for its own thread, which reads a player of the

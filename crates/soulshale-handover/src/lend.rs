@@ -78,8 +78,10 @@
 //!    after its CAS AWAY → TAKEN (Acquire) under that mutex, until its Release store of AWAY;
 //!    the holder neither shuts the gate nor takes the entry off while it is TAKEN. So holder
 //!    and taker never use the world at the same time, and every write of one happens before
-//!    the other's next access. A world held mid-step is never opened: only the server's safe
-//!    points call [`Slot::open`], and it does nothing inside a hold or a host call.
+//!    the other's next access. While its gate is shut, the holder may reach a world it opened
+//!    through the slot ([`Slot::call`]: a world it holds only by the borrow it opened). A
+//!    world held mid-step is never opened: only the server's safe points call [`Slot::open`],
+//!    and it does nothing inside a hold or a host call.
 //!
 //! The protocol is model-checked with loom (`RUSTFLAGS="--cfg loom" cargo test -p
 //! soulshale-handover --release`) and the thread tests run under Miri.
@@ -807,6 +809,11 @@ impl<L: Lend> Slot<L> {
         if local(|l| l.took.borrow().iter().any(|c| Arc::ptr_eq(c, &self.core))) == Some(true) {
             return Err(Refused::Reentrant);
         }
+        // A world this thread opened and reaches only through its slot now (sequential
+        // dimensions: an idle world its callback opened).
+        if let Some(own) = self.own_open(whole) {
+            return Ok(own.run::<L, R>(f));
+        }
         if let Some(lease) = self.lease() {
             if whole && !lease.lent_whole.load(Ordering::Relaxed) {
                 lease.finish();
@@ -924,8 +931,8 @@ fn run<L: Lend, R>(lease: &Request, f: impl for<'x> FnOnce(&'x mut L::World<'x>,
     let whole = lease.lent_whole.load(Ordering::Relaxed);
     // SAFETY: the lease is IN_CALL for this thread, entered with Acquire after the lender
     // published the address (module docs, point 2), or the call took an open world, whose
-    // gate this thread holds TAKEN since its Acquire CAS (point 6); `L` is the slot's family
-    // (point 3).
+    // gate this thread holds TAKEN since its Acquire CAS, or one this thread opened itself
+    // while its gate is shut (point 6); `L` is the slot's family (point 3).
     f(unsafe { world_of::<L>(world) }, whole)
 }
 

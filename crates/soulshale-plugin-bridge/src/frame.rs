@@ -194,6 +194,11 @@ pub trait PluginFrame: CommandFrame {
     /// the threads that wait for them (H); just runs `f` otherwise.
     fn hold_idle_worlds(&self, f: &mut dyn FnMut());
 
+    /// Runs `f`, a plugin callback at a safe point, with the worlds that wait for their turn
+    /// while this thread ticks another one open ([`soulshale_handover::Slot::open`]); just
+    /// runs `f` otherwise.
+    fn open_idle_worlds(&self, f: &mut dyn FnMut());
+
     // --- Game services ---
 
     /// A player's `die(generic)` at once without a hurt (a plugin's `setHealth(0)`); false

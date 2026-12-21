@@ -3,7 +3,9 @@
 
 use std::marker::PhantomData;
 
-use super::{Check, Core, IN_CALL, Lend, Request, Slot, Wait, bell, lease_word, local, lock, run};
+use super::{
+    Check, Core, IN_CALL, Lend, Request, Slot, Wait, bell, held, lease_word, local, lock, run,
+};
 use crate::bell::Doorbell;
 use crate::sync::{Arc, AtomicPtr, AtomicU8, Ordering, fence};
 
@@ -112,6 +114,65 @@ impl<L: Lend> Slot<L> {
             }
         }
         drop(state);
+        Some(self.took(world, lent_whole, gate, whole, false))
+    }
+}
+
+impl<L: Lend> Slot<L> {
+    /// The world this thread opened, for one of its own calls while its gate is shut (in a
+    /// host call, [`back`]): no other thread uses it then (module docs, point 6). `None` when
+    /// this thread has not opened it, it is not whole where `whole` asks so, or the thread
+    /// runs plugin code with it open.
+    pub(super) fn own_open(&self, whole: bool) -> Option<Took> {
+        let shut = local(|l| l.back.get() > 0 || !l.away.get()) == Some(true);
+        if !shut {
+            return None;
+        }
+        let me = bell::bell();
+        let state = lock(&self.core.state);
+        let open = state
+            .open
+            .iter()
+            .rev()
+            .find(|o| Arc::ptr_eq(&o.gate.holder, &me))?;
+        if whole && !open.whole {
+            return None;
+        }
+        let (world, lent_whole, gate) = (
+            open.world.load(Ordering::Relaxed),
+            open.whole,
+            Arc::clone(&open.gate),
+        );
+        drop(state);
+        Some(self.took(world, lent_whole, gate, whole, true))
+    }
+
+    /// Whether this thread opened the world and may use it now ([`Slot::own_open`]), not
+    /// holding it in a frame or using it already: a hold inside its host call holds it
+    /// through such a call.
+    pub fn opened_here(&self) -> bool {
+        if held(&self.core).is_some()
+            || local(|l| l.took.borrow().iter().any(|c| Arc::ptr_eq(c, &self.core))) != Some(false)
+        {
+            return false;
+        }
+        let me = bell::bell();
+        lock(&self.core.state)
+            .open
+            .iter()
+            .any(|o| Arc::ptr_eq(&o.gate.holder, &me))
+    }
+
+    /// A call of this thread on an open world at `world`, its lease in the call from the start;
+    /// `own`: a world this thread opened itself ([`Slot::own_open`]).
+    fn took(
+        &self,
+        world: *mut (),
+        lent_whole: bool,
+        gate: Arc<Gate>,
+        whole: bool,
+        own: bool,
+    ) -> Took {
         local(|l| l.took.borrow_mut().push(Arc::clone(&self.core)));
         // The call runs as on a lent world (`run`), its lease in the call from the start.
         let request = self.request(whole);
@@ -120,12 +181,15 @@ impl<L: Lend> Slot<L> {
         request
             .lease
             .store(lease_word(0, IN_CALL), Ordering::Relaxed);
-        *lock(&request.lender) = Some(Arc::clone(&gate.holder));
-        Some(Took {
+        if !own {
+            *lock(&request.lender) = Some(Arc::clone(&gate.holder));
+        }
+        Took {
             core: Arc::clone(&self.core),
             request,
             gate,
-        })
+            own,
+        }
     }
 }
 
@@ -135,6 +199,8 @@ pub(super) struct Took {
     /// The call's lease, `IN_CALL`, with the world's address.
     request: Arc<Request>,
     gate: Arc<Gate>,
+    /// A world this thread opened itself: its gate stays shut ([`Slot::own_open`]).
+    own: bool,
 }
 
 impl Took {
@@ -160,6 +226,9 @@ impl Drop for GiveBack<'_> {
                 list.remove(at);
             }
         });
+        if took.own {
+            return;
+        }
         took.gate.state.store(AWAY, Ordering::Release);
         took.gate.holder.ring();
         // Another thread that waits for the world takes it now.
