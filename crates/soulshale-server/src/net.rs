@@ -806,6 +806,26 @@ fn warn_unprotected_bungee(net: &NetConfig) {
     );
 }
 
+/// `loadGameTypes`: the saved game mode, else (or with `force-gamemode`) the default one.
+pub(crate) fn join_game_mode(
+    saved: Option<&soulshale_storage::player_data::PlayerData>,
+    default_mode: soulshale_config::GameMode,
+    properties: &soulshale_config::ServerProperties,
+) -> soulshale_config::GameMode {
+    let saved_mode = saved.and_then(|s| match s.game_mode {
+        0 => Some(soulshale_config::GameMode::Survival),
+        1 => Some(soulshale_config::GameMode::Creative),
+        2 => Some(soulshale_config::GameMode::Adventure),
+        3 => Some(soulshale_config::GameMode::Spectator),
+        _ => None,
+    });
+    if properties.force_gamemode {
+        default_mode
+    } else {
+        saved_mode.unwrap_or(default_mode)
+    }
+}
+
 /// Turns a joined connection into an arrival for a world.
 pub(crate) fn arrival(
     joined: Joined,
@@ -813,24 +833,12 @@ pub(crate) fn arrival(
     default_mode: soulshale_config::GameMode,
     properties: &soulshale_config::ServerProperties,
 ) -> (Arrival, Arc<dyn PacketSink>) {
-    let force_game_mode = properties.force_gamemode;
     let sink: Arc<dyn PacketSink> = Arc::new(NetSink::new(
         joined.outbound,
         joined.latency,
         joined.injector,
     ));
-    let saved_mode = saved.as_ref().and_then(|s| match s.game_mode {
-        0 => Some(soulshale_config::GameMode::Survival),
-        1 => Some(soulshale_config::GameMode::Creative),
-        2 => Some(soulshale_config::GameMode::Adventure),
-        3 => Some(soulshale_config::GameMode::Spectator),
-        _ => None,
-    });
-    let game_mode = if force_game_mode {
-        default_mode
-    } else {
-        saved_mode.unwrap_or(default_mode)
-    };
+    let game_mode = join_game_mode(saved.as_ref(), default_mode, properties);
     let profile = GameProfile {
         name: joined.profile.name.clone(),
         properties: joined

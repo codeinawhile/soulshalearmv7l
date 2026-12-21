@@ -399,6 +399,7 @@ static void conf_fill_EntityBarState(ConfCall *c, SoulEntityBarState *r);
 static void conf_fill_EquipmentItem(ConfCall *c, SoulEquipmentItem *r);
 static void conf_fill_ExplosionSpec(ConfCall *c, SoulExplosionSpec *r);
 static void conf_fill_FakeEntitySpec(ConfCall *c, SoulFakeEntitySpec *r);
+static void conf_fill_FakePlayerSpec(ConfCall *c, SoulFakePlayerSpec *r);
 static void conf_fill_FeatureSpec(ConfCall *c, SoulFeatureSpec *r);
 static void conf_fill_GenChunk(ConfCall *c, SoulGenChunk *r);
 static void conf_fill_GeneratorSpec(ConfCall *c, SoulGeneratorSpec *r);
@@ -764,6 +765,15 @@ static void conf_fill_FakeEntitySpec(ConfCall *c, SoulFakeEntitySpec *r) {
     conf_fill_Location(c, &r->at);
     r->nbt = conf_bytes(c);
     r->range = (double)conf_float(c);
+}
+static void conf_fill_FakePlayerSpec(ConfCall *c, SoulFakePlayerSpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->id = conf_uuid(c);
+    r->name = conf_str(c);
+    r->properties = conf_str(c);
+    conf_fill_Location(c, &r->at);
+    r->view_distance = (int32_t)conf_int(c, sizeof(int32_t));
 }
 static void conf_fill_FeatureSpec(ConfCall *c, SoulFeatureSpec *r) {
     memset(r, 0, sizeof *r);
@@ -7733,7 +7743,23 @@ static SoulStatus conf_call_Services_providers(ConfCall *c, const void *table) {
     return conf_done(c, t->providers(c->plugin, a1, out));
 }
 
-#define CONF_INTERFACES 32
+static SoulStatus conf_call_FakePlayers_place(ConfCall *c, const void *table) {
+    const SoulFakePlayers *t = (const SoulFakePlayers *)table;
+    const SoulFakePlayerSpec *a1;
+    { SoulFakePlayerSpec *p1 = (SoulFakePlayerSpec *)conf_alloc(c, sizeof *p1);
+    conf_fill_FakePlayerSpec(c, &(*p1));
+    a1 = p1; }
+    return conf_done(c, t->place(conf_ctx(c), a1));
+}
+
+static SoulStatus conf_call_FakePlayers_remove(ConfCall *c, const void *table) {
+    const SoulFakePlayers *t = (const SoulFakePlayers *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    return conf_done(c, t->remove(conf_ctx(c), a1));
+}
+
+#define CONF_INTERFACES 33
 static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.lifecycle", SOUL_LIFECYCLE_MAJOR, SOUL_LIFECYCLE_MINOR, sizeof(SoulLifecycle), CONF_TIER_CORE},
     {"soulshale.data", SOUL_DATA_MAJOR, SOUL_DATA_MINOR, sizeof(SoulData), CONF_TIER_CORE},
@@ -7767,9 +7793,10 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.structures", SOUL_STRUCTURES_MAJOR, SOUL_STRUCTURES_MINOR, sizeof(SoulStructures), CONF_TIER_COMMON},
     {"soulshale.trim", SOUL_TRIM_MAJOR, SOUL_TRIM_MINOR, sizeof(SoulTrim), CONF_TIER_EXTENSION},
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
+    {"soulshale.fakeplayers", SOUL_FAKE_PLAYERS_MAJOR, SOUL_FAKE_PLAYERS_MINOR, sizeof(SoulFakePlayers), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 604
+#define CONF_FUNCTIONS 606
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8375,4 +8402,6 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {31, "protection_unregister", offsetof(SoulServices, protection_unregister), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Services_protection_unregister},
     {31, "may", offsetof(SoulServices, may), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Services_may},
     {31, "providers", offsetof(SoulServices, providers), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Services_providers},
+    {32, "place", offsetof(SoulFakePlayers, place), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_place},
+    {32, "remove", offsetof(SoulFakePlayers, remove), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_remove},
 };

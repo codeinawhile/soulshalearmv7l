@@ -64,6 +64,7 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use soulshale_abi::{self as abi, Status, status};
 
+pub use api::fakeplayers::FakePlayer;
 pub use blocks::{BlockBox, SetMode};
 pub use click::CLICK_CALLBACK_PREFIX;
 pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
@@ -213,6 +214,17 @@ pub trait GlobalWorlds {
 
     /// Confirm the records of all online sessions.
     fn save_players_now(&mut self) -> Result<(), Status> {
+        Err(soulshale_abi::status::UNSUPPORTED)
+    }
+
+    /// Places a player a plugin made without a client (`soulshale.fakeplayers`): online and in
+    /// its world when this returns.
+    fn place_fake(&mut self, _player: &FakePlayer<'_>) -> Result<(), Status> {
+        Err(soulshale_abi::status::UNSUPPORTED)
+    }
+
+    /// Lets a player [`GlobalWorlds::place_fake`] placed quit at once.
+    fn remove_fake(&mut self, _player: u128) -> Result<(), Status> {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
 

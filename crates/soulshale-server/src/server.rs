@@ -270,6 +270,7 @@ pub struct Server {
     net: Option<NetState>,
     /// UUIDs of the test bots this server started (`debug.test-bots`).
     test_bots: Vec<u128>,
+    fake_players: lent::FakePlayers,
     /// Who asked for the running reload of the hosted plugins (`soulshale plugins reload`).
     plugin_reload: Option<plugin_reload::Pending>,
     /// Joins whose UUID was still online, with the tick they arrived in: they wait until the
