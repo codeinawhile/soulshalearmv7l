@@ -60,6 +60,18 @@ fn is_nether(global: &Global, world: WorldId) -> bool {
         .map_or(world == NETHER, |e| e == Environment::Nether)
 }
 
+/// `CraftDimensionUtil.getMainDimensionKey`: an extra world counts as the default world's
+/// dimension of its environment (Bukkit's `getTypeKey`), other worlds as their own dimension.
+fn main_dimension(global: &Global, world: WorldId) -> Option<&str> {
+    let dimensions = &global.world.dimensions;
+    match dimensions.extra_environment(world) {
+        Some(Environment::Normal) => Some(names::dimension::OVERWORLD),
+        Some(Environment::Nether) => Some(names::dimension::THE_NETHER),
+        Some(Environment::TheEnd) => Some(names::dimension::THE_END),
+        None => dimensions.name(world),
+    }
+}
+
 /// `TicketType.PORTAL`: ticks a portal ticket keeps the chunks around an arrival loaded.
 const PORTAL_TICKET_TICKS: u64 = 300;
 

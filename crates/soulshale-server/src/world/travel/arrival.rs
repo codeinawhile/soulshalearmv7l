@@ -2,8 +2,8 @@
 
 use super::super::ServerWorld;
 use super::{
-    KEEP_ALL_DATA, KEEP_MOTION_AND_ROTATION, NETHER, OVERWORLD, PORTAL_TICKET_TICKS,
-    PORTAL_TRAVEL_SOUND, PortalTicket, Route, Traveller, landing, placement, respawn_dimension,
+    KEEP_ALL_DATA, KEEP_MOTION_AND_ROTATION, PORTAL_TICKET_TICKS, PORTAL_TRAVEL_SOUND,
+    PortalTicket, Route, Traveller, landing, main_dimension, placement, respawn_dimension,
 };
 use crate::global::Global;
 use crate::player_list::Uuid;
@@ -547,30 +547,41 @@ impl ServerWorld {
         let data = &mut traveller.data;
         // `teleport(TeleportTransition)`: `enteredNetherPosition` and
         // `triggerDimensionChangeTriggers` (`changed_dimension`, `nether_travel`) from the world
-        // it left; a respawn (`PlayerList.respawn`) fires none.
+        // it left; a respawn (`PlayerList.respawn`) fires none. As on Paper, they go by the main
+        // dimensions (an extra world's environment), and `changed_dimension` fires again with
+        // the worlds' own keys where those differ.
+        let dimensions = &global.world.dimensions;
         if keep_all.is_none()
             && traveller.from != self.id
-            && let (Some(from), Some(to)) = (
-                global.world.dimensions.name(traveller.from),
-                global.world.dimensions.name(self.id),
+            && let (Some(from), Some(to), Some(main_from), Some(main_to)) = (
+                dimensions.name(traveller.from),
+                dimensions.name(self.id),
+                main_dimension(global, traveller.from),
+                main_dimension(global, self.id),
             )
         {
             use soulshale_game::advancements::{Event, TriggerKind};
             let tracking = &mut data.survival.tracking;
-            if from == names::dimension::OVERWORLD && to == names::dimension::THE_NETHER {
+            if main_from == names::dimension::OVERWORLD && main_to == names::dimension::THE_NETHER {
                 tracking.entered_nether = Some(traveller.pos);
             }
-            data.advancements
-                .trigger(Event::ChangedDimension(from.to_owned(), to.to_owned()));
-            if from == names::dimension::THE_NETHER
-                && to == names::dimension::OVERWORLD
+            data.advancements.trigger(Event::ChangedDimension(
+                main_from.to_owned(),
+                main_to.to_owned(),
+            ));
+            if main_from != from || main_to != to {
+                data.advancements
+                    .trigger(Event::ChangedDimension(from.to_owned(), to.to_owned()));
+            }
+            if main_from == names::dimension::THE_NETHER
+                && main_to == names::dimension::OVERWORLD
                 && let Some(entered) = data.survival.tracking.entered_nether
             {
                 let kind = TriggerKind::NETHER_TRAVEL;
                 data.advancements
                     .trigger_with(kind, || Event::Distance(kind, entered));
             }
-            if to != names::dimension::THE_NETHER {
+            if main_to != names::dimension::THE_NETHER {
                 data.survival.tracking.entered_nether = None;
             }
         }
@@ -681,9 +692,13 @@ impl ServerWorld {
                 // `isChangingDimension` until the client accepts the teleport below.
                 data.connection.movement.start_changing_dimension();
                 let portal = &mut data.survival.portal;
-                if traveller.from == OVERWORLD && self.id == NETHER {
+                let main_to = main_dimension(global, self.id);
+                let to_nether = main_to == Some(names::dimension::THE_NETHER);
+                if to_nether
+                    && main_dimension(global, traveller.from) == Some(names::dimension::OVERWORLD)
+                {
                     portal.entered_nether_pos = Some(traveller.pos);
-                } else if self.id != NETHER {
+                } else if !to_nether {
                     portal.entered_nether_pos = None;
                 }
             }

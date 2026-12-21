@@ -51,3 +51,40 @@ fn a_new_nether_searches_its_spawn_below_the_roof() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A move from the overworld into an extra world of the nether environment counts as entering
+/// the Nether (`CraftDimensionUtil.getMainDimensionKey`): `enteredNetherPosition` is kept and
+/// `changed_dimension` fires with `minecraft:the_nether` (Paper grants `story/enter_the_nether`).
+#[test]
+fn entering_a_plugin_nether_counts_as_entering_the_nether() {
+    let (dir, mut server) = start("nether-enter", "");
+    let services = server.services();
+    let arena = open(&services, "Arena", world_create_flag::SEED).unwrap();
+    let arena = WorldId(u16::try_from(arena.index).unwrap());
+    server.step_until_loaded(arena);
+    let uuid = 0x1933;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    for _ in 0..3 {
+        server.step_once();
+    }
+    services
+        .move_to(
+            &Caller::server(),
+            Uuid::from_u128(uuid),
+            &to(&services, arena),
+        )
+        .unwrap();
+    server.step_until_held(arena, uuid);
+    let Worlds::Sequential(worlds) = &server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let entities = worlds[arena.index()].as_ref().unwrap().entities();
+    let player = entities
+        .player_by_uuid(uuid)
+        .and_then(|id| entities.player(id))
+        .expect("the player arrived");
+    assert!(player.survival.tracking.entered_nether.is_some());
+    assert!(player.survival.portal.entered_nether_pos.is_some());
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
