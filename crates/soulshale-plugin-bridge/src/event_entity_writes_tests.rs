@@ -63,6 +63,33 @@ fn interact_listeners_move_tag_and_remove_the_clicked_entity() {
     assert!(level.entities.store.get(id).is_none());
 }
 
+/// A ridden vehicle removed in such an event waits for the whole world (`WRONG_OWNER`, so the
+/// world's queue takes it): its passengers then get off as off a removed vehicle, which the
+/// lent entities alone cannot do.
+#[test]
+fn removing_a_ridden_vehicle_waits_for_the_whole_world() {
+    let mut level = crate::test_level::flat_level();
+    let boat = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d],Passengers:[{{id:"{}",Pos:[0.5d,-59.0d,0.5d],UUID:[I;0,0,0,9]}}]}}"#,
+        names::entity_type::OAK_BOAT,
+        names::entity_type::ZOMBIE
+    ))
+    .expect("boat")
+    .with("UUID", Tag::uuid(8));
+    assert!(level.load_entity(boat));
+    let id = level.entities.store.by_uuid(8).expect("boat");
+    let rider = level.entities.store.by_uuid(9).expect("zombie");
+    let stacks = crate::items::Stacks::default();
+    {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.lent_entities = Some(&mut level.entities);
+        let e = view.remove(Uuid::from_u128(8)).expect_err("queued");
+        assert_eq!(e.code, soulshale_abi::status::WRONG_OWNER);
+    }
+    assert!(level.entities.store.get(id).is_some());
+    assert_eq!(level.entities.vehicle_of(rider), Some(id));
+}
+
 /// A dying villager's offers are read from the entities its death event lends next to the
 /// level (a block logger reads them in `EntityDeathEvent`), not from the level they are out of.
 #[test]
