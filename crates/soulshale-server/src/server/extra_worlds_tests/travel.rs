@@ -267,3 +267,34 @@ fn a_vehicle_stack_with_a_player_travels_whole_and_saves_jointly() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A departure whose target world was unloaded and another loaded into its slot meanwhile
+/// goes: the player stays in its world and no departure is left.
+#[test]
+fn a_departure_to_a_world_unloaded_meanwhile_goes() {
+    let (dir, mut server) = start(
+        "travel-generation",
+        "[extra-worlds.lobby]\ngenerator = \"void\"\n",
+    );
+    let hooks = Arc::new(Teleports::default());
+    let (_inbound, _end, _at) = ready(&mut server, &hooks);
+    let dims = server.global.world.dimensions.clone();
+    let lobby = dims.world("minecraft:lobby").unwrap();
+    on(&mut server, WorldId(0), |w| {
+        let id = w.entities().player_by_uuid(UUID).unwrap();
+        let departure = w.command_departure(id, lobby, soulshale_base::Vec3::new(0.5, 64.0, 0.5));
+        w.add_departure(departure);
+    });
+    server.unload_world(lobby, true).unwrap();
+    let spec =
+        crate::worlds::WorldSpec::from_config(&soulshale_config::ExtraWorld::new("lobby")).unwrap();
+    assert_eq!(server.open_world(&spec, false).unwrap(), lobby);
+    for _ in 0..3 {
+        server.step_once();
+    }
+    assert_eq!(server.world_of(UUID), Some(WorldId(0)));
+    assert_eq!(logs(&mut server, WorldId(0)), Some(5));
+    assert_eq!(server.global.departures.count(), 0);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

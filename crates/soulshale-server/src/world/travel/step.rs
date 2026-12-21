@@ -59,6 +59,9 @@ pub(crate) struct Departure {
     uuid: u128,
     id: EntityId,
     target: WorldId,
+    /// The target slot's generation at the request: a world loaded into the slot since is
+    /// another world, and the departure goes.
+    generation: Option<u32>,
     route: Route,
     /// A vehicle whose passenger stack holds players: the whole stack moves in the step.
     vehicle: bool,
@@ -165,6 +168,7 @@ impl ServerWorld {
             uuid,
             id,
             target,
+            generation: self.frame.global.world.dimensions.generation(target),
             route,
             vehicle: false,
             still: false,
@@ -183,6 +187,18 @@ impl ServerWorld {
             vehicle: true,
             ..self.departure(id, target, route)
         }
+    }
+
+    /// A command's departure of the player `id` to `pos` in `target`.
+    #[cfg(test)]
+    pub(crate) fn command_departure(&self, id: EntityId, target: WorldId, pos: Vec3) -> Departure {
+        let route = Route::Command {
+            pos,
+            y_rot: 0.0,
+            x_rot: 0.0,
+            keep_rotation: false,
+        };
+        self.departure(id, target, route)
     }
 
     /// Keeps `departure` until the server's travel step moves it; a newer departure of the
@@ -387,6 +403,10 @@ pub(crate) fn step(
     mut pair: Pair<'_>,
     mut departure: Departure,
 ) -> Option<Departure> {
+    // The target's world was unloaded since the request (another may use its slot now).
+    if global.world.dimensions.generation(departure.target) != departure.generation {
+        return None;
+    }
     if departure.vehicle {
         return step_vehicle(global, pair, departure);
     }
