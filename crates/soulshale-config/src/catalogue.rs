@@ -5,8 +5,8 @@
 //! group key must be unique across both sets. Performance knobs live under `performance.*`.
 
 use crate::rule::{
-    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, JournalCut,
-    PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
+    AttackIndicator, AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages,
+    JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
 };
 use crate::rules;
 
@@ -760,6 +760,12 @@ rules! {
                 range = [0, 1_048_576], restart = true, vanilla = 16_384;
             /// Threads of the Bedrock frontend.
             threads: u16 = "threads", Performance, range = [1, 64], restart = true, vanilla = 2;
+            /// Where Bedrock players see the attack cooldown that Java shows at the crosshair:
+            /// `"actionbar"` above the hotbar (action bar texts of the server take precedence),
+            /// `"title"` as a title above the crosshair (it replaces the server's titles while
+            /// it shows), `"off"` not at all.
+            attack_indicator: AttackIndicator = "attack-indicator", Setting, restart = true,
+                vanilla = AttackIndicator::ActionBar;
             /// Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients
             /// on the same network under "Friends → LAN Games": answer NetherNet LAN discovery
             /// on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is

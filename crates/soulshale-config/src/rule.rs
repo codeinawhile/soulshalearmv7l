@@ -655,6 +655,40 @@ impl RuleValue for BackupFormat {
     }
 }
 
+/// Where Bedrock players see the attack cooldown (`bedrock.attack-indicator`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum AttackIndicator {
+    /// In the action bar above the hotbar.
+    #[default]
+    ActionBar,
+    /// As a title above the crosshair.
+    Title,
+    /// Not at all.
+    Off,
+}
+
+impl RuleValue for AttackIndicator {
+    const SHAPE: ValueShape = ValueShape::one_of(&["actionbar", "title", "off"]);
+    fn from_toml(value: &toml::Value) -> Result<Self, String> {
+        match value.as_str().map(str::trim) {
+            Some(s) if s.eq_ignore_ascii_case("actionbar") => Ok(AttackIndicator::ActionBar),
+            Some(s) if s.eq_ignore_ascii_case("title") => Ok(AttackIndicator::Title),
+            Some(s) if s.eq_ignore_ascii_case("off") => Ok(AttackIndicator::Off),
+            _ => Err(format!(
+                "expected \"actionbar\", \"title\" or \"off\", found {value}"
+            )),
+        }
+    }
+    fn to_toml(&self) -> toml::Value {
+        let name = match self {
+            AttackIndicator::ActionBar => "actionbar",
+            AttackIndicator::Title => "title",
+            AttackIndicator::Off => "off",
+        };
+        toml::Value::String(name.to_owned())
+    }
+}
+
 /// How the built-in generator computes new chunks (`generation.engine`). Room for a faster
 /// engine that is not bit-exact; only Vanilla's exact one exists so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

@@ -2884,6 +2884,16 @@
       "field_type": "text"
     },
     {
+      "name": "Bedrock: Attack Indicator",
+      "description": "Where Bedrock players see the attack cooldown that Java shows at the crosshair: `\"actionbar\"` above the hotbar (action bar texts of the server take precedence), `\"title\"` as a title above the crosshair (it replaces the server's titles while it shows), `\"off\"` not at all. default: soulshale.toml decides, else the profile (balanced profile: actionbar). soulshale.toml: bedrock.attack-indicator.",
+      "env_variable": "SOULSHALE_BEDROCK__ATTACK_INDICATOR",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,actionbar,title,off",
+      "field_type": "text"
+    },
+    {
       "name": "Bedrock: Lan Discovery",
       "description": "Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients on the same network under \"Friends → LAN Games\": answer NetherNet LAN discovery on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is verified as usual; joins through the list from private addresses (RFC 1918, IPv6 unique local and link-local) may come without one even with `online-mode`, and such players get the offline UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never forward the discovery port from the internet. Broadcasts do not cross Docker's default bridge network: give the container its own address (macvlan) or the host network. Off: the port is not bound. default: soulshale.toml decides, else the profile (balanced profile: false). soulshale.toml: bedrock.lan-discovery.",
       "env_variable": "SOULSHALE_BEDROCK__LAN_DISCOVERY",

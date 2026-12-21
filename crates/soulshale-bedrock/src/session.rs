@@ -483,6 +483,7 @@ impl Session {
             c.max_packets_per_batch,
         );
         let chunk_radius = i32::from(c.max_view_distance);
+        let attack_indicator = c.attack_indicator;
         let plain = Arc::clone(&shared.plain);
         let (events_tx, events_rx) = mpsc::channel(64);
         let dump = c
@@ -544,7 +545,7 @@ impl Session {
             probes: Vec::new(),
             taking_book: false,
             swing_pending: false,
-            combat: combat::Combat::default(),
+            combat: combat::Combat::new(attack_indicator),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
