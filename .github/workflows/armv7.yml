@@ -1,15 +1,29 @@
-name: armv7
-on: workflow_dispatch
+name: build-armv7-gnu
+
+on:
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Instalar cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
-      - name: Compilar
-        run: cross build --release -p soulshale --target armv7-unknown-linux-musleabihf
-      - uses: actions/upload-artifact@v4
         with:
-          name: soulshale-armv7
-          path: target/armv7-unknown-linux-musleabihf/release/soulshale
+          ref: dev
+
+      - name: Instalar toolchain armv7
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf
+          rustup target add armv7-unknown-linux-gnueabihf
+
+      - name: Compilar
+        env:
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+        run: cargo build --release --target armv7-unknown-linux-gnueabihf
+
+      - name: Subir binario
+        uses: actions/upload-artifact@v4
+        with:
+          name: soulshale-armv7-gnu
+          path: target/armv7-unknown-linux-gnueabihf/release/soulshale
