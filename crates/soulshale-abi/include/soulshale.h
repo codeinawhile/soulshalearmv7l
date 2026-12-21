@@ -16242,14 +16242,15 @@ struct SoulFakePlayers {
      * world. `status::DENIED` when a player with its id is online,
      * `status::NOT_LOADED` when its spawn chunks cannot be loaded. Every context may
      * call it; another world's owner hands its world over. An event in the middle of its
-     * world's step cannot have the whole world: there the world places the player after
-     * its tick (join event then) and the call answers at once.
+     * world's step cannot have the whole world: there the world places the player at the
+     * next phase boundary of its tick (join event then) and the call answers at once;
+     * writes to the player wait behind it.
      */
     SoulStatus (*place)(SoulContext *ctx, const SoulFakePlayerSpec *spec);
     /**
      * Lets a placed player quit at once (`PlayerList.remove`): quit event, saved data,
-     * out of the player list; from an event in the middle of its world's step after the
-     * world's tick. `status::NOT_FOUND` for a player this interface did not place or
+     * out of the player list; from an event in the middle of its world's step at the next
+     * phase boundary of the world's tick, behind the writes queued before. `status::NOT_FOUND` for a player this interface did not place or
      * one no longer online.
      */
     SoulStatus (*remove)(SoulContext *ctx, SoulUuid player);

@@ -199,9 +199,14 @@ flowchart TD
   Paper's `placeNewPlayer`) needs the whole world it joins or leaves: a callback that holds it
   does it at once, another world's thread or a plugin thread gets it through H. A listener in
   the middle of its own world's step cannot have it before it returns, so the world does it
-  after its tick (a world task) and the call answers `OK` at once. The one deviation from
-  Paper: the join (or quit) event comes then, not inside the call; the Layer answers the
-  player's reads and writes until then from its spawn data (#1975).
+  as a W write that needs the whole world (§3.2): it waits in the world's queue, in call
+  order with the step's other writes, and applies at the next phase boundary of the same
+  tick; the call answers `OK` at once. The player's UUID is a draft until then, so later
+  writes to it (and a `remove`) wait behind the placement. The one deviation from Paper: the
+  join (or quit) event comes at that boundary, not inside the call, and the player is not
+  online until then; the Layer answers its reads and writes meanwhile from its spawn data
+  (#1975). A view of its own world that keeps no writes leaves it to a world task after the
+  tick, and a player whose saved data is in another world joins that world after its tick.
 - **What stays as it is.** A teleport into another world keeps finishing at the end of the
   world phase (D2), and the caller sees the target location at once. Reads of another world's
   players keep using the published end-of-tick values (fast and Paper-plausible). Once a

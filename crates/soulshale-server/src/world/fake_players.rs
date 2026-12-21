@@ -5,10 +5,11 @@
 //! its UUID takes the normal duplicate path: the placed player is kicked (its connection
 //! closes, it leaves and is saved) before the client joins.
 //!
-//! The world's owner places it between its steps (a world task, a handover, the global owner),
-//! so every world thread may: the player list entry reserves the UUID first (one atomic check
-//! and insert), and only the thread that holds the reservation reads the saved data and places
-//! the player, so two worlds or a client never make two players or two copies of its items.
+//! The world's owner places it between its steps (a phase boundary, a world task, a handover,
+//! the global owner), so every world thread may: the player list entry reserves the UUID first
+//! (one atomic check and insert), and only the thread that holds the reservation reads the
+//! saved data and places the player, so two worlds or a client never make two players or two
+//! copies of its items.
 
 use std::sync::Arc;
 
