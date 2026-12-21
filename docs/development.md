@@ -516,9 +516,16 @@ for plugin in trim voice tablist distant; do
 done
 ```
 
-The workflows build from `plugins.lock`. Each repository
+The workflows build from `plugins.lock`: the commit it pins must be on the plugin's main branch
+(main may already hold newer changes) and gets the release tag. Each repository
 publishes the matching server tag, one package, signed checksums and build attestations.
 Wait for all four releases. If one fails, retry only the missing release for the same commit.
+The release train (soulshale-infra, "Release train") does all of this for every server release:
+when it cuts a candidate it moves each pin to the newest commit of the plugin's main whose
+`soulshale-*` dependencies the candidate contains and whose own check is green, pins a newer
+WebAssembly layer release the same way (`scripts/release/pin-layer.sh`, releasing the layer
+first with its "release if changed" workflow when its code changed), and after approval it
+releases the four plugins for the candidate's head before the server is tagged.
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
 server commit before promotion. The server workflow repeats this check before publishing.
 
