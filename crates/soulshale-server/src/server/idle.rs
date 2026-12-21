@@ -75,7 +75,9 @@ impl Server {
         for id in self.loaded_worlds() {
             self.run_in_world(
                 id,
-                Box::new(move |w: &mut ServerWorld| w.step_save_round(left)),
+                Box::new(move |w: &mut ServerWorld| {
+                    w.step_save_round(left, &soulshale_game::level::inline_fork);
+                }),
             );
         }
     }

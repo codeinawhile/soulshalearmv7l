@@ -500,8 +500,17 @@ impl Level {
 
     /// Writes the entity lists of `chunks`, worked out on `fork`'s threads, and marks what
     /// they hold as written for the journal cut.
+    /// Fewer chunks than one part of [`super::block_entity::fork_map`] split their records
+    /// among the threads instead.
     pub(super) fn write_entity_chunks(&mut self, fork: &Fork<'_>, chunks: &[ChunkPos]) {
-        let lists = super::block_entity::fork_map(fork, chunks, |chunk| self.entity_list(chunk));
+        let lists: Vec<Option<EntityList>> = if chunks.len() > super::block_entity::SAVE_PART {
+            super::block_entity::fork_map(fork, chunks, |chunk| self.entity_list(chunk))
+        } else {
+            chunks
+                .iter()
+                .map(|&chunk| self.entity_list_with(chunk, fork))
+                .collect()
+        };
         for (&chunk, list) in chunks.iter().zip(lists) {
             if let Some((list, written)) = list {
                 self.put_entities(chunk, list);
@@ -515,18 +524,14 @@ impl Level {
     /// data holds): `None` if it is not loaded full. Reads only, so a save point works it out
     /// on several threads.
     pub(super) fn entity_list(&self, chunk: ChunkPos) -> Option<EntityList> {
-        if !self.chunks.is_loaded_full(chunk) {
-            return None;
-        }
-        let ids: Vec<EntityId> = self
-            .entities
-            .store
-            .sections()
-            .in_chunk(chunk.x, chunk.z)
-            .collect();
+        self.entity_list_with(chunk, &super::tiles::inline_fork)
+    }
+
+    /// The records of the root vehicles among `ids` and the entities each holds, in order.
+    pub(super) fn entity_records(&self, ids: &[EntityId]) -> EntityList {
         let mut list: Vec<Arc<[u8]>> = Vec::with_capacity(ids.len());
         let mut written = Vec::with_capacity(ids.len());
-        for id in ids {
+        for &id in ids {
             // `shouldBeSaved`: passengers go with their root vehicle, a root vehicle with
             // exactly one player aboard goes with that player's data.
             if self.entities.vehicle_of(id).is_some() {
@@ -544,10 +549,7 @@ impl Level {
                 list.push(bytes.into());
             }
         }
-        if let Some(parked) = self.parked_entities.get(&chunk) {
-            list.extend(parked.iter().cloned());
-        }
-        Some((list, written))
+        (list, written)
     }
 
     /// A root vehicle and all its passengers, the entities of its record.

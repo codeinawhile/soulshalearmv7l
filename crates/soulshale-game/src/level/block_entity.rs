@@ -1445,4 +1445,4 @@ pub(super) fn fork_map<T: Send>(
 }
 
 /// Chunks per job of [`fork_map`].
-const SAVE_PART: usize = 64;
+pub(super) const SAVE_PART: usize = 64;
