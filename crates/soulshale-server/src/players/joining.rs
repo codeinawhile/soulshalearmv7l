@@ -164,6 +164,7 @@ impl WorldPlayers {
         // A new `ServerPlayer`'s values (its health) are dirty until the tracker sends them.
         entity.mark_data_dirty();
         let network_id = entity.as_ref().network_id().0;
+        publish_joined(entities, global, world, id);
         let mut body = body_of(entities, id);
         let Some(player) = entities.player_mut(id) else {
             return;
@@ -1195,4 +1196,27 @@ fn load_saved_extras(
         global.systems.game.waypoints().insert(uuid, icon);
     }
     (previous_game_mode, tags, persistent, motion)
+}
+
+/// Publishes a joining player's values for the plugin callbacks of its join (the permission
+/// checks of its command tree) before its world ends a tick with it (only while plugins listen
+/// to events).
+fn publish_joined(
+    entities: &Entities,
+    global: &Global,
+    world: crate::world::WorldId,
+    id: EntityId,
+) {
+    if !global.plugin.plugins.listens() {
+        return;
+    }
+    let Some(generation) = global.world.dimensions.generation(world) else {
+        return;
+    };
+    if let (Some(values), Some(player)) = (
+        soulshale_plugin_bridge::player_values(entities, id, world.0, generation),
+        entities.player(id),
+    ) {
+        player.connection.presence.publish_joined_values(values);
+    }
 }
