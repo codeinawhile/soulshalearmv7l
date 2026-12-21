@@ -383,6 +383,10 @@ typedef struct SoulGroupsListener SoulGroupsListener;
 typedef struct SoulProtectionQuery SoulProtectionQuery;
 typedef struct SoulProtectionSpec SoulProtectionSpec;
 typedef struct SoulServiceProvider SoulServiceProvider;
+typedef struct SoulAudioSpec SoulAudioSpec;
+typedef struct SoulAudioChannelSpec SoulAudioChannelSpec;
+typedef struct SoulAudioCategorySpec SoulAudioCategorySpec;
+typedef struct SoulAudioVoiceState SoulAudioVoiceState;
 typedef struct SoulFakePlayerSpec SoulFakePlayerSpec;
 typedef struct SoulLifecycle SoulLifecycle;
 typedef struct SoulData SoulData;
@@ -416,6 +420,7 @@ typedef struct SoulClient SoulClient;
 typedef struct SoulStructures SoulStructures;
 typedef struct SoulTrim SoulTrim;
 typedef struct SoulServices SoulServices;
+typedef struct SoulAudio SoulAudio;
 typedef struct SoulFakePlayers SoulFakePlayers;
 
 /**
@@ -1111,6 +1116,62 @@ typedef void (*SoulGroupsChangedFn)(void *user, const SoulUuid *player, SoulStr 
  * Answers a protection query: writes one of `protection_answer` to `out`.
  */
 typedef SoulStatus (*SoulProtectionFn)(void *user, const SoulProtectionQuery *query, uint32_t *out);
+
+/**
+ * Opens a channel (`spec`) and writes the provider's handle of it to `out`.
+ */
+typedef SoulStatus (*SoulAudioOpenFn)(void *user, const SoulAudioChannelSpec *spec, uint64_t *out);
+
+/**
+ * Changes a channel's position, entity, distance, flags and category to those of
+ * `spec` (its kind and id stay).
+ */
+typedef SoulStatus (*SoulAudioUpdateFn)(void *user, uint64_t channel, const SoulAudioChannelSpec *spec);
+
+/**
+ * Adds `player` to the receivers of a static channel, or removes it (`add` zero); the
+ * all-zero UUID with `add` zero removes every receiver.
+ */
+typedef SoulStatus (*SoulAudioTargetFn)(void *user, uint64_t channel, SoulUuid player, SoulBool add);
+
+/**
+ * Sends a frame (`format` one of `audio_format`, `flags` of `audio_frame_flag`).
+ * `status::LIMIT` when the channel's queue is full.
+ */
+typedef SoulStatus (*SoulAudioFrameFn)(void *user, uint64_t channel, uint32_t format, SoulBytes data, uint32_t flags);
+
+/**
+ * Closes a channel or a codec; a channel's queued frames are dropped.
+ */
+typedef void (*SoulAudioCloseFn)(void *user, uint64_t handle);
+
+/**
+ * Opens a codec (`kind` one of `audio_codec`, `mode` one of `audio_mode`) and
+ * writes its handle to `out`.
+ */
+typedef SoulStatus (*SoulAudioCodecOpenFn)(void *user, uint32_t kind, uint32_t mode, uint64_t *out);
+
+/**
+ * Runs a codec on one frame: an encoder takes 960 samples of 16-bit PCM (little
+ * endian) and writes Opus, a decoder takes Opus (empty: a lost frame) and writes 960
+ * samples.
+ */
+typedef SoulStatus (*SoulAudioCodecFn)(void *user, uint64_t codec, SoulBytes data, const SoulByteSink *out);
+
+/**
+ * Adds a volume category, or replaces the one with its id.
+ */
+typedef SoulStatus (*SoulAudioCategoryFn)(void *user, const SoulAudioCategorySpec *spec);
+
+/**
+ * Removes the volume category `id`.
+ */
+typedef SoulStatus (*SoulAudioCategoryRemoveFn)(void *user, SoulStr id);
+
+/**
+ * Writes the voice chat state of `player` to `out`.
+ */
+typedef SoulStatus (*SoulAudioStateFn)(void *user, SoulUuid player, SoulAudioVoiceState *out);
 
 /**
  * A borrowed UTF-8 string, valid for the call.
@@ -12206,6 +12267,162 @@ struct SoulServiceProvider {
 };
 
 /**
+ * An audio provider.
+ */
+struct SoulAudioSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `service_priority`.
+     */
+    uint32_t priority;
+    /**
+     * How far players hear each other, in blocks: the default distance of channels.
+     */
+    double distance;
+    /**
+     * Passed to every function.
+     */
+    void *user;
+    /**
+     * Frees `user` when the provider goes away; null: nothing to free.
+     */
+    SoulDropFn drop;
+    /**
+     * Opens a channel.
+     */
+    SoulAudioOpenFn open;
+    /**
+     * Changes a channel.
+     */
+    SoulAudioUpdateFn update;
+    /**
+     * Adds or removes receivers of a static channel.
+     */
+    SoulAudioTargetFn target;
+    /**
+     * Sends a frame.
+     */
+    SoulAudioFrameFn frame;
+    /**
+     * Closes a channel or codec.
+     */
+    SoulAudioCloseFn close;
+    /**
+     * Opens a codec.
+     */
+    SoulAudioCodecOpenFn codec_open;
+    /**
+     * Runs a codec.
+     */
+    SoulAudioCodecFn codec;
+    /**
+     * Adds a volume category.
+     */
+    SoulAudioCategoryFn category;
+    /**
+     * Removes a volume category.
+     */
+    SoulAudioCategoryRemoveFn category_remove;
+    /**
+     * A player's voice chat state.
+     */
+    SoulAudioStateFn state;
+};
+
+/**
+ * A channel to open or change.
+ */
+struct SoulAudioChannelSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * One of `audio_channel`.
+     */
+    uint32_t kind;
+    /**
+     * The channel's id, which the clients see as the sound's source; all zero: the
+     * provider picks one.
+     */
+    SoulUuid id;
+    /**
+     * The world of a locational or entity channel.
+     */
+    SoulWorldHandle world;
+    /**
+     * The position of a locational channel; of an entity channel whose entity is not a
+     * player.
+     */
+    SoulVec3 pos;
+    /**
+     * The entity of an entity channel.
+     */
+    SoulUuid entity;
+    /**
+     * How far it is heard, in blocks; 0 or less: the provider's distance.
+     */
+    float distance;
+    /**
+     * Flags of `audio_channel_flag`.
+     */
+    uint32_t flags;
+    /**
+     * The volume category players set its volume with (`category`); empty: none.
+     */
+    SoulStr category;
+};
+
+/**
+ * A volume category: a slider in the players' voice chat settings for the channels of
+ * that category.
+ */
+struct SoulAudioCategorySpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The id: 1 to 16 bytes of `a`-`z` and `_`.
+     */
+    SoulStr id;
+    /**
+     * The name players see.
+     */
+    SoulStr name;
+    /**
+     * A description; empty: none.
+     */
+    SoulStr description;
+    /**
+     * A 16 by 16 icon of ARGB pixels as 32-bit big-endian numbers, row by row (1024
+     * bytes); empty: none.
+     */
+    SoulBytes icon;
+};
+
+/**
+ * A player's voice chat state.
+ */
+struct SoulAudioVoiceState {
+    /**
+     * Size of this record in bytes (set by the host).
+     */
+    uint32_t size;
+    /**
+     * Flags of `audio_state`.
+     */
+    uint32_t flags;
+    /**
+     * The group it talks in; all zero: none.
+     */
+    SoulUuid group;
+};
+
+/**
  * A player to place (`FakePlayers::place`).
  */
 struct SoulFakePlayerSpec {
@@ -15829,7 +16046,7 @@ struct SoulTrim {
 /* Tier: common. */
 #define SOUL_SERVICES_NAME "soulshale.services"
 #define SOUL_SERVICES_MAJOR 1
-#define SOUL_SERVICES_MINOR 0
+#define SOUL_SERVICES_MINOR 1
 struct SoulServices {
     uint32_t size;
     uint16_t major;
@@ -15933,6 +16150,78 @@ struct SoulServices {
      * The providers of a contract (one of `contract`), the one that answers first.
      */
     SoulStatus (*providers)(SoulPluginId plugin, uint32_t contract, const SoulListSink_ServiceProvider *out);
+};
+
+/**
+ * Audio for the players of a voice chat, played by plugins.
+ */
+/* Tier: extension. */
+#define SOUL_AUDIO_NAME "soulshale.audio"
+#define SOUL_AUDIO_MAJOR 1
+#define SOUL_AUDIO_MINOR 0
+struct SoulAudio {
+    uint32_t size;
+    uint16_t major;
+    uint16_t minor;
+    /**
+     * Becomes an audio provider; replaces the plugin's earlier one.
+     */
+    SoulStatus (*provider_register)(SoulPluginId plugin, const SoulAudioSpec *spec);
+    /**
+     * Removes the plugin's audio provider; the channels and codecs it served answer
+     * `status::NOT_FOUND` from then on.
+     */
+    SoulStatus (*provider_unregister)(SoulPluginId plugin);
+    /**
+     * How far players hear each other, in blocks.
+     */
+    SoulStatus (*distance)(SoulPluginId plugin, double *out);
+    /**
+     * Opens a channel; its handle. `status::LIMIT` past 256 open channels of the plugin.
+     */
+    SoulStatus (*open)(SoulPluginId plugin, const SoulAudioChannelSpec *spec, uint64_t *out);
+    /**
+     * Changes a channel's position, entity, distance, flags and category (its kind and id
+     * stay).
+     */
+    SoulStatus (*update)(SoulPluginId plugin, uint64_t channel, const SoulAudioChannelSpec *spec);
+    /**
+     * Adds `player` to the receivers of a static channel, or removes it; the all-zero UUID
+     * removes every receiver.
+     */
+    SoulStatus (*target)(SoulPluginId plugin, uint64_t channel, SoulUuid player, SoulBool add);
+    /**
+     * Sends a frame (one of `audio_format`, flags of `audio_frame_flag`).
+     * `status::LIMIT` when a minute of frames waits in the channel's queue.
+     */
+    SoulStatus (*frame)(SoulPluginId plugin, uint64_t channel, uint32_t format, SoulBytes data, uint32_t flags);
+    /**
+     * Closes a channel or codec of the plugin.
+     */
+    SoulStatus (*close)(SoulPluginId plugin, uint64_t handle);
+    /**
+     * Opens an Opus codec (one of `audio_codec`, one of `audio_mode`); its handle.
+     * `status::LIMIT` past 256 open codecs of the plugin.
+     */
+    SoulStatus (*codec_open)(SoulPluginId plugin, uint32_t kind, uint32_t mode, uint64_t *out);
+    /**
+     * Runs a codec on one frame (see `AudioCodecFn`).
+     */
+    SoulStatus (*codec)(SoulPluginId plugin, uint64_t codec, SoulBytes data, const SoulByteSink *out);
+    /**
+     * Adds a volume category, or replaces the plugin's one with its id. The host removes
+     * it when the plugin is disabled.
+     */
+    SoulStatus (*category)(SoulPluginId plugin, const SoulAudioCategorySpec *spec);
+    /**
+     * Removes the plugin's volume category `id`.
+     */
+    SoulStatus (*category_remove)(SoulPluginId plugin, SoulStr id);
+    /**
+     * The voice chat state of `player`; `status::NOT_FOUND` for a player who is not
+     * online.
+     */
+    SoulStatus (*voice_state)(SoulPluginId plugin, SoulUuid player, SoulAudioVoiceState *out);
 };
 
 /**
@@ -18301,6 +18590,7 @@ struct SoulFakePlayers {
 #define SOUL_CONTRACT_ECONOMY 2u
 #define SOUL_CONTRACT_GROUPS 3u
 #define SOUL_CONTRACT_PROTECTION 4u
+#define SOUL_CONTRACT_AUDIO 5u
 
 /**
  * Flags of `placeholder_resolve`.
@@ -18355,6 +18645,50 @@ struct SoulFakePlayers {
 #define SOUL_PROTECTION_ANSWER_ABSTAIN 0u
 #define SOUL_PROTECTION_ANSWER_ALLOW 1u
 #define SOUL_PROTECTION_ANSWER_DENY 2u
+
+/**
+ * Kinds of channels (`AudioChannelSpec::kind`).
+ */
+#define SOUL_AUDIO_CHANNEL_LOCATIONAL 1u
+#define SOUL_AUDIO_CHANNEL_ENTITY 2u
+#define SOUL_AUDIO_CHANNEL_STATIC 3u
+
+/**
+ * Flags of `AudioChannelSpec::flags`.
+ */
+#define SOUL_AUDIO_CHANNEL_FLAG_WHISPER 1u
+
+/**
+ * Formats of frames.
+ */
+#define SOUL_AUDIO_FORMAT_OPUS 1u
+#define SOUL_AUDIO_FORMAT_PCM16 2u
+
+/**
+ * Flags of a frame.
+ */
+#define SOUL_AUDIO_FRAME_FLAG_QUEUE 1u
+
+/**
+ * Kinds of codecs.
+ */
+#define SOUL_AUDIO_CODEC_ENCODER 1u
+#define SOUL_AUDIO_CODEC_DECODER 2u
+
+/**
+ * Opus applications of an encoder (the numbers of the voice chat's `codec` setting).
+ */
+#define SOUL_AUDIO_MODE_VOIP 0u
+#define SOUL_AUDIO_MODE_AUDIO 1u
+#define SOUL_AUDIO_MODE_RESTRICTED_LOWDELAY 2u
+
+/**
+ * Flags of `AudioVoiceState::flags`.
+ */
+#define SOUL_AUDIO_STATE_HAS_MOD 1u
+#define SOUL_AUDIO_STATE_CONNECTED 2u
+#define SOUL_AUDIO_STATE_DISABLED 4u
+#define SOUL_AUDIO_STATE_PLASMO 8u
 
 /**
  * Limits of `FakePlayers`.

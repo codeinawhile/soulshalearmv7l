@@ -23,6 +23,7 @@ pub(crate) use route::{on_owner, on_owner_or_queue};
 
 pub mod advancements;
 pub mod ai;
+pub mod audio;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;

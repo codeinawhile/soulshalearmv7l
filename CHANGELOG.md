@@ -8,6 +8,9 @@ version shows its section.
 ### Plugins
 
 - Bundles the Open Bukkit Layer 0.1.46.
+- Plugins can play audio to the players of the voice chat: from a point, an entity or only to
+  chosen players, as Opus or PCM, with volume categories players set in their voice chat
+  (`soulshale.audio` 1.0, served by the voice chat plugin).
 - Plugins can change the world from every event, from other worlds, from asynchronous tasks
   and from their own threads wherever Paper allows it, instead of failing with "not allowed
   from this thread or task". Changes from events that fire while a world ticks take effect

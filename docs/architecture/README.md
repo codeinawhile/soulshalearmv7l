@@ -20,6 +20,9 @@ Soulshale is one Cargo workspace. Crates live in `crates/`, developer tools in `
 `plugins.lock` pins the repositories and commits of [voice chat](../voice.md),
 [tab-list numbers](../tablist.md), [chunk trimming](../worlds.md#trimming-barely-visited-chunks)
 and [distant terrain](../distant.md).
+The voice chat plugin owns its UDP socket, players and audio channels on one thread of its own;
+other plugins reach its audio only through the host's `soulshale.audio` interface, which keeps
+each consumer's handles and closes them when the consumer is disabled.
 Host tests and packaging resolve those sources through `scripts/plugin-source.py`.
 All four plugins ship separately and load only when installed in `plugins/`.
 

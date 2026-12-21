@@ -20,7 +20,9 @@
 # 79: + `GeneratorFeatureFactorsFn` of slots 1.11's per-chunk feature factors.
 # 80: + `GeneratorCarversFn` of slots 1.13's carver rules.
 # 81: + `HttpFn` of network 1.5's HTTP handlers of the game port.
-"crates/soulshale-abi" = 81
+# 91: + the ten function pointer types of the audio provider (`soulshale.audio`), C ABI
+# callbacks the host calls.
+"crates/soulshale-abi" = 91
 "crates/soulshale-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/soulshale-embed" = 14
@@ -73,7 +75,9 @@
 # 201: + the read of a populate area's structure boxes (`GenChunkView::structures`).
 # 204: + carver rules (`ChunkGenerator::carver_rules`): their C callback, the read of its
 # arguments and the push of each rule to the host's sink.
-"crates/soulshale-plugin" = 204
+# 233: + the audio provider (`audio.rs`): its eleven C callbacks with the reads of their
+# records, strings and bytes, the writes to the host's outputs and sink, and its box.
+"crates/soulshale-plugin" = 233
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
@@ -92,7 +96,9 @@
 # 198: + the call of a generator's `carver_rules` and its sink `push_carver_rule` with the
 # reads of the record and its carver name (`generator.rs`).
 # 199: + the call of an HTTP handler of the game port (`http.rs`).
-"crates/soulshale-plugin-host" = 199
+# 232: + the calls into the audio provider and the reads of the consumers' strings
+# (`api/audio.rs`, `audio.rs`), and the fake provider of their test (`api/audio_tests.rs`).
+"crates/soulshale-plugin-host" = 232
 "crates/soulshale-plugin-host/tests/plugins/conformance" = 21
 "crates/soulshale-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
