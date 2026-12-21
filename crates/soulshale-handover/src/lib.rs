@@ -30,9 +30,10 @@
 //!   the owner serves the holder at its next safe point. Waits through such a lock wait decline
 //!   nothing ([`Refused::LockHolder`] only for a wait without help).
 //! - **Diagnostics.** A wait over [`LOG_AFTER`] is logged at debug level with its kind and
-//!   world; one over [`REPORT_AFTER`] is reported as a warning with the whole chain of waits,
-//!   except a wait for a lent world: its thread holds nothing then, and a lender that is stuck
-//!   shows in its own waits and the watchdog.
+//!   world; one over [`REPORT_AFTER`] with the whole chain of waits: at debug level (a slow
+//!   tick, which "Can't keep up!" shows, as on Paper), as a warning if the chain is a cycle or
+//!   once the wait passes [`HANG_AFTER`]. Except a wait for a lent world: its thread holds
+//!   nothing then, and a lender that is stuck shows in its own waits and the watchdog.
 //!
 //! The soundness argument of lending `&mut` across threads is in module `lend`, the only one
 //! with `unsafe`; `cargo test` checks the protocol with threads, `--cfg loom` with the model
@@ -118,7 +119,7 @@ impl Wait {
         }
     }
 
-    /// Whether a wait of this kind over [`REPORT_AFTER`] is reported as a warning. Not a wait
+    /// Whether a wait of this kind over [`REPORT_AFTER`] is reported with its chain. Not a wait
     /// for a lent world: the borrower runs plugin code as long as it needs (a plugin's
     /// `onEnable` at the start), the waiting thread holds nothing meanwhile, and a stuck
     /// borrower shows in its own waits and the watchdog.
@@ -146,5 +147,10 @@ pub const IDLE_LEASE: Duration = Duration::from_micros(10);
 /// Waits longer than this are logged at debug level.
 pub const LOG_AFTER: Duration = Duration::from_millis(1);
 
-/// Waits longer than this are reported as a warning with the whole chain of waits.
+/// Waits longer than this are reported with the whole chain of waits: as a warning if it is a
+/// cycle, else at debug level.
 pub const REPORT_AFTER: Duration = Duration::from_secs(1);
+
+/// Waits longer than this are a hang: reported as a warning with the whole chain of waits.
+/// Paper's early watchdog warning comes after as long.
+pub const HANG_AFTER: Duration = Duration::from_secs(10);

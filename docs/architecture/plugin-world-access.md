@@ -231,8 +231,10 @@ flowchart TD
   waits instead and wakes the lock waiter. Running the call on the holder rather than lending
   the lock to the owner keeps the plugin's own monitors reentrant, as on Paper. Only with
   contention: an uncontended lock runs no new code.
-- **Watchdog.** A wait over 1 ms is logged at debug level; a wait over 1 s reports the whole
-  chain of waiting threads and the worlds they wait for. `cargo xtask lints` rejects a raw
+- **Watchdog.** A wait over 1 ms is logged at debug level; a wait over 1 s logs the whole
+  chain of waiting threads and the worlds they wait for, at debug level (a slow tick, which
+  "Can't keep up!" shows, as on Paper) or as a warning if the chain is a cycle; a wait over
+  10 s is a hang and warns with the chain. `cargo xtask lints` rejects a raw
   `Condvar`, `recv`, `join` or `listen` in world-thread crates outside `owner_wait` and a short
   list of waits that never run on a world owner.
 - **Sequential mode.** The server thread ticks all worlds; while one ticks, the others wait for
@@ -345,7 +347,7 @@ The build is judged with `cargo xtask ab` (`loadtest` plus `micro` on the tick l
 |---|---|
 | W changes the order where the step's own rest reads what the plugin changed (Paper: plugin first, game after) | The #1837 probe plugin writes in every event; the parity and behave tests compare the result with Paper. Such a site moves to L; the remaining differences are registered in `scenarios/divergences/` |
 | Dupe through a take the step consumed first | Transfer guard (§3.2); the pickup, dispense, death-drop and interact sites go to L first; a dupe scenario per taking write kind |
-| Deadlock through a blocking wait that does not serve | All owner waits go through `owner_wait`; a `cargo xtask lints` rule forbids raw `Condvar`/`recv`/`join` in world-thread code; the watchdog reports a world that waits for H for more than 1 s, with the chain |
+| Deadlock through a blocking wait that does not serve | All owner waits go through `owner_wait`; a `cargo xtask lints` rule forbids raw `Condvar`/`recv`/`join` in world-thread code; the watchdog reports a world that waits for H in a cycle or for more than 10 s, with the chain |
 | Unsafe lending of `&mut` B across threads | One small module with the soundness argument of a scoped borrow (the owner parks until it gets the world back), tested with loom and miri |
 | Reads of own writes incomplete for rare aspects | Overlay per aspect, checked by the probe plugin (write, read back); any missing aspect is a visible test failure, not silent |
 | Network thread blocked while waiting for H | Bounded by the next safe point; logged when over 1 ms; only plugins that make such calls pay |
