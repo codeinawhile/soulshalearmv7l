@@ -5,8 +5,10 @@
 # goldens, the ABI snapshots with the C header and the plugin SDK's event views) and clippy with
 # the clean-code rules over the packages the change can affect (`cargo xtask lints --since`,
 # see `cargo xtask affected`): what the change since its merge base with origin/dev touches and
-# every package depending on it, the CI configuration lint (scripts/ci-lint.py: actionlint,
-# rustup installs that skip components, keys Cargo ignores) and the smoke run of every micro
+# every package depending on it (linted as part of the workspace, so the features match the
+# pre-warmed slots and cargo re-checks only those packages), the CI configuration lint
+# (scripts/ci-lint.py: actionlint, rustup installs that skip components, keys Cargo ignores)
+# and the smoke run of every micro
 # benchmark whose file the change touches (scripts/bench-smoke.sh), and clippy and the tests of
 # the builder app (tools/builder) when the change touches it. Keep in sync with ci.yml,
 # which lints the whole workspace and smoke-runs every benchmark.
@@ -269,12 +271,17 @@ timed() {
         printf '%s\t%s\t%s\n' 0 "not run (deadline)" "$*" >>"$times"
         return 124
     fi
+    # In the background and waited for, so that a stop from outside is handled at once (stopped).
+    step_now=$* step_t0=$SECONDS
     if [ "$left" -lt 999999 ]; then
-        timeout -k 15 "$left" "$@"
+        timeout -k 15 "$left" "$@" &
     else
-        "$@"
+        "$@" &
     fi
+    step_pid=$!
+    wait "$step_pid"
     rc=$?
+    step_pid=''
     step_secs=$((SECONDS - start))
     if [ "$rc" != 0 ] && [ "$(time_left)" -le 0 ]; then
         echo "!! QUICK CHECK TIME BOX: stopped after $((SECONDS - start)) s at the deadline: $*"
@@ -299,6 +306,25 @@ report() {
     fi
     rm -f "$times"
 }
+# Stopped from outside (a signal: soulshale-check's time box, PlainBoard's limit of 10 minutes):
+# the step it stopped in, the output of the checks beside the build and the time of every step
+# still show, instead of a log that ends without a word.
+stopped() {
+    trap '' TERM INT HUP
+    [ -n "${step_pid:-}" ] && kill -TERM "$step_pid" 2>/dev/null
+    echo "!! QUICK CHECK STOPPED from outside after $(($(date +%s) - QUICK_CHECK_T0)) s, during: ${step_now:-the start}"
+    [ -n "${step_pid:-}" ] && printf '%s\t%s\t%s\n' $((SECONDS - step_t0)) "stopped (signal)" "$step_now" >>"$times"
+    if [ -n "${fmt:-}" ]; then
+        pkill -TERM -P "$fmt" 2>/dev/null
+        kill -TERM "$fmt" 2>/dev/null
+        cat "$fmt_log"
+        rm -f "$fmt_log"
+    fi
+    report
+    echo "!! INFRASTRUCTURE FAILURE: the quick check was stopped before it ended, this says nothing about the code"
+    exit 75
+}
+trap stopped TERM INT HUP
 # Prune this checkout's stale build data first (#391); cheap when nothing is due.
 timed cargo xtask clean-stale --auto || true
 step() {
