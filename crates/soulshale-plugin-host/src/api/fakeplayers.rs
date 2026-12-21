@@ -18,6 +18,7 @@ use soulshale_abi::{
 };
 
 use crate::api::Subject;
+use crate::api::write_behind::{QueuedWrite, keep::CallArgs};
 
 soulshale_abi::soulshale_fakeplayers!(crate::api::generate::host_interface {
     global FakePlayersGlobal, read FakePlayersRead, write FakePlayersWrite, host FakePlayersHost;
@@ -62,14 +63,17 @@ pub trait FakePlayersWorld {
 
 impl crate::api::HostCall<'_> {
     /// Runs `f` on the world that owns `subject`, reached from `ctx` as a `[write]` call. A
-    /// callback in its own world's step, which cannot have the whole world before it returns,
-    /// leaves it to `later`: the world's owner runs it between its ticks (as the writes of
-    /// events wait for their step's end), and the call answers at once.
+    /// callback in a step, which cannot have the whole world before it returns, queues it with
+    /// the step's other writes (W, [`crate::api::write_behind`]): `queue` gives the write, the
+    /// world makes it at its next phase boundary with the whole world, in call order, and the
+    /// call answers `None` at once. A view of its own world that keeps no writes leaves it to
+    /// `later`, which the world's owner runs between its ticks.
     fn on_whole_world<R>(
         &self,
         ctx: &mut crate::context::CallCtx<'_, '_>,
         subject: &Subject,
         f: impl FnMut(&mut dyn crate::api::World) -> crate::api::Result<R>,
+        queue: impl FnOnce(&dyn crate::api::World) -> crate::api::Result<QueuedWrite>,
         later: impl FnOnce(u32) -> crate::WorldTask,
     ) -> crate::api::Result<Option<R>> {
         let own = ctx
@@ -77,7 +81,11 @@ impl crate::api::HostCall<'_> {
             .as_deref()
             .filter(|w| w.owns(subject))
             .map(|w| w.handle().index);
-        match crate::api::route::on_owner(ctx, subject, f) {
+        let mut f = f;
+        let queue = |_: &CallArgs, w: &dyn crate::api::World| {
+            queue(w).map(|write| (None, (None, Vec::new(), write)))
+        };
+        match crate::api::on_owner_or_queue(ctx, subject, |w| f(w).map(Some), queue) {
             Err(e) if e.code == soulshale_abi::status::WRONG_OWNER && own.is_some() => {
                 let index = own.unwrap_or_default();
                 let server = self
@@ -90,7 +98,7 @@ impl crate::api::HostCall<'_> {
                     Err(crate::api::Error::not_found("the world is not loaded"))
                 }
             }
-            result => result.map(Some),
+            result => result,
         }
     }
 }
@@ -101,20 +109,37 @@ impl crate::api::HostCall<'_> {
 fn place_later(plugin: u32, player: FakePlayer, here: bool) -> crate::WorldTask {
     Box::new(move |world| match world.place_fake(&player, here) {
         Ok(None) => {}
-        Ok(Some(other)) => {
-            let queued = crate::Inner::resolve(plugin)
-                .and_then(|(inner, _)| inner.server().cloned())
-                .is_some_and(|server| {
-                    server.run_on_world(other.index, place_later(plugin, player.clone(), true))
-                });
-            if !queued {
-                log::warn!("The player {} a plugin placed found no world", player.name);
-            }
-        }
+        Ok(Some(other)) => place_in(plugin, &player, other),
         Err(code) => log::warn!(
             "The player {} a plugin placed could not join (status {code})",
             player.name
         ),
+    })
+}
+
+/// Places `player`, whose saved data is in the world `other`, there between its ticks.
+fn place_in(plugin: u32, player: &FakePlayer, other: WorldHandle) {
+    let queued = crate::Inner::resolve(plugin)
+        .and_then(|(inner, _)| inner.server().cloned())
+        .is_some_and(|server| {
+            server.run_on_world(other.index, place_later(plugin, player.clone(), true))
+        });
+    if !queued {
+        log::warn!("The player {} a plugin placed found no world", player.name);
+    }
+}
+
+/// Places `player` as a write queued in a step ([`FakePlayersHost::place`]): at the phase
+/// boundary that has the whole world; a view of a step's level answers `WRONG_OWNER`, so it
+/// waits for that boundary there.
+fn place_queued(plugin: u32, player: FakePlayer, here: bool) -> QueuedWrite {
+    Box::new(move |world| match world.place_fake(&player, here) {
+        Ok(None) => Ok(()),
+        Ok(Some(other)) => {
+            place_in(plugin, &player, other);
+            Ok(())
+        }
+        Err(code) => Err(crate::api::Error::from(code)),
     })
 }
 
@@ -154,7 +179,8 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
             return worlds.place_fake(&player).map_err(Error::from);
         }
         // A world's own callbacks and other threads: the world it goes to places it, handed
-        // over, or after the step this callback runs in.
+        // over, or at the next phase boundary of the step this callback runs in. Until then it
+        // is a draft there: writes to it wait behind its placement.
         let plugin = self.plugin.abi_id;
         let mut subject = Subject::World(spec.at.world);
         for here in [false, true] {
@@ -162,6 +188,11 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
                 ctx,
                 &subject,
                 |w| w.place_fake(&player, here).map_err(Error::from),
+                |w| {
+                    let behind = w.write_behind().ok_or_else(Error::wrong_owner)?;
+                    behind.add_draft(spec.id);
+                    Ok(place_queued(plugin, player.clone(), here))
+                },
                 |_| place_later(plugin, player.clone(), here),
             )?;
             match placed {
@@ -187,6 +218,16 @@ impl FakePlayersHost for crate::api::HostCall<'_> {
             ctx,
             &Subject::Entity(player),
             |w| w.remove_fake(id).map_err(crate::api::Error::from),
+            |_| {
+                Ok(Box::new(move |w: &mut dyn crate::api::World| {
+                    match w.remove_fake(id) {
+                        // It left or never joined meanwhile, as Paper's remove of a player
+                        // that is not online.
+                        Err(soulshale_abi::status::NOT_FOUND) => Ok(()),
+                        result => result.map_err(crate::api::Error::from),
+                    }
+                }) as QueuedWrite)
+            },
             |_| {
                 Box::new(move |w| {
                     if let Err(code) = w.remove_fake(id) {

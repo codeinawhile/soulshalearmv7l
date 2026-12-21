@@ -129,7 +129,10 @@ redstone see them) without the login checks. It works from every context: global
 tasks, world tasks and other threads place the player before it returns (`OK`: it is in its
 world; another world's owner hands it over). An event in the middle of its world's step (a
 player's interaction, a block event) cannot have the whole world before it returns: there `OK`
-means the world places the player after its tick, and its join event comes then. It returns
+means the world places the player at the next phase boundary of the same tick, in order with
+the event's other writes, and its join event comes then; until then the player is not online,
+and writes to it wait behind its placement. On Paper the join event comes inside the call
+(known deviation, #1975). It returns
 `DENIED` while a player with that id is online and `NOT_LOADED` if the spawn chunks cannot
 load. A later real login with the same
 id takes the normal duplicate path (the placed player leaves first).
@@ -142,7 +145,7 @@ moves the player itself, so the server keeps the motion it gives the player's ow
 explosion) for it: `raw::fakeplayers::take_packet` (1.1, from any context) returns the
 oldest of these packet bodies, nothing when none is left (at most 64 are kept).
 `raw::fakeplayers::remove` lets the player quit (saved, quit event, out of the tab list), in a
-world's step after its tick, and returns `NOT_FOUND` for players that were not placed this way.
+world's step at the next phase boundary of its tick, and returns `NOT_FOUND` for players that were not placed this way.
 
 ## Loot and raids
 

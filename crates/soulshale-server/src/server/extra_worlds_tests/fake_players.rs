@@ -240,3 +240,68 @@ fn worlds_place_their_own_players_once_and_hand_saved_ones_on() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A plugin's player placed in an event in the middle of its world's step waits in the world's
+/// write queue (W) as a draft: a step's level cannot place it, so it joins at the next phase
+/// boundary of the same tick, with the whole world. A removal queued behind it lets it quit
+/// there after its join: it was online once, is saved once, and its UUID is free again.
+#[test]
+fn players_placed_in_a_step_join_at_its_next_phase_boundary() {
+    use soulshale_plugin_host::api::{Error, Subject, World};
+    let (dir, mut server) = start("fake-players-step", "");
+    let services = server.services();
+    let mut at = to(&services, WorldId(0));
+    at.pos.y = 95.0;
+    let global = server.global.clone();
+    {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let hooks = crate::plugins::world_hooks(&global, WorldId(0));
+        worlds.world(0).unwrap().level_mut().set_hooks(Arc::new(hooks));
+    }
+    let slot = crate::plugins::world_slot(&global, WorldId(0)).expect("a slot");
+    let (stays, leaves) = (0xfa_70_u128, 0xfa_71_u128);
+    for id in [stays, leaves] {
+        let fake = FakePlayer {
+            id,
+            name: "Bot".to_owned(),
+            properties: String::new(),
+            at,
+            view_distance: 2,
+        };
+        slot.writes.add_draft(Uuid::from_u128(id));
+        slot.writes.push(
+            Subject::World(at.world),
+            None,
+            Vec::new(),
+            Box::new(move |w: &mut dyn World| {
+                w.place_fake(&fake, false).map(drop).map_err(Error::from)
+            }),
+        );
+    }
+    slot.writes.push(
+        Subject::Entity(Uuid::from_u128(leaves)),
+        None,
+        Vec::new(),
+        Box::new(move |w: &mut dyn World| w.remove_fake(leaves).map_err(Error::from)),
+    );
+    let listed = |server: &Server, id: u128| {
+        (server.global.roster.players)
+            .snapshot()
+            .iter()
+            .filter(|p| p.uuid.0 == id)
+            .count()
+    };
+    server.step_once();
+    assert!(!slot.writes.is_pending(), "applied within the tick");
+    assert!(server.holds_player(WorldId(0), stays));
+    assert_eq!(listed(&server, stays), 1);
+    assert!(!server.holds_player(WorldId(0), leaves));
+    assert_eq!(listed(&server, leaves), 0);
+    assert!(
+        server.player_store.load(leaves).unwrap().is_some(),
+        "saved on leaving"
+    );
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
