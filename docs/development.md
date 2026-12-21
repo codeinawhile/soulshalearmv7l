@@ -524,7 +524,7 @@ The release train (soulshale-infra, "Release train") does all of this for every 
 when it cuts a candidate it moves each pin to the newest commit of the plugin's main whose
 `soulshale-*` dependencies the candidate contains and whose own check is green, pins a newer
 WebAssembly layer release the same way (`scripts/release/pin-layer.sh`, releasing the layer
-first with its "Release if changed" workflow when its code changed), and after approval it
+first with its "release if changed" workflow when its code changed), and after approval it
 releases the four plugins for the candidate's head before the server is tagged.
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
 server commit before promotion. The server workflow repeats this check before publishing.
