@@ -532,6 +532,58 @@ fn dismount_listener_removes_seat_once() {
     });
 }
 
+/// A removed seat on a player (`Entity.setRemoved`): the living rider gets off at the higher
+/// of its and the seat's height, as on Paper; a non-living passenger getting off stays where
+/// it is (only `LivingEntity.stopRiding` places it).
+#[test]
+fn removed_seat_drops_living_rider_at_seat_height() {
+    let mut level = flat_level();
+    let mode = soulshale_config::GameMode::Survival;
+    let carrier =
+        crate::block::spawner_tests::add_player(&mut level, Vec3::new(4.5, 0.0, 4.5), mode);
+    let rider = crate::block::spawner_tests::add_player(&mut level, Vec3::new(4.5, 0.0, 4.5), mode);
+    let seat = load(
+        &mut level,
+        r#"{id:"minecraft:area_effect_cloud",Pos:[4.5d,0d,4.5d],UUID:[I;7,7,7,1],Radius:0f}"#,
+    );
+    let boat = load(
+        &mut level,
+        r#"{id:"minecraft:oak_boat",Pos:[8.5d,-60d,8.5d],UUID:[I;7,7,7,2]}"#,
+    );
+    let display = load(
+        &mut level,
+        r#"{id:"minecraft:text_display",Pos:[8.5d,-60d,8.5d],UUID:[I;7,7,7,3]}"#,
+    );
+    with_tick(&mut level, rider, 0, |t| {
+        assert!(crate::riding::start_riding(
+            t.ents, t.env, seat, carrier, true
+        ));
+        assert!(crate::riding::start_riding(
+            t.ents, t.env, rider, seat, true
+        ));
+        let data = t.env.data;
+        crate::riding::position_riders_of(data, t.ents, carrier);
+        crate::riding::position_riders_of(data, t.ents, seat);
+        let y = |ents: &crate::state::Entities, id| ents.store.get(id).expect("entity").pos().y;
+        let seat_y = y(t.ents, seat);
+        assert!(y(t.ents, rider) < seat_y);
+        crate::riding::eject_passengers_of_removed(t.ents, t.env, seat);
+        assert_eq!(t.ents.vehicle_of(rider), None);
+        assert_eq!(y(t.ents, rider), seat_y);
+
+        assert!(crate::riding::start_riding(
+            t.ents, t.env, display, boat, true
+        ));
+        crate::riding::position_riders_of(data, t.ents, boat);
+        let at = t.ents.store.get(display).expect("display").pos();
+        assert_eq!(
+            crate::riding::stop_riding(t.ents, t.env, display),
+            Some(boat)
+        );
+        assert_eq!(t.ents.store.get(display).expect("display").pos(), at);
+    });
+}
+
 /// A pickup listener that removes the item (a plugin that takes it itself): the mob gets
 /// nothing, so the item exists nowhere twice.
 #[test]

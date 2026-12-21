@@ -790,7 +790,7 @@ impl EntitiesWrite for PluginWorld<'_> {
     }
 
     fn remove(&mut self, entity: Uuid) -> Result<()> {
-        entity_ops::remove_entity(self.0.entities_mut(), entity.to_u128()).map_err(err)
+        entity_props::remove(self, entity.to_u128()).map_err(err)
     }
 
     fn set(&mut self, entity: Uuid, p: u32, value: &Value) -> Result<()> {
