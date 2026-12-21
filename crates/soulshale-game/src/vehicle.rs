@@ -940,7 +940,7 @@ pub(crate) fn push_apart(ents: &mut Entities, boat: EntityId, other: EntityId) {
             && let Some(mut e) = ents.store.get_mut(id)
         {
             let v = e.as_ref().velocity();
-            e.set_velocity(Vec3::new(v.x + x, v.y, v.z + z));
+            e.set_velocity(Vec3::new(v.x + x, v.y + 0.0, v.z + z));
         }
     };
     push(ents, boat, -xa, -za);
