@@ -225,6 +225,9 @@ fn cos_deg(deg: f32) -> f32 {
 fn move_relative(t: &mut Tick<'_, '_>, speed: f32, input: Vec3) {
     let length = input.length_sqr();
     if length < 1.0e-7 {
+        // `addDeltaMovement(Vec3.ZERO)`: adding +0.0 turns a -0.0 component into +0.0.
+        let v = t.velocity();
+        t.set_velocity(v + Vec3::ZERO);
         return;
     }
     let movement = if length > 1.0 {
