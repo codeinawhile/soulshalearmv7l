@@ -432,6 +432,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "start_backup",
             "cancel_pregen",
             "tick_times",
+            "tick_window",
             "set_max_players",
             "update_resources",
             "next_entity_id",

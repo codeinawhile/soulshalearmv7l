@@ -262,6 +262,7 @@ typedef struct SoulBossBarInfo SoulBossBarInfo;
 typedef struct SoulEntityBarState SoulEntityBarState;
 typedef struct SoulEntityBarInfo SoulEntityBarInfo;
 typedef struct SoulServerStats SoulServerStats;
+typedef struct SoulTickWindowStats SoulTickWindowStats;
 typedef struct SoulAccessEntry SoulAccessEntry;
 typedef struct SoulDamageSpec SoulDamageSpec;
 typedef struct SoulSpawnSpec SoulSpawnSpec;
@@ -8385,6 +8386,48 @@ struct SoulServerStats {
 };
 
 /**
+ * Since 1.10. What `tick_window` reports: the figures `tps` and `mspt` show.
+ */
+struct SoulTickWindowStats {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Ticks in the window (fewer than asked while fewer ran; 0 before the first tick).
+     */
+    uint32_t ticks;
+    /**
+     * Ticks per second (ticks over the time between their starts).
+     */
+    double tps;
+    /**
+     * Mean milliseconds per tick.
+     */
+    double mean;
+    /**
+     * Median milliseconds per tick.
+     */
+    double median;
+    /**
+     * 95th percentile of the milliseconds per tick.
+     */
+    double p95;
+    /**
+     * Shortest tick in milliseconds.
+     */
+    double min;
+    /**
+     * Longest tick in milliseconds.
+     */
+    double max;
+    /**
+     * The milliseconds per tick at the asked percentile.
+     */
+    double percentile;
+};
+
+/**
  * An entry of an access list (`access_set`).
  */
 struct SoulAccessEntry {
@@ -13064,7 +13107,7 @@ struct SoulBossBars {
 /* Tier: core. */
 #define SOUL_SERVER_NAME "soulshale.server"
 #define SOUL_SERVER_MAJOR 1
-#define SOUL_SERVER_MINOR 9
+#define SOUL_SERVER_MINOR 10
 struct SoulServer {
     uint32_t size;
     uint16_t major;
@@ -13234,6 +13277,12 @@ struct SoulServer {
      * statistics and advancements. Failure can mean a partial save.
      */
     SoulStatus (*save_players_now)(SoulContext *ctx);
+    /**
+     * Since 1.10. The figures of the last `ticks` ticks of the server's tick history (at
+     * most 6000, the 5 minutes `tps` and `mspt` show) with the milliseconds per tick at
+     * `percentile` (0 to 1). `status::INVALID_ARGUMENT` for a percentile outside 0 to 1.
+     */
+    SoulStatus (*tick_window)(SoulPluginId plugin, uint32_t ticks, double percentile, SoulTickWindowStats *out);
 };
 
 /**
