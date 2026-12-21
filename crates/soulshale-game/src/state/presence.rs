@@ -93,6 +93,12 @@ impl<T: Copy> Slots<T> {
         self.now = Some(value);
     }
 
+    /// `value` as it is now, before the end of the current tick publishes it: what readers see
+    /// until then, also within this tick.
+    pub(crate) fn set_now(&mut self, value: T) {
+        self.now = Some(value);
+    }
+
     /// The value as published before server tick `tick`.
     pub(crate) fn read(&self, tick: u64) -> Option<T> {
         if self.tick >= tick {

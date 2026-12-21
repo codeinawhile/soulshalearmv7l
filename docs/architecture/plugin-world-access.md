@@ -224,7 +224,8 @@ flowchart TD
   own world while that thread uses the world in a way it cannot lend (`reentrant`: a
   permission check while it sends a command tree, which Paper builds off its main thread) is
   answered from the player's values its world published at the end of its last tick, without
-  a warning. A part of a parallel tick phase never
+  a warning; a joining player's world publishes them as it spawns the player, before the join
+  sends its tree. A part of a parallel tick phase never
   asks for its own world (debug assertion, refused in release).
 - **Lock holders help.** An owner that waits for a plugin's lock while the lock's holder waits
   for it (directly or through other threads' waits) and cannot serve the holder does not decline
