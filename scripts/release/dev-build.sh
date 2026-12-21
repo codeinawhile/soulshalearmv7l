@@ -51,7 +51,7 @@ notes() {
     total="$(git -C "$root" rev-list --first-parent --count "$range")"
     echo "**Unstable development build – not a release.** Built automatically from the \`dev\` branch (every 12 hours at 00:00 and 12:00 Berlin time, when it has new commits). It may crash, lose world data or behave unlike Vanilla: back up your worlds and use it for testing only. Releases: https://github.com/hthoene/soulshale/releases"
     echo
-    echo "Downloads: the server archive \`soulshale-<os>-<arch>\` (unpack it and start \`soulshale\` (\`soulshale.exe\` on Windows)). Open Bukkit Layer for Paper and Spigot plugins: unpack \`openbukkit-<os>-<arch>.zip\` into the server's \`plugins/\` folder. Soulshale Builder: \`soulshale-builder-<os>-<arch>.zip\`. Checksums: SHA256SUMS."
+    echo "Downloads: the server archive \`soulshale-<os>-<arch>\` (unpack it and start \`soulshale\` (\`soulshale.exe\` on Windows)). Open Bukkit Layer for Paper and Spigot plugins: unpack \`openbukkit-<os>-<arch>.zip\` into the server's \`plugins/\` folder. Checksums: SHA256SUMS. The Soulshale Builder app comes with the releases: https://soulshale.org/downloads#builder"
     if [[ "$signed" == true ]]; then
         echo "The Windows programs are code-signed."
     else

@@ -112,8 +112,8 @@ own release on the first start with plugins.
 On the first start, accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
 
 To test a development version, the [Soulshale Builder](docs/builder.md), a small window app,
-builds any branch or commit together with the matching Open Bukkit Layer; take
-`soulshale-builder-<os>-<arch>.zip` from a release. Ready-made
+builds any branch or commit together with the matching Open Bukkit Layer; download it for your
+system from [soulshale.org/downloads](https://soulshale.org/downloads#builder). Ready-made
 [dev builds](https://soulshale.org/dev-builds) appear twice a day (00:00 and 12:00 Berlin time);
 they are unstable and only meant for testing.
 
