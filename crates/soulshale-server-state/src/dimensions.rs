@@ -50,6 +50,8 @@ struct Dimension {
     simulation_distance: AtomicU8,
     /// Where its players are, for range checks of plugin broadcasts ([`Dimensions::players`]).
     players: PlayersAt,
+    /// The spawn its level data gives while it is built ([`Dimensions::building_spawn`]).
+    building_spawn: arc_swap::ArcSwapOption<soulshale_game::hooks::Place>,
 }
 
 /// Players of a world (UUIDs) and where their feet are.
@@ -218,6 +220,7 @@ impl Dimensions {
             view_distance: AtomicU8::new(0),
             simulation_distance: AtomicU8::new(0),
             players: PlayersAt::default(),
+            building_spawn: arc_swap::ArcSwapOption::empty(),
         });
         self.0.len.store(len + 1, Ordering::Release);
         Ok(world)
@@ -262,6 +265,21 @@ impl Dimensions {
             d.players.wanted.store(true, Ordering::Relaxed);
         }
         at
+    }
+
+    /// The spawn the level data of world `world` gives while the world is built and cannot be
+    /// lent yet ([`Dimensions::set_building_spawn`]): its saved spawn, or Vanilla's default
+    /// for a new world. A plugin generator's code runs then (Paper fires `WorldInitEvent`
+    /// before it searches the initial spawn). `None` outside that window.
+    pub fn building_spawn(&self, world: WorldId) -> Option<soulshale_game::hooks::Place> {
+        self.get(world)?.building_spawn.load_full().map(|p| *p)
+    }
+
+    /// Sets (`None`: ends) the spawn [`Dimensions::building_spawn`] answers for world `world`.
+    pub fn set_building_spawn(&self, world: WorldId, spawn: Option<soulshale_game::hooks::Place>) {
+        if let Some(d) = self.get(world) {
+            d.building_spawn.store(spawn.map(Arc::new));
+        }
     }
 
     /// The generation of a world slot: it grows each time a loaded world is unloaded, so

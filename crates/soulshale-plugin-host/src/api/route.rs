@@ -309,8 +309,21 @@ fn or_published(
                     Err(e)
                 })
         }
+        // A world that is built and cannot be lent yet: its spawn as its level data gives it;
+        // every other read stays not found.
+        Err(e) if e.code == status::NOT_FOUND => building(ctx, subject, f).unwrap_or(Err(e)),
         result => result,
     }
+}
+
+/// What the world of `subject` gives while it is built ([`crate::Handover::building`]): only
+/// its spawn. `None` when it gives nothing that answers the read.
+fn building(ctx: &CallCtx<'_, '_>, subject: &Subject, f: &mut Call<'_>) -> Option<Result<()>> {
+    let (inner, _) = crate::Inner::resolve(ctx.plugin.abi_id)?;
+    let handover = inner.server()?.handover()?;
+    let mut result = None;
+    handover.building(subject, &mut |world| result = Some(f(world)));
+    result.filter(Result::is_ok)
 }
 
 /// What the subject's world publishes for every thread ([`crate::Handover::published`]): the

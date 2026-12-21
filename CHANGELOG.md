@@ -38,6 +38,9 @@ version shows its section.
   world, the clicking player's own world stays out of reach.
 - Plugins change blocks and block entities in `ChunkLoadEvent` and `ChunkPopulateEvent` at
   once, as on Paper: `BlockState.update` answers `true` there instead of failing.
+- `World.getSpawnLocation` in `WorldInitEvent` of a world a plugin generates answers the
+  spawn of the world's level data (the saved spawn, or 0, 0, 0 for a new world) as on Paper,
+  instead of failing with "not loaded or not found".
 - A paused empty server releases its memory again after a server-list ping (such as the
   leaving player's client) instead of keeping it for the whole pause, and with
   `huge-pages = "auto"` turns transparent huge pages off at the release time even while pings

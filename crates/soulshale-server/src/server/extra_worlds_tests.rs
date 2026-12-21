@@ -1023,6 +1023,9 @@ mod plugin_transfers;
 #[path = "extra_worlds_tests/idle_worlds.rs"]
 mod idle_worlds;
 
+#[path = "extra_worlds_tests/building_spawn.rs"]
+mod building_spawn;
+
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
     use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};

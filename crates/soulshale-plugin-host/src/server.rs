@@ -68,6 +68,11 @@ pub trait Handover: Send + Sync {
     /// read-only: the answer of a read whose owner cannot lend the world now, as Paper reads
     /// that data from any thread. Nothing runs when the server keeps nothing of `subject`.
     fn published(&self, _subject: &api::Subject, _visitor: &mut dyn FnMut(&mut dyn api::World)) {}
+    /// Runs `visitor` with what the world of `subject` gives while it is built and cannot be
+    /// lent yet (its level data's spawn), read-only: the answer of a spawn read made by a
+    /// plugin generator's code then (Paper's `WorldInitEvent`). Nothing runs for other
+    /// subjects or outside that window.
+    fn building(&self, _subject: &api::Subject, _visitor: &mut dyn FnMut(&mut dyn api::World)) {}
     /// Runs `visitor` with the online player `subject` as its world published it at the end of
     /// its last tick, read-only: the answer of a read made on the thread of the player's own
     /// world while that thread holds the world in a use it cannot lend (a permission check
