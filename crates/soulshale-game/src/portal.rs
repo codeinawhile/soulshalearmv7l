@@ -155,6 +155,7 @@ impl PortalState {
             process: None,
             seen_credits: data.get_bool_or("seenCredits", false),
             won_game: false,
+            departing: false,
         }
     }
 

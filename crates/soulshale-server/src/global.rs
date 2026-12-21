@@ -30,6 +30,9 @@ pub struct Global {
     /// How many players wait in their world to leave it ([`crate::world::travel::Departure`]).
     /// Owner: the departures themselves, by their drop guard.
     pub(crate) departures: crate::world::travel::Departures,
+    /// The server tick running now ([`crate::server::Server::tick_count`]), for what is due
+    /// in a later tick wherever it happens. Owner: the server loop.
+    pub(crate) server_tick: std::sync::atomic::AtomicU64,
     /// This value itself, for work handed to other worlds.
     pub(crate) this: Weak<Global>,
 }

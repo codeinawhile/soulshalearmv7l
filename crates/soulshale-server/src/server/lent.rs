@@ -239,6 +239,13 @@ impl<'a> LentWorlds<'a> {
 }
 
 impl Server {
+    /// Counts the server tick that starts now ([`Global::server_tick`]).
+    pub(super) fn count_tick(&mut self) {
+        self.tick_count += 1;
+        let tick = &self.global.server_tick;
+        tick.store(self.tick_count, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// The hand-over steps of the players that leave their world ([`LentWorlds::travel`]):
     /// after the world phase (portals, and destinations whose chunks came meanwhile) and in the
     /// global phase (commands and plugin tasks between the ticks). Nothing while no departure

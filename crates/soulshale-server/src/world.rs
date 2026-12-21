@@ -216,8 +216,9 @@ pub struct ServerWorld {
     /// Ender pearl tickets (load and simulation) by chunk with the tick they expire; placing
     /// one again only extends it.
     pearl_tickets: FxHashMap<ChunkPos, (u64, TicketId, TicketId)>,
-    /// Arrived players whose command tree goes out in a later tick's travel step, with that
-    /// tick (Paper sends it from a task while plugins listen to it).
+    /// Arrived players whose command tree goes out in a later server tick's travel step, with
+    /// that tick ([`Global::server_tick`]; Paper sends it from a task while plugins listen to
+    /// it).
     deferred_trees: Vec<(u64, u128)>,
     /// What the players' tick asked of portals.
     portal_requests: crate::survival::PortalRequests,

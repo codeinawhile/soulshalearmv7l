@@ -205,6 +205,16 @@ impl ServerWorld {
         }
     }
 
+    /// Marks the players that wait to leave (`on`) for this tick's player ticks, or clears the
+    /// marks again: they enter no portals meanwhile (`departing` of their portal state).
+    pub(crate) fn mark_departing(&mut self, on: bool) {
+        for departure in &self.departures {
+            if let Some(player) = self.level.entities.player_mut(departure.id) {
+                player.survival.portal.departing = on;
+            }
+        }
+    }
+
     /// The number of departures here (the debug check of [`Departures`]).
     pub(crate) fn departure_count(&self) -> usize {
         self.departures.len()

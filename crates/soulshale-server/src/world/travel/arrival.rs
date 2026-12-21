@@ -361,7 +361,10 @@ impl ServerWorld {
             self.pearl_landed(global, frame, id, arrival, from);
         }
         if defer_tree {
-            self.deferred_trees.push((self.ticks + 1, uuid));
+            let now = global
+                .server_tick
+                .load(std::sync::atomic::Ordering::Relaxed);
+            self.deferred_trees.push((now + 1, uuid));
         }
         // Plugins see the player in its place: a respawn, or the arrival in another world
         // (`PlayerChangedWorldEvent` inside `teleport`, before the rest of the player's tick
@@ -1051,7 +1054,9 @@ impl ServerWorld {
         if self.deferred_trees.is_empty() {
             return;
         }
-        let now = self.ticks;
+        let now = global
+            .server_tick
+            .load(std::sync::atomic::Ordering::Relaxed);
         let due: Vec<u128> = self
             .deferred_trees
             .iter()

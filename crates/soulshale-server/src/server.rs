@@ -569,7 +569,7 @@ impl Server {
             return self.held_tick(started, false);
         }
 
-        self.tick_count += 1;
+        self.count_tick();
         self.global.diagnostics.session.begin_server_tick(
             self.tick_count,
             &self.loaded_worlds(),

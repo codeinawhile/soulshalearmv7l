@@ -1039,6 +1039,7 @@ fn new_global(
         },
         host: parts.host.clone(),
         departures: crate::world::travel::Departures::default(),
+        server_tick: std::sync::atomic::AtomicU64::new(0),
         this: this.clone(),
     });
     phases.lap("global");

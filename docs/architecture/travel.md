@@ -24,7 +24,8 @@ world) reaches the world it is in, like any other player's.
    replaces it (its ticket goes). Requests from another world (a pearl landing there) go to the
    source as a task.
 2. **Wait** (target): the area of the route gets a ticket. Meanwhile the player is ticked,
-   saved, tracked and reachable in the source like any player.
+   saved, tracked and reachable in the source like any player, except that it enters no
+   portal (no `EntityPortalEnterEvent`: Vanilla's teleport takes no time).
 3. **Hand-over step**, with both worlds at hand (`&mut` source and target):
    - *Where it runs:* a respawn, and a pearl's owner, where `TickContext::in_world` reaches the
      target (sequential dimensions: at once in the requesting tick); a departure within one
@@ -46,8 +47,9 @@ world) reaches the world it is in, like any other player's.
      target held. Cancelled: aborted as above.
    - *Take and place:* `take_player` in the source (menu close, bed, untrack events while it is
      still there), then `place` in the target at once. No plugin event runs between the two.
-     Events after placement (`PlayerChangedWorldEvent`, arrival effects) run in the target, the
-     source held.
+     Events after placement run in the target, the source held: `PlayerChangedWorldEvent`
+     first, then the rest of a portal's player tick (its portal events in the target). A
+     command tree held back for plugins goes out in the next server tick, as on Paper.
 4. Same-world departures (`target == source`) run the same step on one world.
 
 `move_player_now` (a plugin task with both worlds lent) is a call of the same step after its
