@@ -201,7 +201,7 @@ flowchart TD
   the middle of its own world's step cannot have it before it returns, so the world does it
   after its tick (a world task) and the call answers `OK` at once. The one deviation from
   Paper: the join (or quit) event comes then, not inside the call; the Layer answers the
-  player's reads and writes until then from its spawn data.
+  player's reads and writes until then from its spawn data (#1975).
 - **What stays as it is.** A teleport into another world keeps finishing at the end of the
   world phase (D2), and the caller sees the target location at once. Reads of another world's
   players keep using the published end-of-tick values (fast and Paper-plausible). Once a
