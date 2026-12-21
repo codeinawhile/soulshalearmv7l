@@ -970,6 +970,10 @@ fn machine_line(host: &str, hw: &Value) -> String {
 /// interval says nothing: they stay out of the stopping rule.
 const SHARE: &str = "(% share)";
 
+/// The suffix of compared tail values (MSPT p99 and max of a few rare ticks): shown, but they
+/// stay out of the stopping rule, whose interval they would keep wide.
+const TAIL: &str = "(tail)";
+
 /// The compared numbers of one run: name, value.
 fn metrics(kind: &str, result: &Value) -> Vec<(String, Option<f64>)> {
     let mut out = Vec::new();
@@ -1039,6 +1043,14 @@ fn metrics(kind: &str, result: &Value) -> Vec<(String, Option<f64>)> {
             for (server, r) in entry["results"].as_object().into_iter().flatten() {
                 let name = format!("{scenario} {server} ({unit})");
                 out.push((name, r["headline"].as_f64()));
+                // The publish gate also judges the MSPT p95 of these scenarios: a tick time
+                // distribution can change behind an unchanged mean.
+                if r["mspt"].is_object() {
+                    let mspt = |key: &str| r["mspt"][key].as_f64();
+                    out.push((format!("{scenario} {server}: MSPT p95"), mspt("p95")));
+                    out.push((format!("{scenario} {server}: MSPT p99 {TAIL}"), mspt("p99")));
+                    out.push((format!("{scenario} {server}: MSPT max {TAIL}"), mspt("max")));
+                }
                 let steal = r["load"]["steal_percent"].as_f64();
                 out.push((format!("{scenario} {server}: steal %"), steal));
             }
@@ -1123,7 +1135,7 @@ fn metric_names(kind: &str, runs: &[Run]) -> Vec<String> {
 fn widest_interval(kind: &str, runs: &[Run]) -> Option<(f64, String)> {
     let mut widest: Option<(f64, String)> = None;
     for name in metric_names(kind, runs) {
-        if name.contains("steal") || name.ends_with(SHARE) {
+        if name.contains("steal") || name.ends_with(SHARE) || name.ends_with(TAIL) {
             continue;
         }
         let (_, w) = interval(&values(kind, runs, 0, &name), &values(kind, runs, 1, &name))?;
