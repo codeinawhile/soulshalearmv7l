@@ -133,6 +133,19 @@ pub(super) fn locate_structure_in(
 
 /// `locateNearestBiome`.
 pub(super) fn locate_biome(w: &PluginWorld<'_>, search: &BiomeSearch) -> Result<BiomeHit> {
+    let level = w.0.level();
+    let tags = w.1.parts().systems.game.tags();
+    let heights = (level.min_y(), level.max_y());
+    locate_biome_in(level.generation.as_ref(), heights, &tags, search)
+}
+
+/// [`locate_biome`] on a world's generator and build heights, without the world.
+pub(crate) fn locate_biome_in(
+    generation: Option<&soulshale_game::level::Generation>,
+    heights: (i32, i32),
+    tags: &soulshale_command_exec::systems::RegistryTags,
+    search: &BiomeSearch,
+) -> Result<BiomeHit> {
     let from = search.from;
     if (search.size as usize) < std::mem::size_of::<BiomeSearch>()
         || from.x.unsigned_abs() >= 30_000_000
@@ -144,12 +157,12 @@ pub(super) fn locate_biome(w: &PluginWorld<'_>, search: &BiomeSearch) -> Result<
     let biomes = unsafe { super::worlds::str_of(search.biomes) }
         .ok_or_else(|| Error::invalid("the biomes are not UTF-8"))?;
     let biomes: Vec<&str> = biomes.split_ascii_whitespace().collect();
-    let tags = w.1.parts().systems.game.tags();
     let origin = soulshale_base::BlockPos::new(from.x, from.y, from.z);
     let steps = (search.radius, search.horizontal_step, search.vertical_step);
-    let (pos, name) =
-        soulshale_command_exec::plugin_locate_biome(w.0.level(), &tags, &biomes, origin, steps)
-            .ok_or_else(|| Error::not_found("no such biome nearby"))?;
+    let (pos, name) = soulshale_command_exec::plugin_locate_biome_in(
+        generation, heights, tags, &biomes, origin, steps,
+    )
+    .ok_or_else(|| Error::not_found("no such biome nearby"))?;
     Ok(BiomeHit {
         size: soulshale_abi::size_of::<BiomeHit>(),
         pos: AbiPos {

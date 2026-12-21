@@ -492,6 +492,12 @@ macro_rules! shim {
         $crate::api::blocks::set_or_queue($first, $world, $pos, $state, $mode)
             .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
     };
+    // A biome search runs on the world's published generator, without the world, when it can.
+    (@owner [$g:ident WorldsRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident locate_biome ($world:ident,$search:ident) $ret:tt $types:tt) => {
+        $crate::api::read_published_first($first, $crate::api::Subject::from($s), |world| {
+            $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as WorldsRead>::locate_biome] (world) $out ($world, $search) $ret)
+        })
+    };
     // A chunk load from a thread without a world waits for the chunk without the world first.
     (@owner [$g:ident $r:ident ChunksWrite $h:ident] [write ($s:ident)] $first:ident $out:ident load ($world:ident,$x:ident,$z:ident) [] $types:tt) => {{
         $crate::api::chunks::await_off_owner($first, $world, $x, $z);

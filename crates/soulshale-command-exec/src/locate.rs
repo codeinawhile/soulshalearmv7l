@@ -558,16 +558,18 @@ fn place_in(
 /// Paper's `World.locateNearestBiome`: the nearest of `biomes` (ids or `#tag`s) within
 /// `radius` blocks of `origin`, sampled every `horizontal` and `vertical` blocks, as
 /// `/locate biome` finds it (the radius at most Vanilla's 6400), with the biome's id. `None`
-/// without one or in a world without a generator.
-pub fn plugin_locate_biome(
-    level: &soulshale_game::level::Level,
+/// without one or in a world without a generator (`generation` `None`). It reads only the
+/// world's generator and build heights (lowest and highest y), so any thread can search
+/// without the world.
+pub fn plugin_locate_biome_in(
+    generation: Option<&soulshale_game::level::Generation>,
+    heights: (i32, i32),
     tags: &crate::systems::RegistryTags,
     biomes: &[&str],
     origin: BlockPos,
     (radius, horizontal, vertical): (i32, i32, i32),
 ) -> Option<(BlockPos, String)> {
-    let g = level.generation.as_ref()?;
-    let terrain = g.terrain();
+    let terrain = generation?.terrain();
     let biome_tags = tags.get(names::registry::WORLDGEN_BIOME);
     let accepted = |id: u16| {
         let name = &terrain.biomes().get(id).name;
@@ -583,14 +585,8 @@ pub fn plugin_locate_biome(
         horizontal.max(1),
         vertical.max(1),
     );
-    closest_biome(
-        &terrain,
-        origin,
-        (level.min_y(), level.max_y()),
-        search,
-        &accepted,
-    )
-    .map(|(pos, id)| (pos, terrain.biomes().get(id).name.clone()))
+    closest_biome(&terrain, origin, heights, search, &accepted)
+        .map(|(pos, id)| (pos, terrain.biomes().get(id).name.clone()))
 }
 
 /// The structure search and biome tags of exploration maps

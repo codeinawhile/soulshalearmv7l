@@ -1232,3 +1232,17 @@ fn a_chunk_wait_ends_when_its_world_unloads() {
     );
     assert!(server.asked.lock().expect("asked").is_empty());
 }
+
+/// A read a world answers from what it publishes (a biome search on its generator) is made
+/// there without asking the owner; one it does not answer there goes to the owner.
+#[test]
+fn a_read_answered_by_what_the_world_publishes_asks_no_owner() {
+    let (_host, plugin, server) = host();
+    let world = Subject::World(OTHER);
+    let mut ctx = CallCtx::thread(&plugin);
+    assert!(super::read_published_first(&mut ctx, &world, |_| Ok(())).is_ok());
+    assert_eq!(server.published.load(Ordering::Relaxed), 1);
+    assert!(server.asked.lock().expect("asked").is_empty());
+    let _ = super::read_published_first(&mut ctx, &world, |w| Err(w.missing_write()));
+    assert_eq!(*server.asked.lock().expect("asked"), [(OTHER.index, false)]);
+}

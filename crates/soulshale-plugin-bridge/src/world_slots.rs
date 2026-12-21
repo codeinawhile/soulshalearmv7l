@@ -35,6 +35,17 @@ pub struct WorldSlot {
     /// The world's own spawn, shared with its level ([`WorldSlot::share_spawn`]), for reads
     /// from threads its owner cannot lend the world to now.
     spawn: CheckedMutex<Option<OwnSpawn>>,
+    /// The world's generator and build heights ([`WorldSlot::share_terrain`]), for searches
+    /// on it from any thread.
+    terrain: std::sync::OnceLock<PublishedTerrain>,
+}
+
+/// A world's generator (`None`: it has none) and build heights (lowest and highest y), which
+/// threads search without the world ([`WorldSlot::published_terrain`]).
+#[derive(Debug, Clone)]
+pub struct PublishedTerrain {
+    pub generation: Option<soulshale_game::level::Generation>,
+    pub heights: (i32, i32),
 }
 
 impl WorldSlot {
@@ -49,7 +60,18 @@ impl WorldSlot {
             due,
             phase: Arc::new(AtomicBool::new(false)),
             spawn: CheckedMutex::new("world_slot.spawn", None),
+            terrain: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Shares the level's generator and build heights for [`WorldSlot::published_terrain`].
+    pub fn share_terrain(&self, terrain: PublishedTerrain) {
+        let _ = self.terrain.set(terrain);
+    }
+
+    /// The world's generator and build heights, once its level shared them.
+    pub fn published_terrain(&self) -> Option<&PublishedTerrain> {
+        self.terrain.get()
     }
 
     /// Shares the level's own spawn (`Level::own_spawn`) for [`WorldSlot::published_spawn`].
