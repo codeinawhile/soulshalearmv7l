@@ -58,7 +58,15 @@ struct Found {
 pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let packages = match args {
         [] => None,
-        ["--since", rev] => crate::affected::packages(root, rev)?,
+        // Clippy over the whole workspace once any package is affected: cargo re-checks only
+        // what changed and what depends on it, the rest is fresh. `-p <affected>...` would unify
+        // the features of those packages alone, unlike every workspace run (the pre-warmed
+        // quick-check slots, the train, ci.yml), and so re-check every dependency with other
+        // features: minutes on a loaded machine.
+        ["--since", rev] => match crate::affected::packages(root, rev)? {
+            Some(p) if p.is_empty() => Some(p),
+            _ => None,
+        },
         ["--target", target, packages @ ..] => return cross(root, target, packages),
         _ => {
             return Err(

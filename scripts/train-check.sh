@@ -164,6 +164,24 @@ guards() {
     return $lane_status
 }
 
+# Stopped from outside (a signal: soulshale-check's time limit, PlainBoard): the output of the
+# lanes so far still shows instead of a log that ends without a word.
+stopped() {
+    trap '' TERM INT HUP
+    local name state
+    for name in lint port size guards tests; do
+        [ -f "$logs/$name.log" ] || continue
+        state="stopped while running"
+        [ -f "$logs/$name.status" ] && state="exit $(cat "$logs/$name.status")"
+        echo
+        echo "======== lane $name ($state) ========"
+        cat "$logs/$name.log"
+    done
+    echo
+    echo "!! TRAIN CHECK STOPPED from outside after $((SECONDS - t0)) s: the lanes' output so far is above"
+    exit 75
+}
+trap stopped TERM INT HUP
 lane tests tests_lane
 lane lint lint_lane
 lane port port_lane
