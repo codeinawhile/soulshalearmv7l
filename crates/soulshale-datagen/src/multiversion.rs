@@ -487,6 +487,7 @@ fn step(old: &Facts, new: &Facts, cb: &[String], sb: &[String]) -> Result<String
     write_ids(&mut o, "to_old", &states.0);
     write_ids(&mut o, "to_new", &states.1);
     o.push_str("};\n\n");
+    bed_block_entity(&mut o, old, new);
 
     // Synchronised registries the older version knows.
     let sync = old
@@ -551,6 +552,7 @@ fn step(old: &Facts, new: &Facts, cb: &[String], sb: &[String]) -> Result<String
          \x20   old_string_parser: OLD_STRING_PARSER,\n\
          \x20   old_intentionally_empty: OLD_SOUND_EVENT_INTENTIONALLY_EMPTY,\n\
          \x20   old_tags: OLD_TAGS,\n    merge_excluded: MERGE_EXCLUDED,\n\
+         \x20   old_bed_block_entity: OLD_BED_BLOCK_ENTITY,\n    old_bed_states: OLD_BED_STATES,\n\
          \x20   legacy: {},\n\
          }};",
         if has("SOUND_EVENT") {
@@ -1279,6 +1281,43 @@ pub fn similar(name: &str, candidates: &[String]) -> Option<usize> {
         }
     }
     best.map(|b| b.3)
+}
+
+/// Beds: 26.2 removed their block entity, which the older clients need to draw them (they only
+/// create it for the block entities a chunk lists). Where the older version has the
+/// `minecraft:bed` block entity type and the newer one not: its older id and the older bed
+/// states (first state, count), sorted; -1 and none otherwise.
+fn bed_block_entity(o: &mut String, old: &Facts, new: &Facts) {
+    const BED: &str = "minecraft:bed";
+    let types = old.entries("minecraft:block_entity_type");
+    let id = types.iter().position(|e| e == BED).filter(|_| {
+        !new.entries("minecraft:block_entity_type")
+            .iter()
+            .any(|e| e == BED)
+    });
+    let _ = writeln!(
+        o,
+        "/// The older id of the `minecraft:bed` block entity type the newer version lacks (-1: \
+         both or neither have it).\npub const OLD_BED_BLOCK_ENTITY: i32 = {};",
+        id.map_or(-1, |i| i64::try_from(i).unwrap_or(-1))
+    );
+    o.push_str(
+        "/// The older states (first, count) of the blocks with that block entity, sorted.\n\
+         pub static OLD_BED_STATES: &[(u16, u16)] = &[",
+    );
+    if id.is_some() {
+        let mut beds: Vec<(usize, usize)> = old
+            .blocks
+            .iter()
+            .filter(|b| b.name.ends_with("_bed"))
+            .map(|b| (b.first_state, b.state_count()))
+            .collect();
+        beds.sort_unstable();
+        for (first, count) in beds {
+            let _ = write!(o, "({first}, {count}), ");
+        }
+    }
+    o.push_str("];\n\n");
 }
 
 /// Block states by block name and property values; states of blocks the older version lacks
