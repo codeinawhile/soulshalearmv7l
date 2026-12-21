@@ -1,6 +1,7 @@
 //! What a new extra world does before it ticks: its spawn, then the chunks of its saved tickets.
 
 use super::{ServerWorld, StartError, prepare_levels};
+use crate::global::Global;
 
 /// What a built extra world still does before it ticks: a new world searches its spawn
 /// (`MinecraftServer.setInitialSpawn`) and writes it to `level.dat` (and Paper's
@@ -35,7 +36,12 @@ impl WorldPrep {
         self.spawn.as_ref().is_some_and(|s| s.fixed.is_none()) || world.has_saved_tickets()
     }
 
-    pub(super) fn run(self, world: &mut ServerWorld) -> Result<(), StartError> {
+    /// Runs on the opening thread, which owns the world meanwhile: nobody else can lend it
+    /// yet, so the calls of its generator threads on it are declined while the spawn search and
+    /// the saved tickets wait for their chunks, instead of waiting for an owner that never comes
+    /// ([`soulshale_handover::Refused::Generator`]).
+    pub(super) fn run(self, global: &Global, world: &mut ServerWorld) -> Result<(), StartError> {
+        let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
         if let Some(new) = self.spawn {
             let (pos, yaw) = match new.fixed {
                 Some(([x, y, z], yaw)) => (soulshale_base::BlockPos::containing(x, y, z), yaw),

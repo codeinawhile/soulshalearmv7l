@@ -154,16 +154,17 @@ impl Server {
             new.fixed = spec.spawn;
         }
         if !background || !prep.has_work(&world) {
-            let prepared = prep.run(&mut world).map(|()| world);
+            let prepared = prep.run(&self.global, &mut world).map(|()| world);
             return self.finish_open(id, &key, lock, prepared);
         }
         world.set_off_tick(true);
         self.preparing.insert(key.clone(), id);
         let preparing = key.clone();
         let handle = self.handle();
+        let global = Arc::clone(&self.global);
         let spawned =
             soulshale_platform::thread::named(format!("Prepare world {name}")).spawn(move || {
-                let prepared = prep.run(&mut world).map(|()| {
+                let prepared = prep.run(&global, &mut world).map(|()| {
                     world.set_off_tick(false);
                     world
                 });
