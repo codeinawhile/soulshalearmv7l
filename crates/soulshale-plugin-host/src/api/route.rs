@@ -683,11 +683,11 @@ fn report_refused(plugin: &Plugin, subject: &Subject, why: Refused) {
     };
     let count = count.fetch_add(1, Ordering::Relaxed) + 1;
     if count.is_power_of_two() {
-        log::warn!(
+        super::generate::report_refusal(format!(
             "plugin {}: a call on {subject:?} was refused (reason={reason}, {count} so far for \
              this plugin and reason): {what}",
             plugin.id()
-        );
+        ));
     }
 }
 

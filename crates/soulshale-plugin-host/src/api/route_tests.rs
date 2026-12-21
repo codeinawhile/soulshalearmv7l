@@ -1334,3 +1334,17 @@ fn a_callback_inside_a_host_call_does_not_open_its_world() {
         std::time::Duration::from_millis(200)
     ));
 }
+
+/// A refused call's warning waits for the host function it was made in and is logged with
+/// its name when that ends (the log guard's key names the call).
+#[test]
+fn a_refusal_is_reported_when_its_host_function_ends() {
+    use crate::api::generate::{LAST_ERROR, report_refusal, run};
+    report_refusal("plugin p: a call was refused".to_owned());
+    assert!(LAST_ERROR.with_borrow(|last| last.2.is_some()));
+    let code = run("worlds.chunk_state", || {
+        Err(crate::api::Error::code(status::WRONG_OWNER))
+    });
+    assert_eq!(code, status::WRONG_OWNER);
+    assert!(LAST_ERROR.with_borrow(|last| last.2.is_none()));
+}

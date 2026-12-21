@@ -26,12 +26,35 @@ use soulshale_abi::{self as abi, ListSink, Status, status};
 use super::{Error, Result};
 
 thread_local! {
-    /// The message of this thread's last failed host call ([`abi::HostRoot::last_error`]).
-    pub(crate) static LAST_ERROR: RefCell<(Status, String)> = const { RefCell::new((0, String::new())) };
+    /// The message of this thread's last failed host call ([`abi::HostRoot::last_error`]),
+    /// and the report of a call refused inside the running one that waits for its name
+    /// ([`report_refusal`]).
+    pub(crate) static LAST_ERROR: RefCell<(Status, String, Option<String>)> =
+        const { RefCell::new((0, String::new(), None)) };
 }
 
-/// Runs a host function: catches a panic and records the error of a failure.
-pub(crate) fn run(f: impl FnOnce() -> Result<()>) -> Status {
+/// Logs `report`, the warning of a call another world's owner refused, once the host function
+/// it was made in ends ([`run`]), which names it; one still waiting from before is logged now
+/// without a name.
+pub(crate) fn report_refusal(report: String) {
+    let earlier = LAST_ERROR
+        .try_with(|last| last.borrow_mut().2.replace(report))
+        .ok()
+        .flatten();
+    if let Some(earlier) = earlier {
+        log::warn!("{earlier}");
+    }
+}
+
+/// Logs the refusal reported inside the host function `call` ([`report_refusal`]).
+fn name_refusal(pending: &mut Option<String>, call: &str) {
+    if let Some(report) = pending.take() {
+        log::warn!("{report}; call {call}");
+    }
+}
+
+/// Runs the host function `call`: catches a panic and records the error of a failure.
+pub(crate) fn run(call: &str, f: impl FnOnce() -> Result<()>) -> Status {
     let result = if crate::hang_report::reporting() {
         // The threads the call may wait for may be the hanging ones.
         Err(Error::new(
@@ -47,7 +70,10 @@ pub(crate) fn run(f: impl FnOnce() -> Result<()>) -> Status {
     match result {
         Ok(()) => {
             // `last_error` answers for the last call: NOT_FOUND after a success.
-            LAST_ERROR.with_borrow_mut(|last| last.0 = status::OK);
+            LAST_ERROR.with_borrow_mut(|last| {
+                last.0 = status::OK;
+                name_refusal(&mut last.2, call);
+            });
             status::OK
         }
         Err(e) => {
@@ -55,6 +81,7 @@ pub(crate) fn run(f: impl FnOnce() -> Result<()>) -> Status {
                 last.0 = e.code;
                 last.1.clear();
                 last.1.push_str(e.message());
+                name_refusal(&mut last.2, call);
             });
             e.code
         }
@@ -441,7 +468,7 @@ macro_rules! shim {
             /// Whether the call may change what a session replay compares.
             #[allow(dead_code, reason = "only `[global]` and `[host]` functions read it")]
             const CHANGES: bool = $crate::api::effects::changes(stringify!($table), stringify!($f));
-            $crate::api::generate::run(|| {
+            $crate::api::generate::run(concat!(stringify!($table), ".", stringify!($f)), || {
                 $(
                     #[allow(unused_unsafe, reason = "only some conversions read pointers")]
                     // SAFETY: the plugin's arguments are valid for the call.
