@@ -111,6 +111,8 @@ decl! {
             /// Transactions that may wait for their answer at once, over all players; older
             /// ones are forgotten (never answered) to make room.
             MAX_PENDING_TRANSACTIONS = 65536,
+            /// Since 1.6. The longest [`PacketSpec::filter`] in bytes.
+            MAX_FILTER = 256,
         }
         /// Since 1.5. Kinds of [`HttpEvent`].
         pub mod http_event: u32 {
@@ -168,6 +170,12 @@ decl! {
             pub drop: Option<DropFn>,
             /// Passed to `run` and `drop`.
             pub user: *mut c_void,
+            /// Since 1.6. The listener only sees packets whose body (as it would see it: after
+            /// the replacements of earlier listeners) contains these bytes, e.g. a string tag
+            /// named `translate`; the host tests that before it calls the plugin. Empty (or a
+            /// smaller record): every packet. At most [`network_limits::MAX_FILTER`] bytes,
+            /// copied by the host.
+            pub filter: Bytes,
         }
         /// Where a packet listener writes a replacement body or extra packets.
         pub struct PacketOut {
@@ -276,9 +284,10 @@ decl! {
 
 interface! {
     /// Packets, plugin channels and transactions.
-    pub interface Network = "soulshale.network" (1, 5), export soulshale_network {
+    pub interface Network = "soulshale.network" (1, 6), export soulshale_network {
         /// Adds a packet listener; writes its handle. At any time and from any thread. Packet
-        /// types without a listener cost the server nothing.
+        /// types without a listener cost the server nothing. Since 1.6
+        /// [`status::INVALID_ARGUMENT`] for a filter longer than [`network_limits::MAX_FILTER`].
         fn subscribe(plugin: PluginId, spec: In<PacketSpec>) -> u64 [host];
         /// Removes a packet listener by its handle; calls that are running finish first.
         fn unsubscribe(plugin: PluginId, listener: u64) [host];

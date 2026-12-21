@@ -1,4 +1,4 @@
-abi 1.5
+abi 1.6
 type PacketFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutPacketEvent)->Status
 type PacketSetFn = unsafeextern"C"fn(state:*mutc_void,body:Bytes)->Status
 type PacketInsertFn = unsafeextern"C"fn(state:*mutc_void,place:u32,body:Bytes)->Status
@@ -27,6 +27,7 @@ const network_limits::MAX_BODY: u32 = 8388608
 const network_limits::MAX_PLUGIN_MESSAGE: u32 = 32767
 const network_limits::MAX_CHANNELS: u32 = 128
 const network_limits::MAX_PENDING_TRANSACTIONS: u32 = 65536
+const network_limits::MAX_FILTER: u32 = 256
 const http_event::REQUEST: u32 = 0
 const http_event::DATA: u32 = 1
 const http_event::WRITABLE: u32 = 2
@@ -34,7 +35,7 @@ const http_event::CLOSED: u32 = 3
 const http_limits::MAX_HEAD: u32 = 8192
 const http_limits::MAX_BUFFERED: u32 = 4194304
 const http_limits::IDLE_SECONDS: u32 = 30
-struct PacketSpec size=48 align=8
+struct PacketSpec size=64 align=8
   size: u32 @0
   direction: u32 @4
   state: u32 @8
@@ -44,6 +45,7 @@ struct PacketSpec size=48 align=8
   run: PacketFn @24
   drop: Option<DropFn> @32
   user: *mutc_void @40
+  filter: Bytes @48
 struct PacketOut size=40 align=8
   size: u32 @0
   state: *mutc_void @8

@@ -303,6 +303,15 @@ fn host_locked(
     serialized: Option<SerialLock>,
 ) -> (PluginHost, Arc<Plugin>, Arc<Server>) {
     let host = PluginHost::empty();
+    let plugin = plugin_in(&host, serialized);
+    let server = Arc::new(server);
+    host.set_server(Arc::clone(&server) as Arc<dyn ServerHost>);
+    (host, plugin, server)
+}
+
+/// Adds a plugin (a child entry: nothing to load) to `host`, serialized when `serialized` is
+/// its lock.
+pub(crate) fn plugin_in(host: &PluginHost, serialized: Option<SerialLock>) -> Arc<Plugin> {
     let inner = &host.inner;
     let plugin = Arc::new(Plugin {
         manifest: crate::loader::Manifest {
@@ -345,9 +354,7 @@ fn host_locked(
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(Arc::clone(&plugin));
-    let server = Arc::new(server);
-    host.set_server(Arc::clone(&server) as Arc<dyn ServerHost>);
-    (host, plugin, server)
+    plugin
 }
 
 /// A write that needs the world's ports: a step's view answers `WRONG_OWNER`.
