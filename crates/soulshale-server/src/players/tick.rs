@@ -69,6 +69,10 @@ impl WorldPlayers {
             let (Some(&id), Some(player)) = (ids.get(index), rows.get_mut(index)) else {
                 break;
             };
+            // Its portal took it out of this tick: the rest runs where it lands.
+            if player.survival.portal.departing {
+                continue;
+            }
             let sink = &player.connection.sink;
             // A player the server moves itself (a test player without a client) has no
             // connection tick that acknowledges.

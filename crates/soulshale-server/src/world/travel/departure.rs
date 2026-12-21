@@ -246,9 +246,11 @@ impl ServerWorld {
             return false;
         };
         // A stack with players leaves in the hand-over step, all of it at once.
+        // Like an entity's teleport, at once when the target is at hand (sequential
+        // dimensions), so the stack ticks there in this tick as on Vanilla.
         if carries_player(&self.level.entities, id) {
             let departure = self.vehicle_departure(id, target, route);
-            self.depart(ctx.global, departure);
+            self.depart_now(ctx, departure);
             return true;
         }
         let Some(traveller) = self.take_vehicle(ctx.global, id, target, route) else {

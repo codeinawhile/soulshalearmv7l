@@ -556,9 +556,10 @@ impl ServerWorld {
             let state = self.level.block(pos);
             soulshale_game::block::trigger_gateway_cooldown(&mut self.level, pos, state);
         }
-        for (id, kind, entry) in portals.travels.drain(..) {
+        for &(id, kind, entry) in &portals.travels {
             self.go_through_portal(ctx, id, kind, entry);
         }
+        self.mark_portal_leavers(portals.travels.drain(..).map(|(id, ..)| id));
         self.portal_requests = portals;
         self.after_player_ticks(ctx.global, ctx.frame);
         lap!(self, PlayerTicks);

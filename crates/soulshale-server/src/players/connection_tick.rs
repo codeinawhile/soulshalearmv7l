@@ -81,6 +81,9 @@ impl WorldPlayers {
         let (store, kinds) = entities.split_kinds();
         let mut floating = Vec::new();
         for (id, player) in kinds.players.iter_mut() {
+            if player.survival.portal.departing {
+                continue;
+            }
             if player.connection.recorded.is_some() {
                 global.diagnostics.session.damage(player);
             }
