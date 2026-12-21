@@ -1026,6 +1026,7 @@ static void conf_fill_PacketSpec(ConfCall *c, SoulPacketSpec *r) {
     r->run = conf_cb_PacketFn;
     r->drop = conf_drop;
     r->user = conf_user(c);
+    r->filter = conf_bytes(c);
 }
 static void conf_fill_ParticleSpec(ConfCall *c, SoulParticleSpec *r) {
     memset(r, 0, sizeof *r);

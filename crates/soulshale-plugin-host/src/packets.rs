@@ -195,12 +195,32 @@ struct Listener {
     run: net::PacketFn,
     /// Freed once the listener is removed and the last dispatch that saw it has finished.
     user: UserData,
+    /// The bytes a body must contain for the listener to see it ([`net::PacketSpec::filter`]),
+    /// owned by the host.
+    filter: Option<memchr::memmem::Finder<'static>>,
 }
 
 impl Listener {
     fn broadcast(&self) -> bool {
         self.flags & net::packet_listen::BROADCAST != 0
     }
+
+    /// Whether the filter lets the listener see `body`.
+    fn sees(&self, body: &[u8]) -> bool {
+        self.filter.as_ref().is_none_or(|f| f.find(body).is_some())
+    }
+}
+
+/// The filter of a listener record, copied; `None` for none (empty or a record before 1.6).
+fn filter_of(spec: &net::PacketSpec) -> Result<Option<memchr::memmem::Finder<'static>>, Status> {
+    let has_filter = (spec.size as usize)
+        >= std::mem::offset_of!(net::PacketSpec, filter) + size_of::<abi::Bytes>();
+    if !has_filter || spec.filter.len == 0 {
+        return Ok(None);
+    }
+    plugin_bytes(&spec.filter, net::network_limits::MAX_FILTER as usize)
+        .map(|bytes| Some(memchr::memmem::Finder::new(bytes).into_owned()))
+        .ok_or(status::INVALID_ARGUMENT)
 }
 
 type List = Arc<[Arc<Listener>]>;
@@ -747,6 +767,7 @@ impl Packets {
         if !valid {
             return Err(status::INVALID_ARGUMENT);
         }
+        let filter = filter_of(spec)?;
         let mut tables = self.tables.write().unwrap_or_else(PoisonError::into_inner);
         if tables.iter().map(|t| t.len()).sum::<usize>() >= MAX_LISTENERS {
             return Err(status::ERROR);
@@ -764,6 +785,7 @@ impl Packets {
             flags: spec.flags,
             run: spec.run,
             user: UserData::contained(plugin, spec.user, spec.drop),
+            filter,
         });
         let mut list = slot.to_vec();
         // After every listener with a lower or equal priority, and among equal priorities
@@ -869,11 +891,16 @@ unsafe extern "C" fn packet_set(_state: *mut c_void, body: abi::Bytes) -> Status
 
 /// The bytes of a packet body a plugin passed, `None` if empty or too long.
 fn packet_body(body: &abi::Bytes) -> Option<&[u8]> {
-    if body.ptr.is_null() || body.len == 0 || body.len > net::network_limits::MAX_BODY as usize {
+    plugin_bytes(body, net::network_limits::MAX_BODY as usize)
+}
+
+/// The bytes a plugin passed, `None` if empty or longer than `max`.
+fn plugin_bytes(bytes: &abi::Bytes, max: usize) -> Option<&[u8]> {
+    if bytes.ptr.is_null() || bytes.len == 0 || bytes.len > max {
         return None;
     }
     // SAFETY: the plugin passes bytes valid for the call.
-    Some(unsafe { body.as_slice() })
+    Some(unsafe { bytes.as_slice() })
 }
 
 /// What [`net::PacketOut::insert`] and [`net::PacketOut::transaction`] work on: the packets
@@ -1041,10 +1068,13 @@ impl Inner {
             {
                 continue;
             }
+            let current = replaced.as_deref().unwrap_or(body);
+            if !listener.sees(current) {
+                continue;
+            }
             let Some(plugin) = self.plugin(listener.plugin) else {
                 continue;
             };
-            let current = replaced.as_deref().unwrap_or(body);
             let mut flags = 0;
             if broadcast {
                 flags |= net::packet_event::BROADCAST;
@@ -1229,3 +1259,7 @@ impl PluginHost {
         gone
     }
 }
+
+#[cfg(test)]
+#[path = "packets_tests.rs"]
+mod tests;

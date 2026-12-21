@@ -10277,6 +10277,14 @@ struct SoulPacketSpec {
      * Passed to `run` and `drop`.
      */
     void *user;
+    /**
+     * Since 1.6. The listener only sees packets whose body (as it would see it: after
+     * the replacements of earlier listeners) contains these bytes, e.g. a string tag
+     * named `translate`; the host tests that before it calls the plugin. Empty (or a
+     * smaller record): every packet. At most `network_limits::MAX_FILTER` bytes,
+     * copied by the host.
+     */
+    SoulBytes filter;
 };
 
 /**
@@ -14929,14 +14937,15 @@ struct SoulScheduler {
 /* Tier: common. */
 #define SOUL_NETWORK_NAME "soulshale.network"
 #define SOUL_NETWORK_MAJOR 1
-#define SOUL_NETWORK_MINOR 5
+#define SOUL_NETWORK_MINOR 6
 struct SoulNetwork {
     uint32_t size;
     uint16_t major;
     uint16_t minor;
     /**
      * Adds a packet listener; writes its handle. At any time and from any thread. Packet
-     * types without a listener cost the server nothing.
+     * types without a listener cost the server nothing. Since 1.6
+     * `status::INVALID_ARGUMENT` for a filter longer than `network_limits::MAX_FILTER`.
      */
     SoulStatus (*subscribe)(SoulPluginId plugin, const SoulPacketSpec *spec, uint64_t *out);
     /**
@@ -17933,6 +17942,7 @@ struct SoulServices {
 #define SOUL_NETWORK_LIMITS_MAX_PLUGIN_MESSAGE 32767u
 #define SOUL_NETWORK_LIMITS_MAX_CHANNELS 128u
 #define SOUL_NETWORK_LIMITS_MAX_PENDING_TRANSACTIONS 65536u
+#define SOUL_NETWORK_LIMITS_MAX_FILTER 256u
 
 /**
  * Since 1.5. Kinds of `HttpEvent`.

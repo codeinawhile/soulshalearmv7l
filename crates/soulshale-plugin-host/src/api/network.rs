@@ -99,7 +99,8 @@ impl Inner {
 
 impl NetworkHost for HostCall<'_> {
     fn subscribe(&self, spec: &PacketSpec) -> Result<u64> {
-        if (spec.size as usize) < size_of::<PacketSpec>() {
+        // Before 1.6 the record ends before `filter`.
+        if (spec.size as usize) < std::mem::offset_of!(PacketSpec, filter) {
             Err(Error::invalid("the packet spec is too small"))
         } else {
             self.inner

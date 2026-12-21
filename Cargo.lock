@@ -2274,6 +2274,7 @@ version = "0.1.0-beta.35"
 dependencies = [
  "arc-swap",
  "log",
+ "memchr",
  "microbench",
  "rustc-hash",
  "sha2",

@@ -701,4 +701,4 @@ fn index_of(subject: &Subject) -> Option<u32> {
 
 #[cfg(test)]
 #[path = "route_tests.rs"]
-mod tests;
+pub(crate) mod tests;

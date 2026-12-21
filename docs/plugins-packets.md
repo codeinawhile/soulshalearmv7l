@@ -18,6 +18,11 @@ network::listen(true, packet_state::PLAY, id).handle(|packet| {
 - `cancel()` drops a packet, `set_body` replaces it, `insert(after, body)` sends another packet
   to the same connection before or after it.
 - `broadcast()` receives a packet sent to many players once, before it is encoded per player.
+- `filter(bytes)` lets the listener see only bodies that contain these bytes (at most 256, as
+  the listener would see the body: after earlier listeners' replacements), e.g. a string tag
+  named `translate`. The server tests that before it calls the plugin, so a listener on a hot
+  packet such as `set_entity_data` costs the plugin nothing for the other bodies
+  (`soulshale.network` 1.6).
 - Listeners run on the network threads, in order per connection and direction, without the
   plugin's state. Keep them short.
 

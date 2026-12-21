@@ -28,6 +28,9 @@ version shows its section.
 - Plugins can answer HTTP requests on the game port, as Paper plugins do that serve their
   resource pack there (`soulshale.network` 1.5). Without such a plugin the game port behaves as
   before and does not wait for a connection's first bytes.
+- Packet listeners can name bytes a packet must contain (`soulshale.network` 1.6): the server
+  only calls them for those packets, so listeners on frequent packets such as entity data cost
+  nothing for the others.
 
 ### Fixes
 
