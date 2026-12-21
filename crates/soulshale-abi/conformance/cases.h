@@ -3,6 +3,67 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* Callbacks the plugin hands to the host. */
+static SoulStatus conf_cb_AudioCategoryFn(void *user, const SoulAudioCategorySpec *spec) {
+    (void)spec;
+    conf_callback(user, "AudioCategoryFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioCategoryRemoveFn(void *user, SoulStr id) {
+    (void)id;
+    conf_callback(user, "AudioCategoryRemoveFn");
+    return SOUL_STATUS_OK;
+}
+static void conf_cb_AudioCloseFn(void *user, uint64_t handle) {
+    (void)handle;
+    conf_callback(user, "AudioCloseFn");
+}
+static SoulStatus conf_cb_AudioCodecFn(void *user, uint64_t codec, SoulBytes data, const SoulByteSink *out) {
+    (void)codec;
+    (void)data;
+    (void)out;
+    conf_callback(user, "AudioCodecFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioCodecOpenFn(void *user, uint32_t kind, uint32_t mode, uint64_t *out) {
+    (void)kind;
+    (void)mode;
+    (void)out;
+    conf_callback(user, "AudioCodecOpenFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioFrameFn(void *user, uint64_t channel, uint32_t format, SoulBytes data, uint32_t flags) {
+    (void)channel;
+    (void)format;
+    (void)data;
+    (void)flags;
+    conf_callback(user, "AudioFrameFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioOpenFn(void *user, const SoulAudioChannelSpec *spec, uint64_t *out) {
+    (void)spec;
+    (void)out;
+    conf_callback(user, "AudioOpenFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioStateFn(void *user, SoulUuid player, SoulAudioVoiceState *out) {
+    (void)player;
+    (void)out;
+    conf_callback(user, "AudioStateFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioTargetFn(void *user, uint64_t channel, SoulUuid player, SoulBool add) {
+    (void)channel;
+    (void)player;
+    (void)add;
+    conf_callback(user, "AudioTargetFn");
+    return SOUL_STATUS_OK;
+}
+static SoulStatus conf_cb_AudioUpdateFn(void *user, uint64_t channel, const SoulAudioChannelSpec *spec) {
+    (void)channel;
+    (void)spec;
+    conf_callback(user, "AudioUpdateFn");
+    return SOUL_STATUS_OK;
+}
 static SoulStatus conf_cb_ClickCallbackFn(void *user, SoulContext *ctx, SoulUuid player, SoulStr payload) {
     (void)ctx;
     (void)player;
@@ -371,6 +432,9 @@ static void conf_fill_ActionSpec(ConfCall *c, SoulActionSpec *r);
 static void conf_fill_AnimationSpec(ConfCall *c, SoulAnimationSpec *r);
 static void conf_fill_AnvilState(ConfCall *c, SoulAnvilState *r);
 static void conf_fill_AttributeModifier(ConfCall *c, SoulAttributeModifier *r);
+static void conf_fill_AudioCategorySpec(ConfCall *c, SoulAudioCategorySpec *r);
+static void conf_fill_AudioChannelSpec(ConfCall *c, SoulAudioChannelSpec *r);
+static void conf_fill_AudioSpec(ConfCall *c, SoulAudioSpec *r);
 static void conf_fill_BarSpec(ConfCall *c, SoulBarSpec *r);
 static void conf_fill_BiomeSearch(ConfCall *c, SoulBiomeSearch *r);
 static void conf_fill_BlockActionSpec(ConfCall *c, SoulBlockActionSpec *r);
@@ -501,6 +565,44 @@ static void conf_fill_AttributeModifier(ConfCall *c, SoulAttributeModifier *r) {
     r->id = conf_str(c);
     r->amount = (double)conf_float(c);
     r->operation = (uint32_t)conf_uint(c, sizeof(uint32_t));
+}
+static void conf_fill_AudioCategorySpec(ConfCall *c, SoulAudioCategorySpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->id = conf_str(c);
+    r->name = conf_str(c);
+    r->description = conf_str(c);
+    r->icon = conf_bytes(c);
+}
+static void conf_fill_AudioChannelSpec(ConfCall *c, SoulAudioChannelSpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->kind = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->id = conf_uuid(c);
+    r->world = conf_world(c);
+    r->pos = conf_vec3(c);
+    r->entity = conf_uuid(c);
+    r->distance = (float)conf_float(c);
+    r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->category = conf_str(c);
+}
+static void conf_fill_AudioSpec(ConfCall *c, SoulAudioSpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->priority = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->distance = (double)conf_float(c);
+    r->user = conf_user(c);
+    r->drop = conf_drop;
+    r->open = conf_cb_AudioOpenFn;
+    r->update = conf_cb_AudioUpdateFn;
+    r->target = conf_cb_AudioTargetFn;
+    r->frame = conf_cb_AudioFrameFn;
+    r->close = conf_cb_AudioCloseFn;
+    r->codec_open = conf_cb_AudioCodecOpenFn;
+    r->codec = conf_cb_AudioCodecFn;
+    r->category = conf_cb_AudioCategoryFn;
+    r->category_remove = conf_cb_AudioCategoryRemoveFn;
+    r->state = conf_cb_AudioStateFn;
 }
 static void conf_fill_BarSpec(ConfCall *c, SoulBarSpec *r) {
     memset(r, 0, sizeof *r);
@@ -7743,6 +7845,130 @@ static SoulStatus conf_call_Services_providers(ConfCall *c, const void *table) {
     return conf_done(c, t->providers(c->plugin, a1, out));
 }
 
+static SoulStatus conf_call_Audio_provider_register(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    const SoulAudioSpec *a1;
+    { SoulAudioSpec *p1 = (SoulAudioSpec *)conf_alloc(c, sizeof *p1);
+    conf_fill_AudioSpec(c, &(*p1));
+    a1 = p1; }
+    return conf_done(c, t->provider_register(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Audio_provider_unregister(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    return conf_done(c, t->provider_unregister(c->plugin));
+}
+
+static SoulStatus conf_call_Audio_distance(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    struct { double v; uint8_t canary[CONF_CANARY]; } o;
+    double *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->distance(c->plugin, out));
+}
+
+static SoulStatus conf_call_Audio_open(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    const SoulAudioChannelSpec *a1;
+    { SoulAudioChannelSpec *p1 = (SoulAudioChannelSpec *)conf_alloc(c, sizeof *p1);
+    conf_fill_AudioChannelSpec(c, &(*p1));
+    a1 = p1; }
+    struct { uint64_t v; uint8_t canary[CONF_CANARY]; } o;
+    uint64_t *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->open(c->plugin, a1, out));
+}
+
+static SoulStatus conf_call_Audio_update(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    const SoulAudioChannelSpec *a2;
+    { SoulAudioChannelSpec *p3 = (SoulAudioChannelSpec *)conf_alloc(c, sizeof *p3);
+    conf_fill_AudioChannelSpec(c, &(*p3));
+    a2 = p3; }
+    return conf_done(c, t->update(c->plugin, a1, a2));
+}
+
+static SoulStatus conf_call_Audio_target(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    SoulUuid a2;
+    a2 = conf_uuid(c);
+    SoulBool a3;
+    a3 = conf_bool(c);
+    return conf_done(c, t->target(c->plugin, a1, a2, a3));
+}
+
+static SoulStatus conf_call_Audio_frame(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    uint32_t a2;
+    a2 = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    SoulBytes a3;
+    a3 = conf_bytes(c);
+    uint32_t a4;
+    a4 = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    return conf_done(c, t->frame(c->plugin, a1, a2, a3, a4));
+}
+
+static SoulStatus conf_call_Audio_close(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    return conf_done(c, t->close(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Audio_codec_open(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    uint32_t a1;
+    a1 = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    uint32_t a2;
+    a2 = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    struct { uint64_t v; uint8_t canary[CONF_CANARY]; } o;
+    uint64_t *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->codec_open(c->plugin, a1, a2, out));
+}
+
+static SoulStatus conf_call_Audio_codec(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    SoulBytes a2;
+    a2 = conf_bytes(c);
+    const SoulByteSink *out = conf_bytesink(c);
+    return conf_done(c, t->codec(c->plugin, a1, a2, out));
+}
+
+static SoulStatus conf_call_Audio_category(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    const SoulAudioCategorySpec *a1;
+    { SoulAudioCategorySpec *p1 = (SoulAudioCategorySpec *)conf_alloc(c, sizeof *p1);
+    conf_fill_AudioCategorySpec(c, &(*p1));
+    a1 = p1; }
+    return conf_done(c, t->category(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Audio_category_remove(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    SoulStr a1;
+    a1 = conf_str(c);
+    return conf_done(c, t->category_remove(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Audio_voice_state(ConfCall *c, const void *table) {
+    const SoulAudio *t = (const SoulAudio *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    struct { SoulAudioVoiceState v; uint8_t canary[CONF_CANARY]; } o;
+    SoulAudioVoiceState *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_SIZED);
+    return conf_done(c, t->voice_state(c->plugin, a1, out));
+}
+
 static SoulStatus conf_call_FakePlayers_place(ConfCall *c, const void *table) {
     const SoulFakePlayers *t = (const SoulFakePlayers *)table;
     const SoulFakePlayerSpec *a1;
@@ -7798,7 +8024,7 @@ static SoulStatus conf_call_Translations_pattern(ConfCall *c, const void *table)
     return conf_done(c, t->pattern(c->plugin, a1, a2, out));
 }
 
-#define CONF_INTERFACES 34
+#define CONF_INTERFACES 35
 static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.lifecycle", SOUL_LIFECYCLE_MAJOR, SOUL_LIFECYCLE_MINOR, sizeof(SoulLifecycle), CONF_TIER_CORE},
     {"soulshale.data", SOUL_DATA_MAJOR, SOUL_DATA_MINOR, sizeof(SoulData), CONF_TIER_CORE},
@@ -7832,11 +8058,12 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.structures", SOUL_STRUCTURES_MAJOR, SOUL_STRUCTURES_MINOR, sizeof(SoulStructures), CONF_TIER_COMMON},
     {"soulshale.trim", SOUL_TRIM_MAJOR, SOUL_TRIM_MINOR, sizeof(SoulTrim), CONF_TIER_EXTENSION},
     {"soulshale.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
+    {"soulshale.audio", SOUL_AUDIO_MAJOR, SOUL_AUDIO_MINOR, sizeof(SoulAudio), CONF_TIER_EXTENSION},
     {"soulshale.fakeplayers", SOUL_FAKE_PLAYERS_MAJOR, SOUL_FAKE_PLAYERS_MINOR, sizeof(SoulFakePlayers), CONF_TIER_COMMON},
     {"soulshale.translations", SOUL_TRANSLATIONS_MAJOR, SOUL_TRANSLATIONS_MINOR, sizeof(SoulTranslations), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 611
+#define CONF_FUNCTIONS 624
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8442,11 +8669,24 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {31, "protection_unregister", offsetof(SoulServices, protection_unregister), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Services_protection_unregister},
     {31, "may", offsetof(SoulServices, may), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Services_may},
     {31, "providers", offsetof(SoulServices, providers), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Services_providers},
-    {32, "place", offsetof(SoulFakePlayers, place), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_place},
-    {32, "remove", offsetof(SoulFakePlayers, remove), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_remove},
-    {32, "take_packet", offsetof(SoulFakePlayers, take_packet), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX | CONF_F_BYTES_OUT, conf_call_FakePlayers_take_packet},
-    {33, "add", offsetof(SoulTranslations, add), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Translations_add},
-    {33, "set_default_locale", offsetof(SoulTranslations, set_default_locale), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Translations_set_default_locale},
-    {33, "clear", offsetof(SoulTranslations, clear), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Translations_clear},
-    {33, "pattern", offsetof(SoulTranslations, pattern), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN | CONF_F_STR_OUT, conf_call_Translations_pattern},
+    {32, "provider_register", offsetof(SoulAudio, provider_register), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_provider_register},
+    {32, "provider_unregister", offsetof(SoulAudio, provider_unregister), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_provider_unregister},
+    {32, "distance", offsetof(SoulAudio, distance), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_distance},
+    {32, "open", offsetof(SoulAudio, open), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_open},
+    {32, "update", offsetof(SoulAudio, update), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_update},
+    {32, "target", offsetof(SoulAudio, target), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_target},
+    {32, "frame", offsetof(SoulAudio, frame), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_frame},
+    {32, "close", offsetof(SoulAudio, close), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_close},
+    {32, "codec_open", offsetof(SoulAudio, codec_open), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_codec_open},
+    {32, "codec", offsetof(SoulAudio, codec), CONF_TIER_EXTENSION, CONF_OWNER_HOST, CONF_F_BYTES_OUT, conf_call_Audio_codec},
+    {32, "category", offsetof(SoulAudio, category), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_category},
+    {32, "category_remove", offsetof(SoulAudio, category_remove), CONF_TIER_EXTENSION, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Audio_category_remove},
+    {32, "voice_state", offsetof(SoulAudio, voice_state), CONF_TIER_EXTENSION, CONF_OWNER_HOST, 0, conf_call_Audio_voice_state},
+    {33, "place", offsetof(SoulFakePlayers, place), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_place},
+    {33, "remove", offsetof(SoulFakePlayers, remove), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_FakePlayers_remove},
+    {33, "take_packet", offsetof(SoulFakePlayers, take_packet), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX | CONF_F_BYTES_OUT, conf_call_FakePlayers_take_packet},
+    {34, "add", offsetof(SoulTranslations, add), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Translations_add},
+    {34, "set_default_locale", offsetof(SoulTranslations, set_default_locale), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Translations_set_default_locale},
+    {34, "clear", offsetof(SoulTranslations, clear), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Translations_clear},
+    {34, "pattern", offsetof(SoulTranslations, pattern), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN | CONF_F_STR_OUT, conf_call_Translations_pattern},
 };

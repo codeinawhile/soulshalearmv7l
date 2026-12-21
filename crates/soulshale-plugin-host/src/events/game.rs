@@ -89,7 +89,7 @@ impl PluginHost {
 
     fn dispatch_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
         let kind = event.kind;
-        if kind == crate::translations::LOCALE_EVENT {
+        if kind == crate::packets::translations::LOCALE_EVENT {
             self.inner
                 .packets
                 .translations
@@ -155,7 +155,7 @@ impl PluginHost {
     pub fn wants_game_event(&self, kind: u32, entity: u128, flags: u32) -> bool {
         use soulshale_abi::events::{event, gameplay_action};
         self.inner.events.wants(kind)
-            || kind == crate::translations::LOCALE_EVENT
+            || kind == crate::packets::translations::LOCALE_EVENT
             || kind == event::ENTITY_WORLD_CHANGE
                 && flags >> 24 == gameplay_action::REMOVE_FROM_WORLD
                 && self.inner.events.removal_watch.watched(entity)

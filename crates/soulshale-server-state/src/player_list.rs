@@ -72,6 +72,9 @@ pub struct PlayerEntry {
     pub hidden: Vec<u128>,
     /// The name a plugin gave the player for chat messages (Bukkit's display name).
     pub chat_name: Option<Component>,
+    /// A player a plugin placed without a client (`soulshale.fakeplayers`), not a client that
+    /// logged in with its UUID.
+    pub fake: bool,
 }
 
 /// A player's connection with its chat inbox.
@@ -331,6 +334,15 @@ impl PlayerList {
         let mut players = self.lock();
         let index = players.iter().position(|p| p.uuid == uuid)?;
         Some(players.remove(index))
+    }
+
+    /// The connection of the online player `uuid` when a plugin placed it without a client
+    /// ([`PlayerEntry::fake`]).
+    pub fn fake_sink(&self, uuid: Uuid) -> Option<Arc<dyn PacketSink>> {
+        self.lock()
+            .iter()
+            .find(|p| p.uuid == uuid && p.fake)
+            .map(|p| Arc::clone(&p.sink))
     }
 
     /// The world of an online player with its published presence.

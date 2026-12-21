@@ -131,6 +131,7 @@ impl api::PlayersRead for MiniWorld {}
 impl api::PlayersWrite for MiniWorld {}
 impl api::RaidsRead for MiniWorld {}
 impl api::RaidsWrite for MiniWorld {}
+impl api::FakePlayersWorld for MiniWorld {}
 impl api::RecipesRead for MiniWorld {}
 impl api::RecipesWrite for MiniWorld {}
 impl api::StructuresRead for MiniWorld {}

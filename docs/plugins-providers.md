@@ -270,6 +270,60 @@ economy, groups provider and placeholders serve Vault and PlaceholderAPI users, 
 economies and groups, PlaceholderAPI expansions and WorldGuard regions answer native plugins.
 Without a native provider, Paper plugins behave exactly as on Paper.
 
+## Audio
+
+`soulshale.audio` 1.0 lets plugins play audio to the players of the
+[voice chat](voice.md): music from a jukebox, a voice line of an NPC, an announcement. The voice
+chat plugin provides it (`soulshale_plugin::audio::register_provider`); every other plugin opens
+channels with `soulshale_plugin::audio`. Without the voice chat plugin every call answers
+`NotFound`; while no channel is open nothing runs.
+
+A channel is heard by the players with a voice chat mod (Simple Voice Chat or Plasmo Voice) who
+did not turn it off, quieter with distance, like a player's voice:
+
+| Channel | Heard | Open with |
+|---|---|---|
+| Locational | around a fixed point | `ChannelSpec::locational(world, [x, y, z])` |
+| Entity | around an entity; a player is followed by the voice chat, any other entity is moved with `update` | `ChannelSpec::entity(world, entity, [x, y, z])` |
+| Static | by its targets only, at full volume | `ChannelSpec::targets()`, then `add_target(player)` |
+
+`.distance(blocks)` sets how far it is heard (default: the voice chat's `max-distance`,
+`audio::distance()`), `.category(id)` puts it into a volume category that players turn up or
+down in their voice chat settings (`audio::add_category`; ids are 1 to 16 of `a`-`z` and `_`).
+
+Frames are 20 ms of 48 kHz mono audio: one Opus packet (`send_opus`, `queue_opus`) or 960
+samples of 16-bit PCM (`send_pcm`, `queue_pcm`), which the voice chat encodes on the calling
+thread. `send_*` sends at once (call it every 20 ms from your own thread); `queue_*` hands the
+frame to the voice chat, which plays queued frames one every 20 ms, so a plugin can queue up to a
+minute at once from a scheduler task and top it up later (`Limit` when the queue is full).
+`end()` ends a sound. Dropping a `Channel` stops it; the host closes the channels, codecs and
+categories of a disabled plugin. `Encoder` and `Decoder` are the voice chat's Opus codecs, for
+plugins that keep Opus themselves; `voice_state(player)` says whether a player has the mod, is
+connected, turned the voice chat off, and its group. Every call works from any thread; encode
+PCM off the world's tick (a scheduler task off the main thread or your own thread).
+
+```rust
+use soulshale_plugin::audio::{self, Category, Channel, ChannelSpec};
+
+audio::add_category(&Category {
+    id: "music_discs".into(),
+    name: "Music Discs".into(),
+    ..Category::default()
+})?;
+let channel = Channel::open(
+    &ChannelSpec::locational(world, [10.5, 64.5, 20.5]).distance(64.0).category("music_discs"),
+)?;
+for frame in song.chunks_exact(audio::FRAME_SAMPLES) {
+    channel.queue_pcm(frame)?; // a minute at most; `Limit`: try again later
+}
+// keep `channel` until the song has played
+```
+
+Plugins of other languages use the same functions through the C ABI (the `SoulAudio` table of
+`soulshale.h`) and WASM plugins through their generated bindings. With the Open Bukkit
+Layer, Paper plugins written for Simple Voice Chat's API (custom music discs, audio players)
+play through it when the Simple Voice Chat plugin is not installed.
+
 ## Services
 
 Besides the standard contracts, plugins offer each other their own C tables:

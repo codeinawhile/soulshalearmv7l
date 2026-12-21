@@ -430,7 +430,7 @@ pub(crate) struct Packets {
     /// The HTTP handlers of the game port.
     pub(crate) http: crate::http::HttpHandlers,
     /// The plugins' translations, rendered into the texts players get.
-    pub(crate) translations: crate::translations::Translations,
+    pub(crate) translations: translations::Translations,
 }
 
 impl Packets {
@@ -452,7 +452,7 @@ impl Packets {
                 set_entity_data,
             });
         let translations =
-            crate::translations::Translations::new(protocol.as_ref().map_or(&[][..], |p| {
+            translations::Translations::new(protocol.as_ref().map_or(&[][..], |p| {
                 p.names(net::packet_state::PLAY, net::packet_direction::CLIENTBOUND)
             }));
         Self {
@@ -1299,6 +1299,9 @@ impl PluginHost {
         gone
     }
 }
+
+#[path = "translations.rs"]
+pub(crate) mod translations;
 
 #[cfg(test)]
 #[path = "packets_tests.rs"]

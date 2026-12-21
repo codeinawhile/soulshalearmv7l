@@ -23,6 +23,7 @@ pub(crate) use route::{on_owner, on_owner_or_queue};
 
 pub mod advancements;
 pub mod ai;
+pub mod audio;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;
@@ -69,6 +70,7 @@ pub use client::ClientGlobal;
 pub use commands::{CommandsGlobal, CommandsWrite};
 pub use data::DataGlobal;
 pub use entities::{EntitiesGlobal, EntitiesRead, EntitiesWrite};
+pub use fakeplayers::FakePlayersWorld;
 pub use hosting::HostingGlobal;
 pub use inventories::{InventoriesGlobal, InventoriesRead, InventoriesWrite};
 pub use items::ItemsGlobal;
@@ -346,7 +348,7 @@ super_traits! {
 super_traits! {
     /// Every owner-bound function, answered by a world its owner lends for a callback.
     World: WorldRead, AiWrite, BlocksWrite, BossBarsWrite, ChunksWrite, EntitiesWrite, InventoriesWrite, MenuStorageWrite, MenuTargetsWrite,
-        CommandsWrite, PlayersWrite, RaidsWrite, RecipesWrite, StructuresWrite, WorldsWrite
+        CommandsWrite, FakePlayersWorld, PlayersWrite, RaidsWrite, RecipesWrite, StructuresWrite, WorldsWrite
 }
 
 /// The id of the plugin whose owner-bound call runs on this thread (the caller of a

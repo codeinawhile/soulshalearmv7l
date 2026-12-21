@@ -84,6 +84,7 @@ macro_rules! no_functions {
         impl api::PlayersWrite for $t {}
         impl api::RaidsRead for $t {}
         impl api::RaidsWrite for $t {}
+        impl api::FakePlayersWorld for $t {}
         impl api::RecipesRead for $t {}
         impl api::RecipesWrite for $t {}
         impl api::StructuresRead for $t {}
@@ -312,11 +313,28 @@ fn host_locked(
 /// Adds a plugin (a child entry: nothing to load) to `host`, serialized when `serialized` is
 /// its lock.
 pub(crate) fn plugin_in(host: &PluginHost, serialized: Option<SerialLock>) -> Arc<Plugin> {
+    plugin_named(host, "gate", serialized)
+}
+
+/// [`plugin_in`] with the id `id`, in the next free slot.
+pub(crate) fn plugin_named(
+    host: &PluginHost,
+    id: &'static str,
+    serialized: Option<SerialLock>,
+) -> Arc<Plugin> {
     let inner = &host.inner;
+    let local = u32::try_from(
+        inner
+            .plugins
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len(),
+    )
+    .unwrap_or(u32::MAX);
     let plugin = Arc::new(Plugin {
         manifest: crate::loader::Manifest {
-            id: "gate".to_owned(),
-            name: "gate".to_owned(),
+            id: id.to_owned(),
+            name: id.to_owned(),
             version: "0".to_owned(),
             api: (abi::ABI_MAJOR, abi::ABI_MINOR),
             library: String::new(),
@@ -330,12 +348,12 @@ pub(crate) fn plugin_in(host: &PluginHost, serialized: Option<SerialLock>) -> Ar
             website: String::new(),
             sleep_safe: false,
         },
-        local: 0,
-        abi_id: u32::from(inner.index) << 16,
+        local,
+        abi_id: (u32::from(inner.index) << 16) | local,
         data_dir: std::path::PathBuf::new(),
         sha256: String::new(),
         info: entry::Entry::child(0),
-        tag: crash::Tag::new("gate", "0"),
+        tag: crash::Tag::new(id, "0"),
         serialized,
         enabled: AtomicBool::new(true),
         config: CheckedMutex::new("host.config", None),

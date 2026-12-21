@@ -19,6 +19,7 @@
 //! and a contained panic disables the plugin.
 
 pub mod api;
+mod audio;
 mod blocks;
 mod children;
 mod click;
@@ -52,7 +53,6 @@ mod settings;
 mod sink;
 pub mod snapshot;
 mod timing;
-mod translations;
 mod user;
 
 pub use timing::PluginTime;
@@ -220,7 +220,7 @@ pub trait GlobalWorlds {
 
     /// Places a player a plugin made without a client (`soulshale.fakeplayers`): online and in
     /// its world when this returns.
-    fn place_fake(&mut self, _player: &FakePlayer<'_>) -> Result<(), Status> {
+    fn place_fake(&mut self, _player: &FakePlayer) -> Result<(), Status> {
         Err(soulshale_abi::status::UNSUPPORTED)
     }
 
@@ -1272,7 +1272,7 @@ impl PluginHost {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != old.local);
-        self.inner.contracts.remove_plugin(old.local);
+        self.inner.contracts.remove_plugin(&self.inner, old.local);
         self.inner
             .channels
             .write()
@@ -1319,7 +1319,7 @@ impl PluginHost {
     /// this before they build an event.
     #[inline]
     pub fn wants(&self, kind: u32) -> bool {
-        self.inner.events.wants(kind) || kind == translations::LOCALE_EVENT
+        self.inner.events.wants(kind) || kind == packets::translations::LOCALE_EVENT
     }
 
     /// Whether any plugin listens to any event: its handlers may read the players of the other
@@ -1471,7 +1471,7 @@ impl Inner {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
+        self.contracts.remove_plugin(self, local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)

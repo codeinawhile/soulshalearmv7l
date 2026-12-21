@@ -7,7 +7,7 @@
 //! so relative teleports resolve as on a client. That is its only answer: a player without a
 //! client loads its chunks all at once (a memory connection) and has no keep-alive to answer.
 //! The motion of the player's own entity (its id from `login`, as a client knows it) is kept
-//! for whoever holds the player ([`MemoryConnection::take_kept`]): on Paper the plugin's
+//! for whoever holds the player ([`PacketSink::take_kept`]): on Paper the plugin's
 //! connection gets these packets and moves its player by them.
 
 use std::collections::VecDeque;
@@ -107,15 +107,6 @@ impl MemoryConnection {
         }));
     }
 
-    /// The oldest kept packet body of the player's own motion; `None` when none is left.
-    pub(crate) fn take_kept(&self) -> Option<Vec<u8>> {
-        self.kept
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .packets
-            .pop_front()
-    }
-
     /// Keeps `body` when it is the motion of the player's own entity (at most
     /// [`KEPT_PACKETS`], the oldest go first).
     fn keep(&self, id: Option<i32>, body: &[u8]) {
@@ -212,6 +203,15 @@ impl PacketSink for MemoryConnection {
 
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    /// The oldest kept packet body of the player's own motion; `None` when none is left.
+    fn take_kept(&self) -> Option<Vec<u8>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .packets
+            .pop_front()
     }
 
     fn latency_ms(&self) -> u32 {

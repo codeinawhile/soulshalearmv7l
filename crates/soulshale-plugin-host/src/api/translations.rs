@@ -1,5 +1,5 @@
 //! `soulshale.translations`: the host side of [`soulshale_abi::translations`]. The patterns
-//! live in [`crate::translations`].
+//! live in [`crate::packets::translations`].
 
 #[allow(
     unused_imports,
@@ -25,7 +25,7 @@ soulshale_abi::soulshale_translations!(crate::api::generate::host_interface {
 use soulshale_abi::status;
 
 use crate::api::{Error, HostCall, Result};
-use crate::translations::{Refused, locale_name};
+use crate::packets::translations::{Refused, locale_name};
 
 impl HostCall<'_> {
     /// Publishes the host's packet interest again when translations started or ended.
