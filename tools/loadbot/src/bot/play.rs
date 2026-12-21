@@ -390,6 +390,8 @@ pub(super) async fn tick_moves(
                 conn.view.print_skins(bot.name);
             } else if text == "!players" {
                 conn.view.print_players(bot.name);
+            } else if text == "!names" {
+                conn.view.print_names(bot.name);
             } else if text == "!pickentity" {
                 // A middle click on the nearest mob the bot sees.
                 if let Some((id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {

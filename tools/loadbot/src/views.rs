@@ -5,7 +5,9 @@
 //! that two servers' runs compare line by line; the effects and violations start anew. `!skins`
 //! prints the skin the client shows for each player of its player list (kind `view`). The
 //! `!players` say command prints the player entities the client has and whether each is
-//! invisible, and whether the bot's own player is (kind `view`).
+//! invisible, and whether the bot's own player is (kind `view`). `!names` prints the texts of
+//! the other entities' data the client has: custom names (`name`) and the names of item stacks
+//! (`item`, e.g. in item frames), sorted (kind `view`).
 
 use std::collections::BTreeMap;
 
@@ -24,6 +26,7 @@ use soulshale_protocol::packets::play::clientbound::{
 };
 use soulshale_protocol::packets::play::clientbound::{ObjectiveAction, ObjectiveParameters};
 use soulshale_protocol::text::Component;
+use soulshale_protocol::value::Tag;
 
 /// The client's view of one bot.
 #[derive(Default)]
@@ -43,6 +46,8 @@ pub(crate) struct ClientView {
     player_entities: BTreeMap<i32, u128>,
     /// The shared flags (entity data 0) of those and of the bot's own player.
     shared_flags: BTreeMap<i32, u8>,
+    /// The texts of other entities' data by entity id and data index.
+    names: BTreeMap<(i32, i8), String>,
     events: Vec<String>,
     violations: Vec<String>,
 }
@@ -106,6 +111,7 @@ impl ClientView {
             id::RESPAWN => {
                 self.border = None;
                 self.player_entities.clear();
+                self.names.clear();
                 let own = self.own;
                 self.shared_flags.retain(|id, _| *id == own);
             }
@@ -171,6 +177,7 @@ impl ClientView {
                 for id in RemoveEntities::decode(r)?.ids.0 {
                     self.player_entities.remove(&id);
                     self.shared_flags.remove(&id);
+                    self.names.retain(|(e, _), _| *e != id);
                 }
             }
             id::SET_ENTITY_DATA => {
@@ -180,10 +187,51 @@ impl ClientView {
                 {
                     self.shared_flags.insert(d.entity_id, flags);
                 }
+                if d.entity_id != self.own && !self.player_entities.contains_key(&d.entity_id) {
+                    self.entity_texts(d.entity_id, &d.items);
+                }
             }
             _ => self.border_or_event(packet_id, r)?,
         }
         Ok(())
+    }
+
+    /// Keeps the custom names and item names among an entity's data items; an item without
+    /// a text forgets the one before.
+    fn entity_texts(&mut self, entity: i32, items: &soulshale_protocol::types::RawBytes) {
+        let names = &soulshale_protocol::item::InstalledRegistries;
+        let Tag::List(list) = soulshale_protocol::entity_data_value::to_tag(items, names) else {
+            return;
+        };
+        for item in &list.0 {
+            let Tag::Compound(c) = item else { continue };
+            let (Some(Tag::Byte(index)), Some(Tag::String(kind))) = (c.get("index"), c.get("type"))
+            else {
+                continue;
+            };
+            let shown = match (kind.as_str(), c.get("value")) {
+                ("component" | "optional_component", Some(v)) => {
+                    Some(format!("name {}", Component::from_nbt(v).plain()))
+                }
+                ("item_stack", Some(Tag::Compound(stack))) => stack_name(stack),
+                ("component" | "optional_component" | "item_stack", None) => None,
+                _ => continue,
+            };
+            match shown {
+                Some(t) => self.names.insert((entity, *index), t),
+                None => self.names.remove(&(entity, *index)),
+            };
+        }
+    }
+
+    /// Prints the texts of the other entities' data (`!names`), sorted.
+    pub(crate) fn print_names(&self, bot: &str) {
+        let mut lines: Vec<&String> = self.names.values().collect();
+        lines.sort();
+        for line in lines {
+            let json = serde_json::Value::String(line.clone()).to_string();
+            crate::control::log_text(bot, "view", &json, None);
+        }
     }
 
     /// Prints the player entities the client has (`!players`): `player <name> invisible=<bool>`
@@ -610,6 +658,21 @@ impl ClientView {
             crate::control::log_text(bot, "view", &json, None);
         }
     }
+}
+
+/// `item <id> <custom name or item name>` of a stack's value form; `None` without a name.
+fn stack_name(stack: &soulshale_protocol::value::Compound) -> Option<String> {
+    let Some(Tag::Compound(components)) = stack.get("components") else {
+        return None;
+    };
+    let name = components
+        .get("minecraft:custom_name")
+        .or_else(|| components.get("minecraft:item_name"))?;
+    let id = match stack.get("id") {
+        Some(Tag::String(id)) => id.as_str(),
+        _ => "?",
+    };
+    Some(format!("item {id} {}", Component::from_nbt(name).plain()))
 }
 
 /// The bit of the invisible flag in an entity's shared flags (`Entity.FLAG_INVISIBLE`).
