@@ -8,7 +8,8 @@
 //! invisible, and whether the bot's own player is (kind `view`). `!names` prints the texts of
 //! the other entities' data the client has: custom names (`name`) and the names of item stacks
 //! (`item`, e.g. in item frames), and the names of the items in the open container (`slot`),
-//! sorted (kind `view`).
+//! sorted (kind `view`). `!tablist` prints the player list as the client shows it, in its order
+//! (kind `view`).
 
 use std::collections::BTreeMap;
 
@@ -18,12 +19,13 @@ use soulshale_protocol::codec::Reader;
 use soulshale_protocol::ids::play::clientbound as id;
 use soulshale_protocol::packets::play::clientbound::{
     AddEntity, Animate, BlockDestruction, BlockEntityData, BossEvent, BossEventOperation,
-    ClearTitles, CommandSuggestions, CustomChatCompletions, EntityEvent, GameEvent, HurtAnimation,
-    InitializeBorder, LevelEvent, MapItemData, PlayerInfoRemove, PlayerInfoUpdate, PlayerLookAt,
-    RemoveEntities, RemoveMobEffect, ResetScore, ServerLinks, SetBorderCenter, SetBorderLerpSize,
-    SetBorderSize, SetBorderWarningDelay, SetBorderWarningDistance, SetDisplayObjective,
-    SetEntityData, SetExperience, SetHealth, SetObjective, SetPlayerTeam, SetScore, StoreCookie,
-    SwingAnimation, TakeItemEntity, TeamAction, TeamParameters, UpdateMobEffect, info_action,
+    ClearTitles, CommandSuggestions, CustomChatCompletions, EntityEvent, GameEvent, GameMode,
+    HurtAnimation, InitializeBorder, LevelEvent, MapItemData, PlayerInfoRemove, PlayerInfoUpdate,
+    PlayerLookAt, RemoveEntities, RemoveMobEffect, ResetScore, ServerLinks, SetBorderCenter,
+    SetBorderLerpSize, SetBorderSize, SetBorderWarningDelay, SetBorderWarningDistance,
+    SetDisplayObjective, SetEntityData, SetExperience, SetHealth, SetObjective, SetPlayerTeam,
+    SetScore, StoreCookie, SwingAnimation, TakeItemEntity, TeamAction, TeamParameters,
+    UpdateMobEffect, info_action,
 };
 use soulshale_protocol::packets::play::clientbound::{ObjectiveAction, ObjectiveParameters};
 use soulshale_protocol::text::Component;
@@ -43,6 +45,8 @@ pub(crate) struct ClientView {
     border: Option<Border>,
     /// The player list's profiles: UUID -> (name, skin URL of its `textures` property).
     players: BTreeMap<u128, (String, Option<String>)>,
+    /// What the player list shows of each of those profiles.
+    listing: BTreeMap<u128, Listing>,
     /// The player entities the client has: entity id -> UUID.
     player_entities: BTreeMap<i32, u128>,
     /// The shared flags (entity data 0) of those and of the bot's own player.
@@ -62,9 +66,20 @@ struct Bar {
     flags: String,
 }
 
+/// A player list entry's state besides its profile.
+#[derive(Default)]
+struct Listing {
+    listed: bool,
+    spectator: bool,
+    order: i32,
+    display: Option<String>,
+}
+
 #[derive(Default)]
 struct Team {
     look: String,
+    prefix: String,
+    suffix: String,
     members: Vec<String>,
 }
 
@@ -169,6 +184,7 @@ impl ClientView {
             id::PLAYER_INFO_REMOVE => {
                 for id in PlayerInfoRemove::decode(r)?.ids {
                     self.players.remove(&id.0);
+                    self.listing.remove(&id.0);
                 }
             }
             id::ADD_ENTITY => {
@@ -323,11 +339,66 @@ impl ClientView {
                         .find(|p| p.name == "textures")
                         .map(|p| skin_url(&p.value));
                     self.players.insert(e.id.0, (p.name.clone(), skin));
+                    // `putIfAbsent`: an entry the client has keeps its state.
+                    self.listing.entry(e.id.0).or_default();
                 }
             }
         } else if u.actions & info_action::UPDATE_LISTED != 0 {
             let listed: Vec<bool> = u.entries.iter().map(|e| e.listed).collect();
             self.event(format!("listed {listed:?}"));
+        }
+        for e in &u.entries {
+            let Some(l) = self.listing.get_mut(&e.id.0) else {
+                continue;
+            };
+            if u.actions & info_action::UPDATE_GAME_MODE != 0 {
+                l.spectator = e.game_mode == GameMode::Spectator;
+            }
+            if u.actions & info_action::UPDATE_LISTED != 0 {
+                l.listed = e.listed;
+            }
+            if u.actions & info_action::UPDATE_DISPLAY_NAME != 0 {
+                l.display = e.display_name.as_ref().map(text);
+            }
+            if u.actions & info_action::UPDATE_LIST_ORDER != 0 {
+                l.order = e.list_order;
+            }
+        }
+    }
+
+    /// Prints the player list (`!tablist`) in the client's order (list order descending,
+    /// spectators last, team name, name): `tab <place> <name> shown='<text>' order=<list order>
+    /// team=<team>`.
+    pub(crate) fn print_tab_list(&self, bot: &str) {
+        let mut rows: Vec<_> = self
+            .listing
+            .iter()
+            .filter(|(_, l)| l.listed)
+            .filter_map(|(id, l)| {
+                let name = self.players.get(id)?.0.as_str();
+                let team = self
+                    .teams
+                    .iter()
+                    .find(|(_, t)| t.members.iter().any(|m| m == name));
+                let key = team.map_or("", |(key, _)| key.as_str());
+                let shown = l.display.clone().unwrap_or_else(|| {
+                    team.map_or_else(
+                        || name.to_owned(),
+                        |(_, t)| format!("{}{name}{}", t.prefix, t.suffix),
+                    )
+                });
+                let sort = (-i64::from(l.order), l.spectator, key, name.to_lowercase());
+                Some((sort, name, shown))
+            })
+            .collect();
+        rows.sort();
+        for (place, ((order, _, team, _), name, shown)) in (1..).zip(&rows) {
+            let line = format!(
+                "tab {place} {name} shown='{shown}' order={} team={team}",
+                -order
+            );
+            let json = serde_json::Value::String(line).to_string();
+            crate::control::log_text(bot, "view", &json, None);
         }
     }
 
@@ -434,6 +505,8 @@ impl ClientView {
                 t.name.clone(),
                 Team {
                     look: look(p),
+                    prefix: text(&p.prefix),
+                    suffix: text(&p.suffix),
                     members: Vec::new(),
                 },
             );
@@ -452,6 +525,8 @@ impl ClientView {
             TeamAction::Change(p) => {
                 if let Some(team) = self.teams.get_mut(&t.name) {
                     team.look = look(&p);
+                    team.prefix = text(&p.prefix);
+                    team.suffix = text(&p.suffix);
                 }
             }
             TeamAction::Join(members) => self.join(&t.name, &members),
