@@ -348,6 +348,7 @@ ctx.player(player).give(&this.reward)?;
 | Register listeners and commands in `onEnable` | Most registrations work only in `load`; `enable` starts tasks. |
 | An exception in a listener is harmless | A panic disables the plugin; return `Err`. |
 | My own actions fire into my listeners | By default a handler does not run for an event its own plugin's call caused on the same thread; opt in with `.nested()`. |
+| Adventure's `GlobalTranslator` renders my own translation keys (`Component.translatable("myplugin.help.header")`) in each player's language | The server does not translate; the client shows a key it lacks (any key not of Minecraft or a loaded resource pack) as the raw key. Send your texts as text (`Text::plain`, `text!`) from your config or language file, or give the key a fallback ([Values and handles](plugins-concepts.md#values-and-handles)). |
 | `/reload` reloads the plugin | Native plugins load at startup; `plugins.development` reloads a build in development. |
 | Async tasks may read the world racily | A background task never touches the game; it schedules a task on an owner. |
 
@@ -452,6 +453,7 @@ services for addons; `AGENTS.md` from the [template](plugin-agents-template.md);
 | Packets, plugin channels | `network::listen` (runs on network threads, no plugin state: share with `Arc`), client views | [`examples/packets`](../examples/packets), [Packets](plugins-packets.md) |
 | Anti-cheat check | Concurrent plugin, `OwnerLocal`, the server's movement state | [`examples/anticheat`](../examples/anticheat) |
 | Chunk generator | `slots::generator(name, replace, ..)`; worlds choose it with `generator = "plugin:<name>"`; `replace = true` (the generator of worlds without one) also needs `provides = ["chunk-generator"]` (native only) | [`examples/generator`](../examples/generator), [Providers](plugins-providers.md#chunk-generators) |
+| Custom music disc or sound | A `jukebox_song` in the plugin's data pack, the `minecraft:jukebox_playable` component, the audio in a resource pack; `Player::sound` without a jukebox | [Custom music discs](plugins-items.md#custom-music-discs) |
 | Service for other plugins | Standard contracts or `provide_service` (native only) | [`examples/service`](../examples/service) |
 | C plugin | `soulshale.h`, `soulshale_plugin_abi` | [`examples/c-plugin`](../examples/c-plugin) |
 

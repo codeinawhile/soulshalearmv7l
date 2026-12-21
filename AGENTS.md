@@ -77,6 +77,8 @@ that matter most:
 - Take items or money first, check it worked, then give, in the same callback.
 - Resolve keys in `load`; no allocations, lookups or O(n²) in frequent handlers; use
   `concurrent` (WASM: `per-owner`) threading for frequent events.
+- Send the plugin's texts as text (`Text::plain`, `text!`): the server translates nothing, and a
+  translation key the client lacks shows as the raw key.
 - Ask WASM plugins for the fewest capabilities; build against the SDK of the oldest supported
   Soulshale release.
 

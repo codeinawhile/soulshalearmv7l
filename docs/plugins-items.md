@@ -43,6 +43,47 @@ each value as Vanilla's codec reads it.
 
 Events lend their stacks for the call (`ItemRef`): read them, or keep a copy with `to_owned()`.
 
+### Custom music discs
+
+A music disc is an item with the `minecraft:jukebox_playable` component, which names an entry of
+the `minecraft:jukebox_song` registry. Jukeboxes play such a disc as in Vanilla (players within
+64 blocks hear it; hoppers, comparators and ejecting work as usual), so a plugin needs no
+jukebox code of its own:
+
+1. **The song**, as a data pack file in the plugin package
+   ([Plugin data packs](plugins.md#plugin-data-packs)),
+   `data/myplugin/jukebox_song/my_song.json`:
+
+   ```json
+   {
+     "sound_event": { "sound_id": "myplugin:my_song" },
+     "description": "My Song",
+     "length_in_seconds": 180,
+     "comparator_output": 15
+   }
+   ```
+
+   The registry loads at startup, as in Vanilla: a new song needs a restart.
+2. **The sound**, in a resource pack: `assets/myplugin/sounds.json` with
+   `{"my_song": {"sounds": [{"name": "myplugin:my_song", "stream": true}]}}` and the audio as
+   `assets/myplugin/sounds/my_song.ogg` (Ogg Vorbis, mono so that it fades with distance).
+   Players get the pack from `resource-pack` and `resource-pack-sha1` in `server.properties`, or
+   from the plugin with `raw::players::push_resource_pack`; the plugin can serve the file on the
+   game port itself ([HTTP on the game port](plugins-packets.md#http-on-the-game-port)). Without
+   the pack the client plays nothing.
+3. **The disc:**
+
+   ```rust
+   let disc = ItemStack::of("minecraft:music_disc_13", 1)?.with(
+       &ItemMeta::new().component("minecraft:jukebox_playable", "\"myplugin:my_song\""),
+   )?;
+   ctx.player(player).give(&disc)?;
+   ```
+
+The same sound plays without a jukebox through `Player::sound` or `raw::worlds::play_sound`.
+Audio that is not in a resource pack (files downloaded at runtime, streams) cannot be played to
+players yet: the voice chat plugin passes no audio to other plugins ([Voice chat](voice.md#plugins)).
+
 ## Inventories
 
 On the owner of a player or entity (`ctx.player(uuid)`, `ctx.entity(uuid)`):
