@@ -108,6 +108,25 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "watch_removal",
         ],
     ),
+    // Audio only the voice chat's clients hear, and the plugins' own codecs and channels.
+    (
+        "Audio",
+        &[
+            "provider_register",
+            "provider_unregister",
+            "distance",
+            "open",
+            "update",
+            "target",
+            "frame",
+            "close",
+            "codec_open",
+            "codec",
+            "category",
+            "category_remove",
+            "voice_state",
+        ],
+    ),
     // The motion packets kept for the plugin that holds the player, read off its connection.
     ("FakePlayers", &["take_packet"]),
     ("MenuStorage", &["track", "deposits"]),

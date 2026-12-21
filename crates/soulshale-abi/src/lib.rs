@@ -95,6 +95,7 @@ pub mod layout;
 
 pub mod advancements;
 pub mod ai;
+pub mod audio;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;
@@ -885,6 +886,7 @@ pub const UNITS: &[(&str, &crate::layout::Abi)] = &[
     ("structures", &structures::LAYOUT),
     ("trim", &trim::LAYOUT),
     ("services", &services::LAYOUT),
+    ("audio", &audio::LAYOUT),
     ("fakeplayers", &fakeplayers::LAYOUT),
 ];
 

@@ -49,6 +49,7 @@
 //! - **Boss bars and scoreboards**: [`bossbar`] and [`scoreboard`], global and per player.
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
+pub mod audio;
 mod block_entity;
 pub mod bossbar;
 mod color;

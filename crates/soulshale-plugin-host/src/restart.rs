@@ -102,7 +102,7 @@ impl Inner {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
+        self.contracts.remove_plugin(self, local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)

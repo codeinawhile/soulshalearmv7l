@@ -19,6 +19,7 @@
 //! and a contained panic disables the plugin.
 
 pub mod api;
+mod audio;
 mod blocks;
 mod children;
 mod click;
@@ -1270,7 +1271,7 @@ impl PluginHost {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != old.local);
-        self.inner.contracts.remove_plugin(old.local);
+        self.inner.contracts.remove_plugin(&self.inner, old.local);
         self.inner
             .channels
             .write()
@@ -1468,7 +1469,7 @@ impl Inner {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
+        self.contracts.remove_plugin(self, local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)
