@@ -14316,7 +14316,8 @@ struct SoulBlocks {
     SoulStatus (*destroy)(SoulContext *ctx, SoulWorldHandle world, SoulBlockPos pos, SoulItemStack tool, SoulUuid breaker, uint32_t flags, SoulBool *out);
     /**
      * Since 1.1. The loot the block would drop when broken with `tool` by `breaker`
-     * (`Block.getDrops`), rolled once with a random of its own; nothing changes.
+     * (`Block.getDrops`), rolled once with a random of its own; nothing changes. A breaker
+     * that is not in this world counts as one the loot knows nothing about.
      */
     SoulStatus (*drops)(SoulContext *ctx, SoulWorldHandle world, SoulBlockPos pos, SoulItemStack tool, SoulUuid breaker, const SoulListSink_ItemStack *out);
     /**
