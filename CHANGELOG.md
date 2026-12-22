@@ -41,6 +41,9 @@ version shows its section.
   their deaths again instead of showing an error.
 - `mob.inventory.<n>` reaches a piglin's inventory, in `/item` and for plugins, as in Vanilla. A
   piglin drops its inventory only while the `mob_drops` game rule is on.
+- Bukkit plugins decide again what happens to items at a death, as on Paper: what a plugin lets a
+  player keep (`PlayerDeathEvent.getItemsToKeep`) is no longer lost, changes to the dropped items
+  count, and drops that one plugin clears and a later one puts back are dropped.
 - When a player leaves with a menu open, plugins get the close event of that menu, before the quit
   event, as on Paper. What the plugin changes in the player's inventory there is saved.
 - Plugins can read and write the persistent data of a player or an entity on their own threads. The
