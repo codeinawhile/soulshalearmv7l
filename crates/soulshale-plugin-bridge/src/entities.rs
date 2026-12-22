@@ -917,6 +917,14 @@ impl EntitiesWrite for PluginWorld<'_> {
         entity_ops::merge_entity_nbt(self, entity.to_u128(), &nbt).map_err(err)
     }
 
+    fn load_nbt_bytes(&mut self, entity: Uuid, nbt: &[u8]) -> Result<()> {
+        let nbt = super::items::read_nbt(nbt)?;
+        let (seeds, data) = (crate::seeds_of(&*self), crate::game_data_of(&*self));
+        let entities = self.0.entities_mut();
+        entity_ops::load_entity_nbt(&seeds, data.as_deref(), entities, entity.to_u128(), &nbt)
+            .map_err(err)
+    }
+
     fn set_data(&mut self, entity: Uuid, k: &str, value: &DataValue) -> Result<()> {
         set_data(self, entity, k, value)
     }
@@ -1171,6 +1179,14 @@ impl EntitiesWrite for LevelView<'_> {
 
     fn merge_nbt_bytes(&mut self, entity: Uuid, nbt: &[u8]) -> Result<()> {
         self.merge_event_nbt(entity, &super::items::read_nbt(nbt)?)
+    }
+
+    fn load_nbt_bytes(&mut self, entity: Uuid, nbt: &[u8]) -> Result<()> {
+        let nbt = super::items::read_nbt(nbt)?;
+        let (seeds, data) = (crate::seeds_of(&*self), crate::game_data_of(&*self));
+        let entities = self.event_entities()?;
+        entity_ops::load_entity_nbt(&seeds, data.as_deref(), entities, entity.to_u128(), &nbt)
+            .map_err(err)
     }
 
     fn set_data(&mut self, entity: Uuid, k: &str, value: &DataValue) -> Result<()> {

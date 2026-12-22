@@ -152,10 +152,10 @@ impl ServerWorld {
                 };
                 // `isAllowedToEnterPortal`.
                 if target == NETHER
-                    && !global
-                        .world
+                    && !self
                         .level
-                        .rules()
+                        .values
+                        .rules
                         .bool(Rule::ALLOW_ENTERING_NETHER_USING_PORTALS)
                 {
                     return None;
@@ -684,12 +684,7 @@ impl ServerWorld {
         // `removePlayerImmediately(KILLED)` → `triggerOnDeathMobEffects` of a player that
         // respawns before `tickDeath` removed it.
         if !keep_all && !removed {
-            let cramming = ctx
-                .global
-                .world
-                .level
-                .rules()
-                .get(Rule::MAX_ENTITY_CRAMMING);
+            let cramming = self.level.values.rules.get(Rule::MAX_ENTITY_CRAMMING);
             soulshale_game::effect::player_death_effects(&mut self.level, id, cramming);
         }
         // `Player.remove(KILLED)`: the open menu closes; the carried stack and the crafting grid

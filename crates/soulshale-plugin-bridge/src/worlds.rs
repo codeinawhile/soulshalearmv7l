@@ -330,8 +330,8 @@ impl WorldsGlobal for Services {
 
     fn weather(&self, _caller: &Caller<'_>, world: WorldHandle) -> Result<WeatherInfo> {
         let global = global(self)?;
-        current(&*global, world)?;
-        let data = global.parts().world.level.weather().clone();
+        let id = current(&*global, world)?;
+        let data = global.parts().world.values(id).weather().clone();
         let kind = match (data.raining, data.thundering) {
             (true, true) => weather::THUNDER,
             (true, false) => weather::RAIN,
@@ -359,14 +359,15 @@ impl WorldsGlobal for Services {
             return Err(Error::invalid("unknown weather or negative duration"));
         }
         let global = global(self)?;
-        current(&*global, world)?;
-        Ok(set_weather(&*global, kind, duration_ticks)?)
+        let id = current(&*global, world)?;
+        Ok(set_weather(&*global, id, kind, duration_ticks)?)
     }
 
     fn game_rule(&self, _caller: &Caller<'_>, world: WorldHandle, rule: &str) -> Result<String> {
         let global = global(self)?;
-        current(&*global, world)?;
-        game_rule(&*global, rule).ok_or_else(|| Error::not_found(format!("no game rule {rule}")))
+        let id = current(&*global, world)?;
+        game_rule(&*global, id, rule)
+            .ok_or_else(|| Error::not_found(format!("no game rule {rule}")))
     }
 
     fn set_game_rule(
@@ -377,8 +378,8 @@ impl WorldsGlobal for Services {
         value: &str,
     ) -> Result<()> {
         let global = global(self)?;
-        current(&*global, world)?;
-        Ok(set_game_rule(&*global, &self.live()?, rule, value)?)
+        let id = current(&*global, world)?;
+        Ok(set_game_rule(&*global, &self.live()?, id, rule, value)?)
     }
 
     fn view_distance(&self, _caller: &Caller<'_>, world: WorldHandle) -> Result<i32> {
@@ -690,11 +691,10 @@ impl WorldsRead for PluginWorld<'_> {
         }
         if prop == world_prop::DIFFICULTY {
             return Ok(super::entity_gaps::int(i64::from(
-                self.1.parts().world.level.difficulty().id(),
+                self.0.level().values.difficulty().id(),
             )));
         }
-        if let Some(flag) =
-            super::world_props::weather_flag(&self.1.parts().world.level.weather(), prop)
+        if let Some(flag) = super::world_props::weather_flag(&self.0.level().values.weather(), prop)
         {
             return Ok(flag);
         }
@@ -722,7 +722,7 @@ impl WorldsRead for PluginWorld<'_> {
     }
 
     fn clock(&self, _world: WorldHandle, clock: Key) -> Result<ClockInfo> {
-        super::world_queries::clock(self.1, clock)
+        super::world_queries::clock(&self.0.level().values, clock)
     }
 }
 
@@ -982,7 +982,7 @@ impl WorldsWrite for PluginWorld<'_> {
     }
 
     fn set_clock(&mut self, _world: WorldHandle, clock: Key, info: &ClockInfo) -> Result<()> {
-        super::world_queries::set_clock(self.1, clock, info)
+        super::world_queries::set_clock(self.1, self.0.id(), clock, info)
     }
 
     fn structure_at(&mut self, _world: WorldHandle, pos: AbiPos, structure: &str) -> Result<bool> {
@@ -1038,12 +1038,9 @@ impl WorldsWrite for LevelView<'_> {
     }
 
     fn set_prop(&mut self, _world: WorldHandle, prop: u32, value: &Value) -> Result<()> {
-        match self.weather() {
-            Some(weather) if matches!(prop, world_prop::RAINING | world_prop::THUNDERING) => {
-                let mut data = weather
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                super::world_props::set_weather_flag(&mut data, prop, value)
+        match self.values() {
+            Some(values) if matches!(prop, world_prop::RAINING | world_prop::THUNDERING) => {
+                super::world_props::set_weather_flag(&mut values.weather(), prop, value)
             }
             _ => Err(Error::wrong_owner()),
         }
@@ -1063,7 +1060,7 @@ impl WorldsWrite for LevelView<'_> {
     }
 }
 
-// --- Time, weather and game rules (server-wide) -------------------------------------------
+// --- Time, weather and game rules of a world -----------------------------------------------
 
 /// The default clock of a world (`getDefaultClock`).
 fn world_clock(global: &dyn PluginFrame, world: u32) -> Option<usize> {
@@ -1077,15 +1074,13 @@ fn world_clock(global: &dyn PluginFrame, world: u32) -> Option<usize> {
 /// The total ticks of a world's default clock; 0 for a world whose dimension type has none
 /// (`Level.getDefaultClockTime`: the Nether, the End).
 pub(super) fn world_time(global: &dyn PluginFrame, world: u32) -> Option<i64> {
-    global
-        .parts()
-        .world
-        .dimensions
-        .name(WorldId(u16::try_from(world).ok()?))?;
+    let parts = global.parts();
+    let id = WorldId(u16::try_from(world).ok()?);
+    parts.world.dimensions.name(id)?;
     let Some(clock) = world_clock(global, world) else {
         return Some(0);
     };
-    Some(global.parts().world.level.clocks().total_ticks(clock))
+    Some(parts.world.values(id).clocks().total_ticks(clock))
 }
 
 /// `/time set` on a world's default clock.
@@ -1095,19 +1090,21 @@ pub(super) fn set_world_time(
     time: i64,
 ) -> std::result::Result<(), i32> {
     let clock = world_clock(global, world).ok_or(status::NOT_FOUND)?;
-    global
-        .parts()
+    let world = WorldId(u16::try_from(world).map_err(|_| status::NOT_FOUND)?);
+    let parts = global.parts();
+    parts
         .world
-        .level
+        .values(world)
         .clocks()
         .set_total_ticks(clock, time);
-    soulshale_command_exec::clock_changed(&global.parts(), clock);
+    soulshale_command_exec::clock_changed(&parts, world, clock);
     Ok(())
 }
 
 /// `/weather`.
 pub(super) fn set_weather(
     global: &dyn PluginFrame,
+    world: WorldId,
     kind: u32,
     duration: i32,
 ) -> std::result::Result<(), i32> {
@@ -1118,7 +1115,12 @@ pub(super) fn set_weather(
         weather::THUNDER => Weather::Thunder,
         _ => return Err(status::INVALID_ARGUMENT),
     };
-    soulshale_command_exec::set_weather(&global.parts(), kind, (duration >= 0).then_some(duration));
+    soulshale_command_exec::set_weather(
+        &global.parts(),
+        world,
+        kind,
+        (duration >= 0).then_some(duration),
+    );
     Ok(())
 }
 
@@ -1128,15 +1130,16 @@ fn rule(name: &str) -> Option<Rule> {
 }
 
 /// `/gamerule <rule>`.
-pub(super) fn game_rule(global: &dyn PluginFrame, name: &str) -> Option<String> {
+pub(super) fn game_rule(global: &dyn PluginFrame, world: WorldId, name: &str) -> Option<String> {
     let rule = rule(name)?;
-    Some(rule.serialize(global.parts().world.level.rules().get(rule)))
+    Some(rule.serialize(global.parts().world.values(world).rules.get(rule)))
 }
 
 /// `/gamerule <rule> <value>`.
 pub(super) fn set_game_rule(
     global: &dyn PluginFrame,
     frame: &std::sync::Arc<dyn crate::PluginFrame>,
+    world: WorldId,
     name: &str,
     value: &str,
 ) -> std::result::Result<(), i32> {
@@ -1153,8 +1156,8 @@ pub(super) fn set_game_rule(
             .filter(|v| (min..=max).contains(v))
             .ok_or(status::INVALID_ARGUMENT)?,
     };
-    global.parts().world.level.rules_mut().set(rule, value);
-    soulshale_command_exec::on_game_rule_changed(&global.parts(), &**frame, rule, value);
+    global.parts().world.values(world).rules.set(rule, value);
+    soulshale_command_exec::on_game_rule_changed(&global.parts(), &**frame, world, rule, value);
     Ok(())
 }
 

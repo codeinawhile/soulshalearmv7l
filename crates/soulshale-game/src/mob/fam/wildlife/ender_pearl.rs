@@ -644,7 +644,7 @@ mod tests {
     /// How many of 200 pearls landing for an owner elsewhere leave an endermite with
     /// `spawn_mobs` at `spawn_mobs`.
     fn endermites(spawn_mobs: bool) -> usize {
-        let mut rules = crate::survival::GameRules::default();
+        let rules = crate::survival::GameRules::default();
         rules.set(Rule::SPAWN_MOBS, i32::from(spawn_mobs));
         // The environment borrows its rules for any lifetime.
         let rules: &'static crate::survival::GameRules = Box::leak(Box::new(rules));

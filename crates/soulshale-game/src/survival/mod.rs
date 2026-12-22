@@ -8,9 +8,9 @@
 //! [`PlayerData`]: crate::state::PlayerData
 
 pub(crate) use crate::contact_blocks as blocks;
-pub(crate) mod clock;
 pub(crate) mod combat;
 pub(crate) use crate::state::damage;
+pub(crate) use crate::state::survival::clock;
 pub(crate) mod food;
 pub(crate) use crate::contact_inside as inside;
 pub(crate) mod player;

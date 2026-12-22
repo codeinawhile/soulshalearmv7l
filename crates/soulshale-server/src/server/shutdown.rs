@@ -122,7 +122,7 @@ impl Server {
         }
         // The running session ends once no world records into it any more.
         self.global.diagnostics.session.stop();
-        self.global.systems.game.save(&self.global.world.level.data);
+        self.global.systems.game.save(&self.global.world.level);
         self.global.world.level.save();
         self.global.world.level.writer().flush();
         // A full disk: the kept records are retried every second for a while; what is still

@@ -9856,7 +9856,7 @@ struct SoulBellState {
 
 /**
  * One 16×16×16 section of a `ChunkData`: block states as a palette with 4096
- * indices, and the 64 biomes.
+ * indices, and the biomes.
  */
 struct SoulChunkSection {
     /**
@@ -9885,7 +9885,10 @@ struct SoulChunkSection {
     /**
      * 64 numeric biome ids (the order of `data.registry_entries` for
      * `minecraft:worldgen/biome`) at `(y * 4 + z) * 4 + x` in quart coordinates; empty
-     * to skip them. In writes an entry of `u32::MAX` keeps the biome that is there.
+     * to skip them. In writes an entry of `u32::MAX` keeps the biome that is there. A
+     * read gives a cell the biome of its first block, a write sets all 64 blocks of it.
+     * Since 1.5 also 4096 entries, the biome of each block at `(y * 16 + z) * 16 + x`
+     * like `indices`; the length tells which.
      */
     SoulItemsMut_u32 biomes;
 };
@@ -13826,7 +13829,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 24
+#define SOUL_ENTITIES_MINOR 25
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -14095,6 +14098,15 @@ struct SoulEntities {
      * UUID stays, its network id changes.
      */
     SoulStatus (*move_now)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
+    /**
+     * Since 1.25. Loads binary NBT (an uncompressed compound with an empty name) as the
+     * entity's whole data (`Entity.load`: what it leaves out gets its default), where
+     * `merge_nbt_bytes` keeps it. The entity keeps its UUID, its world and what it rides
+     * or carries, whatever the compound says; contents it replaces are gone, not dropped.
+     * Not players. `status::INVALID_ARGUMENT` for the `id` of another type, nothing
+     * changes then.
+     */
+    SoulStatus (*load_nbt_bytes)(SoulContext *ctx, SoulUuid entity, SoulBytes nbt);
 };
 
 /**
@@ -14254,8 +14266,8 @@ struct SoulWorlds {
      */
     SoulStatus (*set_time)(SoulPluginId plugin, SoulWorldHandle world, int64_t time);
     /**
-     * The weather. The weather is the server's (Vanilla keeps one for all dimensions), so
-     * every world reports the same.
+     * The weather: the world's own, or that of the main world while all worlds share it
+     * (`worlds.separate-values`).
      */
     SoulStatus (*weather)(SoulPluginId plugin, SoulWorldHandle world, SoulWeatherInfo *out);
     /**
@@ -14534,7 +14546,7 @@ struct SoulWorlds {
 /* Tier: common. */
 #define SOUL_BLOCKS_NAME "soulshale.blocks"
 #define SOUL_BLOCKS_MAJOR 1
-#define SOUL_BLOCKS_MINOR 14
+#define SOUL_BLOCKS_MINOR 15
 struct SoulBlocks {
     uint32_t size;
     uint16_t major;
@@ -14765,7 +14777,7 @@ struct SoulBlocks {
 /* Tier: common. */
 #define SOUL_CHUNKS_NAME "soulshale.chunks"
 #define SOUL_CHUNKS_MAJOR 1
-#define SOUL_CHUNKS_MINOR 4
+#define SOUL_CHUNKS_MINOR 5
 struct SoulChunks {
     uint32_t size;
     uint16_t major;
@@ -18467,6 +18479,7 @@ struct SoulTranslations {
 #define SOUL_SET_MODE_NO_PHYSICS 1u
 #define SOUL_SET_MODE_SKIP_BLOCK_ENTITY_DROPS 256u
 #define SOUL_SET_MODE_LOAD_EDGE_CHUNKS 512u
+#define SOUL_SET_MODE_VANILLA_FLAGS 1024u
 
 /**
  * Limits of block boxes.
@@ -18558,6 +18571,7 @@ struct SoulTranslations {
  */
 #define SOUL_BATCH_FLAG_LOAD 1u
 #define SOUL_BATCH_FLAG_UPDATE 2u
+#define SOUL_BATCH_FLAG_REPLACE_BLOCK_ENTITIES 4u
 
 /**
  * Since 1.4. Limits of the chunks interface.

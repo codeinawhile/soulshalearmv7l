@@ -158,7 +158,9 @@ pub(super) fn update_state(
     pos: BlockPos,
     spec: &soulshale_abi::blocks::BlockUpdate,
 ) -> Result<bool> {
-    if spec.size < soulshale_abi::size_of::<soulshale_abi::blocks::BlockUpdate>() || spec.force > 1
+    if spec.size < soulshale_abi::size_of::<soulshale_abi::blocks::BlockUpdate>()
+        || spec.force > 1
+        || spec.mode & soulshale_abi::blocks::set_mode::VANILLA_FLAGS != 0
     {
         return Err(Error::invalid("invalid block update"));
     }

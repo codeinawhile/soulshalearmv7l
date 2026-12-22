@@ -18,9 +18,9 @@ use soulshale_chunk::HeightmapKind;
 use soulshale_data::block::BlockState;
 use soulshale_game::block::Climate;
 use soulshale_game::entities::Entities;
-use soulshale_game::level::Level;
+use soulshale_game::level::{Level, WorldValues};
 use soulshale_game::survival::{
-    self, BlockAccess, Difficulty, Effect, Env, GameRules, LevelWeather, Rule, WeatherPacket,
+    self, BlockAccess, Difficulty, Effect, Env, LevelWeather, Rule, WeatherPacket,
 };
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::compress::Codec;
@@ -46,7 +46,8 @@ mod player_ticks;
 pub use deliver::*;
 pub(crate) use player_ticks::PortalRequests;
 pub(crate) use soulshale_command_exec::world_sync::{
-    broadcast_time, change_difficulty, clock_update, full_time_sync, thunder_bits, weather_code,
+    self, broadcast_time, change_difficulty, clock_update, full_time_sync, thunder_bits,
+    weather_code,
 };
 
 /// Block access of a world's loaded chunks.
@@ -73,6 +74,10 @@ pub(crate) struct WorldSurvival {
     pub(crate) weather: LevelWeather,
     /// `canHaveWeather` ([`crate::dimensions::Dimensions::can_have_weather`]).
     can_have_weather: bool,
+    /// Its ticks move the weather timers: in a world with its own weather or of the default
+    /// world (Vanilla). Extra worlds that share it only follow, so it does not run faster with
+    /// each of them.
+    moves_weather: bool,
     /// The overworld advances the game time.
     ticks_time: bool,
     /// The game time this world's tick runs on, while it ticks after the overworld advanced it
@@ -322,9 +327,9 @@ impl WorldSurvival {
     /// The levels at full rain and thunder of the shared weather (`setRainLevel`,
     /// `setThunderLevel`), as the parity harness starts a scenario.
     #[cfg(feature = "test-support")]
-    pub(crate) fn set_full_weather(&mut self, level: &LevelState) {
+    pub(crate) fn set_full_weather(&mut self, values: &WorldValues) {
         if self.can_have_weather {
-            let w = LevelWeather::prepare(&level.weather());
+            let w = LevelWeather::prepare(&values.weather());
             self.weather = LevelWeather {
                 o_rain_level: w.rain_level,
                 o_thunder_level: w.thunder_level,
@@ -335,8 +340,8 @@ impl WorldSurvival {
 
     pub(crate) fn new(
         dimension: &str,
-        can_have_weather: bool,
-        level: &LevelState,
+        (can_have_weather, moves_weather): (bool, bool),
+        values: &WorldValues,
         (min_y, _height): (i32, u32),
         logical_height: i32,
         tracker: Box<dyn soulshale_world::tracking::EntityTracker>,
@@ -345,11 +350,12 @@ impl WorldSurvival {
         let overworld = dimension == names::dimension::OVERWORLD;
         WorldSurvival {
             weather: if can_have_weather {
-                LevelWeather::prepare(&level.weather())
+                LevelWeather::prepare(&values.weather())
             } else {
                 LevelWeather::default()
             },
             can_have_weather,
+            moves_weather,
             ticks_time: overworld,
             dimension: dimension.to_owned(),
             tick_time: None,
@@ -388,17 +394,18 @@ impl WorldSurvival {
     }
 
     /// `advanceWeatherCycle` and `tickTime`, at the start of the world tick when it runs.
-    /// Every world that can have weather advances the server's shared timers with its own
-    /// level random (in Vanilla's level order when the dimensions tick one after another).
+    /// Every world that can have weather advances its timers with its own level random; those
+    /// of the default world share theirs in Vanilla (and advance them in its level order when
+    /// the dimensions tick one after another).
     pub(crate) fn tick_level(
         &mut self,
         world: &mut soulshale_game::level::Level,
         global: &Global,
         dimension: &str,
     ) {
+        let values = Arc::clone(&world.values);
         let (entities, _, random) = world.entity_parts();
-        let level = &global.world.level;
-        let advance = level.rules().bool(Rule::ADVANCE_WEATHER);
+        let advance = self.moves_weather && values.rules.bool(Rule::ADVANCE_WEATHER);
         self.weather_out.clear();
         if self.can_have_weather {
             if advance
@@ -407,12 +414,12 @@ impl WorldSurvival {
                     .plugins
                     .wants(soulshale_abi::events::event::WEATHER_CHANGE)
             {
-                weather_change_event(global, dimension, random);
-                let mut data = level.weather();
+                weather_change_event(global, &values, dimension, random);
+                let mut data = values.weather();
                 self.weather
                     .advance(Some(&mut data), false, random, &mut self.weather_out);
             } else {
-                let mut data = level.weather();
+                let mut data = values.weather();
                 self.weather
                     .advance(Some(&mut data), advance, random, &mut self.weather_out);
             }
@@ -441,11 +448,19 @@ impl WorldSurvival {
                         p.connection.sink.send_shared(&shared);
                     }
                 }
-                WeatherPacket::All(event) => global.roster.players.broadcast_weather(&event),
+                WeatherPacket::All(event) => {
+                    let world = global.world.dimensions.world(dimension).unwrap_or_default();
+                    global.roster.players.broadcast_weather(
+                        &event,
+                        world_sync::sharing(&global.world, world, WorldValues::same_weather),
+                    );
+                }
             }
         }
         if self.ticks_time {
-            level
+            global
+                .world
+                .level
                 .game_time
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -460,7 +475,7 @@ impl WorldSurvival {
         seeds: &'a soulshale_game::seeds::Seeds,
         random: &'a mut LegacyRandom,
         level: &'a LevelState,
-        rules: &'a GameRules,
+        values: &'a WorldValues,
         blocks: &'a dyn BlockAccess,
         raining_at: &'a dyn Fn(BlockPos) -> bool,
         dimension: &'a str,
@@ -476,8 +491,8 @@ impl WorldSurvival {
             seeds,
             facts: &level.block_facts,
             blocks,
-            rules,
-            difficulty: level.difficulty(),
+            rules: &values.rules,
+            difficulty: values.difficulty(),
             game_time: self.tick_time.unwrap_or_else(|| level.game_time()),
             min_y: self.min_y,
             logical_height: self.logical_height,
@@ -523,7 +538,7 @@ impl WorldSurvival {
             return;
         }
         let level = &global.world.level;
-        let rules = level.rules().clone();
+        let values = std::sync::Arc::clone(&world.values);
         let mut random = world.lend_random();
         // The entities are lent to the moves: the plugins' damage events (fall damage) see
         // the world.
@@ -554,7 +569,7 @@ impl WorldSurvival {
                     &world.seeds,
                     &mut random,
                     level,
-                    &rules,
+                    &values,
                     &blocks,
                     &raining,
                     dimension,
@@ -689,7 +704,7 @@ impl WorldSurvival {
         ) -> R,
     ) -> R {
         let state = &global.world.level;
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&level.values);
         // The level random, as in the world's tick (`level.random` of Vanilla).
         let mut random = level.lend_random();
         // The level's context and effect list, kept with their capacity between uses.
@@ -731,7 +746,7 @@ impl WorldSurvival {
                 types: &state.damage_types,
                 facts: &state.block_facts,
                 blocks: &blocks,
-                rules: &rules,
+                rules: &values.rules,
                 // The level's own (the server's, kept in sync every tick).
                 difficulty: level.settings.difficulty,
                 // The level's time, not the shared one another world may be advancing.
@@ -758,7 +773,7 @@ impl WorldSurvival {
             match action {
                 // The entities an explosion hurts take the damage in the world's next tick.
                 WorldAction::Explode(_) | WorldAction::ExplodeWith { .. } => {
-                    action.explode(level, &rules);
+                    action.explode(level, &values.rules);
                 }
                 WorldAction::Level(action) => action.apply(level),
                 WorldAction::ConvertTeam { from, to, leave } => {
@@ -837,7 +852,7 @@ impl WorldSurvival {
         let mut hurt = hurt(uuid);
         let mut random = world.lend_random();
         let level = &global.world.level;
-        let rules = level.rules().clone();
+        let values = std::sync::Arc::clone(&world.values);
         let mut out = Vec::new();
         let raining = |_| false;
         let mut no_gateway = |_| false;
@@ -868,8 +883,8 @@ impl WorldSurvival {
                 types: &level.damage_types,
                 facts: &level.block_facts,
                 blocks: &blocks,
-                rules: &rules,
-                difficulty: level.difficulty(),
+                rules: &values.rules,
+                difficulty: values.difficulty(),
                 // The entities' level time, not the shared one another world may be advancing.
                 game_time: entities.game_time,
                 min_y: 0,
@@ -992,7 +1007,7 @@ fn send_departed(
 
 /// The clock packet for a player in `world`, with its own time if it has one.
 pub(crate) fn time_for(global: &Global, uuid: u128, world: crate::world::WorldId) -> SetTime {
-    let packet = full_time_sync(&global.world.level);
+    let packet = full_time_sync(&global.world, world);
     match global
         .roster
         .players
@@ -1037,9 +1052,14 @@ pub(crate) fn own_weather_packets(downfall: bool) -> Vec<GameEvent> {
 /// The weather timers of `advanceWeatherCycle` with `WEATHER_CHANGE` (Bukkit's
 /// `WeatherChangeEvent` and `ThunderChangeEvent`): when the rain or thunder flips, plugins
 /// may cancel it and the old weather stays. The timers are not locked while handlers run.
-fn weather_change_event(global: &Global, dimension: &str, random: &mut LegacyRandom) {
+fn weather_change_event(
+    global: &Global,
+    values: &WorldValues,
+    dimension: &str,
+    random: &mut LegacyRandom,
+) {
     let (old, new) = {
-        let mut data = global.world.level.weather();
+        let mut data = values.weather();
         let old = (data.raining, data.thundering);
         data.advance(random);
         (old, (data.raining, data.thundering))
@@ -1056,7 +1076,7 @@ fn weather_change_event(global: &Global, dimension: &str, random: &mut LegacyRan
     };
     crate::plugins::hooks(global, dimension).event(&mut ev);
     if ev.cancelled {
-        let mut data = global.world.level.weather();
+        let mut data = values.weather();
         data.raining = old.0;
         data.thundering = old.1;
     }

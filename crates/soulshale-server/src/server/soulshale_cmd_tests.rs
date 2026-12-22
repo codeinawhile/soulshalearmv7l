@@ -400,7 +400,7 @@ fn run_silent(world: &mut ServerWorld, global: &Global, line: &str, prepare: boo
         world: crate::world::WorldId(0),
         others: soulshale_command_exec::OtherLevels::none(),
     };
-    let mut engine = soulshale_command_exec::functions::new_engine(&parts);
+    let mut engine = soulshale_command_exec::functions::new_engine(&parts, env.world);
     let line = Line {
         parsed: Arc::new(parsed),
         signed: None,

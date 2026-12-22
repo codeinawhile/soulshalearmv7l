@@ -100,7 +100,7 @@ impl<'a> crate::Hooks<'a> {
             stacks: &plugin.item_stacks,
             spawn: state.level.spawn_reader(),
             own_spawn: None,
-            weather: state.level.weather_cell(),
+            values: world.map_or_else(|| state.level.values(), |w| state.values(w)),
             slot: crate::world_slots::SlotRef::Found(
                 world.and_then(|w| plugin.worlds.get(w, generation)),
             ),
