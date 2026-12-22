@@ -186,6 +186,12 @@ struct Entity {
     tame: u8,
     owner: Option<u128>,
     collar: Option<u8>,
+    /// Object data of the Java spawn packet (the owner of a fishing bobber).
+    data: i32,
+    /// The entity a fishing bobber hooked, id + 1 (0: none).
+    hooked: i32,
+    /// `FLAGS_TWO` bits an entity event set for a while.
+    event_flags: i64,
 }
 
 /// The player's world on the Java side, after the Java `login`.
@@ -422,6 +428,8 @@ pub(crate) struct Session {
     /// The client swung its arm (`animate` or a missed swing) since the last tick.
     swing_pending: bool,
     combat: combat::Combat,
+    /// When the flags entity events set change next: the Java entity and its new flags.
+    event_flags: Vec<(Instant, i32, i64)>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
     /// swing is no punch (the Java server swings for those itself).
     interacted: bool,
@@ -546,6 +554,7 @@ impl Session {
             taking_book: false,
             swing_pending: false,
             combat: combat::Combat::new(attack_indicator),
+            event_flags: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
@@ -770,6 +779,7 @@ impl Session {
         }
         self.resync_inventory(now);
         self.flush_book(now);
+        self.expire_event_flags(now);
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;

@@ -42,6 +42,11 @@ version shows its section.
 
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
+- Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear
+  more of what Java players do: ravagers stunned and roaring, the warden's sonic boom and
+  tendrils, primed TNT minecarts, guardian beams, spear charge hits, ocelots that start to
+  trust, dolphins that show the way and mobs that drown. A fishing rod pulls a hooked Bedrock
+  player, and a ravager's roar pushes them away.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this

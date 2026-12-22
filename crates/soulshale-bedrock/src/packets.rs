@@ -231,17 +231,24 @@ pub mod actor_event {
     pub const TAME_SUCCEEDED: u8 = 7;
     pub const SHAKE_WETNESS: u8 = 8;
     pub const EAT_GRASS: u8 = 10;
+    pub const FLOWER_OFFER: u8 = 19;
+    pub const FLOWER_WITHDRAW: u8 = 20;
     pub const LOVE_PARTICLES: u8 = 21;
     pub const VILLAGER_ANGRY: u8 = 22;
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
     pub const FIREWORK_EXPLODE: u8 = 25;
+    pub const GUARDIAN_ATTACK: u8 = 28;
+    /// Data: the fuse in ticks.
+    pub const PRIME_TNT_MINECART: u8 = 31;
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const START_ATTACKING: u8 = 4;
     pub const STOP_ATTACKING: u8 = 5;
     pub const USE_ITEM: u8 = 9;
     pub const ELDER_GUARDIAN_CURSE: u8 = 35;
+    pub const VIBRATION_DETECTED: u8 = 77;
     pub const SHAKE_WETNESS_STOP: u8 = 79;
+    pub const KINETIC_DAMAGE_DEALT: u8 = 80;
 }
 
 /// `animate` actions.
@@ -351,6 +358,9 @@ pub mod meta {
     pub const FLAG_CHESTED: u32 = 36;
     pub const FLAG_SHAKING: u32 = 40;
     pub const FLAG_DAMAGE_NEARBY_MOBS: u32 = 56;
+    pub const FLAG2_STUNNED: u32 = 82 - 64;
+    pub const FLAG2_ROARING: u32 = 83 - 64;
+    pub const FLAG2_SONIC_BOOM: u32 = 106 - 64;
     pub const FLAG2_CRAWLING: u32 = 114 - 64;
     pub const SEAT_OFFSET: u32 = 56;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
