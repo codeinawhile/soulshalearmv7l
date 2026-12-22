@@ -14,6 +14,8 @@ use soulshale_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
 use soulshale_protocol::packets::play::serverbound::Hand;
 use soulshale_world::entity::EntityId;
 
+use crate::hook_events::Shot;
+use crate::inventory::PlayerInventory;
 use crate::item::{self, ItemStack};
 use crate::output::play_sound;
 use crate::state::Entities;
@@ -1304,6 +1306,27 @@ fn food_event(
     })
 }
 
+/// The ammunition of a cancelled shot goes back to its slot, or where there is room if a plugin
+/// put something else there meanwhile.
+fn give_back(
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    player: EntityId,
+    slot: Option<usize>,
+    mut stack: ItemStack,
+) {
+    let Some(p) = ents.player_mut(player) else {
+        return;
+    };
+    let slot = slot.filter(|&i| {
+        let now = p.inventory.get(i);
+        now.is_empty() || PlayerInventory::has_remaining_space(now, &stack)
+    });
+    if !p.inventory.add(slot, &mut stack, false) {
+        super::items::drop_from_player(ents, env, player, stack, false);
+    }
+}
+
 /// `BowItem.releaseUsing`.
 fn shoot_bow(
     ents: &mut Entities,
@@ -1385,6 +1408,14 @@ fn shoot_bow(
     if free {
         crate::crossbow::set_intangible(&mut drawn);
     }
+    // `useAmmo` takes the ammunition before the shot: handlers of its events see what is left.
+    if !free
+        && let Some(i) = arrow_slot
+        && let Some(p) = ents.player_mut(player)
+        && let Some(s) = p.inventory.get_mut(i)
+    {
+        s.shrink(ammo_count);
+    }
     let shot = crate::mob::projectile::shoot_arrow(
         env.seeds,
         env.data,
@@ -1399,10 +1430,14 @@ fn shoot_bow(
         &drawn,
         power >= 1.0,
         pickup,
+        None,
     );
-    if shot.is_none() {
+    if shot == Shot::Cancelled {
         // Bukkit's `EntityShootBowEvent` cancelled: nothing is used up; the client sees its
         // inventory again.
+        if !free {
+            give_back(ents, env, player, arrow_slot, drawn);
+        }
         if let Some(p) = ents.player_mut(player) {
             let sink = std::sync::Arc::clone(&p.connection.sink);
             p.inventory.broadcast_full_state(sink.as_ref());
@@ -1411,7 +1446,7 @@ fn shoot_bow(
     }
     // `ProjectileWeaponItem.shoot`: the bow's `hurtAndBreak(1, player, hand)` comes before
     // the sound.
-    if !creative {
+    if !creative && shot != Shot::Removed {
         let i = hand_index(ents, player, u.hand);
         let hooks = (env.hooks, env.hook_world);
         if hurt_held(env.data, ents, env.random, hooks, player, i, 1) {
@@ -1436,13 +1471,6 @@ fn shoot_bow(
             crate::stats::Stat::of(crate::stats::StatType::Used, stack.item),
             1,
         );
-    }
-    if !free
-        && let Some(i) = arrow_slot
-        && let Some(p) = ents.player_mut(player)
-        && let Some(s) = p.inventory.get_mut(i)
-    {
-        s.shrink(ammo_count);
     }
 }
 

@@ -974,13 +974,8 @@ fn summon_with_data(
     full.insert("UUID", Tag::uuid(uuid));
     // [`summon_for`] makes the passengers.
     full.remove("Passengers");
-    // A projectile's or decoration's own random starts from the seed its constructor took.
-    let seed = fresh_seed.filter(|_| {
-        soulshale_game::mob::is_arrow_kind(kind)
-            || soulshale_game::mob::is_missile_kind(kind)
-            || soulshale_game::decoration::is_decor_kind(kind)
-    });
-    if !env.level.load_entity_seeded(full, seed) {
+    // The entity's own random starts from the seed its constructor took.
+    if !env.level.load_entity_seeded(full, fresh_seed) {
         return Err(failed());
     }
     let entities = &mut env.level.entities;

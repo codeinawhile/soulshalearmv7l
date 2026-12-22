@@ -1,4 +1,4 @@
-abi 1.48
+abi 1.49
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -1654,12 +1654,13 @@ struct LecternEvent size=64 align=8
   book: ItemStack @48
   page: i32 @56
   new_page: i32 @60
-struct VehicleDamageEvent size=64 align=8
+struct VehicleDamageEvent size=80 align=8
   header: EventHeader @0
   vehicle: Uuid @16
   attacker: Uuid @32
   damage_type: Key @48
   damage: f64 @56
+  direct: Uuid @64
 struct VehicleMoveEvent size=112 align=8
   header: EventHeader @0
   vehicle: Uuid @16

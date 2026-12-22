@@ -899,7 +899,7 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
         let id = crate::mob::spawn(h.ents, h.level.network_ids(), uuid, at, rot, new);
         let parent = h.ents.store.get(h.target).map_or(0, |e| e.uuid());
         if !h.spawned(id, crate::hooks::codes::spawn_reason::REINFORCEMENT, parent) {
-            break;
+            return;
         }
         super::spawn_extras(
             h.ents,
@@ -914,8 +914,10 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
             z.caller_charge = true;
             z.refresh_reinforcement();
         }
-        break;
+        return;
     }
+    // No place was free: the created zombie took its entity id all the same.
+    let _ = h.level.network_ids().next();
 }
 
 /// `SpawnPlacements.isSpawnPositionOk` of a zombie kind (in water for drowned).

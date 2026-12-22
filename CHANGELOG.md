@@ -68,6 +68,12 @@ version shows its section.
 - `ShootBowEvent.consumable` of a player's bow is the one arrow that is shot, not the whole stack.
 - `VehicleDamageEvent.damage` has the damage of the hit also when the vehicle breaks
   (`VEHICLE_DESTROY`); it was 0 (`soulshale.events` 1.48).
+- Plugins can read, change and replace the projectile of a bow or crossbow while it is shot: it is
+  there during `ShootBowEvent`, what they write flies, and another entity's UUID in
+  `ShootBowEvent.projectile` takes its place (`soulshale.events` 1.49). A projectile removed there,
+  or whose launch is cancelled, ends a crossbow's volley and costs the weapon no durability.
+- `VehicleDamageEvent.direct` names the entity that hit a boat or minecart: the arrow of a shot,
+  while `attacker` stays the shooter (`soulshale.events` 1.49).
 - Plugins can read and write the biome of every block of a section, replace the data of block
   entities and entities instead of merging into it, and set blocks with Vanilla's own update flags
   (plugin ABI `soulshale.chunks` 1.5, `soulshale.blocks` 1.15, `soulshale.entities` 1.25).
@@ -143,6 +149,10 @@ version shows its section.
   and stopping the server ends the search and keeps what it found so far.
 - Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
   counted as having loaded it without ever getting it.
+- Picking up an item into an empty main hand resets the attack strength in the same tick, as in
+  Vanilla: the next hit did slightly too little damage before.
+- A mob that leaves the world while it moves (a silverfish going into stone, a bee entering its
+  hive) still pushes the mobs around it in that tick, as in Vanilla.
 - Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
   loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
   source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.
