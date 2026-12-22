@@ -3,7 +3,7 @@
 //! ```text
 //! loadbot --host <host> --port <port> [--address <host>] [--join-rate <per s>] [--join-concurrency <n>]
 //!         [--source-ips <n>] [--radius <blocks>] [--chat-interval <s>] [--chat-mix] [--view-distance <chunks>]
-//!         [--prefix <name>] [--seed <n>] [--movement <spec>] [--check]
+//!         [--prefix <name>] [--seed <n>] [--movement <spec>] [--check] [--first-join <s>]
 //! ```
 //!
 //! Movement (`--movement`, see [`Movement::parse`]): `random` walks at walking speed within
@@ -33,7 +33,9 @@
 //! walk, creative flight (21.6 blocks per second), a glide or a zigzag at boat speed (by its
 //! index). Flight cruises at y = 300, above all overworld
 //! terrain, with `on_ground` false: the server needs `allow-flight=true`. `--check` only
-//! validates the arguments.
+//! validates the arguments. `--first-join <s>` starts no load: one player tries to join a server
+//! that is just starting until it is in the world, for at most `<s>` seconds (see
+//! [`bot::first_join`]).
 //!
 //! Cheat modes (`cheat:<kind>`, for testing anti-cheat plugins) start where the bot stands:
 //! `cheat:fly` rises 0.4 blocks per tick for 10 blocks and hovers there with `on_ground` false
@@ -549,7 +551,17 @@ fn process_cpu_ticks() -> u64 {
     field(11) + field(12)
 }
 
-fn parse_args() -> Result<(Config, bool), String> {
+/// What the command line asks for.
+enum Mode {
+    /// Load bots, controlled on stdin.
+    Bots,
+    /// `--check`: only read the arguments.
+    Check,
+    /// `--first-join`: join a starting server once, for at most this long.
+    FirstJoin(Duration),
+}
+
+fn parse_args() -> Result<(Config, Mode), String> {
     let mut config = Config {
         host: "127.0.0.1".into(),
         port: 25565,
@@ -566,7 +578,7 @@ fn parse_args() -> Result<(Config, bool), String> {
         movement: Movement::Random,
         log_chat: false,
     };
-    let mut check = false;
+    let mut mode = Mode::Bots;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -589,7 +601,11 @@ fn parse_args() -> Result<(Config, bool), String> {
             "--movement" => config.movement = Movement::parse(value()?)?,
             "--log-chat" => config.log_chat = true,
             "--chat-mix" => config.chat_mix = true,
-            "--check" => check = true,
+            "--check" => mode = Mode::Check,
+            "--first-join" => {
+                let limit = value()?.parse().map_err(|e| bad(&e))?;
+                mode = Mode::FirstJoin(Duration::from_secs(limit));
+            }
             other => return Err(format!("unknown argument {other:?}")),
         }
     }
@@ -599,13 +615,13 @@ fn parse_args() -> Result<(Config, bool), String> {
                     --join-concurrency positive"
             .into());
     }
-    Ok((config, check))
+    Ok((config, mode))
 }
 
 fn main() {
-    let config = match parse_args() {
-        Ok((_, true)) => return,
-        Ok((c, false)) => Arc::new(c),
+    let (config, mode) = match parse_args() {
+        Ok((_, Mode::Check)) => return,
+        Ok((c, mode)) => (Arc::new(c), mode),
         Err(e) => {
             eprintln!("loadbot: {e}");
             std::process::exit(2);
@@ -621,6 +637,12 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Mode::FirstJoin(limit) = mode {
+        // The caller starts the server once this line is there.
+        println!("trying");
+        println!("{}", runtime.block_on(bot::first_join::run(&config, limit)));
+        return;
+    }
     let metrics = Arc::new(Metrics::default());
     let (target_tx, target_rx) = watch::channel(0u64);
     let (movement_tx, movement_rx) = watch::channel(config.movement);

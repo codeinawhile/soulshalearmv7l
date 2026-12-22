@@ -33,6 +33,7 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use crate::{Cheat, ChunkMap, Config, Metrics, Movement};
 
+pub mod first_join;
 mod io;
 mod pattern;
 mod play;
@@ -158,6 +159,15 @@ pub async fn run(
     bot.metrics.error(reason);
 }
 
+/// Connects to the loopback address `host` from the local address `127.0.0.(2 + k)`.
+async fn connect_from(host: std::net::Ipv4Addr, port: u16, k: u64) -> std::io::Result<TcpStream> {
+    let k = u32::try_from(k).unwrap_or(0) + 2;
+    let source = std::net::Ipv4Addr::from(0x7F00_0000 | k);
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    socket.bind((source, 0).into())?;
+    socket.connect((host, port).into()).await
+}
+
 struct Bot {
     index: u64,
     movement: watch::Receiver<Movement>,
@@ -270,13 +280,7 @@ impl Bot {
         let stream = match host.filter(|h| h.is_loopback() && config.source_ips > 0) {
             Some(host) => {
                 let n = u64::from(config.source_ips);
-                let k = u32::try_from(self.index % n).unwrap_or(0) + 2;
-                let source = std::net::Ipv4Addr::from(0x7F00_0000 | k);
-                let socket = tokio::net::TcpSocket::new_v4().map_err(|e| format!("socket: {e}"))?;
-                socket
-                    .bind((source, 0).into())
-                    .map_err(|e| format!("bind {source}: {e}"))?;
-                socket.connect((host, config.port).into()).await
+                connect_from(host, config.port, self.index % n).await
             }
             None => TcpStream::connect((config.host.as_str(), config.port)).await,
         };
