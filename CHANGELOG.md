@@ -29,7 +29,7 @@ version shows its section.
 
 ### Plugins
 
-- Bundles the WebAssembly plugin layer 0.1.2.
+- Bundles the Open Bukkit Layer 0.1.50 and the WebAssembly plugin layer 0.1.2.
 - Plugins read the plain address a player connected to again: Minecraft 26.4 clients append what
   the player typed when it leads to another address (`localhost?_o=127.0.0.1%3A25565`), and that
   no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
