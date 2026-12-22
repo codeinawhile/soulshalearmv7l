@@ -88,7 +88,7 @@ fn install(dir: &Path) -> bool {
     .unwrap();
     let source = dir.join("respawns.c");
     fs::write(&source, PLUGIN).unwrap();
-    std::process::Command::new("cc")
+    soulshale_platform::process::Command::new("cc")
         .args(["-shared", "-fPIC", "-I"])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../soulshale-abi/include"))
         .arg(format!("-DSOUL_TARGET=\"{}\"", loader::TARGET))
