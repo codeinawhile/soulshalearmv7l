@@ -295,6 +295,14 @@ pub(crate) struct WorldPlace<'a> {
     pub(crate) keep_without_generator: bool,
 }
 
+impl WorldPlace<'_> {
+    /// Records what plugins learn of the place of the world `id` when it is built.
+    fn record(&self, dims: &crate::dimensions::Dimensions, id: WorldId, dimension: &str) {
+        dims.set_dir(id, &self.dir);
+        dims.set_flat(id, self.world_gen.has_flat_generator(dimension));
+    }
+}
+
 /// The slots and shared parts every world is built from, kept for worlds that load later.
 pub(crate) struct WorldFactory {
     pub(crate) packs: Option<Arc<LoadedPacks>>,
@@ -387,11 +395,7 @@ impl WorldFactory {
         .with_crowd(CrowdSettings::new(&rules.crowd));
         let tracker = self.tracker.create(&tracker_settings);
         let info = crate::world_setup::world_info(packs, place.dir.clone(), dimension, kind, seed)?;
-        global.world.dimensions.set_dir(id, &place.dir);
-        global
-            .world
-            .dimensions
-            .set_flat(id, place.world_gen.has_flat_generator(dimension));
+        place.record(&global.world.dimensions, id, dimension);
         let (store, codec) = if let Some((pool, settings)) = &self.built_in_storage {
             RegionStoreProvider {
                 format: place.format,
