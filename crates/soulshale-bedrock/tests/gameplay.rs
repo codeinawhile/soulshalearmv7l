@@ -1,8 +1,8 @@
 //! A headless Bedrock client plays on an in-process server (flat test world): takes blocks from
 //! the creative palette, breaks and places blocks, moves items in the survival inventory and
 //! drops one, which comes back as an item entity; places a chest, opens it and stores items.
-//! Others watch a wolf in the rain, iron golems with a flower, the poses of wardens and an
-//! armadillo that rolls up.
+//! Others watch a wolf in the rain, iron golems with a flower, the poses of wardens, an
+//! armadillo that rolls up, mobs with their look and a lit sulfur cube.
 
 #![allow(
     clippy::unwrap_used,
