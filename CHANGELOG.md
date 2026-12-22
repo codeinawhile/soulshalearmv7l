@@ -47,6 +47,7 @@ version shows its section.
   tendrils, primed TNT minecarts, guardian beams, spear charge hits, ocelots that start to
   trust, dolphins that show the way and mobs that drown. A fishing rod pulls a hooked Bedrock
   player, and a ravager's roar pushes them away.
+- Bedrock: wardens emerge from the ground, sniff, roar and dig back in, as Java players see it.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this

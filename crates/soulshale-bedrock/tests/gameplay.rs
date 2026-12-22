@@ -1,7 +1,7 @@
 //! A headless Bedrock client plays on an in-process server (flat test world): takes blocks from
 //! the creative palette, breaks and places blocks, moves items in the survival inventory and
 //! drops one, which comes back as an item entity; places a chest, opens it and stores items.
-//! Others watch a wolf in the rain and iron golems with a flower.
+//! Others watch a wolf in the rain, iron golems with a flower and the poses of wardens.
 
 #![allow(
     clippy::unwrap_used,
@@ -434,6 +434,157 @@ fn an_iron_golem_offers_a_flower() {
                 break;
             }
         }
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// Logs a client in and brings it into the world; returns its eye position too.
+async fn join(addr: std::net::SocketAddr, xuid: &str, name: &str) -> (Client, [f32; 3]) {
+    let mut c = Client::connect_as(addr, xuid, name, Version::oldest())
+        .await
+        .expect("Bedrock login");
+    let start = c.recv(id::START_GAME).await.expect("start_game");
+    let (own_id, eye) = client::read_start_game(&start).unwrap();
+    c.send(id::REQUEST_CHUNK_RADIUS, &[8, 8]).await.unwrap();
+    until(&mut c, "spawn", id::PLAY_STATUS, |_| true).await;
+    c.send(
+        id::SET_LOCAL_PLAYER_AS_INITIALIZED,
+        &[u8::try_from(own_id).unwrap()],
+    )
+    .await
+    .unwrap();
+    (c, eye)
+}
+
+const ROARING: i64 = 1 << (83 - 64);
+const EMERGING: i64 = 1 << (103 - 64);
+const SNIFFING: i64 = 1 << (104 - 64);
+const DIGGING: i64 = 1 << (105 - 64);
+
+/// The unsigned `VarInt` at the start of `body`.
+fn varint(body: &[u8]) -> u64 {
+    let mut value = 0;
+    for (i, b) in body.iter().enumerate() {
+        value |= u64::from(b & 0x7f) << (7 * i);
+        if b & 0x80 == 0 {
+            break;
+        }
+    }
+    value
+}
+
+/// Waits until the warden pose flags of an entity are `pose` and returns its runtime id. The
+/// client plays the sounds of the poses itself, so none may arrive meanwhile. It stands still
+/// and sends its input like a real client: the server shows entities to players that move.
+async fn pose((c, eye): &mut (Client, [f32; 3]), what: &str, pose: i64) -> u64 {
+    let deadline = std::time::Instant::now() + 2 * TIMEOUT;
+    let mut input = tokio::time::interval(Duration::from_millis(50));
+    let mut tick = 0;
+    loop {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        let packet = tokio::select! {
+            biased;
+            _ = input.tick() => {
+                tick += 1;
+                let input = AuthInput {
+                    pitch: 0.0,
+                    yaw: 0.0,
+                    position: *eye,
+                    head_yaw: 0.0,
+                    move_vector: [0.0; 2],
+                    flags: 1 << input_flag::VERTICAL_COLLISION,
+                    tick,
+                    delta: [0.0; 3],
+                };
+                let input = client::auth_input(&input, Version::oldest());
+                c.send(id::PLAYER_AUTH_INPUT, &input).await.unwrap();
+                continue;
+            }
+            packet = c.next(TIMEOUT) => packet,
+        };
+        let (p, body) = packet.unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(p != id::DISCONNECT, "{what}: disconnected");
+        if p == id::PLAY_SOUND {
+            for sound in ["emerge", "sniff", "roar", "dig", "clicking"] {
+                let name = format!("mob.warden.{sound}");
+                let doubled = body.windows(name.len()).any(|w| w == name.as_bytes());
+                assert!(!doubled, "{what}: {name} is heard twice");
+            }
+        }
+        if p != id::SET_ACTOR_DATA {
+            continue;
+        }
+        // `FLAGS_TWO` (key 92) of type long (7, written twice): a zigzag VarInt.
+        let Some(at) = body.windows(3).position(|w| w == [92, 7, 7]) else {
+            continue;
+        };
+        let zigzag = varint(&body[at + 3..]);
+        let flags = (zigzag >> 1).cast_signed() ^ -(zigzag & 1).cast_signed();
+        if flags & (ROARING | EMERGING | SNIFFING | DIGGING) == pose {
+            return varint(&body);
+        }
+    }
+}
+
+/// A warden emerges, sniffs, roars and digs; a player who joins in the middle of a pose sees
+/// it and its end.
+#[test]
+fn a_warden_shows_its_poses() {
+    let dir = test_dir("warden", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000005", "Watcher").await;
+        handle.console("gamemode survival .Watcher".into());
+        handle.console("effect give .Watcher minecraft:resistance infinite 4".into());
+        handle.console(
+            "execute at .Watcher run summon minecraft:warden ~4 ~ ~ {Brain:{memories:{\
+             \"minecraft:is_emerging\":{value:{},ttl:134L},\
+             \"minecraft:dig_cooldown\":{value:{},ttl:12000L}}}}"
+                .into(),
+        );
+        pose(&mut c, "emerging", EMERGING).await;
+        // Time for another player to join before it ends.
+        handle.console("tick rate 5".into());
+        let late = async {
+            let mut late = join(bedrock_addr, "2535400000000006", "Late").await;
+            pose(&mut late, "emerging, seen late", EMERGING).await;
+            handle.console("tick rate 20".into());
+            pose(&mut late, "emerged, seen late", 0).await;
+        };
+        tokio::join!(pose(&mut c, "emerged", 0), late);
+        pose(&mut c, "sniffing", SNIFFING).await;
+        pose(&mut c, "sniffed", 0).await;
+        handle.console(
+            "execute as @e[type=minecraft:warden] run damage @s 1 minecraft:player_attack \
+             by .Watcher"
+                .into(),
+        );
+        pose(&mut c, "roaring", ROARING).await;
+        pose(&mut c, "roared", 0).await;
+        handle.console("kill @e[type=minecraft:warden]".into());
+        // Without a dig cooldown it digs at once and is gone afterwards.
+        handle.console("gamemode creative .Watcher".into());
+        handle.console(
+            "execute at .Watcher run summon minecraft:warden ~4 ~ ~ {Brain:{memories:{}}}".into(),
+        );
+        let warden = pose(&mut c, "digging", DIGGING).await;
+        // The unique id: the same number as a zigzag `VarInt`.
+        until(&mut c.0, "gone", id::REMOVE_ACTOR, |b| {
+            varint(b) == warden * 2
+        })
+        .await;
     });
 
     handle.stop();

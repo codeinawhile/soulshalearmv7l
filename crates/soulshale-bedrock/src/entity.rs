@@ -256,6 +256,18 @@ pub const POSE_CROUCHING: u8 = 5;
 /// `Pose.DYING`.
 pub const POSE_DYING: u8 = 7;
 
+/// `Pose.ROARING` of a warden.
+pub const POSE_ROARING: u8 = 11;
+
+/// `Pose.SNIFFING` of a warden.
+pub const POSE_SNIFFING: u8 = 12;
+
+/// `Pose.EMERGING` of a warden.
+pub const POSE_EMERGING: u8 = 13;
+
+/// `Pose.DIGGING` of a warden.
+pub const POSE_DIGGING: u8 = 14;
+
 /// Serializer ids (`EntityDataSerializers` registration order of 26.3) read here.
 mod serializer {
     pub const BYTE: i32 = 0;

@@ -568,11 +568,32 @@ impl Session {
         else {
             return;
         };
-        let pos = [s.x, s.y, s.z].map(|v| f32_of(f64::from(v) / 8.0));
+        let pos = [s.x, s.y, s.z].map(|v| f64::from(v) / 8.0);
+        if self.warden_animation_plays(name, pos) {
+            return;
+        }
         self.send(
             id::PLAY_SOUND,
-            &bp::play_sound(name, pos, s.volume, s.pitch, self.version),
+            &bp::play_sound(name, f3(pos), s.volume, s.pitch, self.version),
         );
+    }
+
+    /// Whether the Bedrock client plays a warden's sound at `pos` itself: the animations of
+    /// its poses and tendrils contain it.
+    fn warden_animation_plays(&self, sound: &str, pos: [f64; 3]) -> bool {
+        matches!(
+            sound,
+            "mob.warden.emerge"
+                | "mob.warden.dig"
+                | "mob.warden.sniff"
+                | "mob.warden.roar"
+                | "mob.warden.clicking"
+        ) && self.world.as_ref().is_some_and(|w| {
+            w.entities.values().any(|e| {
+                java_type_name(e.java_type) == "minecraft:warden"
+                    && e.pos.iter().zip(pos).all(|(a, b)| (a - b).abs() < 1.0)
+            })
+        })
     }
 
     // ---- Java -> Bedrock: entities ------------------------------------------------------

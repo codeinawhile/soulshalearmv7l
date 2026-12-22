@@ -360,6 +360,9 @@ pub mod meta {
     pub const FLAG_DAMAGE_NEARBY_MOBS: u32 = 56;
     pub const FLAG2_STUNNED: u32 = 82 - 64;
     pub const FLAG2_ROARING: u32 = 83 - 64;
+    pub const FLAG2_EMERGING: u32 = 103 - 64;
+    pub const FLAG2_SNIFFING: u32 = 104 - 64;
+    pub const FLAG2_DIGGING: u32 = 105 - 64;
     pub const FLAG2_SONIC_BOOM: u32 = 106 - 64;
     pub const FLAG2_CRAWLING: u32 = 114 - 64;
     pub const SEAT_OFFSET: u32 = 56;

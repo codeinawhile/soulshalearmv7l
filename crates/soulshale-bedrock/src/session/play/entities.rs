@@ -356,6 +356,18 @@ impl Session {
         if next.pose == entity::POSE_SWIMMING && next.flags & shared::SWIMMING == 0 {
             fl2 |= 1i64.wrapping_shl(meta::FLAG2_CRAWLING);
         }
+        let warden_flag = match next.pose {
+            entity::POSE_ROARING => Some(meta::FLAG2_ROARING),
+            entity::POSE_SNIFFING => Some(meta::FLAG2_SNIFFING),
+            entity::POSE_EMERGING => Some(meta::FLAG2_EMERGING),
+            entity::POSE_DIGGING => Some(meta::FLAG2_DIGGING),
+            _ => None,
+        };
+        if let Some(flag) = warden_flag
+            && java_type_name(next.java_type) == "minecraft:warden"
+        {
+            fl2 |= 1i64.wrapping_shl(flag);
+        }
         // A riptide spin attack of another player.
         if player && !own && next.using & 4 != 0 {
             fl |= 1i64.wrapping_shl(meta::FLAG_DAMAGE_NEARBY_MOBS);
