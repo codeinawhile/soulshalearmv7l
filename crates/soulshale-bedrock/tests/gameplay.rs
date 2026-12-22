@@ -1,6 +1,7 @@
 //! A headless Bedrock client plays on an in-process server (flat test world): takes blocks from
 //! the creative palette, breaks and places blocks, moves items in the survival inventory and
 //! drops one, which comes back as an item entity; places a chest, opens it and stores items.
+//! Another one watches a wolf in the rain.
 
 #![allow(
     clippy::unwrap_used,
@@ -50,9 +51,9 @@ fn newest_bedrock_version_builds_and_uses_the_inventory() {
 }
 
 /// A fresh server directory for `version` (flat test world, Bedrock frontend, offline).
-fn test_dir(version: &Version) -> std::path::PathBuf {
+fn test_dir(name: &str, version: &Version) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "soulshale-bedrock-play-{}-{}",
+        "soulshale-bedrock-{name}-{}-{}",
         std::process::id(),
         version.protocol
     ));
@@ -148,7 +149,7 @@ async fn chest_phase(c: &mut Client, version: &'static Version, target: [i32; 3]
 }
 
 fn builds_and_uses_the_inventory(version: &'static Version) {
-    let dir = test_dir(version);
+    let dir = test_dir("play", version);
     let mut builder = ServerBuilder::new(dir);
     builder.vanilla_pack(VanillaPack::None).network(false);
     let server = builder.start().expect("server starts");
@@ -293,6 +294,82 @@ fn builds_and_uses_the_inventory(version: &'static Version) {
         // A chest: place it on the stone, open it and move the stones into it.
         handle.console("give .Builder minecraft:chest 1".into());
         chest_phase(&mut c, version, target, air).await;
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// The next start (`true`) or stop (`false`) of a wolf's shake within `wait`.
+async fn next_shake(c: &mut Client, wait: Duration) -> Option<bool> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let left = deadline.checked_duration_since(std::time::Instant::now())?;
+        let Ok(packet) = tokio::time::timeout(left, c.next(TIMEOUT)).await else {
+            return None;
+        };
+        let (p, body) = packet.expect("connected");
+        assert!(p != id::DISCONNECT, "disconnected");
+        if p != id::ACTOR_EVENT {
+            continue;
+        }
+        // Runtime id (VarInt), event, data (VarInt), no position.
+        let event = body.iter().position(|b| b & 0x80 == 0).unwrap() + 1;
+        match body[event] {
+            8 => return Some(true),
+            79 => return Some(false),
+            _ => {}
+        }
+    }
+}
+
+/// In rain every shake of a wet wolf is cancelled at once; dry again, it shakes once.
+#[test]
+fn a_wolf_shakes_only_after_the_rain() {
+    let version = Version::oldest();
+    let dir = test_dir("wolf", version);
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut c = Client::connect_as(bedrock_addr, "2535400000000003", "Watcher", version)
+            .await
+            .expect("Bedrock login");
+        let start = c.recv(id::START_GAME).await.expect("start_game");
+        let (own_id, _) = client::read_start_game(&start).unwrap();
+        c.send(id::REQUEST_CHUNK_RADIUS, &[8, 8]).await.unwrap();
+        until(&mut c, "spawn", id::PLAY_STATUS, |_| true).await;
+        c.send(
+            id::SET_LOCAL_PLAYER_AS_INITIALIZED,
+            &[u8::try_from(own_id).unwrap()],
+        )
+        .await
+        .unwrap();
+        handle.console("weather rain".into());
+        handle.console("execute at .Watcher run summon minecraft:wolf ~2 ~ ~".into());
+        for _ in 0..5 {
+            assert_eq!(next_shake(&mut c, TIMEOUT).await, Some(true));
+            assert_eq!(next_shake(&mut c, TIMEOUT).await, Some(false));
+        }
+        handle.console("weather clear".into());
+        // The rain fades out; the first shake not cancelled within a second is the dry one.
+        loop {
+            assert_eq!(next_shake(&mut c, TIMEOUT).await, Some(true));
+            match next_shake(&mut c, Duration::from_secs(1)).await {
+                Some(started) => assert!(!started, "a second shake without a stop"),
+                None => break,
+            }
+        }
+        // It lasts two seconds and leaves the wolf dry.
+        assert_eq!(next_shake(&mut c, Duration::from_secs(3)).await, None);
     });
 
     handle.stop();

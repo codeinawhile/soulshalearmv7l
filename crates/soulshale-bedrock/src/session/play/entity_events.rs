@@ -251,6 +251,8 @@ impl Session {
             6 => actor_event::TAME_FAILED,
             7 => actor_event::TAME_SUCCEEDED,
             8 => actor_event::SHAKE_WETNESS,
+            // In rain a wet wolf starts to shake and cancels it in the same tick, every tick.
+            56 => actor_event::SHAKE_WETNESS_STOP,
             10 if java_name == "minecraft:sheep" => actor_event::EAT_GRASS,
             // Villager mating and animals in love.
             12 | 18 => actor_event::LOVE_PARTICLES,

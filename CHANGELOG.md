@@ -40,6 +40,8 @@ version shows its section.
 
 ### Fixes
 
+- Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
+  they are out of the rain, as Java players see it.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
