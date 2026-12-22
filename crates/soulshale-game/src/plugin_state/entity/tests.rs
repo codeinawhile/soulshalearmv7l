@@ -584,6 +584,72 @@ fn removed_seat_drops_living_rider_at_seat_height() {
     });
 }
 
+/// A listener that removes the vehicle in a passenger's exit event: that passenger stays where
+/// it is, the other one gets off as off a removed vehicle. Removed again in the other one's
+/// (nested) event, the vehicle is gone before that one is placed, as on Paper. Either way each
+/// passenger gets one event.
+#[test]
+fn exit_listener_removing_the_vehicle_places_the_other_passenger() {
+    for (always, other_y) in [(false, -55.0), (true, -55.5)] {
+        remove_in_exit_event(always, other_y);
+    }
+}
+
+/// Two pigs lower than their boat, the first gets off: `always` removes the boat in every exit
+/// event, else only in the first.
+fn remove_in_exit_event(always: bool, other_y: f64) {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::state::Entities;
+    use std::sync::{Arc, Mutex};
+
+    struct Listener(bool, Arc<Mutex<Vec<u128>>>);
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::VehicleExit
+        }
+
+        fn event_entities(&self, level: Option<&Level>, ents: &mut Entities, event: &mut Event) {
+            let nested = {
+                let mut exits = self.1.lock().expect("exits");
+                exits.push(event.entity);
+                exits.len() > 1
+            };
+            if nested && !self.0 {
+                return;
+            }
+            let boat = ents.store.by_uuid(event.other).expect("boat");
+            assert!(crate::riding::remove_in_event(ents, level, boat));
+            assert!(ents.store.by_uuid(event.other).is_none());
+        }
+    }
+
+    let mut level = flat_level();
+    let mut add = |kind: &str, y: f64, uuid: i32| {
+        load(
+            &mut level,
+            &format!(r#"{{id:"{kind}",Pos:[4.5d,{y}d,4.5d],UUID:[I;0,0,0,{uuid}]}}"#),
+        )
+    };
+    let boat = add("minecraft:oak_boat", -55.0, 1);
+    let first = add("minecraft:pig", -55.5, 2);
+    let second = add("minecraft:pig", -55.5, 3);
+    let exits = Arc::new(Mutex::new(Vec::new()));
+    level.set_hooks(Arc::new(Listener(always, Arc::clone(&exits))));
+    with_tick(&mut level, first, 0, |t| {
+        for pig in [first, second] {
+            assert!(crate::riding::start_riding(t.ents, t.env, pig, boat, true));
+        }
+        assert_eq!(crate::riding::stop_riding(t.ents, t.env, first), Some(boat));
+        let y = |id| t.ents.store.get(id).expect("pig").pos().y;
+        assert_eq!((y(first), y(second)), (-55.5, other_y));
+        for pig in [first, second] {
+            assert_eq!(t.ents.vehicle_of(pig), None);
+        }
+        assert_eq!(t.ents.take_destroyed(), vec![1]);
+    });
+    assert_eq!(*exits.lock().expect("exits"), [2, 3]);
+}
+
 /// A pickup listener that removes the item (a plugin that takes it itself): the mob gets
 /// nothing, so the item exists nowhere twice.
 #[test]

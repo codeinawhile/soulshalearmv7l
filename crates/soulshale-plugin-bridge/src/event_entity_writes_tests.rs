@@ -63,6 +63,52 @@ fn interact_listeners_move_tag_and_remove_the_clicked_entity() {
     assert!(level.entities.store.get(id).is_none());
 }
 
+/// A ridden vehicle removed in such an event is gone at once and its passengers get off as off
+/// a removed vehicle: a living one at the higher of both heights, moved out of the ground, with
+/// what rides it still on it; others stay where they are.
+#[test]
+fn removing_a_ridden_vehicle_places_its_passengers() {
+    let mut level = crate::test_level::flat_level();
+    let boat = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-60.3d,0.5d],Passengers:[{{id:"{}",Pos:[0.5d,-60.6d,0.5d],UUID:[I;0,0,0,9],Passengers:[{{id:"{}",Pos:[0.5d,-59.0d,0.5d],UUID:[I;0,0,0,10]}}]}},{{id:"{}",Pos:[0.5d,-60.6d,0.5d],UUID:[I;0,0,0,11]}}]}}"#,
+        names::entity_type::OAK_BOAT,
+        names::entity_type::ZOMBIE,
+        names::entity_type::PIG,
+        names::entity_type::TEXT_DISPLAY
+    ))
+    .expect("boat")
+    .with("UUID", Tag::uuid(8));
+    assert!(level.load_entity(boat));
+    let [boat, zombie, pig, display] =
+        [8, 9, 10, 11].map(|uuid| level.entities.store.by_uuid(uuid).expect("entity"));
+    for id in [zombie, display] {
+        assert_eq!(level.entities.vehicle_of(id), Some(boat));
+        let mut e = level.entities.store.get_mut(id).expect("passenger");
+        e.set_pos(soulshale_base::Vec3::new(0.5, -60.6, 0.5));
+    }
+    let stacks = crate::items::Stacks::default();
+    let mut ents = level.lend_entities();
+    {
+        let world = HookWorld {
+            level: Some(&level),
+            ..HookWorld::NONE
+        };
+        let mut view = LevelView::new(world, 0, 0, &stacks);
+        view.lent_entities = Some(&mut ents);
+        view.remove(Uuid::from_u128(8)).expect("remove");
+    }
+    level.return_entities(ents);
+    let entities = &level.entities;
+    assert!(entities.store.get(boat).is_none());
+    for id in [zombie, display] {
+        assert_eq!(entities.vehicle_of(id), None);
+    }
+    assert_eq!(entities.vehicle_of(pig), Some(zombie));
+    let y = |id| entities.store.get(id).expect("passenger").pos().y;
+    assert!((y(zombie) + 60.0).abs() < 1.0e-3, "zombie at {}", y(zombie));
+    assert_eq!(y(display), -60.6);
+}
+
 /// A dying villager's offers are read from the entities its death event lends next to the
 /// level (a block logger reads them in `EntityDeathEvent`), not from the level they are out of.
 #[test]

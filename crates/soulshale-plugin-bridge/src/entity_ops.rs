@@ -165,6 +165,18 @@ pub(super) fn remove_entity(
         .ok_or(status::INVALID_ARGUMENT)
 }
 
+/// [`remove_entity`] in an event that lends the world's entities and the blocks of `level`.
+pub(super) fn remove_in_event(
+    entities: &mut soulshale_game::entities::Entities,
+    level: Option<&soulshale_game::level::Level>,
+    entity: u128,
+) -> Result<()> {
+    let id = any_entity(entities, entity)?;
+    soulshale_game::riding::remove_in_event(entities, level, id)
+        .then_some(())
+        .ok_or(status::INVALID_ARGUMENT)
+}
+
 /// What a query reports of an entity.
 fn entity_info(e: soulshale_world::entity::EntityRef<'_>) -> EntityInfo {
     let (pos, rot) = (e.pos(), e.rot());

@@ -998,11 +998,12 @@ fn modifier_change(
 
 impl EntitiesWrite for LevelView<'_> {
     fn remove(&mut self, entity: Uuid) -> Result<()> {
+        let level = self.world.level;
         let entities = self
             .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
-        entity_ops::remove_entity(entities, entity.to_u128()).map_err(err)
+        entity_ops::remove_in_event(entities, level, entity.to_u128()).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
