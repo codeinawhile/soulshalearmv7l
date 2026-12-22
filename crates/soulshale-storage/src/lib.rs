@@ -59,8 +59,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use soulshale_base::ChunkPos;
-use soulshale_chunk::ProtoChunk;
 use soulshale_chunk::slots::{ChunkCodec, Decoded, RecordMeta, WorldInfo};
+use soulshale_chunk::{ChunkStatus, ProtoChunk};
 use soulshale_data::version::DATA_VERSION;
 use soulshale_nbt::Budget;
 
@@ -201,6 +201,21 @@ impl ChunkCodec for AnvilCodec {
         record: &[u8],
     ) -> io::Result<Decoded<ProtoChunk>> {
         self.codec.read_bytes(pos, &Self::read_nbt(pos, record)?)
+    }
+
+    fn stored_status(
+        &self,
+        pos: ChunkPos,
+        _: &RecordMeta,
+        record: &[u8],
+    ) -> io::Result<ChunkStatus> {
+        let nbt = Self::read_nbt(pos, record)?;
+        if let Some(status) = chunk_nbt::stored_status(&nbt) {
+            return Ok(status);
+        }
+        self.codec
+            .read_bytes(pos, &nbt)
+            .map(|chunk| chunk.stored_status())
     }
 
     fn encode(&self, chunk: &ProtoChunk) -> io::Result<(RecordMeta, Arc<[u8]>)> {

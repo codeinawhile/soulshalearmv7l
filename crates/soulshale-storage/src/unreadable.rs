@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use soulshale_base::ChunkPos;
-use soulshale_chunk::ProtoChunk;
 use soulshale_chunk::store::{ChunkCodec, Decoded, RecordMeta, TooOldRecord};
+use soulshale_chunk::{ChunkStatus, ProtoChunk};
 
 use crate::files;
 
@@ -115,6 +115,16 @@ impl<C: ChunkCodec> ChunkCodec for KeepUnreadable<C> {
         self.keep("chunk", pos, bytes, || self.inner.decode(pos, meta, bytes))
     }
 
+    fn stored_status(
+        &self,
+        pos: ChunkPos,
+        meta: &RecordMeta,
+        bytes: &[u8],
+    ) -> io::Result<ChunkStatus> {
+        // Not kept aside: only a load does that.
+        self.inner.stored_status(pos, meta, bytes)
+    }
+
     fn encode(&self, chunk: &ProtoChunk) -> io::Result<(RecordMeta, Arc<[u8]>)> {
         self.inner.encode(chunk)
     }
@@ -170,6 +180,10 @@ mod tests {
         let keeping = KeepUnreadable::new(OwnCodec::new(anvil.info(), DEFAULT_LEVEL), dir.clone());
         let pos = ChunkPos::new(-8, -15);
         let bytes = b"not a zstd frame";
+        // Asking for its status only leaves it alone.
+        let status = keeping.stored_status(pos, &RecordMeta::default(), bytes);
+        assert!(status.is_err());
+        assert!(!dir.exists());
         assert!(keeping.decode(pos, &RecordMeta::default(), bytes).is_err());
         // Read again (the chunk loads again): no second copy.
         assert!(keeping.decode(pos, &RecordMeta::default(), bytes).is_err());
