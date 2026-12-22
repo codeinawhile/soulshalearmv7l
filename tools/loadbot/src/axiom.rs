@@ -1,10 +1,12 @@
 //! The Axiom client mod of scripted bots (`--log-chat`): `!axiom` makes the bot answer the
 //! handshake of the server's Axiom plugin as the mod does, after which the plugin takes its other
 //! packets (`!payload axiom:<channel> <hex>`); `!axiom report` prints the channels the plugin
-//! used since then, `!axiom log` every message it sends from then on, with its data in hex. The plugin's answers are `axiom` lines of the chat log. `!noclip` moves the
-//! bot like the mod's No Clip: through blocks, without a collision of its own.
+//! used since then, `!axiom log` every message it sends from then on, with its data in hex. The
+//! plugin's answers are `axiom` lines of the chat log. `!noclip` moves the bot like the mod's No
+//! Clip: through blocks, without a collision of its own.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use soulshale_protocol::codec::write_varint;
 use soulshale_protocol::packets::play::serverbound::{
@@ -63,7 +65,10 @@ impl Axiom {
         data: &[u8],
     ) -> BotResult<()> {
         if self.logs && channel != "hello" {
-            let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+            let hex = data.iter().fold(String::new(), |mut hex, b| {
+                let _ = write!(hex, "{b:02x}");
+                hex
+            });
             log(name, &format!("received {channel} {hex}"));
         }
         match channel {
