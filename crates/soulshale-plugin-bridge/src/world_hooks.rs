@@ -181,7 +181,12 @@ impl GameHooks for WorldHooks {
         player: u128,
         lent: &mut dyn LentMenu,
     ) {
-        GameHooks::event_lent(&self.hooks(), world, event, player, lent);
+        let frame = self.stacks.frame.get().and_then(std::sync::Weak::upgrade);
+        let mut hooks = self.hooks();
+        if let Some(frame) = &frame {
+            hooks = hooks.with_frame(&**frame);
+        }
+        hooks.event_lent(world, event, player, lent);
     }
 
     fn event_level(&self, lent: &mut LentLevel<'_>, event: &mut soulshale_game::hooks::Event) {

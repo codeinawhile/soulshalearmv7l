@@ -195,6 +195,14 @@ pub(crate) fn snap_rotation(body: &mut Body, y_rot: f32, x_rot: f32) {
     }
 }
 
+/// The id of the teleport after `last` (`++awaitingTeleport`, 0 at the highest).
+pub(crate) fn next_teleport(last: i32) -> i32 {
+    match last.wrapping_add(1) {
+        i32::MAX => 0,
+        id => id,
+    }
+}
+
 fn contains_invalid_values(pos: Vec3, y_rot: f32, x_rot: f32) -> bool {
     pos.x.is_nan() || pos.y.is_nan() || pos.z.is_nan() || !y_rot.is_finite() || !x_rot.is_finite()
 }
@@ -288,6 +296,11 @@ impl Movement {
     /// (`awaitingTeleport`, `awaitingPositionFromClient`).
     pub fn pending_teleport(&self) -> Option<(i32, Vec3)> {
         self.awaiting_position.map(|p| (self.awaiting_teleport, p))
+    }
+
+    /// The id of the last teleport (`awaitingTeleport`).
+    pub(crate) fn last_teleport(&self) -> i32 {
+        self.awaiting_teleport
     }
 
     /// `ServerPlayer.isChangingDimension`.
@@ -471,10 +484,7 @@ impl Movement {
         // `teleportSetPosition`: `clearMovementThisTick`.
         self.path.clear();
         self.awaiting_teleport_time = self.tick_count;
-        self.awaiting_teleport = self.awaiting_teleport.wrapping_add(1);
-        if self.awaiting_teleport == i32::MAX {
-            self.awaiting_teleport = 0;
-        }
+        self.awaiting_teleport = next_teleport(self.awaiting_teleport);
         let current = body.pos;
         body.pos = Vec3::new(
             rel(relative::X, current.x, pos.x),

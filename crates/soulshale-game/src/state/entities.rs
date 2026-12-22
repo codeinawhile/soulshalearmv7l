@@ -126,6 +126,9 @@ pub(crate) const REMOVED_MOB_TICKS: i64 = 250;
 pub struct Entities {
     /// A foreign inventory lent for the duration of a viewer's packet handling.
     pub(crate) menu_slots: (Option<(EntityId, bool)>, Vec<crate::item::ItemStack>),
+    /// The living data of the player whose own action runs, while the handlers of its events
+    /// read it here ([`crate::state::acting::Acting`]); the player itself is out of the level then.
+    pub(crate) acting: Option<Box<crate::state::acting::Acting>>,
     /// Whether the world has the `minecart_improvements` experiment
     /// (`AbstractMinecart.useExperimentalMovement`): minecarts move with `NewMinecartBehavior`.
     pub minecart_improvements: bool,
@@ -338,4 +341,12 @@ pub fn java_hash_order_sized<T>(items: &mut [T], entries: usize, hash_code: impl
         usize::try_from(h ^ (h >> 16)).unwrap_or(0) & (capacity - 1)
     };
     items.sort_by_key(|item| bucket(hash_code(item)));
+}
+
+impl Entities {
+    /// Whether the acting player's inventory here misses its open menu, which its event's site
+    /// holds: its cursor and slots cannot be read.
+    pub fn menu_out(&self) -> bool {
+        self.acting.as_deref().is_some_and(|a| a.menu_out)
+    }
 }

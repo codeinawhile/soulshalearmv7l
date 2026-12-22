@@ -41,6 +41,8 @@ pub struct Stacks {
     /// The structure templates plugins hold (`structures.load`, `capture`, `find`).
     pub templates: super::structures::Templates,
     pub(super) drafts: super::prepared::Drafts,
+    /// The server, for the events a level's own hooks fire ([`crate::WorldHooks`]).
+    pub(super) frame: std::sync::OnceLock<std::sync::Weak<dyn super::PluginFrame>>,
 }
 
 #[derive(Debug, Default)]
@@ -72,6 +74,7 @@ impl Stacks {
             containers: super::inventories::Containers::default(),
             templates: super::structures::Templates::default(),
             drafts: super::prepared::Drafts::default(),
+            frame: std::sync::OnceLock::new(),
         }
     }
 }

@@ -10,6 +10,7 @@
     clippy::as_conversions
 )]
 
+pub(crate) mod acting;
 pub(crate) mod actor;
 use crate::state::player::admin;
 use soulshale_data::names;
@@ -33,6 +34,7 @@ pub(crate) mod spectator;
 pub mod using;
 pub(crate) mod world;
 
+pub use acting::Acting;
 pub use actor::player_actor;
 pub use chat::{
     ChainError, ChatInbox, ChatMessage, ChatSettings, MessageBody, MessageChain, ServicesKeys,
@@ -47,6 +49,7 @@ pub use item_use::{
     attack_entity, hurt_vehicle, is_on_cooldown, use_item, use_item_on, uses_entities_on_block,
 };
 pub use items::Instrument;
+pub(crate) use join::change_game_mode;
 pub use join::{
     InfoEntry, LevelInfo, LevelPackets, display_name, game_mode_name, in_range_of_ground,
     joined_message, left_message, player_info_add, player_info_remove, send_abilities,
