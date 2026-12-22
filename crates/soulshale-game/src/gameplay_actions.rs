@@ -1061,25 +1061,3 @@ pub fn player_velocity(
         .fire(hooks, world);
     (!f.cancelled).then_some(f.to)
 }
-
-/// Paper's `PlayerFailMoveEvent` of the player `uuid` whose move from `from` to `to` failed
-/// for `cause` (0 too quickly, 1 wrongly): whether it goes through after all, and whether the
-/// warning is logged.
-pub fn fail_move(
-    hooks: &dyn GameHooks,
-    uuid: u128,
-    cause: u32,
-    from: Vec3,
-    to: Vec3,
-) -> (bool, bool) {
-    if !wants(hooks, action::FAIL_MOVE) {
-        return (false, true);
-    }
-    let f = Action::new(action::FAIL_MOVE, uuid, names::entity_type::PLAYER)
-        .cause(cause)
-        .from(from, 0.0, 0.0)
-        .to(to, 0.0, 0.0)
-        .flags(2)
-        .fire(hooks, HookWorld::NONE);
-    (f.flags & 1 != 0, f.flags & 2 != 0)
-}

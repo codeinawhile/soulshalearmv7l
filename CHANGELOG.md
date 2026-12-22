@@ -21,6 +21,12 @@ version shows its section.
   Before, only players worked and every other entity was "not found".
 - Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
   instead of the error "not found" (rebuild the plugin with the new SDK).
+- Flying through blocks works with Axiom (No Clip): a plugin that lets a failed move through
+  (`PlayerFailMoveEvent`) can read the player and its world in the event. Before, it failed with
+  "the context does not own the subject" and the player was set back at the wall.
+- `PlayerFailMoveEvent` has Paper's reasons `CLIPPED_INTO_BLOCK` and `MOVED_INTO_UNLOADED_CHUNK`
+  and the player's yaw and pitch (`fail_move_flag`, plugin ABI `soulshale.events` 1.47). Moves
+  that only end in a block no longer log "moved wrongly", like on Paper.
 - Plugins can choose where a player respawns, also in another world, before anybody sees the
   player and before the client gets the place: after a death and out of the End
   (`PLAYER_RESPAWN_LOCATION`, plugin ABI events 1.45).
