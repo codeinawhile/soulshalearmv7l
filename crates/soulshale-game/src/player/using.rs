@@ -1380,6 +1380,11 @@ fn shoot_bow(
     // Arrows that cost nothing can only be picked up in creative mode.
     let free = ammo_count == 0;
     let pickup = if free { 2 } else { 1 };
+    // `useAmmo`: the projectile's own stack, marked when it costs nothing.
+    let mut drawn = ammo.with_count(ammo_count.max(1));
+    if free {
+        crate::crossbow::set_intangible(&mut drawn);
+    }
     let shot = crate::mob::projectile::shoot_arrow(
         env.seeds,
         env.data,
@@ -1390,8 +1395,8 @@ fn shoot_bow(
         dir,
         (power * 3.0, 1.0, movement),
         Some(player),
-        Some(&stack),
-        &ammo,
+        Some((&stack, power)),
+        &drawn,
         power >= 1.0,
         pickup,
     );

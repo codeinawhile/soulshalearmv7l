@@ -93,7 +93,8 @@ impl<'a> VehicleDamageEvent<'a> {
         self.raw.damage_type
     }
 
-    ///  The damage; changeable for `VEHICLE_DAMAGE`.
+    ///  The damage; changeable for `VEHICLE_DAMAGE`. Before 1.48 always 0 for
+    ///  `VEHICLE_DESTROY`.
     pub fn damage(&self) -> f64 {
         self.raw.damage
     }
