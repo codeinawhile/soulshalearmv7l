@@ -77,6 +77,8 @@ version shows its section.
 - Plugins can read and write the biome of every block of a section, replace the data of block
   entities and entities instead of merging into it, and set blocks with Vanilla's own update flags
   (plugin ABI `soulshale.chunks` 1.5, `soulshale.blocks` 1.15, `soulshale.entities` 1.25).
+- Plugins that place thousands of chests or other block entities in one tick no longer hold the
+  server up when the changes go to the players, and they read a chunk's light much faster.
 - Plugins learn why the server closed a menu: another menu opens, the block is gone or out of
   reach, the player dies, changes the world or leaves (`menu_flag`, plugin ABI events 1.48). A
   dead player's menu closes at once for them instead of at the respawn.

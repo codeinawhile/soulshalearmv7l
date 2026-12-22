@@ -153,10 +153,32 @@ impl SectionChanges {
         }
     }
 
+    /// Whether `pos` changed.
+    pub fn contains(&self, pos: BlockPos) -> bool {
+        match &self.seen {
+            Some(seen) => {
+                let (word, bit) = Self::bit(pos);
+                seen[word] & bit != 0
+            }
+            None => self.positions.contains(&pos),
+        }
+    }
+
+    /// The index of `pos` in its section: `(y * 16 + z) * 16 + x`, below 4096.
+    #[inline]
+    pub fn place(pos: BlockPos) -> usize {
+        jcast::index((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15))
+    }
+
+    /// The word and bit of `pos`.
+    fn bit(pos: BlockPos) -> (usize, u64) {
+        let index = Self::place(pos);
+        (index >> 6, 1u64 << (index & 63))
+    }
+
     /// Sets the bit of `pos`; whether it was clear.
     fn mark(seen: &mut [u64; 64], pos: BlockPos) -> bool {
-        let index = jcast::index((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15));
-        let (word, bit) = (index >> 6, 1u64 << (index & 63));
+        let (word, bit) = Self::bit(pos);
         let new = seen[word] & bit == 0;
         seen[word] |= bit;
         new
@@ -435,9 +457,8 @@ impl Level {
     /// `block_entity_data` packet with its update tag go to the clients that see its chunk.
     pub fn send_block_entity_updated(&mut self, pos: BlockPos) {
         self.send_block_updated(pos);
-        if !self.output.block_entity_updates.contains(&pos) {
-            self.output.block_entity_updates.push(pos);
-        }
+        // The broadcast sends each position once.
+        self.output.block_entity_updates.push(pos);
     }
 
     /// `player.openMenu(provider)` from block code: the player handlers open it.
