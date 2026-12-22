@@ -242,6 +242,7 @@ pub mod actor_event {
     pub const GUARDIAN_ATTACK: u8 = 28;
     /// Data: the fuse in ticks.
     pub const PRIME_TNT_MINECART: u8 = 31;
+    pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const START_ATTACKING: u8 = 4;
     pub const STOP_ATTACKING: u8 = 5;
@@ -373,16 +374,53 @@ pub mod meta {
     pub const FLAG_CHESTED: u32 = 36;
     pub const FLAG_SHAKING: u32 = 40;
     pub const FLAG_DAMAGE_NEARBY_MOBS: u32 = 56;
+    pub const FLAG_CHARGED: u32 = 27;
+    pub const FLAG_DANCING: u32 = 51;
+    pub const FLAG_LAYING_EGG: u32 = 60;
+    pub const FLAG_EATING: u32 = 63;
+    /// 64.
+    pub const FLAG2_LAYING_DOWN: u32 = 0;
+    pub const FLAG2_SNEEZING: u32 = 65 - 64;
+    pub const FLAG2_ROLLING: u32 = 67 - 64;
+    pub const FLAG2_SCARED: u32 = 68 - 64;
     pub const FLAG2_STUNNED: u32 = 83 - 64;
     pub const FLAG2_ROARING: u32 = 84 - 64;
+    pub const FLAG2_DELAYED_ATTACK: u32 = 85 - 64;
+    pub const FLAG2_FACING_TARGET_TO_RANGE_ATTACK: u32 = 88 - 64;
+    pub const FLAG2_STALKING: u32 = 91 - 64;
     pub const FLAG2_CELEBRATING: u32 = 93 - 64;
+    pub const FLAG2_ADMIRING: u32 = 94 - 64;
+    pub const FLAG2_CELEBRATING_SPECIAL: u32 = 95 - 64;
     pub const FLAG2_PLAYING_DEAD: u32 = 98 - 64;
+    pub const FLAG2_CROAKING: u32 = 101 - 64;
+    pub const FLAG2_EAT_MOB: u32 = 102 - 64;
+    pub const FLAG2_JUMP_GOAL_JUMP: u32 = 103 - 64;
     pub const FLAG2_EMERGING: u32 = 104 - 64;
     pub const FLAG2_SNIFFING: u32 = 105 - 64;
     pub const FLAG2_DIGGING: u32 = 106 - 64;
     pub const FLAG2_SONIC_BOOM: u32 = 107 - 64;
+    pub const FLAG2_HAS_DASH_COOLDOWN: u32 = 108 - 64;
+    pub const FLAG2_SEARCHING: u32 = 113 - 64;
     pub const FLAG2_CRAWLING: u32 = 114 - 64;
-    /// 1 while a ghast shoots.
+    /// Goals of the sniffer: a long sniff, standing up, feeling happy.
+    pub const FLAG2_TIMER_FLAG_1: u32 = 115 - 64;
+    pub const FLAG2_TIMER_FLAG_2: u32 = 116 - 64;
+    pub const FLAG2_TIMER_FLAG_3: u32 = 117 - 64;
+    /// The runtime id of the entity a mob attacks (0: none).
+    pub const TARGET: u32 = 6;
+    /// `AbstractHorse`: 0x20 eats grass, 0x80 chews.
+    pub const HORSE_FLAGS: u32 = 16;
+    pub const WITHER_TARGET_A: u32 = 49;
+    pub const WITHER_TARGET_B: u32 = 50;
+    pub const WITHER_TARGET_C: u32 = 51;
+    pub const SPELL_CASTING_COLOR: u32 = 77;
+    /// How far a panda sat or lay down (0-1), now and a tick ago.
+    pub const SITTING_AMOUNT: u32 = 89;
+    pub const SITTING_AMOUNT_PREVIOUS: u32 = 90;
+    pub const LAYING_AMOUNT: u32 = 93;
+    pub const LAYING_AMOUNT_PREVIOUS: u32 = 94;
+    pub const HEARTBEAT_INTERVAL_TICKS: u32 = 125;
+    /// 1 while a ghast shoots; how far a crossbow is drawn (127: loaded).
     pub const CHARGE_AMOUNT: u32 = 22;
     /// The block an enderman carries.
     pub const CARRIED_BLOCK: u32 = 23;

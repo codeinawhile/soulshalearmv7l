@@ -2,11 +2,15 @@
 
 use super::super::{Kind, Session, f3};
 use super::{actor_flags, java_type_name};
+use crate::looks;
 use crate::packets::{self as bp, actor_event, id, level_event, meta};
 use soulshale_platform::time::{Duration, Instant};
 use soulshale_protocol::codec::Reader as JReader;
 use soulshale_protocol::item::ItemStack;
 use soulshale_protocol::packets::play::clientbound::{self as pcb};
+
+/// The length of the ravager's bite on Bedrock (`variable.bite_anim_duration`).
+const RAVAGER_BITE: Duration = Duration::from_millis(750);
 
 /// The Bedrock actor event (and its data) of a Java `EntityEvent` id of 26.4.
 fn actor_event_of(event: i8, java_name: &str) -> Option<(u8, i32)> {
@@ -14,13 +18,12 @@ fn actor_event_of(event: i8, java_name: &str) -> Option<(u8, i32)> {
         // The hit of a spear charge.
         2 => actor_event::KINETIC_DAMAGE_DEALT,
         3 => actor_event::DEATH,
-        // Attacks of iron golems, evoker fangs, wardens, ravagers, hoglins, zoglins, creakings.
+        // Attacks of iron golems, evoker fangs, wardens, hoglins, zoglins, creakings.
         4 if matches!(
             java_name,
             "minecraft:iron_golem"
                 | "minecraft:evoker_fangs"
                 | "minecraft:warden"
-                | "minecraft:ravager"
                 | "minecraft:hoglin"
                 | "minecraft:zoglin"
                 | "minecraft:creaking"
@@ -155,6 +158,14 @@ impl Session {
             }
         }
         let eq = eq.clone();
+        let tags = self.enchantments.tags();
+        let loved = tags.item_tag(soulshale_data::tags::item::PIGLIN_LOVED.name());
+        let held = |s: &ItemStack| looks::held(s, loved.contains(&s.item));
+        let hands = [
+            (looks::MAIN_HAND, held(&eq[0])),
+            (looks::OFF_HAND, held(&eq[1])),
+        ];
+        self.change_look(e.entity_id, &hands);
         let enchantments = self.enchantments.clone();
         let one = |s: &ItemStack| {
             let mut out = Vec::new();
@@ -293,6 +304,12 @@ impl Session {
                     );
                 }
             }
+            // A ravager bites.
+            4 if java_name == "minecraft:ravager" => self.set_event_flags(
+                java,
+                1i64.wrapping_shl(meta::FLAG2_DELAYED_ATTACK),
+                &[(RAVAGER_BITE, 0)],
+            ),
             // A ravager is stunned for 40 ticks and then roars for 20.
             39 => {
                 let roaring = 1i64.wrapping_shl(meta::FLAG2_ROARING);

@@ -210,6 +210,24 @@ pub const POSE_CROUCHING: u8 = 5;
 /// `Pose.DYING`.
 pub const POSE_DYING: u8 = 7;
 
+/// `Pose.LONG_JUMPING` of a goat, frog or breeze.
+pub const POSE_LONG_JUMPING: u8 = 6;
+
+/// `Pose.CROAKING` of a frog.
+pub const POSE_CROAKING: u8 = 8;
+
+/// `Pose.USING_TONGUE` of a frog.
+pub const POSE_USING_TONGUE: u8 = 9;
+
+/// `Pose.SITTING` of a camel.
+pub const POSE_SITTING: u8 = 10;
+
+/// `Pose.SHOOTING` of a breeze.
+pub const POSE_SHOOTING: u8 = 16;
+
+/// `Pose.INHALING` of a breeze.
+pub const POSE_INHALING: u8 = 17;
+
 /// `Pose.ROARING` of a warden.
 pub const POSE_ROARING: u8 = 11;
 
@@ -454,8 +472,9 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
             serializer::VECTOR3 => r.take(12).map(|_| ()),
             serializer::QUATERNION => r.take(16).map(|_| ()),
             serializer::POSE => r.varint().map(|v| {
-                if index == 6 {
+                if index == crate::looks::POSE {
                     d.pose = u8::try_from(v).ok();
+                    seen(&mut d, v);
                 }
             }),
             // Absent (0) or the value + 1.
