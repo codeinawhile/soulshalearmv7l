@@ -462,7 +462,13 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
         if can_eat {
             let since = st(t.mob_ref()).ticks_since_eaten;
             if since > 600 {
-                // `finishUsingItem`: the food is eaten and heals.
+                // `finishUsingItem`: the food is eaten and heals, `gameEvent(EAT)` (`DRINK` of a
+                // honey bottle).
+                let events = crate::game_events::events();
+                let drink = soulshale_item::consumable::consumable(t.level.game_data(), &held)
+                    .is_some_and(|c| c.drink);
+                let (event, at) = (if drink { events.drink } else { events.eat }, t.pos());
+                crate::mob::living::post_game_event(t, event, at, None);
                 let heal = super::food_nutrition(&held).unwrap_or(0.0);
                 let m = t.mob();
                 super::heal(m, heal);
@@ -1292,7 +1298,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                 crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_SNIFF, 1.0, 1.0);
             }
             let target = BlockPos::new(base.block_pos.x, base.block_pos.y + 1, base.block_pos.z);
-            base.tick(t, target, 2.0);
+            base.tick_with(t, target, 2.0, 100);
         }
         Goal::SearchForItems => {
             if t.mob_ref()
@@ -1333,22 +1339,21 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
     match state.block().name() {
         names::block::SWEET_BERRY_BUSH => {
             let age: i32 = state.get(AGE).unwrap_or(0);
-            let mut count = 1 + t.mob().random.next_int_bounded(2) + i32::from(age == 3);
+            let mut count = 1 + t.env.random.next_int_bounded(2) + i32::from(age == 3);
             if t.mob_ref()
                 .equipment
                 .get(EquipmentSlot::MainHand)
                 .is_empty()
             {
-                t.mob().equipment.set(
-                    EquipmentSlot::MainHand,
-                    equipment::stack(names::item::SWEET_BERRIES),
-                );
+                let berry = equipment::stack(names::item::SWEET_BERRIES);
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, berry);
                 crate::mob::equipment::broadcast(t);
                 count -= 1;
             }
             if count > 0 {
                 let berries = equipment::stack(names::item::SWEET_BERRIES).with_count(count);
-                crate::mob::equipment::spawn_at_location(t, berries, 0.0);
+                t.cx.actions
+                    .push(crate::mob::WorldAction::PopResource(pos, berries));
             }
             crate::mob::kinds::play_sound(
                 t,
@@ -1359,22 +1364,14 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
             if let Some(s) = state.with(AGE, 1) {
                 t.cx.actions
                     .push(crate::mob::WorldAction::SetBlock(pos, s, 2));
+                let event = crate::game_events::events().block_change;
+                let at = crate::game_events::center(pos);
+                crate::mob::living::post_game_event(t, event, at, None);
             }
         }
         names::block::CAVE_VINES | names::block::CAVE_VINES_PLANT => {
-            // `CaveVines.use`: the glow berries pop out.
-            let berries = equipment::stack(names::item::GLOW_BERRIES);
-            crate::mob::equipment::spawn_at_location(t, berries, 0.0);
-            crate::mob::kinds::play_sound(
-                t,
-                names::sound_event::BLOCK_CAVE_VINES_PICK_BERRIES,
-                1.0,
-                1.0,
-            );
-            if let Some(s) = state.with(BERRIES, false) {
-                t.cx.actions
-                    .push(crate::mob::WorldAction::SetBlock(pos, s, 2));
-            }
+            t.cx.actions
+                .push(crate::mob::WorldAction::PickGlowBerries(pos, t.id));
         }
         _ => {}
     }

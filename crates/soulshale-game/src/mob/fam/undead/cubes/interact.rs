@@ -150,6 +150,9 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         }
         crate::mob::animal::use_item(ix.ents, ix.player, ix.hand);
         play(ix, pos, names::sound_event::ENTITY_SULFUR_CUBE_ABSORB);
+        // The cube's own event; `Mob.interact` posts the player's after it.
+        let event = crate::game_events::events().entity_interact;
+        crate::mob::animal::entity_game_event(ix.ents, ix.env, ix.target, event, Some(ix.target));
         return Interaction::Success;
     }
     if name == names::item::BUCKET {

@@ -168,6 +168,7 @@ impl MinecartData {
             in_lava: false,
             fluid_tracked: false,
             fall_distance: 0.0,
+            steps: crate::state::motion::StepDistance::default(),
             fire_ticks: 0,
             stuck: Vec3::ZERO,
             custom_name: None,
@@ -757,14 +758,31 @@ pub(crate) fn damage_game_event(
     id: EntityId,
     cause: Option<EntityId>,
 ) {
+    let event = crate::game_events::events().entity_damage;
+    vehicle_game_event(ents, cx, id, event, cause);
+}
+
+/// `gameEvent(ENTITY_DIE)` of a vehicle's `kill`, with the vehicle itself as the source.
+pub(crate) fn die_game_event(ents: &Entities, cx: &mut MobContext, id: EntityId) {
+    let event = crate::game_events::events().entity_die;
+    vehicle_game_event(ents, cx, id, event, Some(id));
+}
+
+fn vehicle_game_event(
+    ents: &Entities,
+    cx: &mut MobContext,
+    id: EntityId,
+    event: u16,
+    source: Option<EntityId>,
+) {
     let Some(pos) = ents.store.get(id).map(|e| e.pos()) else {
         return;
     };
     cx.actions.push(crate::mob::WorldAction::Level(
         crate::mob::boss::warden::LevelAction::GameEvent {
-            event: crate::game_events::events().entity_damage,
+            event,
             pos,
-            context: crate::level::game_event::GameEventContext::of(cause),
+            context: crate::level::game_event::GameEventContext::of(source),
         },
     ));
 }
@@ -809,6 +827,7 @@ fn destroy_minecart(
     let drop = m.kind.drop_item();
     let name = m.custom_name.clone();
     crate::riding::eject_passengers_of_removed(ents, env, id);
+    die_game_event(ents, cx, id);
     discard_killed(cx, id);
     let mut stack = ItemStack::new(drop.0, 1);
     if let Some(n) = name {

@@ -109,6 +109,16 @@ pub fn move_vehicle(
             e.set_pos(old);
         }
     }
+    if ents.boat(vehicle).is_some() {
+        // `verticalCollisionBelow`; a move without a vertical part keeps the ground state.
+        let on_ground = if delta.y == 0.0 {
+            was_on_ground
+        } else {
+            delta.y < 0.0 && moved.y != delta.y
+        };
+        let at = (old + moved, moved, on_ground);
+        crate::mob::steps::boat_steps(level, ents, env, vehicle, at);
+    }
     let (delta_y, moved_y) = (delta.y, moved.y);
     let mut err = target - (old + moved);
     // Vanilla's `yDist > -0.5 || yDist < 0.5` always holds: the height never counts.

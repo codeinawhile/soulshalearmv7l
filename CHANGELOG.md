@@ -67,6 +67,13 @@ version shows its section.
 - The world is saved every 30 seconds (`storage.commit-interval`) also while players explore
   new terrain. Chunk generation held these saves up, in tests for more than a minute, so a
   crash lost more progress than intended and the next `save-all` took longer.
+- Sculk sensors, shriekers and Wardens notice what they missed before, as in Vanilla: a wet
+  wolf shaking itself, boats and minecarts that move or break, chest boats and chest minecarts
+  that are opened and closed, foxes that eat or pick berries, frogs laying spawn, sulfur cubes
+  swallowing a block, and vehicles, items and other objects removed with `/kill`.
+- Opening the inventory of a chest boat while riding it angers nearby piglins, as in Vanilla.
+- Foxes on their way to a berry bush look for a new path as often as in Vanilla, and the
+  berries they pick drop at the bush or vine instead of at the fox.
 
 ## 0.1.0-beta.35
 

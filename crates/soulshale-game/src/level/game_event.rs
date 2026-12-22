@@ -116,6 +116,15 @@ impl Level {
         self.game_event(event, center(pos), context);
     }
 
+    /// `Entity.kill` of an entity that is not living: removed, then `gameEvent(ENTITY_DIE)`.
+    pub fn remove_killed(&mut self, id: EntityId) {
+        let Some(at) = self.entities.store.get(id).map(|e| e.pos()) else {
+            return;
+        };
+        self.entities.despawn(id);
+        self.game_event(events().entity_die, at, GameEventContext::of(Some(id)));
+    }
+
     /// Posts the `entity_dismount` events of passengers that got off while only the entities
     /// were at hand: they or their vehicle were removed ([`crate::riding::leave_removed`]).
     pub fn post_dismounts(&mut self) {

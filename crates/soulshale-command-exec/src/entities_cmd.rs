@@ -659,7 +659,7 @@ pub fn kill_any(
     } else if !frame.with_entities(level, dimension, |_, ents, e, cx| {
         soulshale_game::mob::kill_crystal(ents, e, cx, id)
     }) {
-        level.despawn(id);
+        level.remove_killed(id);
     }
 }
 

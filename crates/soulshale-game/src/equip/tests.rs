@@ -22,7 +22,7 @@ const DIRECT_WRITES: &[(&str, usize)] = &[
     ("soulshale-game/src/mob/conversion.rs", 1),
     ("soulshale-game/src/mob/equipment.rs", 8),
     ("soulshale-game/src/mob/fam/brainy/piglin.rs", 4),
-    ("soulshale-game/src/mob/fam/companion/fox.rs", 2),
+    ("soulshale-game/src/mob/fam/companion/fox.rs", 1),
     ("soulshale-game/src/mob/fam/companion/horse.rs", 3),
     ("soulshale-game/src/mob/fam/companion/panda.rs", 3),
     ("soulshale-game/src/mob/fam/companion/wolf.rs", 3),

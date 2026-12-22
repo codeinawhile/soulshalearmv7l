@@ -38,6 +38,7 @@ pub(crate) use crate::physics;
 pub(crate) mod projectile;
 pub(crate) mod randompos;
 pub(crate) mod spawn;
+pub(crate) mod steps;
 pub(crate) mod structures;
 pub(crate) mod supporting;
 pub use supporting::set_on_ground;
@@ -70,7 +71,9 @@ mod world_action;
 pub use activation::{
     Activation, ActivationSettings, Decision, Dynamic, WakeUp, age as activation_age,
 };
-pub use animal::{Interaction, can_use_slot, held, interact_on, item_picked_up};
+pub use animal::{
+    Interaction, can_use_slot, chest_vehicle_opened, held, interact_on, item_picked_up,
+};
 pub use arrow_pickup::take as arrow_pickup_take;
 pub use attack::{
     PacketAttack, SavedPose, attack_strength_delay, attack_strength_scale,
