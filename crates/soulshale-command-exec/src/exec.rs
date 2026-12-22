@@ -457,16 +457,25 @@ fn apply_teleport(
         rel(relative::Y, current.y, pos.y),
         rel(relative::Z, current.z, pos.z),
     );
-    let y = wrap_degrees(if relatives & relative::Y_ROT != 0 {
+    let y = if relatives & relative::Y_ROT != 0 {
         y_rot - rot.y_rot
     } else {
         y_rot
-    });
-    let x = wrap_degrees(if relatives & relative::X_ROT != 0 {
+    };
+    let x = if relatives & relative::X_ROT != 0 {
         x_rot - rot.x_rot
     } else {
         x_rot
-    });
+    };
+    // Only the command wraps them (`TeleportCommand.performTeleport`); `Entity.setXRot` limits
+    // the pitch.
+    let (y, x) = if how == Teleport::Command {
+        (wrap_degrees(y), wrap_degrees(x))
+    } else if relatives & relative::X_ROT != 0 {
+        (y, x)
+    } else {
+        (y, (x % 360.0).clamp(-90.0, 90.0))
+    };
     let mut body = soulshale_game::player::Body {
         pos: current,
         velocity: entity.velocity(),

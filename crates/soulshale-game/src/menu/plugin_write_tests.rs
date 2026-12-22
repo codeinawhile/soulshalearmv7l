@@ -1204,3 +1204,46 @@ fn click_handler_reads_and_changes_the_clicking_player() {
     assert!(items_mut(&mut level, CHEST).is_some_and(|s| s[0].is_empty()));
     assert_eq!(drops.len(), 0);
 }
+
+/// A plugin loads other data into a chest and a chest minecart a player looks into: the open
+/// menu shows the new contents, and taking from it gives them once. The old ones are gone, not
+/// in the menu, on the cursor or on the ground.
+#[test]
+fn replaced_contents_show_in_the_open_menu() {
+    use crate::block::spawner_tests::add_player;
+    use soulshale_config::GameMode;
+    use soulshale_protocol::text::Component;
+    let installed = install_data();
+    let data: Option<&soulshale_gamedata::GameData> = Some(&installed);
+    let parse = |s: &str| soulshale_nbt::snbt::parse_compound(s).expect("snbt");
+    let emeralds = parse("{Items:[{Slot:0b,id:\"minecraft:emerald\",count:3}]}");
+    let (mut level, mut inv) = open_chest(&[("diamond", 10)]);
+    assert!(level.load_block_entity_nbt_paper(CHEST, &emeralds));
+    let mut drops = Vec::new();
+    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+        let ctx = ClickContext { infinite: false };
+        super::container::click(data, view, 0, 0, ContainerInput::Pickup, ctx, &mut drops);
+        assert_eq!(view.menu.state.carried, stack("emerald", 3));
+    });
+    assert!(
+        items_mut(&mut level, CHEST)
+            .is_some_and(|s| s.iter().all(soulshale_item::ItemStack::is_empty))
+    );
+    assert_eq!(dropped(&level, "diamond"), 0);
+
+    let viewer = add_player(&mut level, Vec3::new(0.5, -60.0, 0.5), GameMode::Survival);
+    assert!(level.load_entity(parse(
+        "{id:\"minecraft:chest_minecart\",UUID:[I;0,0,0,9],Pos:[1.5d,-60.0d,1.5d],\
+         Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+    )));
+    let cart = level.entities.store.by_uuid(9).expect("cart");
+    let title = Component::text("cart");
+    assert!(super::open_entity(&mut level, viewer, cart, false, title).is_some());
+    let minecart = level.entities.minecart_mut(cart).expect("cart");
+    crate::mob::apply_minecart(minecart, &emeralds);
+    assert_eq!(
+        super::open_menu_item(&level, viewer, 0),
+        Some(stack("emerald", 3))
+    );
+    assert_eq!(dropped(&level, "diamond"), 0);
+}

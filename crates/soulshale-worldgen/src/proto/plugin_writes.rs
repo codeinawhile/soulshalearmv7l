@@ -73,6 +73,7 @@ mod tests {
 
     #[test]
     fn block_entities_follow_a_plugin_but_untouched_placeholders_stay() {
+        crate::test_support::packs();
         let mut chunk = ProtoChunk::new(ChunkPos::new(0, 0), 0, 16, 0);
         let tag = |id: &str| {
             Compound::new()

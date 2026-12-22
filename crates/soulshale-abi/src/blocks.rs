@@ -27,6 +27,12 @@ decl! {
             /// both edges. Handlers get the world read-only and cannot load them themselves. A
             /// chunk that cannot load does not stop the change.
             LOAD_EDGE_CHUNKS = 1 << 9,
+            /// Since 1.15. For `set` and `set_box`: the upper 16 bits of the mode are Vanilla's
+            /// update flags (`Block.UPDATE_*`, for example `18 << 16`), passed to `setBlock` as
+            /// they are, instead of `UPDATE` or `NO_PHYSICS` and `SKIP_BLOCK_ENTITY_DROPS`
+            /// (which must be zero then). `LOAD_EDGE_CHUNKS` acts when the flags update
+            /// neighbours or their shapes.
+            VANILLA_FLAGS = 1 << 10,
         }
         /// Limits of block boxes.
         pub mod block_limits: u32 {
@@ -239,7 +245,7 @@ interface! {
     /// Blocks on their owner. States are numeric ([`BlockState`]); `parse_state` and
     /// `state_text` convert them from and to text. Block arrays over a [`BlockBox`] are indexed
     /// `((y - min.y) * size_z + (z - min.z)) * size_x + (x - min.x)`.
-    pub interface Blocks = "soulshale.blocks" (1, 14), export soulshale_blocks {
+    pub interface Blocks = "soulshale.blocks" (1, 15), export soulshale_blocks {
         /// The state of a text (`minecraft:stone`, `minecraft:oak_log[axis=x]`).
         fn parse_state(plugin: PluginId, text: Str) -> BlockState [global];
         /// The text of a state, e.g. `minecraft:oak_log[axis=y]`.
