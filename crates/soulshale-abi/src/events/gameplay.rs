@@ -288,7 +288,8 @@ decl! {
             PLAYER_VELOCITY = 47,
             /// Since 1.16. Paper's `PlayerFailMoveEvent`: the move of the player `entity` from
             /// `from` to `to` failed a check, `cause` 0 moved too quickly, 1 moved wrongly;
-            /// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable).
+            /// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable); since
+            /// 1.45 the other bits of [`fail_move_flag`] say more about cause 1.
             FAIL_MOVE = 48,
             /// Since 1.22. Paper's `EndermanAttackPlayerEvent` (`ENDERMAN_ATTACK_PLAYER`): the
             /// enderman `entity` checks whether the player `other` stares at it
@@ -373,6 +374,18 @@ decl! {
             LEASHED_GONE = 3,
             /// Anything else.
             UNKNOWN = 4,
+        }
+        /// Since 1.45. Flags of a failed move ([`gameplay_action::FAIL_MOVE`]).
+        pub mod fail_move_flag: u32 {
+            /// The move goes through (changeable).
+            ALLOWED = 1,
+            /// The warning is logged (changeable).
+            WARN = 2,
+            /// Paper's `CLIPPED_INTO_BLOCK`: the player would be in a block it was not in
+            /// before. A move that was wrong too is reported twice, without this flag first.
+            CLIPPED = 4,
+            /// Paper's `MOVED_INTO_UNLOADED_CHUNK`: the client was not sent the chunk there yet.
+            UNLOADED_CHUNK = 8,
         }
         /// Since 1.4. Why an entity is pushed ([`gameplay_action::KNOCKBACK`]).
         pub mod knockback_cause: u32 {

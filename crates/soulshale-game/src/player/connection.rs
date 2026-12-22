@@ -384,8 +384,9 @@ impl Connection {
     ) -> Result<(), Kick> {
         let sink = self.sink.as_ref();
         let (hooks, uuid) = (play.hooks, play.actor.uuid);
-        let fail_move = move |cause: u32, from: Vec3, to: Vec3| {
-            crate::gameplay_actions::fail_move(hooks, uuid, cause, from, to)
+        let world: &PlayContext<'_> = play;
+        let fail_move = move |failed: super::movement::FailedMove| {
+            failed.ask(hooks, || world.hook_world(), uuid)
         };
         let (level, me) = (play.level.level(), play.actor.entity);
         let solids = move |area: &soulshale_base::Aabb, out: &mut Vec<soulshale_base::Aabb>| {
