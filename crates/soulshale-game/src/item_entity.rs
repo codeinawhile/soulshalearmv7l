@@ -516,6 +516,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
     snow_particles(level, pos, &burn.snowflakes);
     if let Some(snow) = burn.melt_snow
         && level.settings.mob_griefing
+        && crate::hook_events::change_block_in(level, id, snow, BlockState::AIR)
     {
         level.destroy_block(snow, false, None);
     }
