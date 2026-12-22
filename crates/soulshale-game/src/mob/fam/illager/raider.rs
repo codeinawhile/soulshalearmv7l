@@ -72,6 +72,7 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let kind = m.kind;
     st_mut(m).can_join_raid = kind != Kind::Witch || ctx.reason != SpawnReason::Natural;
@@ -79,7 +80,7 @@ pub fn finalize_spawn(
     if !matches!(
         ctx.reason,
         SpawnReason::Patrol | SpawnReason::Event | SpawnReason::Structure
-    ) && m.random.next_float() < 0.06
+    ) && random.next_float() < 0.06
         && can_be_leader
     {
         st_mut(m).patrol_leader = true;
@@ -220,6 +221,7 @@ pub fn finalize_vindicator(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.nav.can_open_doors = true;
     // `populateDefaultEquipmentSlots`: raiders of a raid get their axe from the raid buffs.
@@ -229,7 +231,7 @@ pub fn finalize_vindicator(
             equipment::stack(names::item::IRON_AXE),
         );
     }
-    equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+    equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
 }
 
 // --- LongDistancePatrolGoal ------------------------------------------------------------------

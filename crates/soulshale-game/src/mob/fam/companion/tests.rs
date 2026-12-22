@@ -64,13 +64,17 @@ fn finalize_spawn_is_deterministic_per_seed() {
     }
 }
 
+fn spawn_random(seed: i64) -> crate::mob::fam::SpawnRandom {
+    crate::mob::fam::SpawnRandom::Legacy(LegacyRandom::new(seed))
+}
+
 #[test]
 fn horse_variant_and_attributes_are_in_range() {
     let data: Option<&soulshale_gamedata::GameData> = None;
     for seed in 0..50 {
         let mut m = MobData::new(Kind::Horse, seed);
         let mut ctx = SpawnContext::simple(Difficulty::Normal, SpawnReason::Natural);
-        horse::finalize_spawn(data, &mut m, &mut ctx);
+        horse::finalize_spawn(data, &mut m, &mut ctx, &mut spawn_random(seed));
         assert!((0..7).contains(&(m.variant & 0xFF)));
         assert!((0..5).contains(&(m.variant >> 8)));
         assert!((15.0..=30.0).contains(&m.attrs.max_health));
@@ -211,7 +215,7 @@ fn snow_foxes_spawn_in_snowy_biomes() {
     let mut ctx = SpawnContext::simple(Difficulty::Normal, SpawnReason::Natural);
     ctx.biome = Some(&snowy);
     let mut m = MobData::new(Kind::Fox, 1);
-    fox::finalize_spawn(&mut m, &mut ctx);
+    fox::finalize_spawn(&mut m, &mut ctx, &mut spawn_random(1));
     assert_eq!(m.variant, 1);
 }
 

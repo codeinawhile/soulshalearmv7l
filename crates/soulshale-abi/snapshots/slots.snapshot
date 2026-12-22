@@ -1,4 +1,4 @@
-abi 1.13
+abi 1.14
 type GeneratorCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,instance:*mut*mutc_void,)->Status
 type GeneratorDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type GeneratorStepsFn = unsafeextern"C"fn(instance:*mutc_void,out:*mutGenStepMask)->Status
@@ -105,13 +105,14 @@ struct DensityFunctionSpec size=56 align=8
   create: DensityCreateFn @32
   destroy: DensityDestroyFn @40
   sample: DensitySampleFn @48
-struct DensityInstance size=32 align=8
+struct DensityInstance size=40 align=8
   size: u32 @0
   instance: *mutc_void @8
   min: f32 @16
   max: f32 @20
   axes: u32 @24
   flags: u32 @28
+  key: u64 @32
 struct DensityGrid size=40 align=4
   size: u32 @0
   min_x: i32 @4

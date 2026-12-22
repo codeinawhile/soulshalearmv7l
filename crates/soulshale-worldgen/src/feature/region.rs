@@ -11,10 +11,11 @@ use soulshale_nbt::{Compound, Tag};
 
 use crate::anchor::WorldGenerationContext;
 use crate::biome::BiomeManager;
+use crate::feature::mobs::{MobSite, StructureMobs};
 use crate::proto::{FluidTickKind, ProtoChunk, void_air};
 use crate::random::AnyRandom;
 use crate::random_state::RandomState;
-use crate::structure::ReferencedStarts;
+use crate::structure::{ReferencedStarts, StructureId, StructureRegistry};
 
 /// `Block.UPDATE_*` flags of `setBlock`. Generation only looks at [`flags::KNOWN_SHAPE`].
 pub mod flags {
@@ -88,6 +89,11 @@ pub struct WorldGenRegion<'a> {
     /// The structure starts the centre chunk references (Vanilla reads them through the
     /// region's `StructureManager`).
     structure_starts: ReferencedStarts,
+    /// The rules of the mobs' start values and the names of the structures
+    /// ([`Self::set_structure_mobs`]).
+    mobs: Option<(&'a dyn StructureMobs, &'a StructureRegistry)>,
+    /// The structure whose pieces are being placed.
+    placing: Option<StructureId>,
     /// Every successful `setBlock` in call order (position, state, flags), when recorded.
     journal: Option<Vec<(BlockPos, BlockState, i32)>>,
     /// The entities added while the writes are recorded, in call order.
@@ -140,6 +146,8 @@ impl<'a> WorldGenRegion<'a> {
             generation_context: WorldGenerationContext::new(min_y, height, sea_level),
             has_sky_light: true,
             structure_starts: ReferencedStarts::empty(),
+            mobs: None,
+            placing: None,
             journal: None,
             entity_journal: Vec::new(),
             live: None,
@@ -244,6 +252,25 @@ impl<'a> WorldGenRegion<'a> {
     /// references.
     pub fn structure_starts(&self) -> &ReferencedStarts {
         &self.structure_starts
+    }
+
+    /// Gives the mobs of structures their start values by `mobs` (generation into chunks).
+    pub fn set_structure_mobs(
+        &mut self,
+        mobs: Option<&'a dyn StructureMobs>,
+        structures: &'a StructureRegistry,
+    ) {
+        self.mobs = mobs.map(|mobs| (mobs, structures));
+    }
+
+    /// Whether [`Self::add_entity`] draws a mob's start values from [`Self::random`].
+    pub(crate) fn has_structure_mobs(&self) -> bool {
+        self.mobs.is_some()
+    }
+
+    /// The structure whose pieces are placed from now on.
+    pub(crate) fn set_placing(&mut self, structure: Option<StructureId>) {
+        self.placing = structure;
     }
 
     /// Sets whether the dimension has sky light (`dimensionType().hasSkyLight()`); default true.
@@ -613,12 +640,34 @@ impl<'a> WorldGenRegion<'a> {
         self.add_entity(entity, false)
     }
 
-    /// [`Self::add_fresh_entity`] of a template's entity. `finalize`: Vanilla runs
-    /// `finalizeSpawn` on it if it is a mob; only recorded entities ([`Self::record_writes`])
-    /// carry that on, chunk generation does not run it.
+    /// [`Self::add_fresh_entity`] of an entity a structure places. `finalize`: Vanilla runs
+    /// `finalizeSpawn` on it first if it is a mob. Recorded entities ([`Self::record_writes`])
+    /// carry that on to the live world; in a chunk it runs here ([`StructureMobs`]), drawing
+    /// from [`Self::random`].
     pub fn add_entity(&mut self, entity: Compound, finalize: bool) -> bool {
+        if finalize
+            && self.journal.is_none()
+            && let Some((mobs, structures)) = self.mobs
+        {
+            let [x, y, z] = entity_pos(&entity);
+            let pos = BlockPos::containing(x, y, z);
+            let site = MobSite {
+                pos,
+                biome: self.biome(pos),
+                placing: self.placing,
+                starts: &self.structure_starts,
+                structures,
+            };
+            for entity in mobs.finalize(entity, &site, &mut self.random) {
+                self.add_entity(entity, false);
+            }
+            return true;
+        }
         if let Some(writes) = &mut self.structure_writes {
-            writes.entities.push(entity);
+            writes.entities.push(NewEntity {
+                nbt: entity,
+                finalize,
+            });
             return true;
         }
         if self.journal.is_some() {
@@ -674,9 +723,10 @@ impl<'a> WorldGenRegion<'a> {
                 self.retype_block_entity(pos, new);
             }
         }
-        for entity in writes.entities {
-            if let Some(entity) = transformed_entity(transform, entity) {
-                self.add_fresh_entity(entity);
+        for NewEntity { nbt, finalize } in writes.entities {
+            if let Some(entity) = transformed_entity(transform, nbt) {
+                // A mob of a chunk has its start values already.
+                self.add_entity(entity, finalize && self.journal.is_some());
             }
         }
     }
@@ -757,7 +807,7 @@ struct StructureWrites {
     /// Position, state written, the block there before and the update flags, in call order.
     blocks: Vec<(BlockPos, BlockState, BlockState, i32)>,
     /// The entities the part adds, held back.
-    entities: Vec<Compound>,
+    entities: Vec<NewEntity>,
 }
 
 /// Whether the state's block has a block entity (`BlockState.hasBlockEntity`).

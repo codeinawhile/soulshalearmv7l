@@ -528,7 +528,6 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
         world: &WorldInfo,
         changes: &BuiltInChanges,
     ) -> Result<Arc<dyn ChunkGenerator>, String> {
-        let densities = &changes.densities;
         let extra = self
             .extra
             .lock()
@@ -663,9 +662,10 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             world_gen.seed_of(&world.dimension),
             min_y,
             height,
+            &changes.densities,
         );
-        // A plugin's density functions have no key: what they shape is searched anew.
-        if densities.is_empty() {
+        // Without a key (a plugin's density function has none) it is searched anew each start.
+        if let Some(key) = key {
             terrain.persist_memo(world.dir.join("data").join("soulshale-memo.bin"), key);
         }
         let generator = VanillaChunkGenerator::new(terrain, world.clone())

@@ -145,6 +145,10 @@ s0x-s0xs value */region/r.mca@/sections[]/block_states
 # it, the next Soulshale run updates it.
 * only * players/data/<uuid>.dat/soulshale
 * value players/data/<uuid>.dat/soulshale/*
+# Paper looks for the player's world by these keys before Dimension; Soulshale drops them, as they
+# name the world of the last Paper session, and Paper writes them again.
+p0-p0x only A players/data/<uuid>.dat/WorldUUID*
+p0x-p0xp only B players/data/<uuid>.dat/WorldUUID*
 
 # --- Old worlds upgraded (old) -----------------------------------------------------------------
 # Both servers save every chunk, entity and POI record they upgraded (#1049), but they load a

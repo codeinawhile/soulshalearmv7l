@@ -15,7 +15,9 @@
 //! for a chunk from storage; starts are a function of the seed) by chunk.
 
 use soulshale_base::jcast;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use soulshale_nbt::{Budget, Compound, List, Tag};
@@ -30,10 +32,12 @@ use soulshale_data::block::{BlockId, BlockState};
 use soulshale_data::registry::BLOCK_ENTITY_TYPE;
 
 use crate::blending::Area;
+use crate::feature::mobs::StructureMobs;
 use crate::feature::region::FarBlocks;
 use crate::generator::TerrainMemo;
 use crate::proto::ProtoTick;
 use crate::structure::long_set::LongOpenHashSet;
+use crate::structure::rings::SearchControl;
 use crate::structure::start::ChunkStarts;
 use crate::structure::{NeighbourStarts, ReferencedStarts, StructureId, StructureRegistry};
 use crate::{NeighbourBiomes, ProtoChunk, TerrainGenerator, TerrainJob};
@@ -44,6 +48,9 @@ use in_flight::{InFlight, Job};
 /// Chunks whose starts the generator keeps at most; beyond, it forgets them all and regenerates
 /// them when they are needed again.
 const MAX_KEPT_STARTS: usize = 1 << 18;
+
+/// How long a stopping world waits for its ring searches to end.
+const STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// Builds the terrain generator of a world.
 type Build = Box<dyn Fn() -> Result<TerrainGenerator, crate::Error> + Send + Sync>;
@@ -75,13 +82,53 @@ struct TerrainSlot {
     memo_file: Mutex<Option<MemoFile>>,
     /// A plugin's biome source ([`SharedTerrain::set_custom_biomes`]).
     custom_biomes: std::sync::OnceLock<Arc<dyn slots::CustomBiomes>>,
+    /// The start values of the structures' mobs ([`SharedTerrain::set_structure_mobs`]).
+    structure_mobs: std::sync::OnceLock<Arc<dyn StructureMobs>>,
+    /// Ends the ring searches of every generator built here ([`SharedTerrain::stop_searches`]).
+    control: Arc<SearchControl>,
+    /// Disconnected when the thread of [`SharedTerrain::search_structures`] ended.
+    searching: Mutex<Option<Receiver<()>>>,
 }
 
-/// The file a memo is kept in, the key of the generator, and whether the file holds the rings.
+impl TerrainSlot {
+    fn new(build: Option<Build>, current: Option<TerrainGenerator>) -> Self {
+        let control = Arc::<SearchControl>::default();
+        let current = current.map(|mut generator| {
+            generator.set_search_control(Arc::clone(&control));
+            Arc::new(generator)
+        });
+        Self {
+            build,
+            current: Mutex::new(current),
+            building: Mutex::default(),
+            epoch: std::sync::atomic::AtomicU64::new(0),
+            memo: Mutex::default(),
+            memo_file: Mutex::default(),
+            custom_biomes: std::sync::OnceLock::new(),
+            structure_mobs: std::sync::OnceLock::new(),
+            control,
+            searching: Mutex::default(),
+        }
+    }
+}
+
+impl Drop for TerrainSlot {
+    /// Nobody can use what a search still running finds.
+    fn drop(&mut self) {
+        self.control.stop();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The file a memo is kept in, the key of the generator, and how many ring positions the file
+/// holds.
 struct MemoFile {
     path: std::path::PathBuf,
     key: u64,
-    current: bool,
+    rings: usize,
 }
 
 impl std::fmt::Debug for SharedTerrain {
@@ -96,15 +143,7 @@ impl std::fmt::Debug for SharedTerrain {
 impl From<TerrainGenerator> for SharedTerrain {
     /// A generator that stays in memory.
     fn from(generator: TerrainGenerator) -> Self {
-        Self(Arc::new(TerrainSlot {
-            build: None,
-            current: Mutex::new(Some(Arc::new(generator))),
-            building: Mutex::default(),
-            epoch: std::sync::atomic::AtomicU64::new(0),
-            memo: Mutex::default(),
-            memo_file: Mutex::default(),
-            custom_biomes: std::sync::OnceLock::new(),
-        }))
+        Self(Arc::new(TerrainSlot::new(None, Some(generator))))
     }
 }
 
@@ -115,15 +154,8 @@ impl SharedTerrain {
         build: impl Fn() -> Result<TerrainGenerator, crate::Error> + Send + Sync + 'static,
     ) -> Result<Self, crate::Error> {
         let generator = build()?;
-        Ok(Self(Arc::new(TerrainSlot {
-            build: Some(Box::new(build)),
-            current: Mutex::new(Some(Arc::new(generator))),
-            building: Mutex::default(),
-            epoch: std::sync::atomic::AtomicU64::new(0),
-            memo: Mutex::default(),
-            memo_file: Mutex::default(),
-            custom_biomes: std::sync::OnceLock::new(),
-        })))
+        let slot = TerrainSlot::new(Some(Box::new(build)), Some(generator));
+        Ok(Self(Arc::new(slot)))
     }
 
     /// Like [`Self::rebuildable`], but not built yet: the first [`Self::get`] builds it (a
@@ -135,15 +167,7 @@ impl SharedTerrain {
     pub fn deferred(
         build: impl Fn() -> Result<TerrainGenerator, crate::Error> + Send + Sync + 'static,
     ) -> Self {
-        Self(Arc::new(TerrainSlot {
-            build: Some(Box::new(build)),
-            current: Mutex::new(None),
-            building: Mutex::default(),
-            epoch: std::sync::atomic::AtomicU64::new(0),
-            memo: Mutex::default(),
-            memo_file: Mutex::default(),
-            custom_biomes: std::sync::OnceLock::new(),
-        }))
+        Self(Arc::new(TerrainSlot::new(Some(Box::new(build)), None)))
     }
 
     /// The generator; built first if it was released (other callers wait for that build).
@@ -181,7 +205,10 @@ impl SharedTerrain {
             };
             let build = self.0.build.as_ref().expect("only rebuildable is released");
             let generator = match build() {
-                Ok(generator) => Arc::new(generator),
+                Ok(mut generator) => {
+                    generator.set_search_control(Arc::clone(&self.0.control));
+                    Arc::new(generator)
+                }
                 Err(e) => panic!("cannot build the terrain generator: {e}"),
             };
             generator.restore(&self.0.memo.lock().unwrap_or_else(PoisonError::into_inner));
@@ -232,6 +259,100 @@ impl SharedTerrain {
         }
     }
 
+    /// Searches the ring positions (strongholds) that are not known yet on a thread of its own,
+    /// at a low OS priority, and keeps them ([`Self::persist_memo`]); nothing if that runs
+    /// already. Builds the generator first if it was released.
+    pub fn search_structures(&self) {
+        if self.0.control.stopped() {
+            return;
+        }
+        let terrain = self.get();
+        let mut searching = lock(&self.0.searching);
+        // Read under the lock: a search that just ended has restored what it found.
+        let running = searching
+            .as_ref()
+            .is_some_and(|ended| ended.try_recv() == Err(TryRecvError::Empty));
+        if running || terrain.structures_prepared() {
+            return;
+        }
+        let slot = Arc::downgrade(&self.0);
+        let (running, ended) = std::sync::mpsc::channel::<()>();
+        let search = move || {
+            // Dropped when the search ends, also by a panic.
+            let _running = running;
+            let started = soulshale_platform::time::now();
+            terrain.prepare_structures();
+            log::debug!(
+                "structure ring searches ended after {:.0?}",
+                started.elapsed()
+            );
+            // Gone: the world was dropped without a stop.
+            if let Some(slot) = slot.upgrade() {
+                Self(slot).keep_searched(&terrain);
+            }
+        };
+        match soulshale_platform::thread::named("structure-search".to_owned()).spawn(search) {
+            Ok(_) => *searching = Some(ended),
+            Err(e) => log::warn!("cannot search structures ahead: {e}"),
+        }
+    }
+
+    /// Waits for the search of [`Self::search_structures`], if one runs.
+    pub fn finish_search(&self) {
+        let ended = lock(&self.0.searching).take();
+        if let Some(ended) = ended {
+            // Nothing is ever sent: this returns when the thread drops its end.
+            let _ = ended.recv();
+        }
+    }
+
+    /// Ends the ring searches for good (the world stops) and keeps what they found so far.
+    /// Generation steps that still need one end without it ([`Self::search_given_up`]). A call
+    /// into a plugin cannot be broken off, and at the searches' low priority one can last long on
+    /// a busy host: after [`STOP_WAIT`] it is left to end on its own, its result unused.
+    pub fn stop_searches(&self) {
+        self.0.control.stop();
+        let ended = lock(&self.0.searching).take();
+        if let Some(ended) = ended {
+            let _ = ended.recv_timeout(STOP_WAIT);
+        }
+        if let Some(generator) = self.current() {
+            self.keep_searched(&generator);
+        }
+        // A search left to end writes nothing into the folder of a world that is gone.
+        *lock(&self.0.memo_file) = None;
+    }
+
+    /// Whether a generation step ended without a ring position it needed
+    /// ([`Self::stop_searches`]).
+    pub fn search_given_up(&self) -> bool {
+        self.0.control.gave_up()
+    }
+
+    /// Keeps what `generator` searched for: for the generator in memory now and later ones, and
+    /// in the file of [`Self::persist_memo`].
+    fn keep_searched(&self, generator: &TerrainGenerator) {
+        if generator.custom_biomes().is_some() != self.0.custom_biomes.get().is_some() {
+            // Searched before the plugin's biomes came.
+            return;
+        }
+        let memo = {
+            let mut memo = lock(&self.0.memo);
+            memo.merge(generator.memo());
+            memo.clone()
+        };
+        if let Some(current) = self.current() {
+            current.restore(&memo);
+        }
+        self.save_memo(&memo);
+    }
+
+    /// Gives the mobs of structures in new chunks their start values by the game's rules, once
+    /// before the first chunk.
+    pub fn set_structure_mobs(&self, mobs: Arc<dyn StructureMobs>) {
+        let _ = self.0.structure_mobs.set(mobs);
+    }
+
     /// Keeps what the generator searched for (stronghold rings, spawn origin) in `path` across
     /// starts, for the generator identified by `key` (it must change with anything that changes
     /// the searches' results: seed, packs, dimension, this code). Takes the file's memo over now
@@ -240,7 +361,7 @@ impl SharedTerrain {
         let loaded = soulshale_platform::fs::read(&path)
             .ok()
             .and_then(|bytes| TerrainMemo::decode(&bytes, key));
-        let current = loaded.as_ref().is_some_and(TerrainMemo::has_rings);
+        let rings = loaded.as_ref().map_or(0, TerrainMemo::rings_found);
         if let Some(memo) = loaded {
             if let Some(generator) = self.current() {
                 generator.restore(&memo);
@@ -251,25 +372,22 @@ impl SharedTerrain {
             .0
             .memo_file
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(MemoFile { path, key, current });
+            .unwrap_or_else(PoisonError::into_inner) = Some(MemoFile { path, key, rings });
     }
 
-    /// Writes the memo of `generator` to the file of [`Self::persist_memo`] if it has ring
-    /// positions the file does not hold yet.
-    fn save_memo(&self, generator: &TerrainGenerator) {
+    /// Writes `memo` to the file of [`Self::persist_memo`] if it has ring positions the file
+    /// does not hold yet.
+    fn save_memo(&self, memo: &TerrainMemo) {
         let mut file = self
             .0
             .memo_file
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let Some(file) = file.as_mut().filter(|f| !f.current) else {
+        let rings = memo.rings_found();
+        let Some(file) = file.as_mut().filter(|f| f.rings < rings) else {
             return;
         };
-        let memo = generator.memo();
-        if !memo.has_rings() {
-            return;
-        }
-        file.current = true;
+        file.rings = rings;
         let temp = file.path.with_extension("tmp");
         let written = file
             .path
@@ -317,7 +435,7 @@ impl SharedTerrain {
         let Some(generator) = current.take() else {
             return false;
         };
-        *self.0.memo.lock().unwrap_or_else(PoisonError::into_inner) = generator.memo();
+        lock(&self.0.memo).merge(generator.memo());
         true
     }
 }
@@ -690,6 +808,14 @@ impl VanillaChunkGenerator {
     fn take(&self, chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         let mut proto = take(chunk, job);
         if state(chunk).is_none() && chunk.status >= ChunkStatus::StructureStarts {
+            // [`Self::put`] writes the whole list again.
+            if let Some(Tag::List(List(entities))) = extra(chunk).remove("entities") {
+                for entity in entities {
+                    if let Tag::Compound(entity) = entity {
+                        proto.add_entity(entity);
+                    }
+                }
+            }
             for (structure, start) in self.starts_of(chunk) {
                 proto.set_start_for_structure(structure, start);
             }
@@ -880,11 +1006,19 @@ impl ChunkGenerator for VanillaChunkGenerator {
     }
 
     fn prepare(&self) {
-        let terrain = self.terrain.get();
         if self.structures {
-            terrain.prepare_structures();
-            self.terrain.save_memo(&terrain);
+            self.terrain.search_structures();
+        } else {
+            self.terrain.get();
         }
+    }
+
+    fn stop(&self) {
+        self.terrain.stop_searches();
+    }
+
+    fn failed(&self) -> bool {
+        self.terrain.search_given_up()
     }
 
     fn generate(
@@ -1276,15 +1410,17 @@ impl VanillaChunkGenerator {
             targets,
             neighbours,
         };
-        let into_finished = self.terrain.get().generate_features_steps(
+        let generator = self.terrain.get();
+        let into_finished = generator.generate_features_steps(
             [a0, a1, a2, a3, a4, a5, a6, a7, a8],
             &structures,
             steps,
-            (
-                Some(&far),
-                self.structure_hook.get().map(|h| &**h),
+            crate::generator::regions::Surroundings {
+                far: Some(&far),
+                hook: self.structure_hook.get().map(|h| &**h),
+                mobs: self.terrain.0.structure_mobs.get().map(|m| &**m),
                 finished,
-            ),
+            },
         );
         if target.blending.is_some() {
             let area_of = Area {

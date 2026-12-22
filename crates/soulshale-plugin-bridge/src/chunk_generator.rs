@@ -274,6 +274,7 @@ impl PluginGenerator {
                         max,
                         axes: u8::try_from(density.axes()).unwrap_or(0b111),
                         wraps: density.wraps(),
+                        key: density.key(),
                         source: Arc::new(DensityFromPlugin(density)),
                     }
                 })
@@ -817,6 +818,12 @@ impl ChunkGenerator for PluginGenerator {
         }
     }
 
+    fn stop(&self) {
+        if let Some(built_in) = &self.built_in {
+            built_in.stop();
+        }
+    }
+
     fn release_memory(&self) {
         if let Some(built_in) = &self.built_in {
             built_in.release_memory();
@@ -851,7 +858,7 @@ impl ChunkGenerator for PluginGenerator {
     }
 
     fn failed(&self) -> bool {
-        self.inner.failed()
+        self.inner.failed() || self.built_in.as_ref().is_some_and(|g| g.failed())
     }
 
     fn set_structure_hook(&self, hook: Arc<dyn soulshale_chunk::slots::StructureHook>) {
@@ -917,6 +924,10 @@ impl DensitySource for DensityFromPlugin {
             // the rest of the step well-defined until then.
             out.fill(self.0.bounds().0);
         }
+    }
+
+    fn failed(&self) -> bool {
+        self.0.failed()
     }
 }
 

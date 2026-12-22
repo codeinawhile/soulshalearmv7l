@@ -314,18 +314,14 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    if let Some(v) = crate::mob::variants::pick(
-        data,
-        crate::mob::variants::Variant::Frog,
-        ctx,
-        &mut m.random,
-    ) {
+    if let Some(v) =
+        crate::mob::variants::pick(data, crate::mob::variants::Variant::Frog, ctx, random)
+    {
         state_mut(m).variant = v;
     }
-    let mut r = m.random.clone();
-    init_memories(m, &mut r);
-    m.random = r;
+    init_memories(m, random);
 }
 
 /// `FrogAi.updateActivity` / `TadpoleAi.updateActivity`.

@@ -74,8 +74,12 @@ pub fn register_goals(m: &mut MobData) {
 }
 
 /// `finalizeSpawn`: every bear after the first of a group is a cub.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    super::ageable_group(m, ctx, true, 1.0);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    super::ageable_group(m, ctx, true, 1.0, random);
 }
 
 fn set_standing(t: &mut Tick<'_, '_>, on: bool) {
