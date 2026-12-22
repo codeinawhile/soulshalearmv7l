@@ -2,6 +2,7 @@
 //! session on close, even after the protocol window id has wrapped.
 use soulshale_abi::menu_targets::{MenuTarget, menu_owner};
 use soulshale_abi::{BlockPos, ItemStack, Uuid, WorldHandle, status};
+use soulshale_game::hooks::codes::menu_flag;
 use soulshale_game::menu::{self, Storage};
 use soulshale_plugin_host::api::{
     Error, MenuTargetsRead, MenuTargetsWrite, Owned, Result, Subject,
@@ -154,7 +155,7 @@ impl MenuTargetsWrite for PluginWorld<'_> {
                 && menu.opened_on[0] != Some(target.first)
             || matches!(expected, Storage::Double(..)) && menu.opened_on[1] != Some(target.second)
         {
-            menu::close_for(level, viewer);
+            menu::close_for_as(level, viewer, menu_flag::UNUSABLE);
             return Err(Error::not_found("menu binding changed"));
         }
         menu.session = target.session;

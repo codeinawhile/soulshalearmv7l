@@ -27,7 +27,6 @@ use super::{
     player_props,
 };
 use soulshale_game::entities::Entities;
-use soulshale_game::hooks::DamageWorld;
 
 /// The largest radius of `near` in blocks.
 const MAX_RADIUS: f64 = 1024.0;
@@ -224,67 +223,6 @@ fn persistent_mut(entities: &mut Entities, entity: u128) -> Result<&mut Compound
     entities
         .persistent_data_mut(id)
         .ok_or_else(|| Error::not_found("the entity keeps no persistent data"))
-}
-
-impl LevelView<'_> {
-    fn merge_event_nbt(&mut self, entity: Uuid, nbt: &Compound) -> Result<()> {
-        if nbt.len() != 1 {
-            return Err(Error::wrong_owner());
-        }
-        let uuid = entity.to_u128();
-        if let Some(tag) = nbt.get("respawn") {
-            let respawn = entity_ops::respawn_config(tag).map_err(err)?;
-            let survival = if self.lent_play(uuid).is_some() {
-                self.acting_player(uuid)?
-                    .survival_mut()
-                    .ok_or_else(Error::wrong_owner)?
-            } else {
-                let entities = self.event_entities()?;
-                let id = player_props::any_entity(entities, uuid).map_err(err)?;
-                &mut entities
-                    .player_mut(id)
-                    .ok_or_else(Error::wrong_owner)?
-                    .survival
-            };
-            survival.respawn = respawn;
-            return Ok(());
-        }
-        let Some(Tag::List(tags)) = nbt.get("Tags") else {
-            return Err(Error::wrong_owner());
-        };
-        let entities = self.event_entities()?;
-        let id = player_props::any_entity(entities, uuid).map_err(err)?;
-        entity_ops::set_tags(entities, id, tags).map_err(err)
-    }
-
-    fn event_level(&mut self) -> Result<&mut soulshale_game::level::Level> {
-        let level = match (&mut self.peers, &mut self.damage) {
-            (Some(level), _) => Some(&mut **level),
-            (None, Some(DamageWorld::Level(level))) => Some(&mut **level),
-            _ => match (&mut self.play, &mut self.lent) {
-                (Some(play), _) => play.level_mut(),
-                (None, Some((_, lent))) => lent.play_mut().and_then(|play| play.level_mut()),
-                (None, None) => None,
-            },
-        };
-        level.ok_or_else(Error::wrong_owner)
-    }
-
-    pub(super) fn event_entities(&mut self) -> Result<&mut Entities> {
-        if self.peers.is_none() {
-            if self.lent_entities.is_some() {
-                let lent = self.lent_entities.as_deref_mut();
-                return lent.ok_or_else(Error::wrong_owner);
-            }
-            if matches!(self.damage, Some(DamageWorld::Split(..))) {
-                return match &mut self.damage {
-                    Some(DamageWorld::Split(_, entities)) => Ok(entities),
-                    _ => Err(Error::wrong_owner()),
-                };
-            }
-        }
-        Ok(&mut *self.event_level()?.entities)
-    }
 }
 
 impl PersistentData for PluginWorld<'_> {
@@ -1031,12 +969,22 @@ fn modifier_change(
 
 impl EntitiesWrite for LevelView<'_> {
     fn remove(&mut self, entity: Uuid) -> Result<()> {
+        if let Some((entities, id)) = self.waiting_item(entity) {
+            entities.despawn_unspawned(id);
+            return Ok(());
+        }
         let level = self.world.level;
         let entities = self
             .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
         entity_ops::remove_in_event(entities, level, entity.to_u128()).map_err(err)
+    }
+
+    fn set_name(&mut self, entity: Uuid, name: Text<'_>) -> Result<()> {
+        let name = (!name.as_str().is_empty()).then_some(name);
+        let (entities, id) = self.waiting_item(entity).ok_or_else(Error::wrong_owner)?;
+        entity_props::set_name_of(entities, id, name).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
