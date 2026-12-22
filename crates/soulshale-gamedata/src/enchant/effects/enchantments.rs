@@ -2,11 +2,26 @@
 
 use super::{
     ChargingSounds, Conditional, EnchantContext, Enchantment, Enchantments, EntityEffect,
-    FloatRandom, Party, ValueEffect,
+    FloatRandom, Party, Requirement, ValueEffect,
 };
 use soulshale_item::item::{EquipmentSlot, ItemStack};
 
 impl Enchantments {
+    pub fn new(mut list: Vec<Enchantment>) -> Self {
+        for e in &mut list {
+            let protection = e.damage_protection.iter().map(|c| &c.requirements);
+            let immunity = e.damage_immunity.iter().map(|c| &c.requirements);
+            e.defence_reads_attacker = protection
+                .chain(immunity)
+                .flatten()
+                .any(Requirement::reads_attacker);
+        }
+        Enchantments {
+            defence_reads_attacker: list.iter().any(|e| e.defence_reads_attacker),
+            list,
+        }
+    }
+
     /// The enchantments of `stack` with their definitions.
     #[inline]
     pub fn of<'a>(

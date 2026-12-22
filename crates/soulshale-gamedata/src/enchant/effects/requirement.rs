@@ -140,6 +140,19 @@ impl Requirement {
         }
     }
 
+    /// Whether testing it may read the entities behind the damage. A data pack predicate counts:
+    /// it is read only when tested.
+    pub(super) fn reads_attacker(&self) -> bool {
+        match self {
+            Requirement::Entity(target, _) => *target != Target::This,
+            Requirement::DamageSource(p) => p.entities().next().is_some(),
+            Requirement::AllOf(l) | Requirement::AnyOf(l) => l.iter().any(Self::reads_attacker),
+            Requirement::Inverted(r) => r.reads_attacker(),
+            Requirement::Reference(_) => true,
+            _ => false,
+        }
+    }
+
     /// `location_check`: the whole `LocationPredicate` and the offset.
     fn parse_location_check(o: &serde_json::Map<String, Value>, report: Report<'_>) -> Requirement {
         let mut offset = [0; 3];

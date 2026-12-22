@@ -686,6 +686,7 @@ fn with_host(
             env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         f(&mut host);
     });

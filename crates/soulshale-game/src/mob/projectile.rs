@@ -972,8 +972,8 @@ fn weapon_hit_values(
     ents: &crate::state::Entities,
     env: &mut crate::state::context::Env<'_>,
     weapon: &crate::item::ItemStack,
-    (kind, pos): (soulshale_data::entity::EntityTypeId, Vec3),
-    owner: EntityId,
+    source: &crate::state::damage::DamageSource,
+    pos: Vec3,
     target: EntityId,
     base_damage: f64,
 ) -> (f64, f32) {
@@ -982,25 +982,18 @@ fn weapon_hit_values(
         &soulshale_gamedata::enchant::Enchantments,
         &dyn soulshale_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
-    let arrow = soulshale_gamedata::predicate::EntityFacts {
-        kind: Some(kind),
-        pos: Some(pos),
-        ..soulshale_gamedata::predicate::EntityFacts::default()
-    };
-    let cx = soulshale_gamedata::enchant::EnchantContext {
-        types: env.types,
-        tags,
-        this: super::attack::facts(env.data, ents, target),
-        attacker: super::attack::facts(env.data, ents, owner),
-        direct_attacker: Some(arrow),
-        attacking_player: None,
-        source: None,
-        raining: env.level.is_some_and(crate::state::Level::is_raining),
-        thundering: env.level.is_some_and(crate::state::Level::is_thundering),
-        location: super::attack::origin(env.level, ents, target),
-        enchantment_active: None,
-        block_state: None,
-    };
+    if enchants.of(weapon).next().is_none() {
+        return (f64::from(base_damage as f32), 0.0);
+    }
+    let mut cx =
+        super::attack::damage_context(env.data, env.level, ents, env.types, tags, target, source);
+    // The arrow is at the hit, its stored position still at the start of the tick.
+    if let Some(arrow) = &mut cx.direct_attacker {
+        arrow.pos = Some(pos);
+    }
+    if let Some(s) = &mut cx.source {
+        s.direct = cx.direct_attacker;
+    }
     let damage = enchants.modify_damage(env.data, weapon, &cx, env.random, base_damage as f32);
     let knockback = enchants.modify_knockback(env.data, weapon, &cx, env.random, 0.0);
     (f64::from(damage), knockback)

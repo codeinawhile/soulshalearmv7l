@@ -43,8 +43,10 @@ use wear::hurt_mob_equipment;
 
 mod enchant_effects;
 mod mace;
+mod player_hit;
 pub use enchant_effects::*;
 pub use mace::*;
+pub use player_hit::{PlayerHit, attackers, step_player_hurt};
 
 /// Entity type tags when no data packs are loaded.
 /// The loaded game data with the enchantments and entity tags (empty without data packs).
@@ -184,7 +186,7 @@ pub fn damage_context<'a>(
         attacking_player,
         source: Some(SourceFacts {
             kind: source.kind,
-            is_direct: source.cause.is_some() && source.cause == source.direct,
+            is_direct: source.is_direct(),
             direct,
             cause: attacker,
         }),
@@ -1244,9 +1246,8 @@ pub(crate) fn inventory_slot(selected: usize, index: usize) -> EquipmentSlot {
     }
 }
 
-/// The armour effectiveness of the damage source's weapon (`DamageSource.getWeaponItem`, the
-/// held item of a player that hits directly) for `CombatRules.getDamageAfterAbsorb`
-/// (`EnchantmentHelper.modifyArmorEffectiveness`: Breach); `None` when its enchantments do
+/// The armour effectiveness of the damage source's weapon (`DamageSource.getWeaponItem`) for
+/// `CombatRules.getDamageAfterAbsorb` (`EnchantmentHelper.modifyArmorEffectiveness`: Breach); `None` when its enchantments do
 /// not change it.
 pub fn armor_effectiveness<'t>(
     seeds: &'t crate::seeds::Seeds,
@@ -1257,20 +1258,16 @@ pub fn armor_effectiveness<'t>(
     victim: EntityId,
     source: &DamageSource,
 ) -> Option<Box<dyn Fn(f32) -> f32 + 't>> {
-    let weapon = source
-        .direct
-        .and_then(|d| ents.player(d))?
-        .inventory
-        .selected_item()
-        .clone();
+    let weapon = player_hit::weapon_item(ents, source)?;
     let combat = combat_data(data);
     let (enchants, tags): (&Enchantments, &dyn EntityTags) = (&combat.enchants, combat);
     if !enchants
-        .of(&weapon)
+        .of(weapon)
         .any(|(e, _)| !e.armor_effectiveness.is_empty())
     {
         return None;
     }
+    let weapon = weapon.clone();
     let ecx = damage_context(data, level, ents, types, tags, victim, source);
     let facts = (
         ecx.this,

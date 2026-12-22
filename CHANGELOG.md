@@ -46,6 +46,12 @@ version shows its section.
 
 ### Fixes
 
+- Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
+  and damage immunity that depend on the attacker or the arrow now work. Breach and other
+  enchantments that weaken armour also count for mobs, bows, tridents and attacks between
+  players, and post attack enchantments on a bow work.
+- A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
+  being set back.
 - Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
   mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
   with "not loaded or not found", for the mining player and for everyone else.

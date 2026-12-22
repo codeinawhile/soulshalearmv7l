@@ -672,12 +672,22 @@ fn hit_entity(
     super::super::attack::aim_deflect(ents, target, h.a.owner, h.a.owner);
     // `onHit` posts `PROJECTILE_LAND` at the hit location after `onHitEntity`.
     super::super::missile::land_event(env.out, level, id, h.a.owner, None, hit);
-    // `onHitEntity`: the weapon's `modifyDamage` (Power) against this target.
     let velocity = *h.velocity;
     let pow = velocity.length_sqr().sqrt();
     let owner = h.a.owner.filter(|o| ents.store.contains(*o)).unwrap_or(id);
+    let mut source = combat::entity_source(ents, env.types.arrow, owner, id);
+    source.position = Some(pos);
+    // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
+    if h.a.owner.is_none()
+        && let Some(remote) = ents.elsewhere.cause(h.a.owner_uuid)
+    {
+        source.cause = None;
+        source.remote = Some(remote);
+    }
+    source.projectile_motion = Some(velocity);
+    // `onHitEntity`: the weapon's `modifyDamage` (Power) against this target.
     let (arrow_damage, knockback) = match &*h.a.weapon {
-        Some(w) => weapon_hit_values(ents, env, w, (kind, pos), owner, target, h.a.base_damage),
+        Some(w) => weapon_hit_values(ents, env, w, &source, pos, target, h.a.base_damage),
         None => (h.a.base_damage, h.a.knockback),
     };
     let mut damage = ceil((pow * arrow_damage).clamp(0.0, 2.147_483_647e9));
@@ -691,16 +701,6 @@ fn hit_entity(
         let inc = h.random.next_int_bounded(damage / 2 + 2);
         damage = damage.saturating_add(inc);
     }
-    let mut source = combat::entity_source(ents, env.types.arrow, owner, id);
-    source.position = Some(pos);
-    // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
-    if h.a.owner.is_none()
-        && let Some(remote) = ents.elsewhere.cause(h.a.owner_uuid)
-    {
-        source.cause = None;
-        source.remote = Some(remote);
-    }
-    source.projectile_motion = Some(velocity);
     // A dragon part passes the hit on (`EnderDragonPart.hurtServer`).
     if let Some(i) = part
         && let Some(s) = ents.mob_mut(target).and_then(|m| m.boss.dragon_mut())
@@ -820,9 +820,11 @@ fn hit_living(
             }
         }
     }
-    // `doPostAttackEffectsWithItemSource` (the victim's equipment), then
+    // `doPostAttackEffectsWithItemSource` (the victim's equipment, the
+    // weapon), then
     // `doPostHurtEffects`: the potion of an arrow, the glowing of a spectral one.
-    super::super::attack::post_attack(level, ents, env, cx, target, source, None);
+    let weapon = h.a.weapon.as_ref();
+    super::super::attack::post_attack(level, ents, env, cx, target, source, weapon);
     if h.kind == entity_ids::SPECTRAL_ARROW {
         let glowing = soulshale_item::effect::EffectInstance::new(
             soulshale_item::effect::MobEffect::GLOWING,

@@ -82,6 +82,7 @@ use body::update_swimming;
 mod direct_death;
 use direct_death::player_sound;
 mod enchanted;
+pub use enchanted::HitFacts;
 use enchanted::{immune_to_damage, protection, protection_preview};
 mod hurt;
 mod kept;

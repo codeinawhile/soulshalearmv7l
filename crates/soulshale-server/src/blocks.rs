@@ -165,8 +165,8 @@ fn tag_map(packs: &LoadedPacks, registry: &str) -> HashMap<String, Vec<u16>> {
 
 /// The parsed enchantments, in registry order.
 fn enchantments_of(packs: &LoadedPacks) -> soulshale_game::enchant::Enchantments {
-    soulshale_game::enchant::Enchantments {
-        list: packs
+    soulshale_game::enchant::Enchantments::new(
+        packs
             .registry(names::registry::ENCHANTMENT)
             .map(|r| {
                 r.entries()
@@ -178,7 +178,7 @@ fn enchantments_of(packs: &LoadedPacks) -> soulshale_game::enchant::Enchantments
                     .collect()
             })
             .unwrap_or_default(),
-    }
+    )
 }
 
 /// Installs the registry sizes, names and tags the protocol validates client item stacks with.
