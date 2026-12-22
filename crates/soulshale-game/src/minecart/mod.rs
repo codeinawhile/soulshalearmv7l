@@ -726,7 +726,6 @@ pub fn hurt(
         let taken = ents
             .minecart_mut(id)
             .map(|m| (std::mem::take(&mut m.items), m.loot_table.take()));
-        crate::riding::eject_passengers_of_removed(ents, env, id);
         discard_killed(cx, id);
         if let (Some(pos), Some((items, loot))) = (pos, taken)
             && !items.is_empty()
@@ -808,7 +807,6 @@ fn destroy_minecart(
         && by_player.is_some();
     let drop = m.kind.drop_item();
     let name = m.custom_name.clone();
-    crate::riding::eject_passengers_of_removed(ents, env, id);
     discard_killed(cx, id);
     let mut stack = ItemStack::new(drop.0, 1);
     if let Some(n) = name {

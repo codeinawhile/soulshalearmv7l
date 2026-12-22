@@ -5,6 +5,21 @@ use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_world::entity::{EntityId, EntityStore};
 
+/// What a passenger that got off while only the entities were at hand leaves for the level.
+#[derive(Debug)]
+pub(crate) enum LeftBehind {
+    /// `entity_dismount` of the passenger, which may be gone by then, where its vehicle was;
+    /// `radius`: how far it reaches, `None` where the plugins have not heard it yet.
+    Dismount {
+        passenger: EntityId,
+        uuid: u128,
+        at: Vec3,
+        radius: Option<i32>,
+    },
+    /// The vehicle's sound.
+    Sound { sound: &'static str, at: Vec3 },
+}
+
 /// A leash knot (`LeashFenceKnotEntity`).
 #[derive(Clone, Copy, Debug, PartialEq, soulshale_macros::CutTracked)]
 pub struct KnotData {
@@ -183,9 +198,8 @@ pub struct Entities {
     /// The entities whose removal began and whose own exit event runs now: removing one of them
     /// again does nothing.
     pub(crate) removing: Vec<EntityId>,
-    /// The `entity_dismount` events that wait for [`crate::level::Level::post_dismounts`]: the
-    /// passenger, its UUID (it may be gone by then) and where its vehicle was.
-    pub(crate) dismounts: Vec<(EntityId, u128, Vec3)>,
+    /// What waits for [`crate::level::Level::post_dismounts`].
+    pub(crate) left_behind: Vec<LeftBehind>,
     /// The source of the game event being posted when it may be gone, with its UUID.
     pub(crate) event_source: Option<(EntityId, u128)>,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.

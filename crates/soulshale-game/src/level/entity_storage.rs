@@ -745,36 +745,59 @@ impl Level {
         Some(out)
     }
 
-    /// `PlayerList.remove` of a riding player: it gets off; a root vehicle that carries no other
-    /// player leaves the world with it, with all its passengers (`UNLOADED_WITH_PLAYER`), which
-    /// get off too. It is settled before the exit events: saved with the player, it may not stay.
-    pub fn remove_root_vehicle(&mut self, player: EntityId) {
-        let Some(vehicle) = self.entities.vehicle_of(player) else {
+    /// `ServerPlayer.disconnect`: before the plugins see the player quit and before it is saved,
+    /// its passengers get off, and it gets off another player.
+    pub fn disconnect_riders(&mut self, player: EntityId) {
+        if self.entities.riding_is_empty() {
             return;
-        };
-        let root = self.root_vehicle(vehicle);
-        let mut all = Vec::new();
-        if self.player_passengers(root) == 1 {
-            let mut stack = vec![root];
-            while let Some(id) = stack.pop() {
-                // What rides the player is not saved with it and stays.
-                let riders = self.entities.passengers_of(id).iter().rev();
-                stack.extend(riders.filter(|&&p| p != player));
-                all.push(id);
+        }
+        self.with_lent_entities(|level, ents| {
+            Game::eject_passengers_lent(ents, level, player);
+            if (ents.vehicle_of(player)).is_some_and(|v| ents.player(v).is_some()) {
+                Game::stop_riding_lent(ents, level, player);
+            }
+        });
+    }
+
+    /// `PlayerList.remove` of a riding player, after it was saved: it gets off; a root vehicle
+    /// that carries no other player leaves the world with it, with all its passengers
+    /// (`UNLOADED_WITH_PLAYER`), which get off too. What leaves is settled before the exit
+    /// events: saved with the player, it may not stay.
+    pub fn remove_root_vehicle(&mut self, player: EntityId) {
+        if self.entities.riding_is_empty() {
+            return;
+        }
+        let mut stack = Vec::new();
+        if let Some(vehicle) = self.entities.vehicle_of(player) {
+            let root = self.root_vehicle(vehicle);
+            if self.player_passengers(root) == 1 {
+                self.stack_without(player, root, &mut stack);
             }
         }
         self.with_lent_entities(|level, ents| {
-            Game::leave_vehicle(ents, Some(level), player);
-            for &id in &all {
-                Game::eject_from_removed(ents, Some(level), id);
-                if ents.store.contains(id) {
-                    ents.despawn_kept(id);
-                }
+            if !stack.is_empty() {
+                Game::stop_riding_lent(ents, level, player);
+                ents.unload_with_player(level, &stack);
             }
+            // `player.unRide()`: again those whose exit was cancelled.
+            Game::eject_passengers_lent(ents, level, player);
+            Game::stop_riding_lent(ents, level, player);
+            Game::remove_silently(ents, player);
         });
-        for id in &all {
+        for id in &stack {
             self.entity_nbt.remove(id);
         }
+    }
+
+    /// `getPassengersAndSelf` of `id`: what rides an entity before it. Without `player` and what
+    /// rides it: that is not saved with it and stays.
+    fn stack_without(&self, player: EntityId, id: EntityId, out: &mut Vec<EntityId>) {
+        for &p in self.entities.passengers_of(id) {
+            if p != player {
+                self.stack_without(player, p, out);
+            }
+        }
+        out.push(id);
     }
 
     /// `ServerPlayer.loadAndSpawnParentVehicle`: creates the saved root vehicle with its

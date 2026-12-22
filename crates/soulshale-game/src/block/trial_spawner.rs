@@ -587,7 +587,7 @@ fn apply_ominous(level: &mut Level, pos: BlockPos) {
             for stack in preserved {
                 super::drops::spawn_item_moving(level, at, stack, None, 10, None);
             }
-            level.entities.despawn(id);
+            level.despawn(id);
         }
     }
     mark_updated(level, pos);

@@ -1245,7 +1245,6 @@ pub fn hurt_boat(
         if crate::mob::tame::leash_holder(ents, id).is_some() {
             crate::mob::tame::drop_leash(ents, env, id, true);
         }
-        crate::riding::eject_passengers_of_removed(ents, env, id);
         if let Some(mut e) = ents.store.get_mut(id) {
             e.set_flags(EntityFlags::HURT_MARKED, false);
         }

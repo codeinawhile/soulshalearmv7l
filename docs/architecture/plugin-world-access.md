@@ -93,12 +93,23 @@ flowchart TD
   a plugin's removal, inside or outside an event) runs Paper's order (`Entities::despawn_in`):
   the removal event, the exit event of the entity itself, then those of its passengers
   (`riding::leave_removed`), then it goes. The events lend the world's entities, with the blocks
-  of the level where it is at hand. Cancelling them has no effect. A handler that removes the
-  entity again takes it out at once; its removal is counted once and no exit event fires twice.
-  Passengers of a removed vehicle are placed as off a removed vehicle; one whose exit event is
-  running stays where it is, as on Paper. A player's quit, its respawn and a teleport to another
-  world run the same exit events; unloading a chunk runs none. The `entity_dismount` game events
-  wait until the world has its level again in the same tick (`Level::post_dismounts`).
+  of the level where it is at hand. They get off also when a handler
+  cancels the exit; a cancelled one is only not placed beside a removed vehicle. A handler that
+  removes the entity again takes it out at once; its removal is counted once and no exit event
+  fires twice. Passengers of a removed vehicle are placed as off a removed vehicle; one whose
+  exit event is running stays where it is, as on Paper. A passenger that is removed gets off its
+  vehicle as any other does (the happy ghast's and the cushion's sound, the ghast's home).
+  Plugins hear the `entity_dismount` game event right after the exit event; the vibration and
+  the sound wait until the world has its level again in the same tick
+  (`Entities::left_behind`, `Level::post_dismounts`).
+- **A riding player that leaves.** A quit first makes the passengers of the player get off and
+  the player itself where it rides another player (`Level::disconnect_riders`), then fires the
+  quit event. The saved vehicle stack is taken before the player gets off, so nothing its exit
+  and teleport handlers do is saved with it or lost. Then the player gets off (exit event,
+  `PlayerTeleportEvent` with cause `DISMOUNT`) and the stack goes with it
+  (`entities::removal::unload_with_player`): it is in the player's data or in the world, never
+  in both. A respawn and a teleport to another world run the exit events without that teleport
+  event; unloading a chunk runs none.
 - **Apply points.** The world's `due` flag (one relaxed atomic load, `Level::plugin_safe_point`)
   is checked where the world thread holds its level again and no locals of the step are alive:
   after each entity's tick, after each packet, after each scheduled block or fluid tick with its

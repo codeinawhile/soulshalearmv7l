@@ -87,7 +87,7 @@ fn collect(level: &mut Level, hooks: Option<&(dyn GameHooks + Send)>) {
     }
     level.entities.restore_players(players);
     for take in lists.taken {
-        take.deliver(&mut level.entities);
+        take.deliver(level);
     }
 }
 
