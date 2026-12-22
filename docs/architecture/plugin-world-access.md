@@ -112,9 +112,9 @@ flowchart TD
   event; unloading a chunk runs none.
 - **Apply points.** The world's `due` flag (one relaxed atomic load, `Level::plugin_safe_point`)
   is checked where the world thread holds its level again and no locals of the step are alive:
-  after each entity's tick, after each packet, after each scheduled block or fluid tick with its
-  update cascade, after each block event, after each random tick pick and precipitation, after
-  each block entity, after each committed tile. There the queue applies on the level lent
+  after each entity's tick, after each packet, after each entity action of a player, after each
+  scheduled block or fluid tick with its update cascade, after each block event, after each
+  random tick pick and precipitation, after each block entity, after each committed tile. There the queue applies on the level lent
   writable with its entities (`GameHooks::safe_point`). A write the level alone cannot make
   (`WRONG_OWNER`, e.g. a spawn other than an item), and every write after it, stays queued in
   order. So do the writes to the player whose packet is handled (its inventory is out of the
@@ -122,6 +122,9 @@ flowchart TD
   world's tick (`plugin_phase_end`) the queue applies on the whole world (`PluginWorld`); the
   boundary checks the `due` flag and the slot's `phase` flag (set while writes wait for the
   whole world) first, so without queued writes it costs two relaxed loads.
+  The whole world also applies it between two entity actions of the players
+  (`WorldMobs::player_actions`): a client clicks an entity with both hands in one tick, and the
+  second click must find what plugins did in the event of the first (a seat spawned and mounted).
   Events fired by the applied writes fire there, on the owner, as their own events. Writes the
   handlers of those events queue apply in the same apply point, at most 64 rounds; the rest is
   dropped with an error line.

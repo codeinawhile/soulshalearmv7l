@@ -10406,7 +10406,8 @@ struct SoulTaskSpec {
     void *user;
     /**
      * `owner::ENTITY` tasks: runs once instead of `run` when the task is due and its
-     * entity is gone (removed, dead or unloaded), on the owner it was on, then `drop`.
+     * entity is gone (removed, dead or unloaded: no loaded world has it), on the owner
+     * it was on, then `drop`. On the global owner when that is unknown or unloaded.
      */
     SoulTaskFn retired;
     /**
@@ -13669,7 +13670,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 23
+#define SOUL_ENTITIES_MINOR 24
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13925,9 +13926,10 @@ struct SoulEntities {
      */
     SoulStatus (*watch_removal)(SoulPluginId plugin, SoulUuid entity, SoulBool watch);
     /**
-     * Since 1.23. Teleports the entity within its world: it gets off its vehicle, what
-     * rides it comes along, and its motion and theirs end except for what `flags`
-     * (`teleport_flag`) keep. As for `teleport`, only a player's teleport fires an event.
+     * Since 1.23. Teleports the entity within its world: it gets off its vehicle (unless
+     * `flags` keep it), what rides it comes along, and its motion and theirs end except for
+     * what `flags` (`teleport_flag`) keep. As for `teleport`, only a player's teleport
+     * fires an event.
      */
     SoulStatus (*teleport_with)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
     /**
@@ -15306,7 +15308,9 @@ struct SoulScheduler {
     uint16_t major;
     uint16_t minor;
     /**
-     * Schedules a task; writes its id. From any thread. `status::INVALID_ARGUMENT` for
+     * Schedules a task; writes its id. From any thread. An `owner::ENTITY` task runs in
+     * the world its entity is in when it is due, for every kind of entity; the owner's
+     * `world` may be `WorldHandle::NONE`. `status::INVALID_ARGUMENT` for
      * an unknown owner kind or flag, or `task_flag::BETWEEN_TICKS` on a task it does not
      * allow.
      */
@@ -15320,7 +15324,8 @@ struct SoulScheduler {
      */
     SoulStatus (*current)(SoulContext *ctx, SoulOwner *out);
     /**
-     * The owner of an entity now: a task on it may touch the entity.
+     * The owner of an entity: a task on it may touch the entity and follows it between
+     * worlds. It names the world of an online player, `WorldHandle::NONE` for others.
      */
     SoulStatus (*of_entity)(SoulPluginId plugin, SoulUuid entity, SoulOwner *out);
     /**
@@ -18072,6 +18077,7 @@ struct SoulTranslations {
 #define SOUL_TELEPORT_FLAG_VELOCITY_Y 64u
 #define SOUL_TELEPORT_FLAG_VELOCITY_Z 128u
 #define SOUL_TELEPORT_FLAG_VELOCITY_ROTATION 256u
+#define SOUL_TELEPORT_FLAG_VEHICLE 512u
 
 /**
  * Limits of entity queries.

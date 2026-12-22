@@ -80,6 +80,7 @@ pub(crate) trait MobActions {
     ) -> f64;
     fn eye_height(mob: &MobData) -> f64;
     fn valid_for_others(ents: &Entities, id: EntityId) -> bool;
+    fn mob_has_target(ents: &Entities, difficulty: Difficulty, id: EntityId) -> bool;
     fn can_spawn_golem(level: &Level, top: BlockPos) -> bool;
     fn pumpkin_on_place(
         level: &mut Level,

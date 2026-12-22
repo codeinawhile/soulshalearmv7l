@@ -61,14 +61,15 @@ pub(super) fn entity_type(w: &impl ReadWorld, entity: u128) -> Result<String> {
     Ok(e.kind().name().to_owned())
 }
 
-/// `Entity.teleport`: within this world at once, with the packet's relative bits `relatives`;
+/// `Entity.teleport`: within this world at once, with the packet's relative bits `relatives`,
+/// off its vehicle unless `keep_vehicle`;
 /// players to another world between ticks, as `/tp` moves targets of another world (like
 /// through a portal).
 pub(super) fn teleport(
     w: &mut PluginWorld<'_>,
     entity: u128,
     to: Location,
-    relatives: i32,
+    (relatives, keep_vehicle): (i32, bool),
 ) -> Result<()> {
     let pos = position(to.pos)?;
     if !to.yaw.is_finite() || !to.pitch.is_finite() || !exec::in_spawnable_bounds(pos) {
@@ -81,9 +82,9 @@ pub(super) fn teleport(
     if to.world == u32::from(world.0) {
         let level = w.0.level_mut();
         let moved = if target.is_player() {
-            exec::teleport_local_player(level, id, pos, to.yaw, to.pitch, relatives)
+            exec::teleport_local_player(level, id, pos, to.yaw, to.pitch, relatives, keep_vehicle)
         } else {
-            exec::teleport_entity(level, id, pos, to.yaw, to.pitch, relatives)
+            exec::teleport_entity(level, id, pos, to.yaw, to.pitch, relatives, keep_vehicle)
         };
         return moved.then_some(()).ok_or(status::ERROR);
     }

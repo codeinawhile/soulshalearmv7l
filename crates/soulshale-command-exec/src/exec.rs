@@ -315,6 +315,7 @@ fn teleport_destination(
 /// A synchronous player move cannot accept a delayed world transfer. An unloaded destination
 /// is fine, as for Paper's `Player.teleport`: the player's chunk tickets follow it there.
 /// `relatives` as for [`teleport_entity`]; an event that moves the destination drops them.
+/// `keep_vehicle`: a rider stays on its vehicle (`ServerGamePacketListenerImpl.teleport`).
 pub fn teleport_local_player(
     level: &mut Level,
     id: soulshale_world::entity::EntityId,
@@ -322,6 +323,7 @@ pub fn teleport_local_player(
     yaw: f32,
     pitch: f32,
     relatives: i32,
+    keep_vehicle: bool,
 ) -> bool {
     if level.entities.player(id).is_none() {
         return false;
@@ -336,15 +338,16 @@ pub fn teleport_local_player(
         0
     };
     let (pos, yaw, pitch) = (place.vec(), place.yaw, place.pitch);
+    let how = Teleport::by_plugin(keep_vehicle);
     place.world.is_none()
         && in_spawnable_bounds(pos)
-        && apply_teleport(level, id, pos, relatives, yaw, pitch, Teleport::Plugin)
+        && apply_teleport(level, id, pos, relatives, yaw, pitch, how)
 }
 
 /// A plugin's teleport of an entity besides players within its world (`Entity.teleport`): it
 /// gets off its vehicle, what rides it comes along (`calculatePassengerTransition`), and the
 /// motion of all of them ends except for what `relatives` keep. The position is absolute also
-/// along relative axes.
+/// along relative axes. `keep_vehicle` as for [`teleport_local_player`].
 pub fn teleport_entity(
     level: &mut Level,
     id: soulshale_world::entity::EntityId,
@@ -352,8 +355,10 @@ pub fn teleport_entity(
     y_rot: f32,
     x_rot: f32,
     relatives: i32,
+    keep_vehicle: bool,
 ) -> bool {
-    teleport_stack(level, id, pos, relatives, y_rot, x_rot, Teleport::Plugin)
+    let how = Teleport::by_plugin(keep_vehicle);
+    teleport_stack(level, id, pos, relatives, y_rot, x_rot, how)
 }
 
 fn teleport_stack(
@@ -398,8 +403,20 @@ enum Teleport {
     Command,
     /// `Entity.teleport` alone.
     Plugin,
+    /// `ServerGamePacketListenerImpl.teleport` alone: a rider stays on its vehicle.
+    Position,
     /// `Entity.teleport` along with the vehicle (`transition.asPassenger`): it stays on it.
     Passenger,
+}
+
+impl Teleport {
+    fn by_plugin(keep_vehicle: bool) -> Teleport {
+        if keep_vehicle {
+            Teleport::Position
+        } else {
+            Teleport::Plugin
+        }
+    }
 }
 
 fn apply_teleport(
@@ -420,7 +437,9 @@ fn apply_teleport(
         true,
         &soulshale_game::hooks::NoHooks,
     );
-    if how != Teleport::Passenger && level.entities.vehicle_of(id).is_some() {
+    if matches!(how, Teleport::Command | Teleport::Plugin)
+        && level.entities.vehicle_of(id).is_some()
+    {
         soulshale_game::riding::stop_riding_in_level(level, id);
     }
     let known = soulshale_game::spear::known_movement(&level.entities, id);

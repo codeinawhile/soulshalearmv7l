@@ -58,7 +58,13 @@ fn ready(
         on(server, id, |w| w.level_mut().set_hooks(hooks.clone()));
     }
     let inbound = server.join_unread("Traveller", UUID, None, 2);
-    server.step_until_held(WorldId(0), UUID);
+    let deadline = Instant::now() + WAIT;
+    while !on(server, WorldId(0), |w| {
+        w.entities().player_by_uuid(UUID).is_some()
+    }) && Instant::now() < deadline
+    {
+        server.step_once();
+    }
     let pos = on(server, WorldId(0), |w| {
         let entities = w.entities_mut();
         let id = entities.player_by_uuid(UUID).unwrap();
@@ -264,6 +270,42 @@ fn a_vehicle_stack_with_a_player_travels_whole_and_saves_jointly() {
     assert!(journal.independent(0).is_ok());
     assert!(journal.independent(end.0).is_ok());
     assert_eq!(on_disk(), ("minecraft:the_end".to_owned(), 5, true));
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A mob in an End portal is never lost to the tasks of its owner: between ticks a world holds
+/// it or it is on its way into one, until it is in the End; then it is in no other world.
+#[test]
+fn a_travelling_mob_is_found_between_every_two_ticks() {
+    const PIG: u128 = 0x2052;
+    let dir = std::env::temp_dir().join(format!("soulshale-travel-mob-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    // Chunks load in the background, so the mob waits for those of the End.
+    let toml = "[performance.tick]\nparallel-dimensions = true\n";
+    let mut server = start_loading(&dir, toml, false);
+    let (_inbound, end, at) = ready(&mut server, &Arc::new(Teleports::default()));
+    let at = soulshale_base::BlockPos { x: at.x + 3, ..at };
+    let (x, y, z) = (f64::from(at.x) + 0.5, at.y, f64::from(at.z) + 0.5);
+    end_portal(&mut server, at);
+    server.run_console_command(&format!(
+        "summon minecraft:pig {x} {y} {z} {{UUID:[I;0,0,0,{PIG}],NoGravity:1b}}"
+    ));
+    let deadline = Instant::now() + WAIT;
+    let mut found = Some(0);
+    let mut waited = false;
+    while found != Some(u32::from(end.0)) && Instant::now() < deadline {
+        server.step_once();
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        found = worlds.entity_world(PIG);
+        let travelling = worlds.travelling(PIG);
+        assert_ne!(found.is_some(), travelling, "in one place: {found:?}");
+        waited |= travelling;
+    }
+    assert_eq!(found, Some(u32::from(end.0)), "it arrived");
+    assert!(waited, "it waited for the chunks of the End");
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

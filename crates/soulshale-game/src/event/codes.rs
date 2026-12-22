@@ -564,14 +564,6 @@ codes! {
         OPENING = 2,
     }
 
-    /// Whether a block's menu opens (`MenuLockEvent`).
-    pub mod menu_lock {
-        /// It opens.
-        ALLOWED = 1,
-        /// The server tells the player that it stays shut.
-        NOTIFY = 2,
-    }
-
     /// Which container a hopper looks for (`HopperSearchEvent::flags`).
     pub mod hopper_search {
         /// The container it pushes into (else the one it pulls from).

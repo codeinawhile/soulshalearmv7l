@@ -4,7 +4,8 @@
 use std::marker::PhantomData;
 
 use super::{
-    Check, Core, IN_CALL, Lend, Request, Slot, Wait, bell, held, lease_word, local, lock, run,
+    Check, Core, IN_CALL, Lend, Local, Request, Slot, Wait, bell, held, lease_word, local, lock,
+    run,
 };
 use crate::bell::Doorbell;
 use crate::sync::{Arc, AtomicPtr, AtomicU8, Ordering, fence};
@@ -284,7 +285,7 @@ pub fn away<R>(f: impl FnOnce() -> R) -> R {
         return f();
     };
     let away = Away(gate);
-    reopen(&away.0);
+    local(|l| reopen(&away.0, l));
     f()
 }
 
@@ -302,21 +303,23 @@ impl Drop for Away {
 /// they are this thread's alone, waiting for a thread that uses one now; then they are open
 /// again. A thread with none open only counts its host calls.
 pub fn back() -> Back {
-    let gate = local(|l| {
+    // Every host call passes here: the gate is used in place, and only a wait keeps a handle.
+    let (shuts, taken) = local(|l| {
         let depth = l.back.get();
         l.back.set(depth + 1);
-        if depth == 0 && l.away.get() {
-            l.gate.borrow().clone()
-        } else {
-            None
+        if depth > 0 || !l.away.get() {
+            return (false, None);
         }
+        let gate = l.gate.borrow();
+        let taken = gate.as_ref().filter(|gate| !try_shut(gate));
+        (gate.is_some(), taken.map(Arc::clone))
     })
-    .flatten();
-    if let Some(gate) = &gate {
-        shut(gate);
+    .unwrap_or_default();
+    if let Some(gate) = taken {
+        shut(&gate);
     }
     Back {
-        gate,
+        shuts,
         thread: PhantomData,
     }
 }
@@ -325,17 +328,21 @@ pub fn back() -> Back {
 #[derive(Debug)]
 #[must_use = "the worlds are back only while the guard lives"]
 pub struct Back {
-    /// The gate to open again, when this host call shut it.
-    gate: Option<Arc<Gate>>,
+    /// Whether this host call shut the thread's gate and opens it again.
+    shuts: bool,
     thread: PhantomData<*const ()>,
 }
 
 impl Drop for Back {
     fn drop(&mut self) {
-        local(|l| l.back.set(l.back.get().saturating_sub(1)));
-        if let Some(gate) = self.gate.take() {
-            reopen(&gate);
-        }
+        local(|l| {
+            l.back.set(l.back.get().saturating_sub(1));
+            if self.shuts
+                && let Some(gate) = l.gate.borrow().as_ref()
+            {
+                reopen(gate, l);
+            }
+        });
     }
 }
 
@@ -357,35 +364,41 @@ pub fn withdraw() {
     });
 }
 
-/// Opens the gate of this thread's open worlds and rings the threads that wait for them.
-fn reopen(gate: &Gate) {
+/// Opens the gate of this thread's open worlds and rings the threads that wait for them; `l`
+/// is this thread's state.
+fn reopen(gate: &Gate, l: &Local) {
     gate.state.store(AWAY, Ordering::Release);
     // Pairs with the fence of `take_open`: either this thread sees a request posted meanwhile
     // and rings its caller, or that caller sees the open gate.
     fence(Ordering::SeqCst);
-    local(|l| {
-        for core in l.opened.borrow().iter() {
-            if core.pending.load(Ordering::Relaxed) {
-                ring_queued(core);
-            }
+    for core in l.opened.borrow().iter() {
+        if core.pending.load(Ordering::Relaxed) {
+            ring_queued(core);
         }
-    });
+    }
+}
+
+/// Shuts the gate of this thread's open worlds unless a thread uses one now.
+fn try_shut(gate: &Gate) -> bool {
+    matches!(
+        gate.state
+            .compare_exchange(AWAY, SHUT, Ordering::Acquire, Ordering::Relaxed),
+        Ok(_) | Err(SHUT)
+    )
 }
 
 /// Shuts the gate of this thread's open worlds, after the thread that uses one gave it back.
 fn shut(gate: &Gate) {
-    let check =
-        || match gate
-            .state
-            .compare_exchange(AWAY, SHUT, Ordering::Acquire, Ordering::Relaxed)
-        {
-            Ok(_) | Err(SHUT) => Check::Done(()),
-            Err(_) => Check::Sleep(crate::REPORT_AFTER),
-        };
-    if let Check::Done(()) = check() {
+    if try_shut(gate) {
         return;
     }
-    bell::wait_for(Wait::Lent, None, None, check);
+    bell::wait_for(Wait::Lent, None, None, || {
+        if try_shut(gate) {
+            Check::Done(())
+        } else {
+            Check::Sleep(crate::REPORT_AFTER)
+        }
+    });
 }
 
 /// Rings the callers that wait for the world of `core`.
