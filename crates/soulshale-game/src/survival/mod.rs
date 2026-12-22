@@ -36,8 +36,8 @@ pub use player::{
     kill_credit_at, kill_credit_name, lend_player, start_swing, tick_entity, with_player,
 };
 pub use respawn::{
-    find_respawn, find_respawn_and_use_spawn_block, find_spawn, respawn_chunks_loaded,
-    spawn_pos_in_chunk,
+    find_respawn, find_respawn_and_use_spawn_block, find_spawn, respawn_block,
+    respawn_chunks_loaded, spawn_pos_in_chunk, use_anchor_charge,
 };
 pub use rules::{Difficulty, GameRules, RULES, Rule, RuleType};
 pub use sleep::{

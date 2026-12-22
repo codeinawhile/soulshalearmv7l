@@ -93,7 +93,7 @@ decl! {
             pub version_out: *const TextOut,
             /// The protocol version the client compares with its own; changeable.
             pub protocol: i32,
-            /// Since 1.45. `hostname` with the host exactly as the client sent it, up to a NUL
+            /// Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL
             /// ([`LoginEvent::handshake_host`](crate::events::LoginEvent::handshake_host)).
             pub handshake_host: Str,
         }

@@ -404,7 +404,7 @@ impl PluginPorts for ServerWorld {
             return false;
         };
         if data.survival.is_dead_or_dying() {
-            self.players.request_respawn(id);
+            self.players.request_respawn(id, true);
         }
         true
     }

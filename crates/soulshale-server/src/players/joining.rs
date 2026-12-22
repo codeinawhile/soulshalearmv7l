@@ -817,7 +817,7 @@ impl WorldPlayers {
             player.client = client;
         }
         if state.respawn {
-            self.respawns.push(id);
+            self.respawns.push((id, false));
         }
         if !player.connection.chat.requests.is_empty() {
             self.chatting.push(id);

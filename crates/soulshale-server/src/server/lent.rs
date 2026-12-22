@@ -691,8 +691,10 @@ impl LentWorlds<'_> {
             .collect();
         drop(worlds);
         for (source, departures) in waiting.iter_mut().enumerate() {
-            for departure in std::mem::take(departures) {
-                let target = departure.target().index();
+            let mut left: std::collections::VecDeque<_> = std::mem::take(departures).into();
+            while let Some(departure) = left.pop_front() {
+                let to = departure.target();
+                let target = to.index();
                 let mut worlds = self.worlds_by_index();
                 let kept = if target == source {
                     let Some(world) = worlds.get_mut(source).and_then(Option::take) else {
@@ -708,6 +710,7 @@ impl LentWorlds<'_> {
                     };
                     // A target gone meanwhile drops the departure: its player stays.
                     let Some(b) = worlds.get_mut(target).and_then(Option::take) else {
+                        a.target_gone(&departure);
                         continue;
                     };
                     let others = crate::world::idle::IdleWorlds::of(worlds.into_iter());
@@ -722,10 +725,15 @@ impl LentWorlds<'_> {
                         )
                     })
                 };
-                if let Some(departure) = kept
-                    && let Some(Some(world)) = self.worlds_by_index().get_mut(source)
-                {
-                    world.keep_departure(departure);
+                match kept {
+                    // A plugin sent the respawn to another world: its step runs with that one.
+                    Some(departure) if departure.target() != to => left.push_back(departure),
+                    Some(departure) => {
+                        if let Some(Some(world)) = self.worlds_by_index().get_mut(source) {
+                            world.keep_departure(departure);
+                        }
+                    }
+                    None => {}
                 }
             }
         }

@@ -378,7 +378,7 @@ impl<'a> ServerListPingEvent<'a> {
         self.raw.protocol = value;
     }
 
-    ///  Since 1.45. `hostname` with the host exactly as the client sent it, up to a NUL
+    ///  Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL
     ///  (`LoginEvent::handshake_host`).
     pub fn handshake_host(&self) -> &'a str {
         self.lent.str(self.raw.handshake_host)

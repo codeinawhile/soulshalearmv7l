@@ -148,7 +148,7 @@ impl<'a> LoginEvent<'a> {
         self.lent.set_text(self.raw.profile_out, text);
     }
 
-    ///  Since 1.45. `hostname` with the host exactly as the client sent it, up to a NUL:
+    ///  Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL:
     ///  clients since 26.4 append what the player typed when it leads elsewhere
     ///  (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getHostname`).
     pub fn handshake_host(&self) -> &'a str {

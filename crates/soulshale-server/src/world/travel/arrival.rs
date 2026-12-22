@@ -254,7 +254,7 @@ impl ServerWorld {
         landing: Landing,
     ) {
         let keep_all = match traveller.route {
-            Route::Respawn { keep_all } => Some(keep_all),
+            Route::Respawn { keep_all, .. } => Some(keep_all),
             _ => None,
         };
         let pearl = match traveller.route {
@@ -563,7 +563,12 @@ impl ServerWorld {
                         names::dimension::OVERWORLD.to_owned(),
                     ));
             } else {
-                data.restore_after_death(rules.bool(Rule::KEEP_INVENTORY));
+                let keep = rules.bool(Rule::KEEP_INVENTORY);
+                if traveller.asked {
+                    data.restore_all_but_inventory(keep);
+                } else {
+                    data.restore_after_death(keep);
+                }
                 // `restoreFrom` → `setGameModeForPlayer`: the new player's abilities.
                 data.survival.update_abilities(data.game_mode);
             }
@@ -800,12 +805,13 @@ impl ServerWorld {
     }
 
     /// The transition's destination in this world (`getPortalDestination`); `None` if there
-    /// is none.
+    /// is none. `consume`: a respawn at an anchor uses its charge.
     pub(super) fn landing(
         &mut self,
         global: &Global,
         route: &Route,
         leaver: &Leaver,
+        consume: bool,
     ) -> Option<Landing> {
         match route {
             Route::NetherPortal {
@@ -846,7 +852,14 @@ impl ServerWorld {
             Route::Spawn | Route::Respawn { .. } => {
                 // `findRespawnPositionAndUseSpawnBlock`: a respawn after death (not the End's
                 // exit, not the return from the credits) uses an anchor charge.
-                let consume = matches!(route, Route::Respawn { keep_all: false });
+                let consume = consume
+                    && matches!(
+                        route,
+                        Route::Respawn {
+                            keep_all: false,
+                            ..
+                        }
+                    );
                 let config = leaver
                     .respawn
                     .as_ref()
