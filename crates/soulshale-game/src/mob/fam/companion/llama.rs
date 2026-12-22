@@ -135,14 +135,18 @@ pub fn register_goals(m: &mut MobData) {
 }
 
 /// `finalizeSpawn` of the llamas: strength, variant (shared by the group), babies.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let max = if m.random.next_float() < 0.04 { 5 } else { 3 };
-    let strength = 1 + m.random.next_int_bounded(max);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    let max = if random.next_float() < 0.04 { 5 } else { 3 };
+    let strength = 1 + random.next_int_bounded(max);
     st_mut(m).strength = strength.clamp(1, 5);
     m.variant = if let GroupData::Llama(v) = ctx.group {
         v
     } else {
-        let v = m.random.next_int_bounded(4);
+        let v = random.next_int_bounded(4);
         ctx.group = GroupData::Llama(v);
         v
     };
@@ -150,9 +154,9 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
     if trader && ctx.reason == SpawnReason::Event {
         m.age = 0;
     }
-    super::horse::randomize_attributes(m);
+    super::horse::randomize_attributes(m, random);
     // `AgeableMobGroupData(false)` for traders, `LlamaGroupData` (babies) otherwise.
-    super::ageable_group(m, ctx, !trader, 0.05);
+    super::ageable_group(m, ctx, !trader, 0.05, random);
 }
 
 /// `Llama.spit` (`performRangedAttack`).

@@ -630,14 +630,15 @@ impl FamilyHooks for Hooks {
         game_data: Option<&soulshale_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         match m.kind {
-            Kind::Piglin | Kind::PiglinBrute => piglin::finalize_spawn(game_data, m, ctx),
-            Kind::Hoglin | Kind::Zoglin => hoglin::finalize_spawn(m, ctx),
-            Kind::Goat => goat::finalize_spawn(m, ctx),
-            Kind::Axolotl => axolotl::finalize_spawn(m, ctx),
-            Kind::Frog => frog::finalize_spawn(game_data, m, ctx),
-            Kind::Armadillo | Kind::Sniffer => animal_group_baby(m, ctx),
+            Kind::Piglin | Kind::PiglinBrute => piglin::finalize_spawn(game_data, m, ctx, random),
+            Kind::Hoglin | Kind::Zoglin => hoglin::finalize_spawn(m, ctx, random),
+            Kind::Goat => goat::finalize_spawn(m, ctx, random),
+            Kind::Axolotl => axolotl::finalize_spawn(m, ctx, random),
+            Kind::Frog => frog::finalize_spawn(game_data, m, ctx, random),
+            Kind::Armadillo | Kind::Sniffer => animal_group_baby(m, ctx, random),
             _ => {}
         }
     }
@@ -935,9 +936,13 @@ fn animal_bright(level: &Level, pos: BlockPos, reason: SpawnReason) -> bool {
 }
 
 /// `AgeableMob.finalizeSpawn`: later group members may be babies (5 %).
-fn animal_group_baby(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+fn animal_group_baby(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     use soulshale_base::random::RandomSource;
-    if ctx.group_index > 0 && m.random.next_float() <= 0.05 {
+    if ctx.group_index > 0 && random.next_float() <= 0.05 {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
     }

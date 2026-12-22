@@ -12,10 +12,33 @@ use super::{FeatureSteps, TerrainGenerator};
 use crate::Error;
 use crate::carver::CarverRules;
 use crate::feature::WorldGenRegion;
+use crate::feature::mobs::StructureMobs;
 use crate::feature::region::FarBlocks;
 use crate::proto::ProtoChunk;
 use crate::structure::{PieceContext, ReferencedStarts};
 use crate::template::BoundingBox;
+
+/// What decorates a chunk besides the generator itself; the default is none of it.
+#[derive(Clone, Copy, Default)]
+pub struct Surroundings<'a> {
+    /// The area's surroundings.
+    pub far: Option<&'a dyn FarBlocks>,
+    /// The plugins' hook
+    /// ([`StructureStart::place_hooked`](crate::structure::StructureStart::place_hooked)).
+    pub hook: Option<&'a dyn StructureHook>,
+    /// The start values of the structures' mobs ([`WorldGenRegion::add_entity`]).
+    pub mobs: Option<&'a dyn StructureMobs>,
+    /// Which chunks of the area are finished (read-only, [`WorldGenRegion::set_read_only`]).
+    pub finished: [bool; 9],
+}
+
+impl std::fmt::Debug for Surroundings<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Surroundings")
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
+}
 
 impl TerrainGenerator {
     /// The parsed features, to apply a plugin's feature rules
@@ -70,31 +93,25 @@ impl TerrainGenerator {
     /// their pieces are placed before the features of their decoration step. With
     /// [`ReferencedStarts::empty`] this is decoration with structures disabled.
     pub fn generate_features(&self, area: [&mut ProtoChunk; 9], structures: &ReferencedStarts) {
-        self.generate_features_steps(
-            area,
-            structures,
-            FeatureSteps::ALL,
-            (None, None, [false; 9]),
-        );
+        self.generate_features_steps(area, structures, FeatureSteps::ALL, Surroundings::default());
     }
 
     /// [`Self::generate_features`] with only the parts of `steps` (the others stay bit-equal), the
-    /// area's surroundings ([`FarBlocks`]), the plugins' hook
-    /// ([`StructureStart::place_hooked`](crate::structure::StructureStart::place_hooked)) and
-    /// which chunks of the area are finished (read-only, [`WorldGenRegion::set_read_only`]).
-    /// Returns the blocks written into the sections of finished chunks
+    /// area's `surroundings`. Returns the blocks written into the sections of finished chunks
     /// ([`WorldGenRegion::take_read_only_writes`]).
     pub fn generate_features_steps<'a>(
-        &self,
+        &'a self,
         area: [&'a mut ProtoChunk; 9],
         structures: &ReferencedStarts,
         steps: FeatureSteps,
-        (far, hook, finished): (
-            Option<&'a dyn FarBlocks>,
-            Option<&dyn StructureHook>,
-            [bool; 9],
-        ),
+        surroundings: Surroundings<'a>,
     ) -> Vec<(BlockPos, BlockState)> {
+        let Surroundings {
+            far,
+            hook,
+            mobs,
+            finished,
+        } = surroundings;
         let read_only: Vec<_> = area
             .iter()
             .zip(finished)
@@ -107,6 +124,7 @@ impl TerrainGenerator {
         }
         region.set_far_blocks(far);
         region.set_structure_starts(structures.clone());
+        region.set_structure_mobs(mobs, &self.structures);
         let center = region.center();
         let (min_y, height) = (region.min_y(), region.height());
         self.features.decorate(
