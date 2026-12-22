@@ -29,7 +29,10 @@
 # says which step was slow and what it waited on (a busy slot, a cold target directory, the
 # machine's load). QUICK_CHECK_DEADLINE=<unix time> time-boxes the run: a step still running then
 # is stopped, the steps after it do not run, and the check ends as an infrastructure failure
-# (exit 75) that names the step, instead of being killed without a word by its caller.
+# (exit 75) that names the step, instead of being killed without a word by its caller. Only the
+# benchmarks' smoke run does not hold a change back that way: when the time runs out in it and
+# everything else passed, the check passes and says that ci.yml, which smoke-runs every benchmark
+# after landing, does the rest. A benchmark that fails on its own fails the check.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 QUICK_CHECK_T0=${QUICK_CHECK_T0:-$(date +%s)}
@@ -261,7 +264,7 @@ fi
 # once instead of failing the check (#519).
 . scripts/mem-guard.sh
 
-status=0 infra=0 late=0 step_secs=0
+status=0 infra=0 late=0 left_to_ci=0 step_secs=0
 # One line per step: seconds, outcome, command. Read by report() at the end.
 times=$(mktemp)
 # Runs a step within the time left: 0 when it ran through, 124 when the deadline stopped it or
@@ -286,7 +289,8 @@ timed() {
     rc=$?
     step_pid=''
     step_secs=$((SECONDS - start))
-    if [ "$rc" != 0 ] && [ "$(time_left)" -le 0 ]; then
+    # 124 and 137 are timeout's own: a step that failed by itself at the last moment did fail.
+    if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ "$(time_left)" -le 0 ]; then
         echo "!! QUICK CHECK TIME BOX: stopped after $((SECONDS - start)) s at the deadline: $*"
         printf '%s\t%s\t%s\n' $((SECONDS - start)) "stopped (deadline)" "$*" >>"$times"
         return 124
@@ -330,6 +334,8 @@ stopped() {
 trap stopped TERM INT HUP
 # Prune this checkout's stale build data first (#391); cheap when nothing is due.
 timed cargo xtask clean-stale --auto || true
+# Runs a step and notes its outcome. With ci_covers=1, a step the deadline stopped or left out is
+# only noted as left to ci.yml.
 step() {
     local rc
     echo "== $*"
@@ -343,7 +349,7 @@ step() {
     case $rc in
     0) ;;
     75) infra=1 ;;
-    124) infra=1 late=1 ;;
+    124) if [ "${ci_covers:-0}" = 1 ]; then left_to_ci=1; else infra=1 late=1; fi ;;
     76)
         # The checkout lost files: nothing more can run in it.
         [ -n "${fmt:-}" ] && { kill "$fmt" 2>/dev/null; rm -f "$fmt_log"; }
@@ -396,7 +402,12 @@ else
     step cargo xtask lints
 fi
 # The micro benchmarks the change touches, each routine once; nothing when no bench file changed.
-step bash scripts/bench-smoke.sh "${QUICK_CHECK_BASE:-}"
+# A step each, so that the failure of one counts also when the deadline stops the next.
+benches=$(bash scripts/bench-smoke.sh --list "${QUICK_CHECK_BASE:-}") \
+    || step bash scripts/bench-smoke.sh --list "${QUICK_CHECK_BASE:-}"
+for bench in $benches; do
+    ci_covers=1 step bash scripts/bench-smoke.sh --file "$bench"
+done
 wait "$fmt"
 case $? in
 0) ;;
@@ -411,6 +422,9 @@ report
 if [ $late = 1 ]; then
     echo "!! QUICK CHECK TIME BOX: the check did not finish before its deadline (see the steps stopped or not run above):"
     echo "!! an infrastructure failure (a busy machine or a cold build), not a check failure"
+fi
+if [ $left_to_ci = 1 ] && [ $status = 0 ] && [ $infra = 0 ]; then
+    echo "!! quick check: no time left for the benchmark smoke run, left to ci.yml (it runs every benchmark after landing); this does not fail the check"
 fi
 # Check failures come first; a run that failed only through the infrastructure exits with 75.
 if [ $infra = 1 ]; then
