@@ -317,8 +317,10 @@ impl ServerWorld {
         self.post_survival_game_events();
     }
 
-    /// The game events of the delivered survival effects (`ServerLevel.gameEvent`).
+    /// The game events of the delivered survival effects (`ServerLevel.gameEvent`) and of the
+    /// dismounts that waited for the level.
     fn post_survival_game_events(&mut self) {
+        self.level.post_dismounts();
         for (event, pos, context) in std::mem::take(&mut self.survival.game_events) {
             self.level.game_event(event, pos, context);
         }

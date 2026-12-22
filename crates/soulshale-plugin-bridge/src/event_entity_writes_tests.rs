@@ -63,9 +63,27 @@ fn interact_listeners_move_tag_and_remove_the_clicked_entity() {
     assert!(level.entities.store.get(id).is_none());
 }
 
+/// Records the `entity_dismount` game events: who got off and where.
+#[derive(Default)]
+struct Dismounts(std::sync::Mutex<Vec<(u128, [f64; 3])>>);
+
+impl soulshale_game::hooks::GameHooks for Dismounts {
+    fn wants(&self, kind: soulshale_game::hooks::EventKind) -> bool {
+        kind == soulshale_game::hooks::EventKind::GenericGameEvent
+    }
+
+    fn event(&self, _: HookWorld<'_>, event: &mut soulshale_game::hooks::Event) {
+        if event.key == "minecraft:entity_dismount" {
+            let mut heard = self.0.lock().expect("heard");
+            heard.push((event.entity, event.to.pos));
+        }
+    }
+}
+
 /// A ridden vehicle removed in such an event is gone at once and its passengers get off as off
 /// a removed vehicle: a living one at the higher of both heights, moved out of the ground, with
-/// what rides it still on it; others stay where they are.
+/// what rides it still on it; others stay where they are. Each that got off posts one
+/// `entity_dismount` at the vehicle once the level has its entities again.
 #[test]
 fn removing_a_ridden_vehicle_places_its_passengers() {
     let mut level = crate::test_level::flat_level();
@@ -86,6 +104,8 @@ fn removing_a_ridden_vehicle_places_its_passengers() {
         let mut e = level.entities.store.get_mut(id).expect("passenger");
         e.set_pos(soulshale_base::Vec3::new(0.5, -60.6, 0.5));
     }
+    let heard = std::sync::Arc::new(Dismounts::default());
+    level.set_hooks(heard.clone());
     let stacks = crate::items::Stacks::default();
     let mut ents = level.lend_entities();
     {
@@ -107,6 +127,10 @@ fn removing_a_ridden_vehicle_places_its_passengers() {
     let y = |id| entities.store.get(id).expect("passenger").pos().y;
     assert!((y(zombie) + 60.0).abs() < 1.0e-3, "zombie at {}", y(zombie));
     assert_eq!(y(display), -60.6);
+    level.post_dismounts();
+    level.post_dismounts();
+    let at = [0.5, -60.3, 0.5];
+    assert_eq!(*heard.0.lock().expect("heard"), [(9, at), (11, at)]);
 }
 
 /// A dying villager's offers are read from the entities its death event lends next to the

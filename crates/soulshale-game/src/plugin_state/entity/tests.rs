@@ -602,15 +602,25 @@ fn remove_in_exit_event(always: bool, other_y: f64) {
     use crate::state::Entities;
     use std::sync::{Arc, Mutex};
 
-    struct Listener(bool, Arc<Mutex<Vec<u128>>>);
+    /// The exits and the `entity_dismount` game events with their positions.
+    #[derive(Default)]
+    struct Seen(Mutex<Vec<u128>>, Mutex<Vec<(u128, [f64; 3])>>);
+    struct Listener(bool, Arc<Seen>);
     impl GameHooks for Listener {
         fn wants(&self, kind: EventKind) -> bool {
-            kind == EventKind::VehicleExit
+            matches!(kind, EventKind::VehicleExit | EventKind::GenericGameEvent)
+        }
+
+        fn event(&self, _: crate::hooks::HookWorld<'_>, event: &mut Event) {
+            if event.key == "minecraft:entity_dismount" {
+                let mut heard = self.1.1.lock().expect("heard");
+                heard.push((event.entity, event.to.pos));
+            }
         }
 
         fn event_entities(&self, level: Option<&Level>, ents: &mut Entities, event: &mut Event) {
             let nested = {
-                let mut exits = self.1.lock().expect("exits");
+                let mut exits = self.1.0.lock().expect("exits");
                 exits.push(event.entity);
                 exits.len() > 1
             };
@@ -633,8 +643,8 @@ fn remove_in_exit_event(always: bool, other_y: f64) {
     let boat = add("minecraft:oak_boat", -55.0, 1);
     let first = add("minecraft:pig", -55.5, 2);
     let second = add("minecraft:pig", -55.5, 3);
-    let exits = Arc::new(Mutex::new(Vec::new()));
-    level.set_hooks(Arc::new(Listener(always, Arc::clone(&exits))));
+    let seen = Arc::new(Seen::default());
+    level.set_hooks(Arc::new(Listener(always, Arc::clone(&seen))));
     with_tick(&mut level, first, 0, |t| {
         for pig in [first, second] {
             assert!(crate::riding::start_riding(t.ents, t.env, pig, boat, true));
@@ -646,8 +656,18 @@ fn remove_in_exit_event(always: bool, other_y: f64) {
             assert_eq!(t.ents.vehicle_of(pig), None);
         }
         assert_eq!(t.ents.take_destroyed(), vec![1]);
+        let dismount = crate::game_events::events().entity_dismount;
+        assert!(!t.env.out.iter().any(
+            |e| matches!(e, crate::output::Effect::GameEvent { event, .. } if *event == dismount)
+        ));
     });
-    assert_eq!(*exits.lock().expect("exits"), [2, 3]);
+    assert_eq!(*seen.0.lock().expect("exits"), [2, 3]);
+    level.post_dismounts();
+    level.post_dismounts();
+    let mut heard = seen.1.lock().expect("heard").clone();
+    heard.sort_by_key(|&(passenger, _)| passenger);
+    let at = [4.5, -55.0, 4.5];
+    assert_eq!(heard, [(2, at), (3, at)]);
 }
 
 /// A pickup listener that removes the item (a plugin that takes it itself): the mob gets

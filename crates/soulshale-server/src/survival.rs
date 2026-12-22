@@ -809,6 +809,7 @@ impl WorldSurvival {
                 level.game_event(*event, *pos, *context);
             }
         }
+        level.post_dismounts();
         level.return_session(session);
         r
     }
