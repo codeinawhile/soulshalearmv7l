@@ -24,6 +24,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("minecraft:potion", "minecraft:splash_potion"),
     ("minecraft:snow_golem", "minecraft:snow_golem"),
     ("minecraft:mooshroom", "minecraft:mooshroom"),
+    ("minecraft:tropical_fish", "minecraft:tropicalfish"),
     (
         "minecraft:command_block_minecart",
         "minecraft:command_block_minecart",
@@ -63,6 +64,16 @@ pub fn bedrock_name(java: &str) -> Option<String> {
         })
 }
 
+/// The Java entity type a client of `v` is shown for `java`: Bedrock releases before 1.26.70
+/// lack the frostbite, a zombie, and its ice balls.
+pub fn shown_type(java: &'static str, v: &crate::version::Version) -> &'static str {
+    match java {
+        "minecraft:frostbite" if v.before_26_70() => "minecraft:zombie",
+        "minecraft:ice_ball" if v.before_26_70() => "minecraft:snowball",
+        _ => java,
+    }
+}
+
 /// Java's shared entity flags (data index 0).
 pub mod shared {
     pub const ON_FIRE: u8 = 0x01;
@@ -84,7 +95,7 @@ pub struct Data {
     pub custom_name: Option<Option<String>>,
     pub name_visible: Option<bool>,
     pub item: Option<ItemStack>,
-    /// `AgeableMob.DATA_BABY_ID` (index 16, a boolean on mobs).
+    /// The baby flag of a mob ([`crate::looks::Mob::baby_index`]).
     pub baby: Option<bool>,
     /// Fuse of primed TNT (index 8, an int on TNT).
     pub fuse: Option<i32>,
@@ -92,10 +103,6 @@ pub struct Data {
     pub hooked: Option<i32>,
     /// `LivingEntity.DATA_EFFECT_PARTICLES` (index 10) as one RGB colour (0: none).
     pub effect_color: Option<i32>,
-    /// `Sheep.DATA_WOOL_ID` (index 18; 17 is `AgeableMob.AGE_LOCKED`): colour and the sheared bit.
-    pub wool: Option<u8>,
-    /// `VillagerData`: type, profession and level ids.
-    pub villager: Option<[i32; 3]>,
     /// The item of an item frame (index 9).
     pub frame_item: Option<ItemStack>,
     /// The item rotation of an item frame (index 10, 0-7).
@@ -134,13 +141,13 @@ pub struct Data {
     pub owner: Option<Option<u128>>,
     /// The collar `DyeColor` id of a wolf or cat.
     pub collar: Option<u8>,
-    /// The Java variant id of a [`Pet`] (a registry id, a parrot's `Parrot.Variant`).
-    pub variant: Option<i32>,
+    /// What the look of a mob comes from ([`crate::looks`]).
+    pub look: crate::looks::JavaData,
     /// What the entity properties of a mob come from ([`crate::properties`]).
     pub mob: crate::properties::JavaData,
 }
 
-/// The tamable animals whose sitting, variant and collar Bedrock shows.
+/// The tamable animals whose sitting and collar Bedrock shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pet {
     Wolf,
@@ -167,89 +174,18 @@ impl Pet {
         }
     }
 
-    /// The data indices of the collar and the variant.
-    fn indices(self) -> (Option<u8>, u8) {
+    /// The data index of the collar.
+    fn collar_index(self) -> Option<u8> {
         match self {
-            Self::Wolf => (Some(21), 23),
-            Self::Cat => (Some(23), 20),
-            Self::Parrot => (None, 20),
+            Self::Wolf => Some(21),
+            Self::Cat => Some(23),
+            Self::Parrot => None,
         }
     }
 
     /// Whether the pet wears a collar when tame.
     pub fn has_collar(self) -> bool {
-        self.indices().0.is_some()
-    }
-
-    /// The Java variant registry (`None`: a parrot's plain id).
-    pub fn registry(self) -> Option<&'static str> {
-        match self {
-            Self::Wolf => Some("minecraft:wolf_variant"),
-            Self::Cat => Some("minecraft:cat_variant"),
-            Self::Parrot => None,
-        }
-    }
-
-    /// The Bedrock `VARIANT` of the Java default variant, which Java does not send
-    /// (`pale` wolf, `black` cat, `red_blue` parrot).
-    pub fn default_variant(self) -> i32 {
-        match self {
-            Self::Cat => 1,
-            Self::Wolf | Self::Parrot => 0,
-        }
-    }
-
-    /// The Bedrock `VARIANT` of a Java wolf or cat variant name, or of a parrot's variant id
-    /// (the same order on both editions).
-    pub fn bedrock_variant(self, java: &str, id: i32) -> Option<i32> {
-        let name = java.strip_prefix("minecraft:").unwrap_or(java);
-        let order: &[&str] = match self {
-            Self::Parrot => return (0..=4).contains(&id).then_some(id),
-            Self::Wolf => &[
-                "pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped",
-                "woods",
-            ],
-            Self::Cat => &[
-                "white",
-                "black",
-                "red",
-                "siamese",
-                "british_shorthair",
-                "calico",
-                "persian",
-                "ragdoll",
-                "tabby",
-                "all_black",
-                "jellie",
-            ],
-        };
-        order
-            .iter()
-            .position(|n| *n == name)
-            .and_then(|i| i32::try_from(i).ok())
-    }
-
-    /// Records an int-like value (int, registry holder, dye colour) at `index`.
-    fn read(self, d: &mut Data, index: u8, v: i32) {
-        let (collar, variant) = self.indices();
-        if collar == Some(index) {
-            d.collar = u8::try_from(v).ok().filter(|c| *c < 16);
-        } else if variant == index {
-            d.variant = Some(v);
-        }
-    }
-}
-
-/// The data index of the baby flag of an entity type: 16, where some mobs have another flag
-/// (a pillager celebrates, a ghast charges, a creaking can move ...).
-fn baby_index(kind: &str) -> Option<u8> {
-    match kind.strip_prefix("minecraft:")? {
-        "piglin" => Some(17),
-        "allay" | "bogged" | "cod" | "creaking" | "elder_guardian" | "evoker" | "ghast"
-        | "guardian" | "illusioner" | "item" | "piglin_brute" | "pillager" | "pufferfish"
-        | "ravager" | "salmon" | "skeleton" | "tadpole" | "tropical_fish" | "vindicator"
-        | "witch" => None,
-        _ => Some(16),
+        self.collar_index().is_some()
     }
 }
 
@@ -356,7 +292,6 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
     let is_item = kind == "minecraft:item";
     let is_tnt = kind == "minecraft:tnt";
     let is_hook = kind == "minecraft:fishing_bobber";
-    let is_sheep = kind == "minecraft:sheep";
     let is_frame = kind == "minecraft:item_frame" || kind == "minecraft:glow_item_frame";
     let is_text = kind == "minecraft:text_display";
     let is_interaction = kind == "minecraft:interaction";
@@ -365,7 +300,8 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
     let is_rocket = kind == "minecraft:firework_rocket";
     let pet = Pet::of(kind);
     let mob = crate::properties::mob(kind);
-    let baby = baby_index(kind);
+    let look = crate::looks::of(kind);
+    let baby = look.and_then(crate::looks::Mob::baby_index);
     let mut d = Data::default();
     let mut r = Reader::new(raw);
     for _ in 0..64 {
@@ -378,18 +314,22 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
         let Ok(serializer) = r.varint() else {
             break;
         };
+        // A value the look or the properties of the mob may follow from.
+        let seen = |d: &mut Data, v: i32| {
+            if let Some(l) = look {
+                l.read(&mut d.look, index, v);
+            }
+            if let Some(m) = mob {
+                m.read(&mut d.mob, index, v);
+            }
+        };
         let ok = match serializer {
             serializer::BYTE => r.u8().map(|v| match index {
                 0 => d.flags = Some(v),
                 8 => d.living_flags = Some(v),
-                18 if is_sheep => d.wool = Some(v),
                 15 if is_stand => d.stand_flags = Some(v),
                 18 if pet.is_some() => d.tame = Some(v),
-                _ => {
-                    if let Some(m) = mob {
-                        m.read(&mut d.mob, index, i32::from(v));
-                    }
-                }
+                _ => seen(&mut d, i32::from(v)),
             }),
             serializer::INT => r.varint().map(|v| {
                 if index == 7 {
@@ -404,16 +344,21 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 if index == 10 && is_frame {
                     d.frame_rotation = Some(v);
                 }
-                if let Some(p) = pet {
-                    p.read(&mut d, index, v);
+                if pet.and_then(Pet::collar_index) == Some(index) {
+                    d.collar = u8::try_from(v).ok().filter(|c| *c < 16);
                 }
+                seen(&mut d, v);
             }),
-            serializer::LONG => r.varlong().map(|_| ()),
+            // The end of a mob's anger, -1 without one.
+            serializer::LONG => r.varlong().map(|v| seen(&mut d, i32::from(v > 0))),
             serializer::FLOAT => r.f32().map(|v| match index {
                 8 if is_interaction => d.width = Some(v),
                 9 if is_interaction => d.height = Some(v),
                 17 if is_player => d.absorption = Some(v),
-                9 => d.health = Some(v),
+                crate::looks::HEALTH => {
+                    d.health = Some(v);
+                    seen(&mut d, crate::num::f32_to_i32(v.ceil()));
+                }
                 _ => {}
             }),
             serializer::STRING => r.string(32_767).map(|_| ()),
@@ -441,19 +386,15 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                     d.item = Some(s);
                 } else if index == 9 && is_frame {
                     d.frame_item = Some(s);
-                } else if let Some(m) = mob {
-                    m.read(&mut d.mob, index, i32::from(s.item));
+                } else {
+                    seen(&mut d, i32::from(s.item));
                 }
             }),
             serializer::BOOLEAN => r.u8().map(|v| match index {
                 3 => d.name_visible = Some(v != 0),
                 5 => d.no_gravity = Some(v != 0),
                 _ if baby == Some(index) => d.baby = Some(v != 0),
-                _ => {
-                    if let Some(m) = mob {
-                        m.read(&mut d.mob, index, i32::from(v));
-                    }
-                }
+                _ => seen(&mut d, i32::from(v)),
             }),
             serializer::ROTATIONS => r.take(12).map(|_| ()),
             serializer::BLOCK_POS => r.i64().map(|_| ()),
@@ -494,9 +435,8 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                     d.effect_color = Some(c);
                 }
             }),
-            serializer::VILLAGER_DATA => {
-                (|| Ok([r.varint()?, r.varint()?, r.varint()?]))().map(|v| d.villager = Some(v))
-            }
+            serializer::VILLAGER_DATA => (|| Ok([r.varint()?, r.varint()?, r.varint()?]))()
+                .map(|v| seen(&mut d, crate::looks::pack_villager(v))),
             serializer::OPTIONAL_GLOBAL_POS => match r.u8() {
                 Ok(0) => Ok(()),
                 Ok(_) => r.string(32_767).and_then(|_| r.i64()).map(|_| ()),
@@ -532,17 +472,10 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
             }),
             serializer::FIRST_VARIANT..=serializer::LAST_VARIANT
             | serializer::FIRST_STATE..=serializer::LAST_STATE
-            | serializer::DYE_COLOR => r.varint().map(|v| {
-                if let Some(p) = pet {
-                    p.read(&mut d, index, v);
-                } else if let Some(m) = mob {
-                    m.read(&mut d.mob, index, v);
-                }
-            }),
-            serializer::DIRECTION
-            | serializer::BLOCK_STATE
-            | serializer::OPTIONAL_BLOCK_STATE
-            | serializer::HUMANOID_ARM => r.varint().map(|_| ()),
+            | serializer::DYE_COLOR
+            | serializer::DIRECTION
+            | serializer::OPTIONAL_BLOCK_STATE => r.varint().map(|v| seen(&mut d, v)),
+            serializer::BLOCK_STATE | serializer::HUMANOID_ARM => r.varint().map(|_| ()),
             _ => break,
         };
         if ok.is_err() {
@@ -769,55 +702,19 @@ mod tests {
         assert_eq!(d.tame, Some(pet::TAME | pet::SITTING));
         assert_eq!(d.owner, Some(Some(owner)));
         assert_eq!(d.collar, Some(11));
-        assert_eq!(d.variant, Some(8));
+        assert_eq!(d.look[2], Some(8));
         // Cat: variant at 20, collar at 23; a horse's byte 18 is no tame flag.
         let d = read_data(
             &[18, 0, pet::TAME, 20, 21, 3, 23, 1, 4, 0xff],
             "minecraft:cat",
         );
         assert_eq!(
-            (d.tame, d.variant, d.collar),
+            (d.tame, d.look[0], d.collar),
             (Some(pet::TAME), Some(3), Some(4))
         );
         assert_eq!(read_data(&[18, 0, 4, 0xff], "minecraft:horse").tame, None);
         let d = read_data(&[18, 0, 1, 20, 1, 3, 0xff], "minecraft:parrot");
-        assert_eq!((d.tame, d.variant, d.collar), (Some(1), Some(3), None));
-
-        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:pale", 3), Some(0));
-        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:ashen", 0), Some(1));
-        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:woods", 8), Some(8));
-        assert_eq!(Pet::Cat.bedrock_variant("minecraft:tabby", 9), Some(8));
-        assert_eq!(Pet::Cat.bedrock_variant("minecraft:black", 1), Some(1));
-        assert_eq!(Pet::Cat.bedrock_variant("minecraft:all_black", 0), Some(9));
-        assert_eq!(Pet::Cat.bedrock_variant("minecraft:jellie", 4), Some(10));
-        assert_eq!(Pet::Parrot.bedrock_variant("", 4), Some(4));
-        assert_eq!(Pet::Wolf.bedrock_variant("minecraft:unknown", 9), None);
-        // Every Java wolf and cat variant (26.3) has its own Bedrock one.
-        let wolves = [
-            "ashen", "black", "chestnut", "pale", "rusty", "snowy", "spotted", "striped", "woods",
-        ];
-        let cats = [
-            "all_black",
-            "black",
-            "british_shorthair",
-            "calico",
-            "jellie",
-            "persian",
-            "ragdoll",
-            "red",
-            "siamese",
-            "tabby",
-            "white",
-        ];
-        for (p, names) in [(Pet::Wolf, &wolves[..]), (Pet::Cat, &cats[..])] {
-            let mut seen: Vec<i32> = names
-                .iter()
-                .filter_map(|n| p.bedrock_variant(&format!("minecraft:{n}"), 0))
-                .collect();
-            seen.sort_unstable();
-            seen.dedup();
-            assert_eq!(seen.len(), names.len(), "{p:?}");
-        }
+        assert_eq!((d.tame, d.look[0], d.collar), (Some(1), Some(3), None));
     }
 
     #[test]
@@ -825,8 +722,8 @@ mod tests {
         // Index 17 (AGE_LOCKED) must not be read as wool; index 18 carries colour and sheared bit.
         let raw = [17u8, 0, 1, 18, 0, 0x13, 0xff];
         let d = read_data(&raw, "minecraft:sheep");
-        assert_eq!(d.wool, Some(0x13));
+        assert_eq!(d.look[0], Some(0x13));
         let raw = [17u8, 0, 1, 0xff];
-        assert_eq!(read_data(&raw, "minecraft:sheep").wool, None);
+        assert_eq!(read_data(&raw, "minecraft:sheep").look[0], None);
     }
 }

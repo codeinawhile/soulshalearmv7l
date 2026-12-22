@@ -610,6 +610,11 @@ impl Session {
     // ---- Java -> Bedrock: entities ------------------------------------------------------
 }
 
+/// The look of an entity ([`crate::looks`]), if it is a mob.
+fn look_of(e: &Entity, java_name: &str) -> Option<crate::looks::Look> {
+    crate::looks::of(java_name).map(|m| m.look(&e.look, e.baby))
+}
+
 /// The Java name of an entity type id ("" when unknown).
 pub(super) fn java_type_name(id: u16) -> &'static str {
     soulshale_data::registry::Registry::by_name("minecraft:entity_type")
@@ -665,11 +670,13 @@ pub(super) fn own_actor_flags(e: &Entity) -> i64 {
 
 fn actor_flags(e: &Entity, player: bool, tnt: bool) -> i64 {
     let mut fl = base_flags(e.flags, player);
+    if !player && let Some(l) = look_of(e, java_type_name(e.java_type)) {
+        fl |= l.flags;
+    }
     for (on, flag) in [
         (e.baby, meta::FLAG_BABY),
         (tnt, meta::FLAG_IGNITED),
         (e.saddled, meta::FLAG_SADDLED),
-        (e.wool & 0x10 != 0, meta::FLAG_SHEARED),
         (e.riding, meta::FLAG_RIDING),
         (e.tamed || e.tame & pet::TAME != 0, meta::FLAG_TAMED),
         (e.tame & pet::SITTING != 0, meta::FLAG_SITTING),
