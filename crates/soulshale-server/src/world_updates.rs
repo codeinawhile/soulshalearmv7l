@@ -36,8 +36,9 @@ pub(crate) struct WorldUpdates {
     ready: Changes,
     /// The states of the [`Self::ready`] positions at [`Self::chunk_source_tick`]: Vanilla's
     /// chunk holders read them there, so a block an entity or block entity changes again
-    /// later in the tick goes out with its new state only the next tick.
-    ready_states: FxHashMap<BlockPos, BlockState>,
+    /// later in the tick goes out with its new state only the next tick. In the order of the
+    /// section's positions.
+    ready_states: FxHashMap<SectionPos, Vec<BlockState>>,
     /// Light changes of chunks a neighbour's light step may still change, held back until
     /// none can ([`Self::hold_light`]).
     held: FxHashMap<ChunkPos, LightChange>,
@@ -72,10 +73,9 @@ impl WorldUpdates {
         out.before_chunks = out.order.len();
         let changed = std::mem::take(&mut out.changed);
         merge_changes(&mut self.ready, changed);
-        for changes in self.ready.values() {
-            for &pos in changes.positions() {
-                self.ready_states.insert(pos, level.block(pos));
-            }
+        for (&section, changes) in &self.ready {
+            let states = changes.positions().iter().map(|&pos| level.block(pos));
+            self.ready_states.insert(section, states.collect());
         }
     }
 
@@ -94,11 +94,9 @@ impl WorldUpdates {
         self.encode_chunks(level, &mut output);
         // `sendBlockUpdated` after `broadcastChangedChunks`: the block entity's data goes out
         // with its block in the next tick's broadcast.
-        output.block_entity_updates.retain(|&pos| {
-            later
-                .get(&pos.section())
-                .is_none_or(|c| !c.contains(pos))
-        });
+        output
+            .block_entity_updates
+            .retain(|&pos| later.get(&pos.section()).is_none_or(|c| !c.contains(pos)));
         let entities = &level.entities;
         let targets = EventTargets::new(entities, &level.values, (global, frame), world);
         let mut done = Sent::default();
@@ -244,15 +242,12 @@ impl WorldUpdates {
                 Some((Arc::new(SharedPacket::new(body)), change.stamp));
         }
         let mut sections: Vec<_> = output.changed.drain().collect();
-        let states = std::mem::take(&mut self.ready_states);
-        // Positions added after the chunk source tick (masked blocks revealed) send their
-        // current state.
-        let state = |pos: BlockPos| {
-            states
-                .get(&pos)
-                .copied()
-                .unwrap_or_else(|| level.block(pos))
-        };
+        let mut states = std::mem::take(&mut self.ready_states);
+        if sections.is_empty() {
+            return;
+        }
+        // The states of the current section's changed blocks, by their place in it.
+        let mut by_place = Box::new([BlockState::AIR; 4096]);
         // The block entities sent with their blocks.
         let mut inline = FxHashSet::default();
         // By section: a chunk's sections from the bottom up.
@@ -262,6 +257,14 @@ impl WorldUpdates {
             if !level.chunks.is_loaded_full(chunk) || positions.is_empty() {
                 continue;
             }
+            let known = states.remove(&section).unwrap_or_default();
+            for (i, &pos) in positions.positions().iter().enumerate() {
+                // Positions added after the chunk source tick (masked blocks revealed) send
+                // their current state.
+                by_place[SectionChanges::place(pos)] =
+                    known.get(i).copied().unwrap_or_else(|| level.block(pos));
+            }
+            let state = |pos: BlockPos| by_place[SectionChanges::place(pos)];
             let order = vanilla_order(section, positions.positions());
             let blocks = &mut self.per_chunk.entry(chunk).or_default().blocks;
             blocks.push(if let [pos] = order[..] {

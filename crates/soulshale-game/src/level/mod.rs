@@ -164,9 +164,15 @@ impl SectionChanges {
         }
     }
 
+    /// The index of `pos` in its section: `(y * 16 + z) * 16 + x`, below 4096.
+    #[inline]
+    pub fn place(pos: BlockPos) -> usize {
+        jcast::index((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15))
+    }
+
     /// The word and bit of `pos`.
     fn bit(pos: BlockPos) -> (usize, u64) {
-        let index = jcast::index((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15));
+        let index = Self::place(pos);
         (index >> 6, 1u64 << (index & 63))
     }
 

@@ -72,9 +72,10 @@ fn light(level: &soulshale_game::level::Level, x: i32, z: i32) -> Result<Vec<u8>
         LightNibbles::Data(data) => out.copy_from_slice(&data[..]),
     };
     let light = chunk.light();
-    let layers = sky
-        .chunks_exact_mut(LAYER)
-        .zip(block.chunks_exact_mut(LAYER));
+    let layers = std::iter::zip(
+        sky.as_chunks_mut::<LAYER>().0,
+        block.as_chunks_mut::<LAYER>().0,
+    );
     // The light starts a section below the blocks.
     for (index, (sky, block)) in (1..).zip(layers) {
         if let Some(layer) = light.block().get(index) {
