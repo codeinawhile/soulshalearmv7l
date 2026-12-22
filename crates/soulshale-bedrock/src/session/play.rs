@@ -16,6 +16,7 @@ use crate::num::f32_of;
 
 mod entities;
 mod entity_events;
+mod mob_properties;
 mod other;
 mod state;
 
@@ -568,11 +569,42 @@ impl Session {
         else {
             return;
         };
-        let pos = [s.x, s.y, s.z].map(|v| f32_of(f64::from(v) / 8.0));
+        let pos = [s.x, s.y, s.z].map(|v| f64::from(v) / 8.0);
+        if self.animation_plays(name, pos) {
+            return;
+        }
         self.send(
             id::PLAY_SOUND,
-            &bp::play_sound(name, pos, s.volume, s.pitch, self.version),
+            &bp::play_sound(name, f3(pos), s.volume, s.pitch, self.version),
         );
+    }
+
+    /// Whether the Bedrock client plays a mob's sound at `pos` itself: the animations of the
+    /// mob contain it.
+    fn animation_plays(&self, sound: &str, pos: [f64; 3]) -> bool {
+        let mob = match sound {
+            "mob.warden.emerge"
+            | "mob.warden.dig"
+            | "mob.warden.sniff"
+            | "mob.warden.roar"
+            | "mob.warden.clicking" => "minecraft:warden",
+            "mob.armadillo.roll"
+            | "mob.armadillo.land"
+            | "mob.armadillo.unroll_start"
+            | "mob.armadillo.unroll_finish" => "minecraft:armadillo",
+            "mob.creaking.sway" | "mob.creaking.twitch" => "minecraft:creaking",
+            "mob.copper_golem.chest_interaction.put_item"
+            | "mob.copper_golem.chest_interaction.put_item_fail"
+            | "mob.copper_golem.chest_interaction.take_item"
+            | "mob.copper_golem.chest_interaction.take_item_fail" => "minecraft:copper_golem",
+            _ => return false,
+        };
+        self.world.as_ref().is_some_and(|w| {
+            w.entities.values().any(|e| {
+                java_type_name(e.java_type) == mob
+                    && e.pos.iter().zip(pos).all(|(a, b)| (a - b).abs() < 1.0)
+            })
+        })
     }
 
     // ---- Java -> Bedrock: entities ------------------------------------------------------
@@ -671,5 +703,5 @@ fn base_flags(java: u8, player: bool) -> i64 {
     f
 }
 
-/// Per-entity Java equipment (mainhand, offhand, feet, legs, chest, head, body).
-pub(super) type Equipment = FxHashMap<i32, [ItemStack; 7]>;
+/// Per-entity Java equipment (mainhand, offhand, feet, legs, chest, head, body, saddle).
+pub(super) type Equipment = FxHashMap<i32, [ItemStack; 8]>;
