@@ -982,10 +982,6 @@ impl Entities {
             && e.kind() != ids::PLAYER
         {
             self.destroyed.push(e.uuid());
-            if is_mob_kind(e.kind()) {
-                self.removed_mobs
-                    .insert(id, (e.kind(), e.pos(), self.game_time));
-            }
         }
         crate::gameplay_actions::removed_from_world(self, level, id, cause);
     }
@@ -1067,8 +1063,19 @@ impl Entities {
         self.take_out(id)
     }
 
-    /// A positive sight test survives removal until the next sensor scan. Only look
-    /// selection can consult the final position. The tracker still checks liveness.
+    /// Keeps where a player or mob was for the brains that remember it.
+    fn remember_removed(&mut self, id: EntityId) {
+        if let Some(e) = self.store.get(id)
+            && (e.kind() == ids::PLAYER || is_mob_kind(e.kind()))
+        {
+            self.removed_mobs
+                .insert(id, (e.kind(), e.pos(), self.game_time));
+        }
+    }
+
+    /// The type and position of a living entity a brain remembers: its final ones once it left
+    /// the world, as Vanilla's memories hold the entity itself. Whether it is still visible is
+    /// the tracker's check.
     pub(crate) fn look_candidate(&self, id: EntityId) -> Option<(EntityTypeId, Vec3)> {
         self.store.get(id).map(|e| (e.kind(), e.pos())).or_else(|| {
             self.removed_mobs
@@ -1086,6 +1093,8 @@ impl Entities {
             self.npcs_gone.push(e.uuid());
         }
         self.unlink(id);
+        self.wanted_item_leaves(id);
+        self.remember_removed(id);
         let removed = self.store.despawn(id)?;
         self.leaving(id, true);
         self.kinds.forget(id);
@@ -1119,6 +1128,7 @@ impl Entities {
         // A quick return can resolve the old hook's owner by UUID before its next tick.
         crate::fishing::drop_player_bobber(self, id);
         self.unlink(id);
+        self.remember_removed(id);
         let removed = self.store.despawn(id)?;
         self.leaving(id, true);
         self.kinds.forget_player(id);

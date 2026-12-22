@@ -636,9 +636,6 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         None => return,
     };
     if empty {
-        if let Some(brain) = t.mob().brain.as_deref_mut() {
-            brain.item_picked_up(item, pos);
-        }
         t.cx.discarded.push(item);
     } else if let Some(mut e) = t.ents.store.get_mut(item) {
         e.mark_data_dirty();

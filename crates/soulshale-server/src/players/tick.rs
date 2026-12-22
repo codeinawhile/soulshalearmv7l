@@ -883,6 +883,13 @@ impl PlayerWalk<'_> {
         };
         let mut removed = false;
         let mut players = level.entities.lend_players();
+        // The break makes mobs recompute their paths, which depend on whether they have a target.
+        let may_break = players
+            .get(row)
+            .is_some_and(|p| p.connection.play.may_break());
+        if may_break {
+            level.lend_path_targets(&players);
+        }
         // Listeners of the break read the other players: they stay in the level.
         let peers = players.len() > 1 && self.gear_hooks.is_some();
         super::joining::with_packet_player(level, &mut players, row, id, peers, |player, level| {
@@ -913,6 +920,9 @@ impl PlayerWalk<'_> {
             removed = tick_play(&ctx, level, player, &me, target);
         });
         level.entities.restore_players(players);
+        if may_break {
+            level.end_path_target_loan();
+        }
         if target.is_some() {
             broadcast_inventories(level, Some(&[id]));
         }

@@ -305,6 +305,33 @@ impl Entities {
         }
     }
 
+    /// Notes that the brain of `mob` remembers the item entity `item`
+    /// ([`KindData::wanted_items`]).
+    pub(crate) fn note_wanted_item(&mut self, item: EntityId, mob: EntityId) {
+        let mobs = self.kinds.wanted_items.entry(item).or_default();
+        if !mobs.contains(&mob) {
+            mobs.push(mob);
+        }
+    }
+
+    /// The brains that remember the item entity `item` keep its position now that it leaves.
+    pub(super) fn wanted_item_leaves(&mut self, item: EntityId) {
+        if self.kinds.wanted_items.is_empty() {
+            return;
+        }
+        let Some(mobs) = self.kinds.wanted_items.remove(&item) else {
+            return;
+        };
+        let Some(pos) = self.store.get(item).map(|e| e.pos()) else {
+            return;
+        };
+        for mob in mobs {
+            if let Some(brain) = self.mob_mut(mob).and_then(|m| m.brain.as_deref_mut()) {
+                brain.item_left(item, pos);
+            }
+        }
+    }
+
     /// Forgets mobs of [`Self::pathing_mobs`] that are gone or have no path any more.
     pub(crate) fn forget_pathing(&mut self, ids: &[EntityId]) {
         for id in ids {

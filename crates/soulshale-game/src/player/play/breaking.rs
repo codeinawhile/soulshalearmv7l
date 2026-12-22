@@ -33,6 +33,12 @@ impl Digging {
         self.is_destroying || self.has_delayed_destroy
     }
 
+    /// Whether [`Self::tick`] may break a block (a delayed destroy; a running dig only shows
+    /// its progress).
+    pub fn may_break(&self) -> bool {
+        self.has_delayed_destroy
+    }
+
     /// The counters of [`Self::tick`], all it does while [`Self::is_digging`] is false.
     pub fn tick_counters(&mut self) {
         self.game_ticks = self.game_ticks.wrapping_add(1);
