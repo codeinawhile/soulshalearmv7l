@@ -30,6 +30,7 @@ use soulshale_data::block::{BlockId, BlockState};
 use soulshale_data::registry::BLOCK_ENTITY_TYPE;
 
 use crate::blending::Area;
+use crate::feature::mobs::StructureMobs;
 use crate::feature::region::FarBlocks;
 use crate::generator::TerrainMemo;
 use crate::proto::ProtoTick;
@@ -75,6 +76,8 @@ struct TerrainSlot {
     memo_file: Mutex<Option<MemoFile>>,
     /// A plugin's biome source ([`SharedTerrain::set_custom_biomes`]).
     custom_biomes: std::sync::OnceLock<Arc<dyn slots::CustomBiomes>>,
+    /// The start values of the structures' mobs ([`SharedTerrain::set_structure_mobs`]).
+    structure_mobs: std::sync::OnceLock<Arc<dyn StructureMobs>>,
 }
 
 /// The file a memo is kept in, the key of the generator, and whether the file holds the rings.
@@ -104,6 +107,7 @@ impl From<TerrainGenerator> for SharedTerrain {
             memo: Mutex::default(),
             memo_file: Mutex::default(),
             custom_biomes: std::sync::OnceLock::new(),
+            structure_mobs: std::sync::OnceLock::new(),
         }))
     }
 }
@@ -123,6 +127,7 @@ impl SharedTerrain {
             memo: Mutex::default(),
             memo_file: Mutex::default(),
             custom_biomes: std::sync::OnceLock::new(),
+            structure_mobs: std::sync::OnceLock::new(),
         })))
     }
 
@@ -143,6 +148,7 @@ impl SharedTerrain {
             memo: Mutex::default(),
             memo_file: Mutex::default(),
             custom_biomes: std::sync::OnceLock::new(),
+            structure_mobs: std::sync::OnceLock::new(),
         }))
     }
 
@@ -230,6 +236,12 @@ impl SharedTerrain {
         } else if let Some(generator) = &*current {
             generator.set_custom_biomes(biomes);
         }
+    }
+
+    /// Gives the mobs of structures in new chunks their start values by the game's rules, once
+    /// before the first chunk.
+    pub fn set_structure_mobs(&self, mobs: Arc<dyn StructureMobs>) {
+        let _ = self.0.structure_mobs.set(mobs);
     }
 
     /// Keeps what the generator searched for (stronghold rings, spawn origin) in `path` across
@@ -690,6 +702,14 @@ impl VanillaChunkGenerator {
     fn take(&self, chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         let mut proto = take(chunk, job);
         if state(chunk).is_none() && chunk.status >= ChunkStatus::StructureStarts {
+            // [`Self::put`] writes the whole list again.
+            if let Some(Tag::List(List(entities))) = extra(chunk).remove("entities") {
+                for entity in entities {
+                    if let Tag::Compound(entity) = entity {
+                        proto.add_entity(entity);
+                    }
+                }
+            }
             for (structure, start) in self.starts_of(chunk) {
                 proto.set_start_for_structure(structure, start);
             }
@@ -1276,13 +1296,15 @@ impl VanillaChunkGenerator {
             targets,
             neighbours,
         };
-        let into_finished = self.terrain.get().generate_features_steps(
+        let generator = self.terrain.get();
+        let into_finished = generator.generate_features_steps(
             [a0, a1, a2, a3, a4, a5, a6, a7, a8],
             &structures,
             steps,
             (
                 Some(&far),
                 self.structure_hook.get().map(|h| &**h),
+                self.terrain.0.structure_mobs.get().map(|m| &**m),
                 finished,
             ),
         );

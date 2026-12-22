@@ -373,28 +373,29 @@ impl FamilyHooks for Hooks {
         data: Option<&soulshale_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         // Each kind's own part runs before or after `super.finalizeSpawn` like Vanilla's.
         match m.kind {
             Kind::Pillager => {
-                pillager::finalize_spawn(data, m, ctx);
-                raider::finalize_spawn(data, m, ctx);
+                pillager::finalize_spawn(data, m, ctx, random);
+                raider::finalize_spawn(data, m, ctx, random);
             }
             Kind::Vindicator => {
-                raider::finalize_spawn(data, m, ctx);
-                crate::mob::kinds::mob_spawn_part(m);
-                raider::finalize_vindicator(data, m, ctx);
+                raider::finalize_spawn(data, m, ctx, random);
+                crate::mob::kinds::mob_spawn_part(m, random);
+                raider::finalize_vindicator(data, m, ctx, random);
             }
             Kind::Illusioner => {
                 m.equipment.set(
                     EquipmentSlot::MainHand,
                     super::super::equipment::stack(names::item::BOW),
                 );
-                raider::finalize_spawn(data, m, ctx);
+                raider::finalize_spawn(data, m, ctx, random);
             }
-            Kind::Vex => vex::finalize_spawn(data, m, ctx),
+            Kind::Vex => vex::finalize_spawn(data, m, ctx, random),
             Kind::Shulker => m.y_body_rot = 0.0,
-            kind if is_raider(kind) => raider::finalize_spawn(data, m, ctx),
+            kind if is_raider(kind) => raider::finalize_spawn(data, m, ctx, random),
             _ => {}
         }
     }

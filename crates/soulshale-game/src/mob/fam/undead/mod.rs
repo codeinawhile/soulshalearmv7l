@@ -534,9 +534,10 @@ impl FamilyHooks for Hooks {
         data: Option<&soulshale_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         let kind = m.kind;
-        by_group!(kind, finalize_spawn(data, m, ctx), ());
+        by_group!(kind, finalize_spawn(data, m, ctx, random), ());
     }
 
     fn before_tick(t: &mut Tick<'_, '_>) {

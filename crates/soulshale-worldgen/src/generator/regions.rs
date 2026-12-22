@@ -12,6 +12,7 @@ use super::{FeatureSteps, TerrainGenerator};
 use crate::Error;
 use crate::carver::CarverRules;
 use crate::feature::WorldGenRegion;
+use crate::feature::mobs::StructureMobs;
 use crate::feature::region::FarBlocks;
 use crate::proto::ProtoChunk;
 use crate::structure::{PieceContext, ReferencedStarts};
@@ -74,7 +75,7 @@ impl TerrainGenerator {
             area,
             structures,
             FeatureSteps::ALL,
-            (None, None, [false; 9]),
+            (None, None, None, [false; 9]),
         );
     }
 
@@ -82,16 +83,18 @@ impl TerrainGenerator {
     /// area's surroundings ([`FarBlocks`]), the plugins' hook
     /// ([`StructureStart::place_hooked`](crate::structure::StructureStart::place_hooked)) and
     /// which chunks of the area are finished (read-only, [`WorldGenRegion::set_read_only`]).
+    /// `mobs` gives the structures' mobs their start values ([`WorldGenRegion::add_entity`]).
     /// Returns the blocks written into the sections of finished chunks
     /// ([`WorldGenRegion::take_read_only_writes`]).
     pub fn generate_features_steps<'a>(
-        &self,
+        &'a self,
         area: [&'a mut ProtoChunk; 9],
         structures: &ReferencedStarts,
         steps: FeatureSteps,
-        (far, hook, finished): (
+        (far, hook, mobs, finished): (
             Option<&'a dyn FarBlocks>,
             Option<&dyn StructureHook>,
+            Option<&'a dyn StructureMobs>,
             [bool; 9],
         ),
     ) -> Vec<(BlockPos, BlockState)> {
@@ -107,6 +110,7 @@ impl TerrainGenerator {
         }
         region.set_far_blocks(far);
         region.set_structure_starts(structures.clone());
+        region.set_structure_mobs(mobs, &self.structures);
         let center = region.center();
         let (min_y, height) = (region.min_y(), region.height());
         self.features.decorate(

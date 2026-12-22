@@ -484,7 +484,15 @@ impl WorldFactory {
                 soulshale_game::level::STRUCTURE_REFS_SAVED_DATA
             ),
         }
-        let mobs = self.world_mobs(place, dimension, &rules);
+        let mut mobs = self.world_mobs(place, dimension, &rules);
+        crate::mobs::update_level_facts(&mut level, global, dimension);
+        if let Some(generation) = &level.generation {
+            let rules = soulshale_game::mob::GeneratedMobs::new(&level, dimension);
+            generation
+                .shared
+                .set_structure_mobs(Arc::clone(&rules) as _);
+            mobs.structure_mobs = Some(rules);
+        }
         let mut world = ServerWorld::new(
             id,
             dimension.to_owned(),

@@ -34,9 +34,11 @@ mod distance;
 mod reach;
 
 mod adding;
+mod generated;
 mod natural;
 mod rules;
 pub use adding::*;
+pub use generated::GeneratedMobs;
 pub use natural::*;
 pub use rules::*;
 

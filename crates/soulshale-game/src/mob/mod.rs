@@ -189,9 +189,9 @@ pub use projectile::{
 #[cfg(feature = "embedding")]
 pub use spawn::retire;
 pub use spawn::{
-    BiomeSpawns, CatSpawner, Category, PreparedMob, SpawnEntry, SpawnInput, SpawnLimits,
-    SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick, due_categories,
-    install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
+    BiomeSpawns, CatSpawner, Category, GeneratedMobs, PreparedMob, SpawnEntry, SpawnInput,
+    SpawnLimits, SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick,
+    due_categories, install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
     tick as spawn_tick, tick_tiled,
 };
 pub use structures::{StructureIndex, chunk_structures};

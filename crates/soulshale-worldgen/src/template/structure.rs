@@ -1054,8 +1054,6 @@ impl StructureTemplate {
     /// the template's entities whose block position is inside the box, moved into the world and
     /// turned with the template. They have no `UUID`: whoever adds them to a level gives them a
     /// new one. `EntityType.create` makes the entity alone, so stored `Passengers` are left out.
-    /// Chunk generation does not run `finalizeSpawn` of mobs (with `finalizeEntities`), so its
-    /// draws from the level's random are not made either.
     fn place_entities(
         &self,
         level: &mut WorldGenRegion<'_>,

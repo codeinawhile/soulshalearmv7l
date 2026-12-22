@@ -145,7 +145,7 @@ impl<'g> World<'g> {
             region,
             &structures,
             FeatureSteps::ALL,
-            (None, hook, [false; 9]),
+            (None, hook, None, [false; 9]),
         );
         area
     }

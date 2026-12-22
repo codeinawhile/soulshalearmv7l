@@ -39,13 +39,14 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.equipment.set(
         EquipmentSlot::MainHand,
         equipment::stack(names::item::IRON_SWORD),
     );
     m.equipment.set_drop_chance(EquipmentSlot::MainHand, 0.0);
-    equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+    equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
 }
 
 /// `Vex.tick` before `super.tick()`.

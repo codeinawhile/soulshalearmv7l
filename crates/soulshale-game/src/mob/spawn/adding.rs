@@ -90,10 +90,12 @@ pub fn finalize_in_group(
         biome,
         pos,
         level: Some(level),
+        site: None,
+        dimension: Some(&level.chunks.info().dimension),
+        game_time: level.game_time(),
         env: *env,
         extra: Vec::new(),
         ride: None,
-        own_state: 0,
     };
     kinds::finalize_spawn(level.game_data(), mob, &mut ctx, random);
     *group = ctx.group;

@@ -468,31 +468,25 @@ impl Level {
     /// that spawn with it.
     fn finalize_placed(&mut self, id: EntityId, pos: Vec3) -> Vec<crate::spawn_data::ExtraMob> {
         // Armor stands and mannequins are no `Mob`.
-        let Some(mut mob) = self
+        if self
             .entities
             .mob(id)
-            .filter(|m| m.kind.family() != crate::mob_kind::Family::Decor)
-            .cloned()
-        else {
+            .is_none_or(|m| m.kind.family() == crate::mob_kind::Family::Decor)
+        {
             return Vec::new();
-        };
+        }
         let env = self.spawner_env.env;
         let difficulty = self.spawner_env.difficulty;
         let block = BlockPos::containing(pos.x, pos.y, pos.z);
         let reason = crate::spawn_data::SpawnReason::Structure;
-        let extra = Game::with_level_random(self, |level, random| {
-            Game::mob_finalize(
-                level, None, &env, &mut mob, block, difficulty, 0, reason, random,
-            )
+        let mut ents = self.lend_entities();
+        let extra = finalize_loaded(&mut ents, id, |mob| {
+            Game::with_level_random(self, |level, random| {
+                Game::mob_finalize(level, None, &env, mob, block, difficulty, 0, reason, random)
+            })
         });
-        let dims = Game::mob_dimensions(&mob);
-        if let Some(m) = self.entities.mob_mut(id) {
-            *m = mob;
-        }
-        if let Some(mut e) = self.entities.store.get_mut(id) {
-            e.set_dims(dims);
-        }
-        extra
+        self.return_entities(ents);
+        extra.unwrap_or_default()
     }
 
     /// [`Self::load_entity`] of an entity new to the world: the plugins' spawn event fires for
@@ -804,25 +798,7 @@ impl Level {
     /// and kinds that are not saved. Its tags are saved with it.
     pub fn save_entity(&self, id: EntityId) -> Option<Compound> {
         let mut nbt = self.save_entity_kind(id)?;
-        crate::entity_nbt::save_base(&self.entities, id, &mut nbt);
-        match self.entities.tags_nbt(id) {
-            Some(tags) => nbt.insert("Tags", tags),
-            None => {
-                nbt.remove("Tags");
-            }
-        }
-        match self.entities.persistent_data(id) {
-            Some(data) => nbt.insert(PERSISTENT_DATA, data.clone()),
-            None => {
-                nbt.remove(PERSISTENT_DATA);
-            }
-        }
-        if let Some(foreign) = self.entities.foreign_data(id) {
-            for (key, value) in foreign.iter() {
-                nbt.insert(key, value.clone());
-            }
-        }
-        self.entities.save_spawn_info(id, &mut nbt);
+        save_common(&self.entities, id, &mut nbt);
         Some(nbt)
     }
 
@@ -1187,6 +1163,68 @@ impl Base {
             uuid: nbt.get_uuid("UUID"),
         }
     }
+}
+
+/// What the kinds' own data does not hold of a saved entity.
+fn save_common(ents: &crate::state::Entities, id: EntityId, nbt: &mut Compound) {
+    crate::entity_nbt::save_base(ents, id, nbt);
+    match ents.tags_nbt(id) {
+        Some(tags) => nbt.insert("Tags", tags),
+        None => {
+            nbt.remove("Tags");
+        }
+    }
+    match ents.persistent_data(id) {
+        Some(data) => nbt.insert(PERSISTENT_DATA, data.clone()),
+        None => {
+            nbt.remove(PERSISTENT_DATA);
+        }
+    }
+    if let Some(foreign) = ents.foreign_data(id) {
+        for (key, value) in foreign.iter() {
+            nbt.insert(key, value.clone());
+        }
+    }
+    ents.save_spawn_info(id, nbt);
+}
+
+/// `Entity.save` of a mob in `ents` that is in no level ([`load_detached`]), without its
+/// passengers.
+pub(crate) fn save_detached_mob(
+    data: Option<&soulshale_gamedata::GameData>,
+    ents: &crate::state::Entities,
+    id: EntityId,
+) -> Option<Compound> {
+    let mut nbt = Game::save_mob(data, &ents.store.get(id)?, ents.mob(id)?);
+    save_common(ents, id, &mut nbt);
+    Some(nbt)
+}
+
+/// Runs `finalize` (`finalizeSpawn`) on a mob made from saved data. A `random_spawn_bonus` it
+/// was saved with stays as it is.
+pub(crate) fn finalize_loaded<R>(
+    ents: &mut crate::state::Entities,
+    id: EntityId,
+    finalize: impl FnOnce(&mut crate::state::MobData) -> R,
+) -> Option<R> {
+    let mut mob = ents.mob(id)?.clone();
+    let before = mob.spawn_bonus;
+    let kept = ents.extra(id).map_or(0.0, |x| x.attributes.spawn_bonus());
+    if kept != 0.0 {
+        mob.spawn_bonus = kept;
+    }
+    let result = finalize(&mut mob);
+    if kept != 0.0 {
+        mob.spawn_bonus = before;
+    }
+    let dims = Game::mob_dimensions(&mob);
+    if let Some(m) = ents.mob_mut(id) {
+        *m = mob;
+    }
+    if let Some(mut e) = ents.store.get_mut(id) {
+        e.set_dims(dims);
+    }
+    Some(result)
 }
 
 /// `EntityType.create` of stored data and `Entity.load` of one entity without its passengers:

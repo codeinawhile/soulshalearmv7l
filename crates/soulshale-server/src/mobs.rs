@@ -77,6 +77,8 @@ pub(crate) struct WorldMobs {
     spawner: Spawner,
     table: Option<Arc<SpawnTable>>,
     seed: i64,
+    /// The start values of the mobs that generation places with structures.
+    pub(crate) structure_mobs: Option<Arc<mob::GeneratedMobs>>,
     /// The factory of `WorldGenRegion.getRandom()` for chunk generation spawns.
     region_random: soulshale_worldgen::random::AnyPositional,
     settings: MobSettings,
@@ -169,6 +171,7 @@ impl WorldMobs {
             spawner: Spawner::default(),
             table,
             seed,
+            structure_mobs: None,
             settings: settings(rules),
             rule_settings: settings(rules),
             rule_spawn_intervals: spawn_intervals(rules),
@@ -1407,6 +1410,13 @@ pub(crate) fn dimension_facts(global: &Global, dimension: &str) -> crate::level:
         .world(dimension)
         .and_then(|w| global.world.dimensions.facts(w))
         .unwrap_or_else(|| crate::dimensions::facts_of(None, dimension))
+}
+
+/// Takes the difficulty, the overworld's clock and the moon over into the level's settings.
+pub(crate) fn update_level_facts(level: &mut Level, global: &Global, dimension: &str) {
+    level.settings.difficulty = global.world.level.difficulty();
+    level.settings.overworld_clock_time = overworld_clock_time(global);
+    level.settings.moon_brightness = moon_brightness(global, dimension);
 }
 
 /// `ServerLevel.getMoonBrightness`: dimensions with the `minecraft:moon` timeline follow it, the

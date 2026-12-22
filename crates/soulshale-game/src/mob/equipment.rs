@@ -140,8 +140,13 @@ pub fn equipment_for_slot(slot: EquipmentSlot, armor_type: i32) -> Option<&'stat
 }
 
 /// `Mob.populateDefaultEquipmentSlots`: random armour, more likely on higher difficulties.
-pub fn populate_default_armor(m: &mut MobData, difficulty: Difficulty, special_multiplier: f32) {
-    let random = &mut m.random;
+pub fn populate_default_armor(
+    m: &mut MobData,
+    difficulty: Difficulty,
+    special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    let random = random;
     if random.next_float() >= 0.15 * special_multiplier {
         return;
     }
@@ -163,7 +168,7 @@ pub fn populate_default_armor(m: &mut MobData, difficulty: Difficulty, special_m
         EquipmentSlot::Legs,
         EquipmentSlot::Feet,
     ] {
-        if !first && m.random.next_float() < partial {
+        if !first && random.next_float() < partial {
             break;
         }
         first = false;
@@ -181,15 +186,23 @@ pub fn populate_default_enchantments(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    enchant_spawned(data, m, EquipmentSlot::MainHand, 0.25, special_multiplier);
+    enchant_spawned(
+        data,
+        m,
+        EquipmentSlot::MainHand,
+        0.25,
+        special_multiplier,
+        random,
+    );
     for slot in [
         EquipmentSlot::Feet,
         EquipmentSlot::Legs,
         EquipmentSlot::Chest,
         EquipmentSlot::Head,
     ] {
-        enchant_spawned(data, m, slot, 0.5, special_multiplier);
+        enchant_spawned(data, m, slot, 0.5, special_multiplier, random);
     }
 }
 
@@ -200,11 +213,12 @@ pub fn enchant_spawned(
     slot: EquipmentSlot,
     chance: f32,
     special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.equipment.get(slot).is_empty() {
         return;
     }
-    if m.random.next_float() >= chance * special_multiplier {
+    if random.next_float() >= chance * special_multiplier {
         return;
     }
     let Some(data) = game_data else {
@@ -212,7 +226,7 @@ pub fn enchant_spawned(
     };
     let mut s = m.equipment.get(slot).clone();
     data.enchanting
-        .enchant_mob_spawn_equipment(&mut s, special_multiplier, &mut m.random);
+        .enchant_mob_spawn_equipment(&mut s, special_multiplier, random);
     m.equipment.set(slot, s);
 }
 
@@ -900,8 +914,8 @@ mod tests {
     #[test]
     fn peaceful_never_populates() {
         let mut m = MobData::new(Kind::Zombie, 3);
-        m.random = test_random(3);
-        populate_default_armor(&mut m, Difficulty::Easy, 0.0);
+        let mut random = crate::mob::fam::SpawnRandom::Legacy(test_random(3));
+        populate_default_armor(&mut m, Difficulty::Easy, 0.0, &mut random);
         assert!(m.equipment.is_empty());
     }
 }

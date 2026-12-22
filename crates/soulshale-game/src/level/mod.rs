@@ -18,6 +18,7 @@ pub(crate) mod cut;
 pub(crate) mod difficulty;
 mod entity_storage;
 pub use entity_storage::load_detached;
+pub(crate) use entity_storage::{finalize_loaded, save_detached_mob};
 use soulshale_base::jcast;
 pub(crate) mod explosion;
 pub(crate) use crate::state::level::fluid_shapes;

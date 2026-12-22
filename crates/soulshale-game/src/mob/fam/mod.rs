@@ -75,6 +75,9 @@ pub enum GroupData {
     Zombie(bool),
 }
 
+/// The random `finalizeSpawn` draws from: the level's or a generation region's.
+pub type SpawnRandom = soulshale_worldgen::random::AnyRandom;
+
 /// What `finalizeSpawn` gets (`DifficultyInstance`, the spawn reason, the biome) and the mobs
 /// it adds.
 #[derive(Debug)]
@@ -97,15 +100,18 @@ pub struct SpawnContext<'a> {
     pub pos: BlockPos,
     /// The level when it can be read (natural spawning, commands); `None` in tests.
     pub level: Option<&'a Level>,
+    /// Where a structure of a new chunk places the mob: there is no level then.
+    pub site: Option<&'a soulshale_worldgen::feature::mobs::MobSite<'a>>,
+    /// The level's dimension, where it is known.
+    pub dimension: Option<&'a str>,
+    /// The level's game time.
+    pub game_time: i64,
     /// The environment of the world (sky darkness, weather).
     pub env: Environment,
     /// Mobs to spawn with this one.
     pub extra: Vec<ExtraMob>,
     /// An existing entity the new mob rides (a free chicken for a baby zombie).
     pub ride: Option<EntityId>,
-    /// The state of the mob's own random while `finalizeSpawn` runs (`this.random`; the
-    /// mob's `random` is the level's meanwhile).
-    pub own_state: i64,
 }
 
 impl<'a> SpawnContext<'a> {
@@ -124,10 +130,12 @@ impl<'a> SpawnContext<'a> {
             biome: None,
             pos: BlockPos::new(0, 64, 0),
             level: None,
+            site: None,
+            dimension: None,
+            game_time: 0,
             env: Environment::default(),
             extra: Vec::new(),
             ride: None,
-            own_state: 0,
         }
     }
 
@@ -141,6 +149,8 @@ impl<'a> SpawnContext<'a> {
             effective_difficulty: instance.effective,
             pos,
             level: Some(level),
+            dimension: Some(&level.chunks.info().dimension),
+            game_time: level.game_time(),
             ..SpawnContext::simple(instance.base, reason)
         }
     }
@@ -396,10 +406,10 @@ pub trait FamilyHooks {
         _data: Option<&soulshale_gamedata::GameData>,
         _m: &mut MobData,
         _ctx: &mut SpawnContext<'_>,
+        _random: &mut SpawnRandom,
     ) {
     }
-    /// The draws of the kind's `finalizeSpawn` from the mob's own random (`this.random`;
-    /// [`FamilyHooks::finalize_spawn`] gets the level's random as `m.random`).
+    /// The draws of the kind's `finalizeSpawn` from the mob's own random (`this.random`).
     fn finalize_spawn_own(_m: &mut MobData) {}
     /// Work before `LivingEntity.tick` (the kind's `tick` override before `super.tick()`).
     fn before_tick(_t: &mut Tick<'_, '_>) {}
@@ -806,9 +816,10 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut SpawnRandom,
 ) {
     let kind = m.kind;
-    by_family!(kind, (), finalize_spawn(data, m, ctx));
+    by_family!(kind, (), finalize_spawn(data, m, ctx, random));
 }
 pub fn finalize_spawn_own(m: &mut MobData) {
     let kind = m.kind;
