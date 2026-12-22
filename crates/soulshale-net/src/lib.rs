@@ -42,8 +42,8 @@ pub use auth::{
     off_io, properties_json, server_hash,
 };
 pub use config::{
-    HttpHandoff, HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo,
-    StatusAnswer, StatusHook, StatusRequest,
+    ConfigureHook, ConfigureRequest, Hooks, HttpHandoff, HttpReceiver, HttpSender, IdleHook,
+    NetConfig, RateLimit, ResourcePackInfo, StatusAnswer, StatusHook, StatusRequest,
 };
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;
@@ -246,7 +246,7 @@ impl VirtualOpener {
             self.shared.config.tick_gate.clone(),
         );
         let sent = out.sent_log();
-        let conn = conn::Conn::virtual_(
+        let mut conn = conn::Conn::virtual_(
             Arc::clone(&self.shared),
             address,
             server_rx,
@@ -254,6 +254,8 @@ impl VirtualOpener {
             profile,
             memory,
         );
+        // In-process clients and those of an embedding host; the others are Bedrock players.
+        conn.java = memory || bound != usize::MAX;
         self.runtime.spawn(outbound::virtual_writer(
             client_tx,
             out_rx,

@@ -587,6 +587,7 @@ impl Inner {
         let ownerless = matches!(
             kind,
             event::PLAYER_PRE_LOGIN
+                | event::PLAYER_CONFIGURE
                 | event::STRUCTURE_GENERATE
                 | event::VOICE_CONNECTED
                 | event::VOICE_DISCONNECTED

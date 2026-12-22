@@ -181,12 +181,7 @@ pub(super) fn push_resource_pack(
         return Err(Error::invalid("the resource pack record is too small"));
     }
     let (url, hash) = (field_str(pack, pack.url)?, field_str(pack, pack.hash)?);
-    if url.is_empty() || url.len() > 32767 {
-        return Err(Error::invalid("the URL is empty or too long"));
-    }
-    if !hash.is_empty() && (hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return Err(Error::invalid("the hash is no SHA-1 in hexadecimal digits"));
-    }
+    soulshale_plugin_host::check_resource_pack(url, hash).map_err(Error::invalid)?;
     let prompt = if pack.prompt.text.len == 0 {
         None
     } else {

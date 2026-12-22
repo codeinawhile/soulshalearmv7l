@@ -285,7 +285,7 @@ impl Conn {
             }
         }
         // The client does not send its information again.
-        let info = self.configure(info, false).await?;
+        let info = self.configure(&profile, Some(info), false).await?;
         self.details
             .set_resumed(Duration::from_millis(unix_millis().saturating_sub(started)));
         drop(adopting);

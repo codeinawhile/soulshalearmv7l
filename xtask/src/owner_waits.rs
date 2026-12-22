@@ -105,6 +105,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a plugin layer's install unpacks its archive before the worlds load",
     ),
     (
+        "crates/soulshale-plugin-bridge/src/player_configure.rs",
+        ".recv();",
+        "a thread of the configuration event owns no world",
+    ),
+    (
         "crates/soulshale-server/src/blocks.rs",
         ".join()",
         "loading the game data at start, before the worlds exist",
