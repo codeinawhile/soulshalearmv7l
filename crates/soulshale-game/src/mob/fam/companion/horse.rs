@@ -781,7 +781,7 @@ fn try_saddle(ix: &mut Interact<'_, '_>) -> bool {
 
 /// `setItemSlotAndDropWhenKilled(slot, stack)` of the target: `setItemSlot` with
 /// `onEquipItem`, `setGuaranteedDrop` and the equipment packet.
-fn equip(ix: &mut Interact<'_, '_>, slot: EquipmentSlot, stack: ItemStack) {
+pub(super) fn equip(ix: &mut Interact<'_, '_>, slot: EquipmentSlot, stack: ItemStack) {
     let equipped = ix.ents.mob_mut(ix.target).map(|m| {
         let equipped = crate::equip::mob_set_slot(m, slot, stack);
         m.equipment.set_guaranteed_drop(slot);

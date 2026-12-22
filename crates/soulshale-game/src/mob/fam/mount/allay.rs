@@ -369,15 +369,16 @@ pub fn on_die(h: &mut Hurt<'_, '_>) {
         return;
     };
     let inv = std::mem::take(&mut *allay_mut(m).inventory);
-    let mut held = m.equipment.get(EquipmentSlot::MainHand).clone();
+    let hand = EquipmentSlot::MainHand;
     // The held item is guaranteed (`dropEquipment`), not by chance, unless it vanishes.
-    if crate::mob::equipment::prevents_drop(h.level.game_data(), &held) {
-        held = ItemStack::default();
+    let vanishes = crate::mob::equipment::prevents_drop(h.level.game_data(), m.equipment.get(hand));
+    let (held, equipped) = if vanishes {
+        Default::default()
     } else {
-        m.equipment
-            .set(EquipmentSlot::MainHand, ItemStack::default());
-    }
-    m.equipment.set_drop_chance(EquipmentSlot::MainHand, 0.0);
+        crate::equip::mob_swap_slot(m, hand, ItemStack::default())
+    };
+    m.equipment.set_drop_chance(hand, 0.0);
+    equipped.emit_to(h.ents, h.env.out, h.target);
     for stack in [inv, held] {
         drop_at(h.env, pos, stack);
     }
@@ -525,9 +526,10 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if held.is_empty() && !ix.stack.is_empty() {
         let uuid = ix.ents.store.get(ix.player).map(|e| e.uuid());
         if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.equipment
-                .set(EquipmentSlot::MainHand, ix.stack.with_count(1));
+            let equipped =
+                crate::equip::mob_set_slot(m, EquipmentSlot::MainHand, ix.stack.with_count(1));
             super::ai::set_liked_player(m, uuid);
+            equipped.emit_to(ix.ents, ix.env.out, ix.target);
         }
         animal::use_item(ix.ents, ix.player, ix.hand);
         sound_for_player(ix, names::sound_event::ENTITY_ALLAY_ITEM_GIVEN);
@@ -539,10 +541,14 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         soulshale_protocol::packets::play::serverbound::Hand::MainHand
     );
     if !held.is_empty() && main && ix.stack.is_empty() {
-        let inv = ix.ents.mob_mut(ix.target).map(|m| {
-            m.equipment
-                .set(EquipmentSlot::MainHand, ItemStack::default());
-            std::mem::take(&mut *allay_mut(m).inventory)
+        let taken = ix.ents.mob_mut(ix.target).map(|m| {
+            let hand = EquipmentSlot::MainHand;
+            let equipped = crate::equip::mob_set_slot(m, hand, ItemStack::default());
+            (std::mem::take(&mut *allay_mut(m).inventory), equipped)
+        });
+        let inv = taken.map(|(inv, equipped)| {
+            equipped.emit_to(ix.ents, ix.env.out, ix.target);
+            inv
         });
         sound_for_player(ix, names::sound_event::ENTITY_ALLAY_ITEM_TAKEN);
         // `swing(MAIN_HAND, itemInHand.getInteractAnimation())`: no Vanilla item has an

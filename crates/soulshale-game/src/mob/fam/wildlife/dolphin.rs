@@ -209,9 +209,10 @@ fn take_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         return false;
     };
     let count = stack.count;
-    let m = t.mob();
-    m.equipment.set(EquipmentSlot::MainHand, stack);
-    m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
+    t.mob()
+        .equipment
+        .set_guaranteed_drop(EquipmentSlot::MainHand);
     equipment::broadcast(t);
     equipment::take(t, item, count);
     true
@@ -279,9 +280,11 @@ fn drop_item(t: &mut Tick<'_, '_>) -> bool {
         pickup_delay: 40,
         stack,
     });
-    t.mob()
-        .equipment
-        .set(EquipmentSlot::MainHand, crate::item::ItemStack::default());
+    crate::equip::tick_set_item_slot(
+        t,
+        EquipmentSlot::MainHand,
+        crate::item::ItemStack::default(),
+    );
     equipment::broadcast(t);
     true
 }
