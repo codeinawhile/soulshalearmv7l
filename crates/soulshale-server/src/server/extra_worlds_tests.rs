@@ -784,8 +784,11 @@ fn unloading_a_world_ends_its_thread_at_once() {
             handle = Some(w.handle());
             status::OK
         });
+        // Saved before the clock starts: the disk's speed is not the thread's.
+        let handle = handle.unwrap();
+        worlds.save_now(handle, true).unwrap();
         let started = Instant::now();
-        worlds.unload_now(handle.unwrap(), true).unwrap();
+        worlds.unload_now(handle, false).unwrap();
         fastest = fastest.min(started.elapsed());
     }
     assert!(fastest < Duration::from_millis(700), "{fastest:?}");
