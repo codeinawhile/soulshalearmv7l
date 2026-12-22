@@ -42,6 +42,8 @@ use knock::knockback_event;
 
 mod carried;
 mod death;
+#[cfg(test)]
+mod pickup_tests;
 pub use death::*;
 
 mod tracker;
