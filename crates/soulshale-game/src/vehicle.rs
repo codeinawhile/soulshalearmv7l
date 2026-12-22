@@ -1200,7 +1200,7 @@ pub fn hurt_boat(
     let destroy = !creative && b.damage > 40.0;
     // Bukkit's `VehicleDestroyEvent`: cancelled, it stays with the most damage that does not
     // break it at once.
-    if (destroy || creative) && !crate::minecart::hooks::destroy(ents, env, id, &source) {
+    if (destroy || creative) && !crate::minecart::hooks::destroy(ents, env, id, &source, amount) {
         if let Some(b) = ents.boat_mut(id) {
             b.damage = 40.0;
         }

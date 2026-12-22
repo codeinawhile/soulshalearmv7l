@@ -37,6 +37,15 @@ version shows its section.
 - Plugins hear of more: the armour a joining player wears, the lock
   of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
   what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
+- **Changed for native plugins:** `ShootBowEvent.force` is a bow's draw from 0 to 1, as documented
+  and as on Paper. Before, it was the arrow's speed: 0 to 3 for a player, 1.6 for a skeleton. A
+  plugin that worked around it (a full draw at 3.0, or a division by 3) has to drop that; one that
+  runs on older servers too asks for the version of `soulshale.events` (the draw since 1.48). A
+  crossbow still reports its projectile's speed. `EntityShootBowEvent.getForce` of Bukkit plugins
+  is right on every server with the next Open Bukkit Layer.
+- `ShootBowEvent.consumable` of a player's bow is the one arrow that is shot, not the whole stack.
+- `VehicleDamageEvent.damage` has the damage of the hit also when the vehicle breaks
+  (`VEHICLE_DESTROY`); it was 0 (`soulshale.events` 1.48).
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 

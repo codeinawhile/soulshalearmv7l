@@ -119,3 +119,79 @@ fn cancelled_crossbow_keeps_only_an_unfired_charge() {
         }
     }
 }
+
+/// The bow event has the draw (Paper's `drawStrength`), not the arrow's speed: of a player, and of
+/// a skeleton, whose arrow always flies at 1.6.
+#[test]
+fn bow_event_has_the_draw_and_not_the_speed() {
+    use crate::hooks::{Event, GameHooks, HookWorld};
+    use soulshale_data::item::ids;
+    use std::sync::Mutex;
+
+    struct Forces(Mutex<Vec<(f64, String)>>);
+    impl GameHooks for Forces {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityShootBow
+        }
+
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            let shot = (event.amount, event.other_item.clone());
+            self.0.lock().expect("forces").push(shot);
+        }
+    }
+
+    for (skeleton, ticks, speed) in [
+        (false, 10, bow_power(10) * 3.0),
+        (false, 20, 3.0),
+        (true, 20, 1.6),
+    ] {
+        let mut level = crate::level::tests::flat_level();
+        let player =
+            crate::block::spawner_tests::add_player(&mut level, Vec3::ZERO, GameMode::Creative);
+        let bow = ItemStack::new(ids::BOW.0, 1);
+        let shooter = if skeleton {
+            let mut m = crate::mob::MobData::new(crate::mob::Kind::Skeleton, 1);
+            m.equipment.set(item::EquipmentSlot::MainHand, bow);
+            crate::mob::spawn::add_mob(
+                &mut level,
+                m,
+                Vec3::new(8.0, 0.0, 0.0),
+                0.0,
+                crate::mob::fam::SpawnReason::Command,
+            )
+        } else {
+            let p = level.entities.player_mut(player).expect("player");
+            p.set_using_item(Some(UsingItem {
+                hand: Hand::MainHand,
+                item: bow.item,
+                ticks,
+                duration: 72000,
+                crossbow: crate::crossbow::UseFlags::default(),
+                emptied: false,
+            }));
+            p.inventory.set(0, bow);
+            p.inventory.set(9, ItemStack::new(ids::ARROW.0, 8));
+            player
+        };
+        let hooks = std::sync::Arc::new(Forces(Mutex::default()));
+        level.set_hooks(hooks.clone());
+        crate::mob::brain::tests::with_tick(&mut level, shooter, 0, |t| {
+            if skeleton {
+                crate::mob::projectile::skeleton_shoot(t, player, bow_power(ticks));
+            } else {
+                release(t.ents, t.env, t.level.network_ids(), player);
+            }
+        });
+        let forces = hooks.0.lock().expect("forces").clone();
+        let [(force, ammo)] = forces.as_slice() else {
+            panic!("one shot: {forces:?}");
+        };
+        assert_eq!(*force, f64::from(bow_power(ticks)));
+        assert!(ammo.contains("count:1"), "one of the stack: {ammo}");
+        let ents = &level.entities;
+        let arrow = ents.store.ids().find(|&id| ents.arrow(id).is_some());
+        let flown = arrow.and_then(|id| ents.store.get(id)).expect("arrow");
+        let off = flown.velocity().length_sqr().sqrt() - f64::from(speed);
+        assert!(off.abs() < 0.15, "speed {speed}, off by {off}");
+    }
+}

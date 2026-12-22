@@ -3959,7 +3959,8 @@ struct SoulShootBowEvent {
      */
     uint32_t hand;
     /**
-     * The force: a bow's draw (0 to 1), a crossbow's projectile speed.
+     * The force: a bow's draw (0 to 1), a crossbow's projectile speed. Before 1.48 a
+     * bow's was the arrow's speed: three times the draw of a player, 1.6 of a mob.
      */
     float force;
 };
@@ -6475,7 +6476,8 @@ struct SoulVehicleDamageEvent {
      */
     SoulKey damage_type;
     /**
-     * The damage; changeable for `VEHICLE_DAMAGE`.
+     * The damage; changeable for `VEHICLE_DAMAGE`. Before 1.48 always 0 for
+     * `VEHICLE_DESTROY`.
      */
     double damage;
 };
@@ -12849,7 +12851,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 47
+#define SOUL_EVENTS_MINOR 48
 struct SoulEvents {
     uint32_t size;
     uint16_t major;

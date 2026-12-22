@@ -77,7 +77,7 @@ pub fn vehicle_damage(
     (!ev.cancelled).then_some(ev.amount as f32)
 }
 
-/// `VehicleDestroyEvent`: `vehicle` is about to break from damage of `damage_type` by
+/// `VehicleDestroyEvent`: `vehicle` is about to break from `damage` of `damage_type` by
 /// `attacker`. `false` cancels it: it stays.
 pub fn vehicle_destroy(
     hooks: &dyn GameHooks,
@@ -86,6 +86,7 @@ pub fn vehicle_destroy(
     vehicle_type: &str,
     attacker: u128,
     damage_type: &str,
+    damage: f32,
 ) -> bool {
     if !hooks.wants(EventKind::VehicleDestroy) {
         return true;
@@ -97,6 +98,7 @@ pub fn vehicle_destroy(
             entity_type: vehicle_type.to_owned(),
             other: attacker,
             key: damage_type.to_owned(),
+            amount: f64::from(damage),
             ..Event::new(EventKind::VehicleDestroy)
         },
     )
