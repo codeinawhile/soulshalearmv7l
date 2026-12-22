@@ -427,6 +427,12 @@ mod tests {
         cx.has_players = true;
         cx.ai_throttled = true;
         cx.path_budget = 7;
+        cx.finder.visited = 4;
+        cx.finder
+            .types
+            .insert(1, crate::state::mob::path::PathType::Walkable);
+        cx.paths.enabled = true;
+        cx.paths.ticket = 2;
         session.reset();
         assert!(session.out.is_empty() && session.out.capacity() >= 3);
         assert_eq!(
