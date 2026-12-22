@@ -15,6 +15,7 @@ use soulshale_protocol::packets::play::serverbound::Hand;
 use soulshale_world::entity::EntityId;
 
 pub(crate) trait PlayerActions {
+    fn check_inventory_in(level: &mut Level, player: EntityId);
     fn apply_pending_teleports(ents: &mut Entities, env: &mut Env<'_>, player: EntityId);
     fn is_flying_vehicle(ents: &Entities, vehicle: EntityId) -> bool;
     fn no_blocks_around(blocks: &dyn Blocks, aabb: Aabb) -> bool;

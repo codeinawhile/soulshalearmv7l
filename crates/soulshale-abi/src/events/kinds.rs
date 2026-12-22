@@ -604,7 +604,9 @@ decl! {
             /// ([`TradeEvent`](crate::events::TradeEvent)); cancellable.
             VILLAGER_REPLENISH_TRADE = 0x61C,
             /// Since 1.5. A slot of a player's inventory changed
-            /// ([`SlotChangeEvent`](crate::events::SlotChangeEvent)).
+            /// ([`SlotChangeEvent`](crate::events::SlotChangeEvent)). A menu that opens reports
+            /// every filled slot of the inventory it shows, with an empty old stack; one a
+            /// plugin opened does with `broadcast_changes` or the player's next tick.
             INVENTORY_SLOT_CHANGE = 0x61D,
             /// Since 1.5. A player's armour changed ([`SlotChangeEvent`](crate::events::SlotChangeEvent)).
             ARMOR_CHANGE = 0x61E,

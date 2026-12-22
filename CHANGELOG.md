@@ -17,6 +17,8 @@ version shows its section.
   translations: the server shows their own text keys to each player in the player's language,
   like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
 - Bundles the Open Bukkit Layer 0.1.46.
+- A menu that opens reports the items the player already carries to plugins
+  (`PlayerInventorySlotChangeEvent`), like on Paper.
 - Plugins can play audio to the players of the voice chat: from a point, an entity or only to
   chosen players, as Opus or PCM, with volume categories players set in their voice chat
   (`soulshale.audio` 1.0, served by the voice chat plugin).

@@ -863,7 +863,9 @@ impl EventKind for VillagerReplenishTrade {
 }
 
 ///  Since 1.5. A slot of a player's inventory changed
-///  (`SlotChangeEvent`).
+///  (`SlotChangeEvent`). A menu that opens reports
+///  every filled slot of the inventory it shows, with an empty old stack; one a
+///  plugin opened does with `broadcast_changes` or the player's next tick.
 #[derive(Debug)]
 pub enum InventorySlotChange {}
 

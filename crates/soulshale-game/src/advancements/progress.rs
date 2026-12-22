@@ -17,6 +17,8 @@ use super::trigger::{Event, TRIGGERS, TriggerContext, TriggerKind};
 use crate::inventory::PlayerInventory;
 use crate::item::ItemStack;
 use crate::state::advancements::progress::Listeners;
+use crate::state::menu::container::ContainerMenu;
+use crate::state::menu::container::kind::MenuKind;
 
 /// `VISIBILITY_DEPTH`: how many ancestors decide the visibility of an unfinished advancement.
 const VISIBILITY_DEPTH: usize = 2;
@@ -98,6 +100,7 @@ impl PlayerAdvancements {
             events: Vec::new(),
             completed: Vec::new(),
             seen_inventory: Vec::new(),
+            seen_menu: None,
             combat: Vec::new(),
             explosion_cause: None,
             grant_gate: None,
@@ -472,8 +475,15 @@ impl PlayerAdvancements {
             return;
         }
         self.seen_inventory.resize(SLOTS, ItemStack::EMPTY);
+        self.see_menu(inventory);
         let listens = self.listens(TriggerKind::INVENTORY_CHANGED);
-        for (seen, now) in self.seen_inventory.iter_mut().zip(slots(inventory)) {
+        let hidden = if hides_inventory(inventory) {
+            MAIN_SLOTS
+        } else {
+            0
+        };
+        let compared = self.seen_inventory.iter_mut().zip(slots(inventory));
+        for (seen, now) in compared.skip(hidden) {
             if !crate::item::matches(seen, now) {
                 *seen = now.clone();
                 if listens {
@@ -484,16 +494,38 @@ impl PlayerAdvancements {
     }
 
     /// The first half of [`Self::check_inventory`]: the slots that changed since the last
-    /// call, for their events ([`fire_slot_changes`]) and then [`Self::inventory_changed`].
+    /// call, in the inventory menu's slot order, for their events ([`fire_slot_changes`]) and
+    /// then [`Self::inventory_changed`]. A menu opened since then reports every filled slot it
+    /// shows as new (`ServerPlayer.initMenu` adds the listener to a menu whose `lastSlots` are
+    /// empty), except the menus that broadcast before the listener is added.
     pub fn inventory_changes(&mut self, inventory: &PlayerInventory) -> Vec<SlotChange> {
         self.seen_inventory.resize(SLOTS, ItemStack::EMPTY);
+        let opened = self.see_menu(inventory);
+        let hidden = hides_inventory(inventory);
+        let silent = opened
+            && inventory
+                .container
+                .as_deref()
+                .is_some_and(broadcasts_when_built);
         let mut changes = Vec::new();
-        for (index, (seen, now)) in self
-            .seen_inventory
-            .iter_mut()
-            .zip(slots(inventory))
-            .enumerate()
-        {
+        for index in menu_order() {
+            let shown = index < MAIN_SLOTS;
+            if shown && hidden {
+                continue;
+            }
+            let (Some(seen), Some(now)) = (
+                self.seen_inventory.get_mut(index),
+                stack_at(inventory, index),
+            ) else {
+                continue;
+            };
+            if shown && opened {
+                *seen = if silent {
+                    now.clone()
+                } else {
+                    ItemStack::EMPTY
+                };
+            }
             if !crate::item::matches(seen, now) {
                 let old = std::mem::replace(seen, now.clone());
                 changes.push(SlotChange {
@@ -506,6 +538,12 @@ impl PlayerAdvancements {
         changes
     }
 
+    /// Notes the menu `inventory` shows now: whether it opened since the last call.
+    fn see_menu(&mut self, inventory: &PlayerInventory) -> bool {
+        let id = inventory.container.as_ref().map(|m| m.state.container_id);
+        std::mem::replace(&mut self.seen_menu, id) != id && id.is_some()
+    }
+
     /// The second half of [`Self::check_inventory`]: `inventory_changed` of each change its
     /// event left in.
     pub fn inventory_changed(&mut self, inventory: &PlayerInventory, changes: &[SlotChange]) {
@@ -513,7 +551,7 @@ impl PlayerAdvancements {
             return;
         }
         for change in changes.iter().filter(|c| c.advance) {
-            if let Some(now) = slots(inventory).nth(change.index) {
+            if let Some(now) = stack_at(inventory, change.index) {
                 self.events.push(Event::InventoryChanged(now.clone()));
             }
         }
@@ -803,6 +841,55 @@ fn slots(inventory: &PlayerInventory) -> impl Iterator<Item = &ItemStack> {
         .chain(std::iter::once(&inventory.offhand))
 }
 
+/// The main inventory's slots, the ones an open menu shows below its own.
+const MAIN_SLOTS: usize = 36;
+/// The first of them, the hotbar.
+const HOTBAR_SLOTS: usize = 9;
+
+/// The indices of [`slots`] in the inventory menu's slot order: the armour from the helmet
+/// down, the storage rows, the hotbar, the off hand.
+fn menu_order() -> impl Iterator<Item = usize> {
+    (MAIN_SLOTS..SLOTS - 1)
+        .rev()
+        .chain(HOTBAR_SLOTS..MAIN_SLOTS)
+        .chain(0..HOTBAR_SLOTS)
+        .chain(std::iter::once(SLOTS - 1))
+}
+
+/// The stack at an index of [`slots`].
+fn stack_at(inventory: &PlayerInventory, index: usize) -> Option<&ItemStack> {
+    match index.checked_sub(MAIN_SLOTS) {
+        None => inventory.items.get(index),
+        Some(armor) if armor < inventory.armor.len() => inventory.armor.get(armor),
+        Some(_) => (index == SLOTS - 1).then_some(&inventory.offhand),
+    }
+}
+
+/// Whether the open menu has no slots of the player's inventory (the lectern's): the listener
+/// hears of their changes once it closed.
+fn hides_inventory(inventory: &PlayerInventory) -> bool {
+    inventory
+        .container
+        .as_ref()
+        .is_some_and(|m| m.kind == MenuKind::Lectern)
+}
+
+/// Whether the menu calls `broadcastChanges` before `initMenu` adds the player's listener
+/// (the constructor of the crafter's menu, the result computed for the empty inputs of the
+/// others): the listener never hears of the slots filled by then.
+fn broadcasts_when_built(menu: &ContainerMenu) -> bool {
+    match menu.kind {
+        MenuKind::Anvil
+        | MenuKind::Stonecutter
+        | MenuKind::Smithing
+        | MenuKind::Grindstone
+        | MenuKind::CartographyTable => true,
+        // A plugin container shown as one is a plain menu.
+        MenuKind::Crafter => menu.shared.is_none(),
+        _ => false,
+    }
+}
+
 /// A slot of the inventory that changed since the last check
 /// ([`PlayerAdvancements::inventory_changes`]).
 #[derive(Clone, Debug)]
@@ -826,7 +913,7 @@ pub fn fire_slot_changes(
 ) {
     let kind = crate::hooks::EventKind::InventorySlotChange;
     for change in changes {
-        let Some(now) = slots(inventory).nth(change.index) else {
+        let Some(now) = stack_at(inventory, change.index) else {
             continue;
         };
         let slot = crate::inventory::menu_slot_of(change.index)
