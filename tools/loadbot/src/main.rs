@@ -63,7 +63,8 @@
 //! `say !names` the names in other entities' data and the open container; `say !tablist` the
 //! player list in the client's order; `say !voice svc`,
 //! `!voice plasmo` and `!voice report` connect and read the bot's voice listeners, kind `voice`,
-//! see [`voice`]).
+//! see [`voice`]); the server's resource packs are answered like a client's and printed with kind
+//! `pack` (`bot::pack`: the pack's URL may name the answers).
 //! Every second one JSON line with the
 //! metrics of that second goes to stdout (see [`Metrics::report`]). Driven by
 //! `cargo xtask loadtest`.

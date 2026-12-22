@@ -35,10 +35,12 @@ use crate::{Cheat, ChunkMap, Config, Metrics, Movement};
 
 pub mod first_join;
 mod io;
+mod pack;
 mod pattern;
 mod play;
 
 use io::{GroundArea, IdSet, Inflater};
+use pack::Pack;
 use play::{BotRefs, PlayState};
 
 /// Walking speed in blocks per tick (Vanilla's 4.317 blocks per second).
@@ -212,6 +214,8 @@ enum Action {
     Transfer(String, i32),
     /// A plugin message (`--log-chat`): channel and data.
     Payload(String, Vec<u8>),
+    /// A server resource pack (`--log-chat`).
+    Pack(Pack),
 }
 
 /// A survival bot's building round: place a block next to it, then dig it away.
@@ -758,6 +762,11 @@ pub(crate) struct Conn {
     metrics: Arc<Metrics>,
     /// What the player sees of the per-player views (`--log-chat`).
     pub(crate) view: crate::views::ClientView,
+    /// Resource pack answers for the play state ([`pack`]).
+    later: Vec<(
+        Uuid,
+        soulshale_protocol::packets::common::ResourcePackAction,
+    )>,
 }
 
 impl Conn {
@@ -817,7 +826,8 @@ impl Conn {
             self.flush().await?;
         }
 
-        self.configure(Some(config.view_distance)).await
+        self.configure(config.log_chat.then_some(name), Some(config.view_distance))
+            .await
     }
 
     /// The configuration phase; ends in the play state.
@@ -825,7 +835,9 @@ impl Conn {
     /// `client_information` (with `view_distance`; none when the server reconfigures) goes out
     /// with the answer to the server's first configuration packet: a server that handles `login_acknowledged` off its network thread (Spigot) turns
     /// compression on only then, and reads an earlier compressed frame as an uncompressed one.
-    async fn configure(&mut self, view_distance: Option<i8>) -> BotResult<()> {
+    ///
+    /// `log`: the bot's name with `--log-chat`.
+    async fn configure(&mut self, log: Option<&str>, view_distance: Option<i8>) -> BotResult<()> {
         use ids::configuration::clientbound as id;
         let mut inform = view_distance;
         loop {
@@ -850,6 +862,8 @@ impl Conn {
                     | id::DISCONNECT
                     | id::FINISH_CONFIGURATION
                     | id::COOKIE_REQUEST
+                    | id::RESOURCE_PACK_PUSH
+                    | id::RESOURCE_PACK_POP
             ) {
                 continue;
             }
@@ -870,11 +884,14 @@ impl Conn {
                     key: c.key,
                     payload: None,
                 })?,
+                ClientboundConfiguration::ResourcePackPush(p) => self.pack(log, p.into(), false)?,
+                ClientboundConfiguration::ResourcePackPop(p) => self.pack(log, p.into(), false)?,
                 ClientboundConfiguration::Disconnect(d) => {
                     return Err(format!("configuration refused: {}", d.reason.plain()));
                 }
                 ClientboundConfiguration::FinishConfiguration(_) => {
                     self.queue(&csb::FinishConfiguration)?;
+                    self.later_packs()?;
                     self.flush().await?;
                     return Ok(());
                 }
@@ -1018,6 +1035,14 @@ impl Conn {
                 id::CUSTOM_PAYLOAD if chat => {
                     let p = CustomPayload::decode(&mut r)?;
                     Action::Payload(p.channel.to_string(), p.data.0)
+                }
+                id::RESOURCE_PACK_PUSH if chat => {
+                    use soulshale_protocol::packets::play::clientbound::ResourcePackPush;
+                    Action::Pack(ResourcePackPush::decode(&mut r)?.into())
+                }
+                id::RESOURCE_PACK_POP if chat => {
+                    use soulshale_protocol::packets::play::clientbound::ResourcePackPop;
+                    Action::Pack(ResourcePackPop::decode(&mut r)?.into())
                 }
                 id::OPEN_SCREEN if chat => {
                     let o = OpenScreen::decode(&mut r)?;
