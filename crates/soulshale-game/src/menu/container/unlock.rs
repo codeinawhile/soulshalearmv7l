@@ -76,7 +76,9 @@ pub(super) fn unlock(
     spectator: bool,
     sink: &dyn PacketSink,
 ) -> bool {
-    use crate::hooks::codes::menu_lock;
+    // The bits of `MenuLock`'s flags; the plugin host hands them out as two booleans.
+    const ALLOWED: u32 = 1;
+    const NOTIFY: u32 = 2;
     let Some(menu) = inv.container.as_deref() else {
         return true;
     };
@@ -99,14 +101,14 @@ pub(super) fn unlock(
             let mut ev = crate::hooks::Event {
                 entity: player,
                 pos,
-                flags: (u32::from(allowed) * menu_lock::ALLOWED) | menu_lock::NOTIFY,
+                flags: (u32::from(allowed) * ALLOWED) | NOTIFY,
                 ..crate::hooks::Event::new(crate::hooks::EventKind::MenuLock)
             };
             with_view(inv, level, Vec3::default(), None, None, |view| {
                 hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, view);
             });
-            allowed = ev.flags & menu_lock::ALLOWED != 0;
-            notify = ev.flags & menu_lock::NOTIFY != 0;
+            allowed = ev.flags & ALLOWED != 0;
+            notify = ev.flags & NOTIFY != 0;
         }
         if !allowed {
             if notify {
