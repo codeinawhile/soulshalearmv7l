@@ -867,7 +867,7 @@ impl WorldPlayers {
 
 /// Keep the acting player out of the level, preserving the row order used by collision
 /// jobs. A menu backed by another player's slots needs the exclusive menu loan.
-fn with_packet_player(
+pub(super) fn with_packet_player(
     level: &mut Level,
     players: &mut soulshale_world::entity::Dense<PlayerData>,
     row: u32,
@@ -881,22 +881,12 @@ fn with_packet_player(
         soulshale_game::menu::with_menu_owner(level, players, row, f);
         return;
     }
-    let Some((mut actor, moved)) = players.swap_remove(row) else {
-        return;
-    };
-    let last = u32::try_from(players.len()).unwrap_or(u32::MAX);
-    if let Some(other) = moved {
-        level.entities.store.set_kind_row(other, row);
-        level.entities.store.set_kind_row(id, last);
-    }
     level.entities.restore_players(std::mem::take(players));
-    f(&mut actor, level);
-    *players = level.entities.lend_players();
-    players.restore_row(row, id, actor);
-    if let Some(other) = moved {
-        level.entities.store.set_kind_row(other, last);
-        level.entities.store.set_kind_row(id, row);
+    if let Some(mut taken) = level.entities.take_player(id) {
+        f(&mut taken.data, level);
+        level.entities.return_player(taken);
     }
+    *players = level.entities.lend_players();
 }
 
 /// The stacks the handled packets of one player dropped ([`WorldPlayers::play_packets`]),

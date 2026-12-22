@@ -24,7 +24,7 @@
 
 use crate::actions::{
     DecorationActions, EffectActions, Game, ItemEntityActions, MinecartActions, MobActions,
-    MobMissile, MobNbt, MobProjectile, RaidActions, RidingActions, Spawn, VehicleActions,
+    MobMissile, MobNbt, MobProjectile, RaidActions, Spawn, VehicleActions,
 };
 
 use std::sync::Arc;
@@ -475,20 +475,6 @@ impl Level {
         self.entities.store.last_with_uuid(uuid)
     }
 
-    /// `teleportCrossDimension` into this level of an entity saved in another one, without its
-    /// passengers: `EntityType.create` (a new entity: its random takes the next entity seed)
-    /// and `restoreFrom` the stored data. Returns the new entity.
-    pub fn load_travelled_entity(&mut self, nbt: Compound) -> Option<EntityId> {
-        let uuid = nbt.get_uuid("UUID")?;
-        self.next_entity_seed = Some(crate::seeds::new_entity_seed(&self.seeds));
-        let loaded = self.load_entity(nbt);
-        self.next_entity_seed = None;
-        if !loaded {
-            return None;
-        }
-        self.entities.store.last_with_uuid(uuid)
-    }
-
     /// Writes the live entities of a chunk and its parked ones back into the chunk's stored
     /// entities (`storeChunkSections`).
     pub(super) fn write_entities(&mut self, chunk: ChunkPos) {
@@ -591,7 +577,7 @@ impl Level {
         clippy::option_option,
         reason = "None: absent; Some(None): present but empty, like Vanilla's optional of an optional"
     )]
-    fn load_with_passengers(
+    pub(super) fn load_with_passengers(
         &mut self,
         mut nbt: Compound,
         loaded: &mut Vec<EntityId>,
@@ -652,7 +638,7 @@ impl Level {
     /// entity already has is not added ("UUID of added entity already exists"), so an entity
     /// stored twice cannot come back twice.
     /// Discards the loaded entities whose UUID another entity has.
-    fn discard_duplicate_uuids(&mut self, loaded: &[EntityId]) {
+    pub(super) fn discard_duplicate_uuids(&mut self, loaded: &[EntityId]) {
         let store = &self.entities.store;
         let duplicates: Vec<EntityId> = loaded
             .iter()
@@ -671,7 +657,7 @@ impl Level {
         self.discard_loaded(&duplicates);
     }
 
-    fn discard_loaded(&mut self, loaded: &[EntityId]) {
+    pub(super) fn discard_loaded(&mut self, loaded: &[EntityId]) {
         for &id in loaded {
             self.entities.despawn_kept(id);
             self.entity_nbt.remove(&id);
@@ -679,7 +665,7 @@ impl Level {
     }
 
     /// `getRootVehicle`.
-    fn root_vehicle(&self, mut id: EntityId) -> EntityId {
+    pub(super) fn root_vehicle(&self, mut id: EntityId) -> EntityId {
         while let Some(vehicle) = self.entities.vehicle_of(id) {
             id = vehicle;
         }
@@ -687,7 +673,7 @@ impl Level {
     }
 
     /// `countPlayerPassengers`: the players among the direct and indirect passengers.
-    fn player_passengers(&self, id: EntityId) -> usize {
+    pub(super) fn player_passengers(&self, id: EntityId) -> usize {
         self.entities
             .passengers_of(id)
             .iter()
@@ -697,7 +683,7 @@ impl Level {
 
     /// `Entity.saveWithoutId` with `Tags` and `Passengers`: the entity and the entities riding
     /// it; players and kinds that are not saved are left out.
-    fn save_with_passengers(&self, id: EntityId) -> Option<Compound> {
+    pub(super) fn save_with_passengers(&self, id: EntityId) -> Option<Compound> {
         // A plugin's NPC is never saved: the plugin spawns it again; nor is an entity a plugin
         // made not persistent (`Entity.setPersistent(false)`).
         if self.entities.npc(id).is_some() || !self.entities.saved(id) {
@@ -724,93 +710,6 @@ impl Level {
             nbt.insert("Passengers", Tag::List(List(passengers)));
         }
         Some(nbt)
-    }
-
-    /// `ServerPlayer.saveParentVehicle`: a riding player's `RootVehicle` (the vehicle it rides
-    /// as `Attach`, the root vehicle with its passengers as `Entity`), when the root vehicle
-    /// carries no other player.
-    pub fn save_root_vehicle(&self, player: EntityId) -> Option<Compound> {
-        let vehicle = self.entities.vehicle_of(player)?;
-        let root = self.root_vehicle(vehicle);
-        if self.player_passengers(root) != 1 {
-            return None;
-        }
-        let entity = self.save_with_passengers(root)?;
-        let mut out = Compound::with_capacity(2);
-        out.insert(
-            "Attach",
-            Tag::uuid(self.entities.store.get(vehicle)?.uuid()),
-        );
-        out.insert("Entity", Tag::Compound(entity));
-        Some(out)
-    }
-
-    /// `PlayerList.remove` of a riding player: it gets off; a root vehicle that carries no other
-    /// player leaves the world with it, with all its passengers (`UNLOADED_WITH_PLAYER`), which
-    /// get off too. It is settled before the exit events: saved with the player, it may not stay.
-    pub fn remove_root_vehicle(&mut self, player: EntityId) {
-        let Some(vehicle) = self.entities.vehicle_of(player) else {
-            return;
-        };
-        let root = self.root_vehicle(vehicle);
-        let mut all = Vec::new();
-        if self.player_passengers(root) == 1 {
-            let mut stack = vec![root];
-            while let Some(id) = stack.pop() {
-                // What rides the player is not saved with it and stays.
-                let riders = self.entities.passengers_of(id).iter().rev();
-                stack.extend(riders.filter(|&&p| p != player));
-                all.push(id);
-            }
-        }
-        self.with_lent_entities(|level, ents| {
-            Game::leave_vehicle(ents, Some(level), player);
-            for &id in &all {
-                Game::eject_from_removed(ents, Some(level), id);
-                if ents.store.contains(id) {
-                    ents.despawn_kept(id);
-                }
-            }
-        });
-        for id in &all {
-            self.entity_nbt.remove(id);
-        }
-    }
-
-    /// `ServerPlayer.loadAndSpawnParentVehicle`: creates the saved root vehicle with its
-    /// passengers and lets the player ride the one it rode; without it the vehicles are
-    /// discarded again.
-    pub fn spawn_root_vehicle(&mut self, player: EntityId, data: &Compound) {
-        let Some(Tag::Compound(entity)) = data.get("Entity") else {
-            return;
-        };
-        let attach = data.get_uuid("Attach");
-        let mut loaded = Vec::new();
-        let result = self.load_with_passengers(entity.clone(), &mut loaded, false, false);
-        // `addWithUUID`: a vehicle that is in the world already is not added again.
-        self.discard_duplicate_uuids(&loaded);
-        let target = match result {
-            Some(Some(_)) => loaded.iter().copied().find(|&id| {
-                self.entities
-                    .store
-                    .get(id)
-                    .is_some_and(|e| Some(e.uuid()) == attach)
-            }),
-            _ => None,
-        };
-        let Some(vehicle) = target else {
-            log::warn!("Couldn't reattach entity to player");
-            self.discard_loaded(&loaded);
-            return;
-        };
-        let first = self.entities.player_goes_first(vehicle);
-        self.entities.add_passenger(player, vehicle, first);
-        if let Some(mut e) = self.entities.store.get_mut(player) {
-            e.set_flags(EntityFlags::PASSENGER, true);
-        }
-        if let Some(p) = self.entities.player_mut(player) {
-            p.connection.movement.passenger = true;
-        }
     }
 
     /// `Entity.save`: the stored data of a live entity of a modelled kind, `None` for players
@@ -1354,6 +1253,7 @@ fn create_entity_in(
     if let Some((pos, velocity, uuid, orb)) = Game::load_orb(seeds, &nbt) {
         let mut new = NewEntity::new(ids::EXPERIENCE_ORB, network_ids.next(), uuid, pos);
         new.velocity = velocity;
+        new.rot = crate::entity_nbt::loaded_rotation(&nbt);
         return Some(Some(ents.spawn_experience_orb(new, orb)));
     }
     if let Some((e, data)) = Game::load_arrow(seeds, &nbt, next) {

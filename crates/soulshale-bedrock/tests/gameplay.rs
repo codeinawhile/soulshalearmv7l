@@ -410,17 +410,22 @@ fn an_iron_golem_offers_a_flower() {
         )
         .await
         .unwrap();
-        // A golem offers its flower about every 800 seconds: many golems and fast ticks. They
-        // stand side by side around two villagers, so they do not push each other.
+        // A golem offers its flower about every 800 seconds: many golems and fast ticks, in pens
+        // that keep them close to a villager. They must be able to walk: one without speed never
+        // ends its first stroll, which comes before the flower.
         handle.console("time set day".into());
         for x in [8, 20] {
+            handle.console(format!(
+                "execute at .Watcher run fill ~{} ~-1 ~-6 ~{} ~3 ~6 minecraft:barrier outline",
+                x - 6,
+                x + 6,
+            ));
             handle.console(format!(
                 "execute at .Watcher run summon minecraft:villager ~{x} ~ ~ {{NoAI:1b}}"
             ));
             for i in (0..49).filter(|i| *i != 24) {
                 handle.console(format!(
-                    "execute at .Watcher run summon minecraft:iron_golem ~{:.1} ~ ~{:.1} \
-                     {{attributes:[{{id:\"minecraft:movement_speed\",base:0}}]}}",
+                    "execute at .Watcher run summon minecraft:iron_golem ~{:.1} ~ ~{:.1}",
                     f64::from(x) + f64::from(i % 7 - 3) * 1.4,
                     f64::from(i / 7 - 3) * 1.4,
                 ));
@@ -459,10 +464,10 @@ async fn join(addr: std::net::SocketAddr, xuid: &str, name: &str) -> (Client, [f
     (c, eye)
 }
 
-const ROARING: i64 = 1 << (83 - 64);
-const EMERGING: i64 = 1 << (103 - 64);
-const SNIFFING: i64 = 1 << (104 - 64);
-const DIGGING: i64 = 1 << (105 - 64);
+const ROARING: i64 = 1 << (84 - 64);
+const EMERGING: i64 = 1 << (104 - 64);
+const SNIFFING: i64 = 1 << (105 - 64);
+const DIGGING: i64 = 1 << (106 - 64);
 
 /// The unsigned `VarInt` at the start of `body`.
 fn varint(body: &[u8]) -> u64 {
@@ -480,8 +485,19 @@ fn varint(body: &[u8]) -> u64 {
 /// animations itself: none of `sounds` may arrive meanwhile. It stands still and sends its input
 /// like a real client: the server shows entities to players that move.
 async fn watch<T>(
+    c: &mut (Client, [f32; 3]),
+    what: &str,
+    sounds: &[&str],
+    f: impl FnMut(&[u8]) -> Option<T>,
+) -> T {
+    watch_for(c, what, id::SET_ACTOR_DATA, sounds, f).await
+}
+
+/// [`watch`] for the packet `pid`.
+async fn watch_for<T>(
     (c, eye): &mut (Client, [f32; 3]),
     what: &str,
+    pid: u32,
     sounds: &[&str],
     mut f: impl FnMut(&[u8]) -> Option<T>,
 ) -> T {
@@ -518,7 +534,7 @@ async fn watch<T>(
                 assert!(!doubled, "{what}: {name} is heard twice");
             }
         }
-        if p == id::SET_ACTOR_DATA
+        if p == pid
             && let Some(found) = f(&body)
         {
             return found;
@@ -674,6 +690,238 @@ fn an_armadillo_rolls_up() {
         armadillo(&mut c, "rolls up again", ROLLED_UP).await;
         armadillo(&mut c, "unrolls", UNROLLING).await;
         armadillo(&mut c, "unrolled", UNROLLED).await;
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// A camel sits down and stands up, also for a player who joins while it sits.
+#[test]
+fn a_camel_sits() {
+    let dir = test_dir("camel", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let sits = |body: &[u8]| {
+        let at = body.windows(3).position(|w| w == [0, 7, 7])?;
+        Some((varint(&body[at + 3..]) >> 1) & (1 << 24) != 0)
+    };
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000011", "Watcher").await;
+        let pose = |tick: i32| {
+            handle.console(format!(
+                "data merge entity @e[type=minecraft:camel,limit=1] {{LastPoseTick:{tick}L}}"
+            ));
+        };
+        handle.console("execute at .Watcher run summon minecraft:camel ~3 ~ ~ {NoAI:1b}".into());
+        let (_, camel) = added(&mut c, "minecraft:camel").await;
+        pose(-1);
+        watch(&mut c, "sits", &["mob.camel.sit"], |body| {
+            (varint(body) == camel && sits(body)?).then_some(())
+        })
+        .await;
+        let mut late = join(bedrock_addr, "2535400000000012", "Late").await;
+        let mob = "minecraft:camel";
+        let (camel, seen) = watch_for(&mut late, "seen late", id::ADD_ACTOR, &[], |body| {
+            let name = body.windows(mob.len()).position(|w| w == mob.as_bytes())?;
+            let unique = body.iter().position(|b| b & 0x80 == 0)? + 1;
+            Some((varint(&body[unique..]), sits(&body[name + mob.len()..])))
+        })
+        .await;
+        assert_eq!(seen, Some(true), "seen late");
+        pose(1);
+        watch(&mut late, "stands up", &["mob.camel.stand"], |body| {
+            (varint(body) == camel && !sits(body)?).then_some(())
+        })
+        .await;
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// The size, `VARIANT` and baby flag in the entity data of a packet.
+fn look(body: &[u8]) -> (Option<f32>, Option<u64>, bool) {
+    // The key, then the type twice.
+    let entry = |head: [u8; 3]| {
+        let at = body.windows(3).position(|w| w == head)?;
+        body.get(at + 3..)
+    };
+    let scale = entry([38, 3, 3]).and_then(|b| b.first_chunk::<4>());
+    let flags = entry([0, 7, 7]).map_or(0, varint) >> 1;
+    (
+        scale.map(|b| f32::from_le_bytes(*b)),
+        entry([2, 2, 2]).map(|b| varint(b) >> 1),
+        flags & (1 << 11) != 0,
+    )
+}
+
+/// Waits for the `add_entity` of a mob: its look and runtime id.
+async fn added(c: &mut (Client, [f32; 3]), mob: &str) -> ((Option<f32>, Option<u64>, bool), u64) {
+    watch_for(c, mob, id::ADD_ACTOR, &[], |body| {
+        let name = body.windows(mob.len()).position(|w| w == mob.as_bytes())?;
+        let unique = body.iter().position(|b| b & 0x80 == 0)? + 1;
+        // After the name: position, motion, rotations.
+        Some((look(&body[name + mob.len()..]), varint(&body[unique..])))
+    })
+    .await
+}
+
+/// Mobs arrive with their variant and size, also for players who join later, and follow changes.
+#[test]
+fn mobs_arrive_with_their_look() {
+    let dir = test_dir("looks", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000009", "Watcher").await;
+        let mobs = [
+            ("fox", "Type:\"snow\"", (Some(1.0), Some(1), false)),
+            ("fox", "Type:\"red\"", (Some(1.0), Some(0), false)),
+            // Fed a golden dandelion: it does not grow.
+            ("cat", "Age:-1,AgeLocked:1b", (Some(0.4), Some(1), true)),
+            ("rabbit", "RabbitType:5", (Some(0.6), Some(5), false)),
+            (
+                "rabbit",
+                "RabbitType:0,Age:-24000",
+                (Some(0.4), Some(0), true),
+            ),
+        ];
+        for (mob, nbt, expected) in mobs {
+            handle.console(format!(
+                "execute at .Watcher run summon minecraft:{mob} ~3 ~ ~ {{NoAI:1b,{nbt}}}"
+            ));
+            let (shown, _) = added(&mut c, &format!("minecraft:{mob}")).await;
+            assert_eq!(shown, expected, "{mob} {nbt}");
+            if mob != "cat" {
+                handle.console(format!("kill @e[type=minecraft:{mob}]"));
+            }
+        }
+        let mut late = join(bedrock_addr, "2535400000000010", "Late").await;
+        let (shown, cat) = added(&mut late, "minecraft:cat").await;
+        assert_eq!(shown, (Some(0.4), Some(1), true), "seen late");
+        handle.console("data merge entity @e[type=minecraft:cat,limit=1] {Age:0}".into());
+        let grown = watch(&mut late, "grown", &[], |body| {
+            (varint(body) == cat && look(body).0.is_some()).then(|| look(body))
+        })
+        .await;
+        assert_eq!(grown, (Some(0.8), Some(1), false));
+        handle.console(
+            "execute as @e[type=minecraft:cat] run attribute @s minecraft:scale base set 2".into(),
+        );
+        let large = watch(&mut late, "scaled", &[], |body| {
+            (varint(body) == cat).then(|| look(body).0).flatten()
+        })
+        .await;
+        assert_eq!(large, 1.6);
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// Bedrock repeats a use in the air while the button is held. A crossbow held through its loading
+/// loads once and fires only with a new click; a shield clicked in the air does not stay raised.
+#[test]
+fn a_held_button_is_one_use() {
+    let version = Version::oldest();
+    let dir = test_dir("use", version);
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (mut c, eye) = join(bedrock_addr, "2535400000000009", "Archer").await;
+        let input = AuthInput {
+            pitch: 0.0,
+            yaw: 0.0,
+            position: eye,
+            head_yaw: 0.0,
+            move_vector: [0.0; 2],
+            flags: 1 << input_flag::VERTICAL_COLLISION,
+            tick: 1,
+            delta: [0.0; 3],
+        };
+        c.send(id::PLAYER_AUTH_INPUT, &client::auth_input(&input, version))
+            .await
+            .unwrap();
+        for command in [
+            "gamemode creative .Archer",
+            "item replace entity .Archer hotbar.0 with crossbow",
+            "item replace entity .Archer hotbar.1 with shield",
+        ] {
+            handle.console(command.into());
+        }
+        until(&mut c, "shield given", id::INVENTORY_SLOT, |b| {
+            b.get(..2) == Some(&[0, 1])
+        })
+        .await;
+        let send = async |c: &mut Client, repeat, loaded| {
+            let click = client::use_item(version, 0, repeat, loaded);
+            c.send(id::INVENTORY_TRANSACTION, &click).await.unwrap();
+        };
+        send(&mut c, false, false).await;
+        send(&mut c, true, false).await;
+        until(&mut c, "crossbow loaded", id::ACTOR_EVENT, |b| {
+            b.get(1) == Some(&74)
+        })
+        .await;
+        until(&mut c, "loaded crossbow", id::INVENTORY_SLOT, |b| {
+            b.get(..2) == Some(&[0, 0])
+        })
+        .await;
+        // The client has not heard of it yet: the click would fire it.
+        send(&mut c, true, false).await;
+        let shot = |b: &[u8]| b.windows(15).any(|w| w == b"minecraft:arrow");
+        loop {
+            let (p, b) = c.next(TIMEOUT).await.unwrap();
+            assert!(p != id::ADD_ACTOR || !shot(&b), "fired while loading");
+            if p == id::INVENTORY_SLOT && b.get(..2) == Some(&[0, 0]) {
+                break;
+            }
+        }
+        send(&mut c, false, true).await;
+        until(&mut c, "arrow fired", id::ADD_ACTOR, shot).await;
+
+        let click = client::use_item(version, 1, false, false);
+        c.send(id::INVENTORY_TRANSACTION, &click).await.unwrap();
+        let end = std::time::Instant::now() + Duration::from_millis(500);
+        while let Ok((p, body)) = c
+            .next(end.saturating_duration_since(std::time::Instant::now()))
+            .await
+        {
+            if p == id::SET_ACTOR_DATA
+                && let Some(at) = body.windows(3).position(|w| w == [92, 7, 7])
+            {
+                let flags = varint(&body[at + 3..]) >> 1;
+                assert_eq!(flags & (1 << (72 - 64)), 0, "the shield stays raised");
+            }
+        }
     });
 
     handle.stop();

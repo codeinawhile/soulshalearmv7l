@@ -242,11 +242,14 @@ pub mod actor_event {
     pub const GUARDIAN_ATTACK: u8 = 28;
     /// Data: the fuse in ticks.
     pub const PRIME_TNT_MINECART: u8 = 31;
+    pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const START_ATTACKING: u8 = 4;
     pub const STOP_ATTACKING: u8 = 5;
     pub const USE_ITEM: u8 = 9;
     pub const ELDER_GUARDIAN_CURSE: u8 = 35;
+    /// The crossbow in use is loaded: the client ends its use.
+    pub const FINISHED_CHARGING_ITEM: u8 = 74;
     pub const VIBRATION_DETECTED: u8 = 77;
     pub const SHAKE_WETNESS_STOP: u8 = 79;
     pub const KINETIC_DAMAGE_DEALT: u8 = 80;
@@ -310,6 +313,8 @@ pub mod input {
 pub mod meta {
     pub const FLAGS: u32 = 0;
     pub const COLOR: u32 = 3;
+    /// The pattern colour of a tropical fish.
+    pub const COLOR_TWO: u32 = 82;
     pub const NAME: u32 = 4;
     /// The line under a player's name tag (the Java `below_name` objective).
     pub const SCORE: u32 = 84;
@@ -353,20 +358,83 @@ pub mod meta {
     pub const CONTAINER_STRENGTH_MODIFIER: u32 = 46;
     pub const STRENGTH: u32 = 75;
     pub const STRENGTH_MAX: u32 = 76;
+    pub const FLAG_POWERED: u32 = 9;
+    pub const FLAG_RESTING: u32 = 23;
     pub const FLAG_SITTING: u32 = 24;
+    pub const FLAG_ANGRY: u32 = 25;
+    pub const FLAG_INTERESTED: u32 = 26;
+    pub const FLAG_ELDER: u32 = 33;
+    pub const FLAG_MOVING: u32 = 34;
+    /// The base of an end crystal.
+    pub const FLAG_SHOW_BOTTOM: u32 = 38;
+    pub const FLAG_STANDING: u32 = 39;
+    pub const FLAG_CASTING: u32 = 42;
+    pub const FLAG_CHARGING: u32 = 43;
+    pub const FLAG_PREGNANT: u32 = 59;
     pub const FLAG_TAMED: u32 = 28;
     pub const FLAG_LEASHED: u32 = 30;
     pub const FLAG_CHESTED: u32 = 36;
     pub const FLAG_SHAKING: u32 = 40;
     pub const FLAG_DAMAGE_NEARBY_MOBS: u32 = 56;
-    pub const FLAG2_STUNNED: u32 = 82 - 64;
-    pub const FLAG2_ROARING: u32 = 83 - 64;
-    pub const FLAG2_EMERGING: u32 = 103 - 64;
-    pub const FLAG2_SNIFFING: u32 = 104 - 64;
-    pub const FLAG2_DIGGING: u32 = 105 - 64;
-    pub const FLAG2_SONIC_BOOM: u32 = 106 - 64;
+    pub const FLAG_CHARGED: u32 = 27;
+    pub const FLAG_DANCING: u32 = 51;
+    pub const FLAG_LAYING_EGG: u32 = 60;
+    pub const FLAG_EATING: u32 = 63;
+    /// 64.
+    pub const FLAG2_LAYING_DOWN: u32 = 0;
+    pub const FLAG2_SNEEZING: u32 = 65 - 64;
+    pub const FLAG2_ROLLING: u32 = 67 - 64;
+    pub const FLAG2_SCARED: u32 = 68 - 64;
+    pub const FLAG2_STUNNED: u32 = 83 - 64;
+    pub const FLAG2_ROARING: u32 = 84 - 64;
+    pub const FLAG2_DELAYED_ATTACK: u32 = 85 - 64;
+    pub const FLAG2_FACING_TARGET_TO_RANGE_ATTACK: u32 = 88 - 64;
+    pub const FLAG2_STALKING: u32 = 91 - 64;
+    pub const FLAG2_CELEBRATING: u32 = 93 - 64;
+    pub const FLAG2_ADMIRING: u32 = 94 - 64;
+    pub const FLAG2_CELEBRATING_SPECIAL: u32 = 95 - 64;
+    pub const FLAG2_PLAYING_DEAD: u32 = 98 - 64;
+    pub const FLAG2_CROAKING: u32 = 101 - 64;
+    pub const FLAG2_EAT_MOB: u32 = 102 - 64;
+    pub const FLAG2_JUMP_GOAL_JUMP: u32 = 103 - 64;
+    pub const FLAG2_EMERGING: u32 = 104 - 64;
+    pub const FLAG2_SNIFFING: u32 = 105 - 64;
+    pub const FLAG2_DIGGING: u32 = 106 - 64;
+    pub const FLAG2_SONIC_BOOM: u32 = 107 - 64;
+    pub const FLAG2_HAS_DASH_COOLDOWN: u32 = 108 - 64;
+    pub const FLAG2_SEARCHING: u32 = 113 - 64;
     pub const FLAG2_CRAWLING: u32 = 114 - 64;
+    /// Goals of the sniffer: a long sniff, standing up, feeling happy.
+    pub const FLAG2_TIMER_FLAG_1: u32 = 115 - 64;
+    pub const FLAG2_TIMER_FLAG_2: u32 = 116 - 64;
+    pub const FLAG2_TIMER_FLAG_3: u32 = 117 - 64;
+    /// The runtime id of the entity a mob attacks (0: none).
+    pub const TARGET: u32 = 6;
+    /// `AbstractHorse`: 0x20 eats grass, 0x80 chews.
+    pub const HORSE_FLAGS: u32 = 16;
+    pub const WITHER_TARGET_A: u32 = 49;
+    pub const WITHER_TARGET_B: u32 = 50;
+    pub const WITHER_TARGET_C: u32 = 51;
+    pub const SPELL_CASTING_COLOR: u32 = 77;
+    /// How far a panda sat or lay down (0-1), now and a tick ago.
+    pub const SITTING_AMOUNT: u32 = 89;
+    pub const SITTING_AMOUNT_PREVIOUS: u32 = 90;
+    pub const LAYING_AMOUNT: u32 = 93;
+    pub const LAYING_AMOUNT_PREVIOUS: u32 = 94;
+    pub const HEARTBEAT_INTERVAL_TICKS: u32 = 125;
+    /// 1 while a ghast shoots; how far a crossbow is drawn (127: loaded).
+    pub const CHARGE_AMOUNT: u32 = 22;
+    /// The block an enderman carries.
+    pub const CARRIED_BLOCK: u32 = 23;
+    pub const WITHER_INVULNERABLE_TICKS: u32 = 48;
+    /// 0 when the wither is armoured.
+    pub const WITHER_AERIAL_ATTACK: u32 = 52;
     pub const SEAT_OFFSET: u32 = 56;
+    pub const SHULKER_PEEK: u32 = 64;
+    pub const SHULKER_ATTACH_FACE: u32 = 65;
+    /// The level badge of a villager, from 0.
+    pub const TRADE_TIER: u32 = 101;
+    pub const GOAT_HORN_COUNT: u32 = 122;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
     pub const FREEZING_EFFECT_STRENGTH: u32 = 120;
 }
@@ -414,6 +482,13 @@ impl Metadata {
     pub fn int(mut self, key: u32, v: i32) -> Self {
         self.entry(key, 2);
         io::write_vari32(&mut self.data, v);
+        self
+    }
+
+    /// An `int16` entry.
+    pub fn short(mut self, key: u32, v: i16) -> Self {
+        self.entry(key, 1);
+        self.data.extend_from_slice(&v.to_le_bytes());
         self
     }
 

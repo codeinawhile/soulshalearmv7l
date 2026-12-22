@@ -692,8 +692,9 @@ pub const USAGE: &str = "usage:
       6) or beyond N GiB (default 2), and run outputs (parity-*, loadtest*, *-sweep) not written
       for N hours (default 72). Nothing written in the last 30 minutes goes. Safe while other
       builds run. --every repeats it every MIN minutes. --auto: this checkout's target directory
-      only, at most every 30 minutes, as a detached low-priority background process (result in
-      target/.clean-stale-stamp); every other xtask command starts it first
+      only, at most every 30 minutes, as a detached low-priority background process that waits
+      up to 20 minutes for a gap between builds (result in target/.clean-stale-stamp; still busy:
+      the next command tries again); every other xtask command starts it first
       (SOULSHALE_NO_AUTO_CLEAN=1 turns that off).";
 
 fn main() -> ExitCode {

@@ -356,7 +356,7 @@ pub fn tick_until_hurt(
 fn tick_move(level: &mut Level, id: EntityId) -> Option<Resume> {
     let data = level.entities.falling_block(id).cloned()?;
     if data.state.is_air() {
-        level.entities.despawn(id);
+        level.despawn(id);
         return None;
     }
     let time = data.time + 1;
@@ -619,9 +619,7 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
     // Bukkit's removal cause of a landed falling block: `DESPAWN`.
     let remove = |level: &mut Level| {
         if !keep {
-            level
-                .entities
-                .despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+            level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
         }
     };
     let Some(data) = level.entities.falling_block(id).cloned() else {

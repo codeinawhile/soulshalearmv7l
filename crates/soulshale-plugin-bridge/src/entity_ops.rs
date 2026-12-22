@@ -9,7 +9,6 @@
 
 use super::ReadWorld;
 use super::entities::PersistentData;
-use soulshale_protocol::packets::play::clientbound::relative;
 
 use soulshale_abi::{entities::effect_flag, status};
 use soulshale_data::entity::EntityTypeId;
@@ -62,9 +61,15 @@ pub(super) fn entity_type(w: &impl ReadWorld, entity: u128) -> Result<String> {
     Ok(e.kind().name().to_owned())
 }
 
-/// `/tp`: within this world at once; players to another world between ticks, as `/tp` moves
-/// targets of another world (like through a portal).
-pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> Result<()> {
+/// `Entity.teleport`: within this world at once, with the packet's relative bits `relatives`;
+/// players to another world between ticks, as `/tp` moves targets of another world (like
+/// through a portal).
+pub(super) fn teleport(
+    w: &mut PluginWorld<'_>,
+    entity: u128,
+    to: Location,
+    relatives: i32,
+) -> Result<()> {
     let pos = position(to.pos)?;
     if !to.yaw.is_finite() || !to.pitch.is_finite() || !exec::in_spawnable_bounds(pos) {
         return Err(status::INVALID_ARGUMENT);
@@ -74,25 +79,13 @@ pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> R
     let target =
         soulshale_command_exec::local_target(w.0.entities(), world, id).ok_or(status::NOT_FOUND)?;
     if to.world == u32::from(world.0) {
-        let (w_level, w_frame) = w.0.level_and_frame();
-        if target.is_player() {
-            return exec::teleport_local_player(w_level, id, pos, to.yaw, to.pitch)
-                .then_some(())
-                .ok_or(status::ERROR);
-        }
-        // Plugins move an entity without taking its horizontal motion.
-        return exec::teleport_local(
-            w_level,
-            &w.1.parts(),
-            w_frame,
-            &target,
-            pos,
-            relative::DELTA_X | relative::DELTA_Z,
-            to.yaw,
-            to.pitch,
-            soulshale_abi::events::teleport_cause::PLUGIN,
-        )
-        .map_err(|_| status::INVALID_ARGUMENT);
+        let level = w.0.level_mut();
+        let moved = if target.is_player() {
+            exec::teleport_local_player(level, id, pos, to.yaw, to.pitch, relatives)
+        } else {
+            exec::teleport_entity(level, id, pos, to.yaw, to.pitch, relatives)
+        };
+        return moved.then_some(()).ok_or(status::ERROR);
     }
     let destination = exec::plugin_world(&w.1.parts(), to.world).ok_or(status::INVALID_ARGUMENT)?;
     if !target.is_player() {

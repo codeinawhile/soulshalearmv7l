@@ -66,7 +66,9 @@ world). Entities without player riders keep their own travel
 way that differs from Paper today, and moving them on the server thread would cost a lend per
 tick in portal farms. A vehicle with a player anywhere in its passenger stack departs by the
 step: vehicle, its other passengers and its players (also those riding its passengers) are
-taken and placed together.
+taken and placed together. A plugin's teleport of an entity to another world
+(`entities.move_now`) takes and places the stack the same way, at once with both worlds lent;
+what rides a passenger comes along too and rides it again.
 
 ## Dupes and losses
 
@@ -87,6 +89,8 @@ taken and placed together.
   decision: no buffering).
 - Disconnect, death (portal routes), a world unload or a newer request during the wait make the
   departure stale; it is dropped without touching the player.
+- No spawn: an arriving entity fires no spawn or vehicle create event (`Level::travelled`), so
+  no plugin can cancel its arrival and lose it.
 - Vehicles and passengers: taken at the step as they are then; a rider that dismounted during
   the wait stays. A vehicle gone during the wait drops the departure.
 - Ender pearls: the pearl has landed and is gone before the request (as today); the owner

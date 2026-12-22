@@ -976,7 +976,7 @@ impl Entities {
         self.despawn_in(None, id, cause)
     }
 
-    fn record_removal(&mut self, id: EntityId, cause: u32) {
+    fn record_removal(&mut self, level: Option<&crate::state::Level>, id: EntityId, cause: u32) {
         self.note_gone(id);
         if let Some(e) = self.store.get(id)
             && e.kind() != ids::PLAYER
@@ -987,7 +987,7 @@ impl Entities {
                     .insert(id, (e.kind(), e.pos(), self.game_time));
             }
         }
-        crate::gameplay_actions::removed_from_world(self, id, cause);
+        crate::gameplay_actions::removed_from_world(self, level, id, cause);
     }
 
     /// Holds the entity `id` for a plugin event about it (the item a player picks up): a
@@ -1060,6 +1060,7 @@ impl Entities {
         self.note_gone(id);
         crate::gameplay_actions::removed_from_world(
             self,
+            None,
             id,
             crate::gameplay_actions::remove_cause::UNLOAD,
         );

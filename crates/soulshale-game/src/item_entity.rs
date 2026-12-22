@@ -609,9 +609,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
         for stack in contents {
             crate::block::drops::spawn_item_moving(level, pos, stack, None, 0, None);
         }
-        level
-            .entities
-            .despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
     }
 }
 

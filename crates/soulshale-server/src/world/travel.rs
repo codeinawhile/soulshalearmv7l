@@ -147,13 +147,13 @@ enum Route {
     /// To where its ender pearl landed (`ThrownEnderpearl.onHit` across worlds).
     Pearl(PearlArrival),
     /// `/tp` and `/teleport` into this world (`TeleportCommand.performTeleport`): to an exact
-    /// place, without motion. `keep_rotation`: no rotation was given, the client gets it as
-    /// relative (`Relative.Y_ROT`, `X_ROT` with 0).
+    /// place, without motion. `relatives`: what the client keeps ([`relative`] bits): the
+    /// rotation when none was given, the motion a plugin's teleport keeps.
     Command {
         pos: Vec3,
         y_rot: f32,
         x_rot: f32,
-        keep_rotation: bool,
+        relatives: i32,
     },
     /// As a passenger of a vehicle that went through a portal (`calculatePassengerTransition`):
     /// its own landing next to the vehicle's.
@@ -172,8 +172,9 @@ pub(crate) struct EntityTraveller {
     /// `portalCooldown`, which `restoreFrom` takes over.
     cooldown: i32,
     route: Route,
-    /// The stored data of the other entities riding it: they come along and ride it again.
-    passengers: Vec<soulshale_nbt::Compound>,
+    /// The stored data of the other entities riding it or its passengers, the innermost first,
+    /// each with the vehicle (by UUID) it rides again: they come along.
+    passengers: Vec<(soulshale_nbt::Compound, Option<u128>)>,
     /// The players riding it (or riding its passengers): they come along and ride again.
     riders: Vec<Traveller>,
 }

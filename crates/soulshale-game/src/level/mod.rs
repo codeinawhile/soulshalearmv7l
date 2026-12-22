@@ -28,6 +28,7 @@ pub(crate) mod live;
 pub(crate) use crate::locate;
 pub(crate) mod mob_env;
 mod neighbors;
+mod root_vehicle;
 pub(crate) use crate::particles;
 pub(crate) use crate::place_area as place;
 pub(crate) use crate::state::level::redstone_memo;
@@ -48,6 +49,7 @@ pub use crate::random_sequences::RandomSequences;
 
 mod block_changes;
 mod block_level;
+mod travelled;
 
 /// The loot random sequences the levels of a server share.
 pub type SharedRandomSequences = Arc<std::sync::Mutex<RandomSequences>>;

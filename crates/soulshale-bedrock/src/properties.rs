@@ -288,6 +288,12 @@ impl Mob {
         }
     }
 
+    /// Whether the properties follow from the Java entity data at `index`.
+    #[cfg(test)]
+    pub fn reads(&self, index: u8) -> bool {
+        self.data.contains(&index)
+    }
+
     /// The property values of an entity.
     pub fn values(&self, state: &State<'_>) -> Values {
         (self.values)(state)

@@ -243,6 +243,7 @@ impl WorldPlayers {
         let mut orb_takers: Vec<EntityId> = taken_orbs.iter().map(|&(_, p)| p).collect();
         orb_takers.dedup();
         for (orb, taker) in taken_orbs {
+            let entities = &mut level.entities;
             // `Player.take(orb, 1)`; the orb goes when its last merged orb was taken.
             let Some(orb_net) = entities.store.get(orb).map(|e| e.network_id().0) else {
                 continue;
@@ -261,11 +262,13 @@ impl WorldPlayers {
                 }
             }
             if entities.experience_orb(orb).is_some_and(|d| d.count <= 0) {
-                entities.despawn_for(orb, PICKED_UP);
+                level.despawn_for(orb, PICKED_UP);
             }
         }
-        crate::scoreboard::update_experience_criteria(&global.parts(), entities, &orb_takers);
+        let parts = global.parts();
+        crate::scoreboard::update_experience_criteria(&parts, &mut level.entities, &orb_takers);
         for (projectile, taker) in taken_projectiles {
+            let entities = &mut level.entities;
             // `Player.take(arrow, 1)`, then the arrow is gone.
             let (Some(net), Some(player_net)) = (
                 entities.store.get(projectile).map(|e| e.network_id().0),
@@ -283,12 +286,12 @@ impl WorldPlayers {
                     p.connection.sink.send_shared(&packet);
                 }
             }
-            entities.despawn_for(projectile, PICKED_UP);
+            level.despawn_for(projectile, PICKED_UP);
         }
         let mut pickers: Vec<EntityId> = taken.iter().map(|take| take.picker).collect();
         pickers.dedup();
         for take in taken {
-            take.deliver(entities);
+            take.deliver(level);
         }
         // As Paper: the pickup statistic's event after the item is gone.
         if !pickers.is_empty()
@@ -382,7 +385,9 @@ impl WorldPlayers {
         id: EntityId,
         how: Leave,
     ) -> Option<Leaving> {
-        // `ServerPlayer.disconnect`: out of bed before the player is saved.
+        // `ServerPlayer.disconnect`: its passengers get off, and it gets out of bed, before the
+        // player is saved.
+        level.disconnect_riders(id);
         let hooks = crate::plugins::hooks(global, self.level.dimension.as_str());
         soulshale_game::survival::stop_sleep_in_bed(level, id, true, false, &hooks);
         let uuid = level.entities.store.get(id).map(|e| e.uuid())?;
@@ -783,7 +788,8 @@ struct TakenItem {
 }
 
 impl TakenItem {
-    fn deliver(self, entities: &mut Entities) {
+    fn deliver(self, level: &mut Level) {
+        let entities = &mut level.entities;
         if let (Some(item), Some(player)) = (
             entities.store.get(self.item),
             entities.store.get(self.picker),
@@ -800,7 +806,7 @@ impl TakenItem {
             }
         }
         if self.emptied {
-            entities.despawn_for(self.item, PICKED_UP);
+            level.despawn_for(self.item, PICKED_UP);
         } else if let Some(mut e) = entities.store.get_mut(self.item) {
             e.mark_data_dirty();
         }
@@ -872,10 +878,17 @@ impl PlayerWalk<'_> {
     /// before the connection tick acknowledges the block changes
     /// ([`WorldPlayers::tick_players`]), so their level events reach the client first.
     pub(crate) fn dig(&self, level: &mut Level, id: EntityId, target: Option<BlockPos>) -> bool {
+        let Some(row) = level.entities.player_row(id) else {
+            return false;
+        };
         let mut removed = false;
         let mut players = level.entities.lend_players();
-        let player = (level.entities.player_row(id)).and_then(|row| players.get_mut(row));
-        if let (Some(player), Some(entity)) = (player, level.entities.store.get(id)) {
+        // Listeners of the break read the other players: they stay in the level.
+        let peers = players.len() > 1 && self.gear_hooks.is_some();
+        super::joining::with_packet_player(level, &mut players, row, id, peers, |player, level| {
+            let Some(entity) = level.entities.store.get(id) else {
+                return;
+            };
             let actor = actor_of(
                 &entity,
                 player.game_mode,
@@ -898,7 +911,7 @@ impl PlayerWalk<'_> {
                 hide_items: self.hide_items,
             };
             removed = tick_play(&ctx, level, player, &me, target);
-        }
+        });
         level.entities.restore_players(players);
         if target.is_some() {
             broadcast_inventories(level, Some(&[id]));

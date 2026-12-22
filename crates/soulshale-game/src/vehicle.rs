@@ -129,6 +129,7 @@ pub fn spawn_boat(
     let network_id = new.network_id.0;
     let id = ents.spawn_with(new, |kinds, id| kinds.boats.push(id, data));
     ents.by_network_id.insert(network_id, id);
+    crate::gameplay_actions::added_to_world(ents, id);
     id
 }
 
@@ -1247,12 +1248,11 @@ pub fn hurt_boat(
         if crate::mob::tame::leash_holder(ents, id).is_some() {
             crate::mob::tame::drop_leash(ents, env, id, true);
         }
-        crate::riding::eject_passengers_of_removed(ents, env, id);
         if let Some(mut e) = ents.store.get_mut(id) {
             e.set_flags(EntityFlags::HURT_MARKED, false);
         }
         if destroy {
-            crate::minecart::die_game_event(ents, cx, id);
+            cx.killed.push(id);
         }
         // `destroy` ends in `kill`: plugins see it die (also from a creative player's hit, as
         // Paper reports it).

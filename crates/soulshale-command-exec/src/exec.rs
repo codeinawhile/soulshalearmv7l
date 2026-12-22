@@ -268,6 +268,11 @@ pub fn teleport_local(
     let Some(place) = teleport_destination(level, id, pos, y_rot, x_rot, cause) else {
         return Ok(());
     };
+    let how = if cause == soulshale_abi::events::teleport_cause::PLUGIN {
+        Teleport::Plugin
+    } else {
+        Teleport::Command
+    };
     if let Some(world) = place.world {
         if let Some(world) = plugin_world(global, world) {
             move_to_world(
@@ -281,9 +286,10 @@ pub fn teleport_local(
             );
             return Ok(());
         }
-        apply_teleport(level, id, pos, relatives, y_rot, x_rot);
+        apply_teleport(level, id, pos, relatives, y_rot, x_rot, how);
     } else {
-        apply_teleport(level, id, place.vec(), relatives, place.yaw, place.pitch);
+        let (pos, yaw, pitch) = (place.vec(), place.yaw, place.pitch);
+        apply_teleport(level, id, pos, relatives, yaw, pitch, how);
     }
     Ok(())
 }
@@ -308,12 +314,14 @@ fn teleport_destination(
 
 /// A synchronous player move cannot accept a delayed world transfer. An unloaded destination
 /// is fine, as for Paper's `Player.teleport`: the player's chunk tickets follow it there.
+/// `relatives` as for [`teleport_entity`]; an event that moves the destination drops them.
 pub fn teleport_local_player(
     level: &mut Level,
     id: soulshale_world::entity::EntityId,
     pos: Vec3,
     yaw: f32,
     pitch: f32,
+    relatives: i32,
 ) -> bool {
     if level.entities.player(id).is_none() {
         return false;
@@ -322,10 +330,76 @@ pub fn teleport_local_player(
     let Some(place) = teleport_destination(level, id, pos, yaw, pitch, cause) else {
         return false;
     };
-    let pos = place.vec();
+    let relatives = if place == soulshale_game::hooks::Place::looking(pos, yaw, pitch) {
+        relatives
+    } else {
+        0
+    };
+    let (pos, yaw, pitch) = (place.vec(), place.yaw, place.pitch);
     place.world.is_none()
         && in_spawnable_bounds(pos)
-        && apply_teleport(level, id, pos, 0, place.yaw, place.pitch)
+        && apply_teleport(level, id, pos, relatives, yaw, pitch, Teleport::Plugin)
+}
+
+/// A plugin's teleport of an entity besides players within its world (`Entity.teleport`): it
+/// gets off its vehicle, what rides it comes along (`calculatePassengerTransition`), and the
+/// motion of all of them ends except for what `relatives` keep. The position is absolute also
+/// along relative axes.
+pub fn teleport_entity(
+    level: &mut Level,
+    id: soulshale_world::entity::EntityId,
+    pos: Vec3,
+    y_rot: f32,
+    x_rot: f32,
+    relatives: i32,
+) -> bool {
+    teleport_stack(level, id, pos, relatives, y_rot, x_rot, Teleport::Plugin)
+}
+
+fn teleport_stack(
+    level: &mut Level,
+    id: soulshale_world::entity::EntityId,
+    pos: Vec3,
+    relatives: i32,
+    y_rot: f32,
+    x_rot: f32,
+    how: Teleport,
+) -> bool {
+    let data = level.game_data_arc().cloned();
+    for p in level.entities.passengers_of(id).to_vec() {
+        soulshale_game::riding::position_rider(data.as_deref(), &mut level.entities, id, p);
+        let store = &level.entities.store;
+        let (Some(vehicle), Some(rider)) = (store.get(id), store.get(p)) else {
+            continue;
+        };
+        let (from, turned) = (vehicle.pos(), vehicle.rot());
+        let (at, rot) = (rider.pos(), rider.rot());
+        teleport_stack(
+            level,
+            p,
+            Vec3::new(
+                pos.x + (at.x - from.x),
+                pos.y + (at.y - from.y),
+                pos.z + (at.z - from.z),
+            ),
+            relatives,
+            y_rot + (rot.y_rot - turned.y_rot),
+            x_rot + (rot.x_rot - turned.x_rot),
+            Teleport::Passenger,
+        );
+    }
+    apply_teleport(level, id, pos, relatives, y_rot, x_rot, how)
+}
+
+/// Which teleport [`apply_teleport`] is part of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Teleport {
+    /// `TeleportCommand.performTeleport`: the target stands on the ground, a mob stops walking.
+    Command,
+    /// `Entity.teleport` alone.
+    Plugin,
+    /// `Entity.teleport` along with the vehicle (`transition.asPassenger`): it stays on it.
+    Passenger,
 }
 
 fn apply_teleport(
@@ -335,6 +409,7 @@ fn apply_teleport(
     relatives: i32,
     y_rot: f32,
     x_rot: f32,
+    how: Teleport,
 ) -> bool {
     use soulshale_protocol::packets::play::clientbound::relative;
     // `ServerPlayer.teleportTo`: a sleeper leaves its bed first.
@@ -345,6 +420,10 @@ fn apply_teleport(
         true,
         &soulshale_game::hooks::NoHooks,
     );
+    if how != Teleport::Passenger && level.entities.vehicle_of(id).is_some() {
+        soulshale_game::riding::stop_riding_in_level(level, id);
+    }
+    let known = soulshale_game::spear::known_movement(&level.entities, id);
     let entities = &mut level.entities;
     let Some(entity) = entities.store.get(id) else {
         return false;
@@ -396,23 +475,35 @@ fn apply_teleport(
                 x_rot,
                 y_head_rot: y_rot,
             });
+            // `teleportSetPosition`: `setOldPosAndRot`.
+            entity.set_old_pos();
             // `PositionMoveRotation.calculateAbsolute`: the motion stays along relative axes.
-            let v = entity.as_ref().velocity();
+            let v = if relatives & relative::ROTATE_DELTA != 0 {
+                let (turn_y, turn_x) = (rot.y_rot - y_rot, rot.x_rot - x_rot);
+                soulshale_game::player::rotate_delta(known, turn_y, turn_x)
+            } else {
+                known
+            };
             let kept = |axis: i32, v: f64| if relatives & axis != 0 { v } else { 0.0 };
             let mut v = Vec3::new(
                 kept(relative::DELTA_X, v.x),
                 kept(relative::DELTA_Y, v.y),
                 kept(relative::DELTA_Z, v.z),
             );
-            if !flags.contains(EntityFlags::FALL_FLYING) {
+            if how == Teleport::Command && !flags.contains(EntityFlags::FALL_FLYING) {
                 v.y = 0.0;
             }
             entity.set_velocity(v);
         }
-        if let Some(mob) = entities.mob_mut(id) {
+        if how == Teleport::Passenger {
+            return true;
+        }
+        if how == Teleport::Command
+            && let Some(mob) = entities.mob_mut(id)
+        {
             mob.nav.stop();
         }
-        if !flags.contains(EntityFlags::FALL_FLYING) {
+        if how == Teleport::Command && !flags.contains(EntityFlags::FALL_FLYING) {
             soulshale_game::mob::set_on_ground(level, id);
         }
         soulshale_game::riding::send_teleport_transition(
@@ -448,12 +539,13 @@ fn apply_teleport(
         });
         // `teleportSetPosition`: `setOldPosAndRot`.
         entity.set_old_pos();
-        if !body.fall_flying {
-            let v = body.velocity;
-            entity.set_velocity(Vec3::new(v.x, 0.0, v.z));
+        let mut v = body.velocity;
+        if how == Teleport::Command && !body.fall_flying {
+            v.y = 0.0;
         }
+        entity.set_velocity(v);
     }
-    if !body.fall_flying {
+    if how == Teleport::Command && !body.fall_flying {
         soulshale_game::mob::set_on_ground(level, id);
     }
     true
@@ -778,8 +870,7 @@ fn move_now(
         soulshale_base::math::wrap_degrees_f(y_rot),
         soulshale_base::math::wrap_degrees_f(x_rot),
     );
-    // The level the entity left is lent again before the one it arrives in fires its spawn
-    // event.
+    // The level the entity left is lent again before the one it arrives in fires its events.
     drop(level);
     let Some(nbt) = nbt else {
         return true;

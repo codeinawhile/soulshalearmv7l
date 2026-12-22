@@ -151,6 +151,10 @@ impl ReadWorld for LevelView<'_> {
             .filter(|a| a.uuid == player)
     }
 
+    fn lent_inventory(&self, player: u128) -> Option<&soulshale_game::inventory::PlayerInventory> {
+        self.player_inventory(player)
+    }
+
     fn entities(&self) -> Result<&Entities, i32> {
         let world = self
             .tick

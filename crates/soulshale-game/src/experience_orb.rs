@@ -517,7 +517,7 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
         );
     }
     if expired {
-        level.entities.despawn(id);
+        level.despawn(id);
     }
 }
 
@@ -532,7 +532,7 @@ fn base_tick(
 ) -> bool {
     // `checkBelowWorld`.
     if pos.y < f64::from(level.min_y()) - 64.0 {
-        level.entities.despawn(id);
+        level.despawn(id);
         return false;
     }
     // `baseTick`: a burning orb takes one fire damage every second outside lava.
@@ -542,7 +542,7 @@ fn base_tick(
         if data.fire_ticks % 20 == 0 && !in_lava {
             data.health -= 1;
             if data.health <= 0 {
-                level.entities.despawn(id);
+                level.despawn(id);
                 return false;
             }
         }
@@ -853,7 +853,7 @@ fn inside_blocks_react(
         };
         d.health -= 1;
         if d.health <= 0 {
-            level.entities.despawn(id);
+            level.despawn(id);
             return false;
         }
     }
@@ -938,7 +938,7 @@ fn burn_effects(
         );
     }
     if removed {
-        level.entities.despawn(id);
+        level.despawn(id);
         return false;
     }
     if d.fire_ticks > 0 {
