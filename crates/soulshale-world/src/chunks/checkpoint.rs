@@ -174,6 +174,12 @@ impl Chunks {
         );
     }
 
+    /// Ends the generator's background work before the last save
+    /// ([`ChunkGenerator::stop`]): the save does not wait for it.
+    pub fn stop_generator(&self) {
+        self.slots.generator.stop();
+    }
+
     /// Runs `then` with the running save round's result, at once if none runs.
     pub fn when_saved(&mut self, then: SavedCallback) {
         self.save.when_saved(then);

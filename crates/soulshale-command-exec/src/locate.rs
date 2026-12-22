@@ -26,6 +26,7 @@ use soulshale_game::level::{
 use soulshale_protocol::text::{Arg, ClickEvent, Color, Component, HoverEvent, NamedColor};
 use soulshale_worldgen::biome::BiomeResolver;
 use soulshale_worldgen::generator::TerrainGenerator;
+use soulshale_worldgen::structure::rings::StillSearching;
 use soulshale_worldgen::structure::{LevelHeight, StructureId};
 
 use super::Env;
@@ -35,6 +36,10 @@ use super::source::CommandSource;
 
 /// `MAX_BIOME_SEARCH_RADIUS`, `BIOME_SAMPLE_RESOLUTION_HORIZONTAL` and `_VERTICAL`.
 const BIOME_SEARCH: (i32, i32, i32) = (6400, 32, 64);
+
+/// The answer of `/locate structure` while the strongholds of a plugin's world are not found.
+const STILL_SEARCHING: &str =
+    "The strongholds of this world are still being searched for, try again later";
 
 fn source_block(source: &CommandSource) -> BlockPos {
     let p = source.pos;
@@ -113,11 +118,8 @@ pub fn locate(
                 }
             };
             let level = &*env.level;
-            let found = level
-                .generation
-                .as_ref()
-                .filter(|g| g.structures)
-                .and_then(|g| {
+            let found = match level.generation.as_ref().filter(|g| g.structures) {
+                Some(g) => {
                     let terrain = g.terrain();
                     let search = Search {
                         wanted: ids
@@ -131,12 +133,18 @@ pub fn locate(
                     search_with_event(
                         level.hooks_for(soulshale_game::hooks::EventKind::StructuresLocate),
                         HookWorld::of(level),
-                        &terrain,
+                        g,
                         search,
                         level_height(env),
                         level.structure_refs(),
                     )
-                });
+                    .map_err(|StillSearching| {
+                        // No translation key: clients show the text itself.
+                        CommandError::new(STILL_SEARCHING, vec![])
+                    })?
+                }
+                None => None,
+            };
             let Some((pos, name)) = found else {
                 return Err(CommandError::new(
                     "commands.locate.structure.not_found",
@@ -610,7 +618,8 @@ pub struct MapExplorer {
 
 /// Bukkit's `World.locateNearestStructure`: the nearest structure of `structure` (ids and
 /// `#tag`s separated by spaces) within `radius` chunks of `origin` as `/locate` finds it, with
-/// its id, after its plugin event; with `skip_known` (`findUnexplored`) as an explorer map
+/// its id (`None` too while the strongholds of a plugin's world are still being searched), after
+/// its plugin event; with `skip_known` (`findUnexplored`) as an explorer map
 /// searches: structures referenced before are skipped and the one found is referenced. `None`
 /// without one.
 pub fn plugin_locate(
@@ -660,11 +669,13 @@ pub fn plugin_locate(
     search_with_event(
         level.hooks_for(soulshale_game::hooks::EventKind::StructuresLocate),
         HookWorld::of(level),
-        &terrain,
+        g,
         search,
         height,
         refs,
     )
+    .ok()
+    .flatten()
 }
 
 impl soulshale_game::map::Explorer for MapExplorer {

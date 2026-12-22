@@ -21,6 +21,11 @@ pub trait ExternalDensity: Send + Sync + fmt::Debug {
     /// value there, which `out` holds on entry; points outside a sampling mask may hold
     /// anything and their results are not used). Called from many threads at once.
     fn sample_volume(&self, out: &mut [f32], volume: &DensityVolume);
+
+    /// Whether a call failed so far: what was computed since may be wrong.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 /// An external density function with what the compiler needs to know of it: compared and
