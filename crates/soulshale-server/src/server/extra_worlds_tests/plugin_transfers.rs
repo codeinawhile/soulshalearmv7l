@@ -239,6 +239,34 @@ fn player_moved_while_quitting_is_saved_once_where_it_ends() {
 /// A plugin's teleport of a vehicle to another world (`entities.move_now`): the whole stack is
 /// there once when it returns, rides again and stands still; with the velocity flags it keeps
 /// its motion. A refused move leaves it as it is.
+/// Cancels every spawn and vehicle creation but dropped items; counts the entities added to a world.
+#[derive(Default)]
+struct NoSpawns(std::sync::atomic::AtomicUsize);
+
+impl soulshale_game::hooks::GameHooks for NoSpawns {
+    fn wants(&self, kind: soulshale_game::hooks::EventKind) -> bool {
+        use soulshale_game::hooks::EventKind as k;
+        matches!(
+            kind,
+            k::EntitySpawn | k::VehicleCreate | k::EntityWorldChange
+        )
+    }
+
+    fn event(
+        &self,
+        _: soulshale_game::hooks::HookWorld<'_>,
+        event: &mut soulshale_game::hooks::Event,
+    ) {
+        use soulshale_game::hooks::codes::gameplay_action::ADD_TO_WORLD;
+        if event.kind != soulshale_game::hooks::EventKind::EntityWorldChange {
+            event.cancelled = !event.entity_type.ends_with("item");
+        } else if event.flags >> 24 == ADD_TO_WORLD {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// Moving between worlds is no spawn: a plugin that cancels every spawn loses no entity.
 #[test]
 fn entities_move_to_another_world_with_their_passengers() {
     use soulshale_abi::entities::teleport_flag as flag;
@@ -295,6 +323,11 @@ fn entities_move_to_another_world_with_their_passengers() {
     );
     assert_eq!(holds(&mut worlds, 0), [1; 4]);
 
+    let hooks = Arc::new(NoSpawns::default());
+    for world in [0, 1] {
+        let level = worlds.world(world).unwrap().level_mut();
+        level.set_hooks(hooks.clone());
+    }
     let keep = flag::VELOCITY_X | flag::VELOCITY_Y | flag::VELOCITY_Z;
     for (from, target, to, flags) in [(0, 1, &there, keep), (1, 0, &back, 0)] {
         worlds.move_entity_now(1, to, flags).unwrap();
@@ -317,6 +350,10 @@ fn entities_move_to_another_world_with_their_passengers() {
         }
         let pos = entities.store.get(id(1).unwrap()).unwrap().pos();
         assert_eq!((pos.x, pos.y, pos.z), (to.pos.x, to.pos.y, to.pos.z));
+        let height = |uuid| entities.store.get(id(uuid).unwrap()).unwrap().pos().y;
+        assert!(height(3) > height(2) && height(2) > height(1));
+        let added = hooks.0.swap(0, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(added, 3, "cart, pig and chicken");
     }
     // A passenger alone gets off first; what rides it comes along, its lead stays.
     let entities = worlds.world(0).unwrap().entities_mut();

@@ -101,6 +101,11 @@ impl Entities {
     /// unless a player it pairs with is out of reach (in its own tick).
     pub(crate) fn added_fresh(&mut self, id: EntityId, reason: u32) {
         self.record_spawn(id, reason);
+        self.pair_added(id);
+    }
+
+    /// The pairing at once of `id`, just added ([`Self::added_fresh`]).
+    pub(crate) fn pair_added(&mut self, id: EntityId) {
         let Some(callbacks) = self.membership.callbacks.clone() else {
             return;
         };

@@ -478,18 +478,10 @@ impl ServerWorld {
             let Some(p) = self.level.load_travelled_entity(tag) else {
                 continue;
             };
-            if self
-                .level
-                .spawned(p, soulshale_abi::events::spawn_reason::DIMENSION_TRAVEL, 0)
-            {
-                arrived.push((p, mount));
-            }
+            self.level.travelled(p);
+            arrived.push((p, mount));
         }
-        let placed = self.level.load_travelled_entity(nbt).filter(|&id| {
-            self.level
-                .spawned(id, soulshale_abi::events::spawn_reason::DIMENSION_TRAVEL, 0)
-        });
-        let Some(id) = placed else {
+        let Some(id) = self.level.load_travelled_entity(nbt) else {
             // The vehicle did not come in: its players land where they would have ridden it.
             for rider in riders {
                 let at = passenger_landing(
@@ -503,6 +495,7 @@ impl ServerWorld {
             }
             return;
         };
+        self.level.travelled(id);
         // `PrimedTnt.teleport`: `setUsedPortal(true)`.
         for e in arrived.iter().map(|&(p, _)| p).chain(std::iter::once(id)) {
             if let Some(tnt) = self.level.entities.primed_tnt_mut(e) {
@@ -530,10 +523,11 @@ impl ServerWorld {
             self.place_portal_ticket(pos);
         }
         // The passengers ride the new vehicle again (`startRiding(newEntity, true, false)`).
-        for (p, mount) in arrived {
-            let Some(vehicle) = mount.and_then(|u| self.level.entities.store.by_uuid(u)) else {
-                continue;
-            };
+        let arrived: Vec<_> = arrived
+            .into_iter()
+            .filter_map(|(p, mount)| Some((p, self.level.entities.store.by_uuid(mount?)?)))
+            .collect();
+        for &(p, vehicle) in &arrived {
             let dimension = self.dimension.clone();
             crate::survival::WorldSurvival::with_entities(
                 &mut self.level,
@@ -541,6 +535,16 @@ impl ServerWorld {
                 frame,
                 &dimension,
                 |_, ents, env, _| soulshale_game::riding::start_riding(ents, env, p, vehicle, true),
+            );
+        }
+        // They mounted from the top of the stack down: seat them from the vehicle up.
+        let data = self.level.game_data_arc().cloned();
+        for &(p, vehicle) in arrived.iter().rev() {
+            soulshale_game::riding::position_rider(
+                data.as_deref(),
+                &mut self.level.entities,
+                vehicle,
+                p,
             );
         }
         for rider in riders {
@@ -831,8 +835,7 @@ impl ServerWorld {
         Some(nbt)
     }
 
-    /// Loads an entity [`Self::take_entity`] took out of another world into `level` and fires
-    /// the plugins' spawn event with the dimension travel reason.
+    /// Loads an entity [`Self::take_entity`] took out of another world into `level`.
     pub(crate) fn load_moved(
         level: &mut soulshale_game::level::Level,
         nbt: soulshale_nbt::Compound,
@@ -840,7 +843,7 @@ impl ServerWorld {
         if level.load_entity(nbt) {
             // The entity just loaded is the last one.
             if let Some(id) = level.entities.store.last_row() {
-                level.spawned(id, soulshale_abi::events::spawn_reason::DIMENSION_TRAVEL, 0);
+                level.travelled(id);
             }
         }
     }

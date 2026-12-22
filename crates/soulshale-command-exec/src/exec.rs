@@ -870,8 +870,7 @@ fn move_now(
         soulshale_base::math::wrap_degrees_f(y_rot),
         soulshale_base::math::wrap_degrees_f(x_rot),
     );
-    // The level the entity left is lent again before the one it arrives in fires its spawn
-    // event.
+    // The level the entity left is lent again before the one it arrives in fires its events.
     drop(level);
     let Some(nbt) = nbt else {
         return true;

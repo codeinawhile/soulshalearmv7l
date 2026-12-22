@@ -89,6 +89,8 @@ what rides a passenger comes along too and rides it again.
   decision: no buffering).
 - Disconnect, death (portal routes), a world unload or a newer request during the wait make the
   departure stale; it is dropped without touching the player.
+- No spawn: an arriving entity fires no spawn or vehicle create event (`Level::travelled`), so
+  no plugin can cancel its arrival and lose it.
 - Vehicles and passengers: taken at the step as they are then; a rider that dismounted during
   the wait stays. A vehicle gone during the wait drops the departure.
 - Ender pearls: the pearl has landed and is gone before the request (as today); the owner
