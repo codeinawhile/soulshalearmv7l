@@ -68,13 +68,12 @@ impl PluginFrame for Frame {
         true
     }
 
+    fn motd(&self) -> Arc<String> {
+        self.global.edge.motd.json()
+    }
+
     fn set_motd(&self, motd: Component) {
-        *self
-            .global
-            .edge
-            .motd
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(motd);
+        self.global.edge.motd.set(motd);
     }
 
     fn plugin_chat(
@@ -429,7 +428,7 @@ impl PluginPorts for ServerWorld {
 
     fn reload_player(&mut self, player: u128) -> std::io::Result<bool> {
         let frame = Arc::clone(ServerWorld::frame(self));
-        ServerWorld::reload_player(self, &frame.global, &frame, player)
+        ServerWorld::reload_player(self, &frame.global, player)
     }
 
     fn save_player_data(&mut self, player: u128) -> std::io::Result<bool> {

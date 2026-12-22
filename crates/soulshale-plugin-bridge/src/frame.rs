@@ -146,6 +146,9 @@ pub trait PluginFrame: CommandFrame {
     /// server does not run.
     fn console(&self, line: String) -> bool;
 
+    /// The message of the day as it is now, as a JSON text component.
+    fn motd(&self) -> Arc<String>;
+
     /// Sets the message of the day the server list shows (a plugin's).
     fn set_motd(&self, motd: Component);
 

@@ -156,11 +156,7 @@ fn flower_pot_use_item_on(
     }
     level.set_block_and_update(pos, pot.default_state());
     level.game_event_at(Some(ctx.player), events().block_change, pos);
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::POT_FLOWER),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::POT_FLOWER, 1);
     if !ctx.infinite {
         stack.shrink(1);
     }

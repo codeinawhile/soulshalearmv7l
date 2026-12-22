@@ -175,7 +175,7 @@ decl! {
             /// Since 1.39. The state each of [`Self::blocks`] gets.
             pub states: Items<BlockState>,
         }
-        /// `WORLD_LOAD` and `WORLD_UNLOAD`.
+        /// `WORLD_INIT`, `WORLD_LOAD` and `WORLD_UNLOAD`.
         pub struct WorldLoadEvent {
             /// Header; cancellable for unloading: it stays loaded.
             pub header: EventHeader,

@@ -85,7 +85,7 @@
 //! - `client_packets`: with `client_view`, the view also holds every packet the players got,
 //!   in order and byte for byte (see [`crate::packet_stream`]).
 //! - `client_classes`: with `dimensions`, frames also hold the packets of these classes
-//!   (`["dig"]`) the players got, in order and byte for byte, without the rest of their
+//!   (`["dig"]`, `["death"]`) the players got, in order and byte for byte, without the rest of their
 //!   stream (see [`crate::packet_class`]).
 //! - `client_view`: with `dimensions`, frames also hold what the players' clients received
 //!   (`"events"` instead of `true`: also their level and entity events)

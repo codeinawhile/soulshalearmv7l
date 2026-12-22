@@ -162,6 +162,10 @@ decl! {
             LOADED = 1,
             /// An extra world (own folder); otherwise a dimension of the default world.
             EXTRA = 2,
+            /// Since 1.21. Its built-in generator is the flat one (Bukkit's `WorldType.FLAT`),
+            /// also when a plugin generator replaces it. Not set before the world was first
+            /// loaded.
+            FLAT = 4,
         }
         /// Flags of an explosion (`explode`, the event `ENTITY_EXPLODE`).
         pub mod explode_flag: u32 {
@@ -546,7 +550,7 @@ output_by_pointer!(
 
 interface! {
     /// The worlds.
-    pub interface Worlds = "soulshale.worlds" (1, 20), export soulshale_worlds {
+    pub interface Worlds = "soulshale.worlds" (1, 21), export soulshale_worlds {
         /// The worlds, loaded or not, in index order.
         fn list(plugin: PluginId) -> Each<WorldHandle> [global];
         /// What a world is (one element).

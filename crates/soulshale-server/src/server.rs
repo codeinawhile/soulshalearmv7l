@@ -1055,14 +1055,7 @@ impl Server {
         if let Some(net) = self.net.as_mut() {
             net.set_online(online);
             net.set_max_players(self.global.roster.players.max_players());
-            let motd = self
-                .global
-                .edge
-                .motd
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(motd) = motd {
+            if let Some(motd) = self.global.edge.motd.take_new() {
                 let data =
                     crate::admin::server_data(motd.clone(), self.global.edge.server_icon.clone());
                 *self

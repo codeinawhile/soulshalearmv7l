@@ -642,7 +642,13 @@ pub fn load_damage_types(packs: &LoadedPacks) -> DamageTypes {
             }
         })
         .collect();
-    DamageTypes::new(types)
+    let types = DamageTypes::new(types);
+    for id in types.missing() {
+        log::error!(
+            "The data packs have no damage type {id}: its damage counts as minecraft:generic"
+        );
+    }
+    types
 }
 
 /// Block tags and fluid ids for survival.

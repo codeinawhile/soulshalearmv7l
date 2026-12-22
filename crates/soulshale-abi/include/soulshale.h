@@ -267,6 +267,7 @@ typedef struct SoulEntityBarState SoulEntityBarState;
 typedef struct SoulEntityBarInfo SoulEntityBarInfo;
 typedef struct SoulServerStats SoulServerStats;
 typedef struct SoulTickWindowStats SoulTickWindowStats;
+typedef struct SoulServerVersion SoulServerVersion;
 typedef struct SoulAccessEntry SoulAccessEntry;
 typedef struct SoulDamageSpec SoulDamageSpec;
 typedef struct SoulSpawnSpec SoulSpawnSpec;
@@ -686,6 +687,9 @@ typedef struct SoulListSink_ScoreInfo { uint32_t size; void *state; void (*push)
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_ServerCommand { uint32_t size; void *state; void (*push)(void *state, const SoulServerCommand *item); } SoulListSink_ServerCommand;
+
+/** Receives a list one element after another. */
+typedef struct SoulListSink_ServerVersion { uint32_t size; void *state; void (*push)(void *state, const SoulServerVersion *item); } SoulListSink_ServerVersion;
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_ServiceProvider { uint32_t size; void *state; void (*push)(void *state, const SoulServiceProvider *item); } SoulListSink_ServiceProvider;
@@ -6771,7 +6775,7 @@ struct SoulPortalCreateEvent {
 };
 
 /**
- * `WORLD_LOAD` and `WORLD_UNLOAD`.
+ * `WORLD_INIT`, `WORLD_LOAD` and `WORLD_UNLOAD`.
  */
 struct SoulWorldLoadEvent {
     /**
@@ -8667,6 +8671,34 @@ struct SoulTickWindowStats {
      * The milliseconds per tick at the asked percentile.
      */
     double percentile;
+};
+
+/**
+ * Since 1.11. What `version` reports.
+ */
+struct SoulServerVersion {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The Java protocol version of `game`, as `network.protocol_version`.
+     */
+    int32_t protocol;
+    /**
+     * The name of the Minecraft version the server runs, e.g. `26.4.1` (Paper's
+     * `getMinecraftVersion`); a client's own is in
+     * `ClientInfo`.
+     */
+    SoulStr game;
+    /**
+     * The name of the server software, e.g. `Soulshale`.
+     */
+    SoulStr software;
+    /**
+     * The version of the server software alone, e.g. `0.1.0-beta.36`.
+     */
+    SoulStr software_version;
 };
 
 /**
@@ -13023,7 +13055,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 23
+#define SOUL_PLAYERS_MINOR 24
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -13275,14 +13307,16 @@ struct SoulPlayers {
     /**
      * Since 1.12. Reads the online player's saved data again over it (Paper's
      * `Player.loadData`, `Entity.load` of its data file, after the server's queued writes
-     * of it): motion, on-ground, rotation, the survival state (health, food, experience,
-     * effects, attributes, abilities, respawn point, ...), inventory, equipment, selected
-     * slot, ender chest, recipe book, tags and persistent data replace the live ones.
-     * Game modes, statistics and advancements stay (they are read at the join only), the
-     * player stays in its world; a saved position other than the live one moves the
-     * player there as the server corrects a client that is elsewhere (a teleport of cause
-     * `UNKNOWN` with its event). Clients learn the changes as the server's ticks send
-     * them. Nothing changes for a player without saved data. Reads the file on the
+     * of it): position, motion, on-ground, rotation, game modes, the survival state
+     * (health, food, experience, effects, attributes, abilities, respawn point, ...),
+     * inventory, equipment, selected slot, ender chest, recipe book, tags and persistent
+     * data replace the live ones. Statistics and advancements stay (they are read at the
+     * join only), as do open menus with the stack on the cursor, and the player stays in
+     * its world. No teleport and no event: the client is not told of the position, so its
+     * next move puts the player back where the client has it; one too far from the saved
+     * position is corrected to it by the movement check. Nor is it told of the game mode;
+     * the other changes it learns as the server's ticks send them. Nothing changes for a
+     * player without saved data. Reads the file on the
      * calling thread. `status::NOT_FOUND` for a player not in this world.
      */
     SoulStatus (*load_data)(SoulContext *ctx, SoulUuid player);
@@ -13389,6 +13423,22 @@ struct SoulPlayers {
      * at once (`status::ERROR` beyond).
      */
     SoulStatus (*click_callback)(SoulPluginId plugin, const SoulClickCallbackSpec *spec, uint64_t *out);
+    /**
+     * Since 1.24. The online player's display name, the name chat messages show (Bukkit's
+     * `Player.displayName`), as a JSON text component: what a plugin set with
+     * `Players::set_display_name`, else the player's name as plain text, without its
+     * team's prefix, suffix and colour. The player list has its own name (`list_name`).
+     * `status::NOT_FOUND` for a player that is not online.
+     */
+    SoulStatus (*display_name)(SoulPluginId plugin, SoulUuid player, SoulStrBuf *out);
+    /**
+     * Since 1.24. The online player's name in the player list (Bukkit's
+     * `Player.playerListName`), as a JSON text component: what a plugin set with
+     * `Players::set_list_name`, else the player's name as plain text; clients then show
+     * it in its team's format, which is not part of the answer. Independent of
+     * `display_name`. `status::NOT_FOUND` for a player that is not online.
+     */
+    SoulStatus (*list_name)(SoulPluginId plugin, SoulUuid player, SoulStrBuf *out);
 };
 
 /**
@@ -13568,7 +13618,7 @@ struct SoulBossBars {
 /* Tier: core. */
 #define SOUL_SERVER_NAME "soulshale.server"
 #define SOUL_SERVER_MAJOR 1
-#define SOUL_SERVER_MINOR 10
+#define SOUL_SERVER_MINOR 11
 struct SoulServer {
     uint32_t size;
     uint16_t major;
@@ -13744,6 +13794,18 @@ struct SoulServer {
      * `percentile` (0 to 1). `status::INVALID_ARGUMENT` for a percentile outside 0 to 1.
      */
     SoulStatus (*tick_window)(SoulPluginId plugin, uint32_t ticks, double percentile, SoulTickWindowStats *out);
+    /**
+     * Since 1.11. The Minecraft version and the software the server runs (one element);
+     * constant while the server runs.
+     */
+    SoulStatus (*version)(SoulPluginId plugin, const SoulListSink_ServerVersion *out);
+    /**
+     * Since 1.11. The server list's message of the day as it is now, as a JSON text
+     * component: what a plugin last set with `Server::set_motd`, at once for every
+     * plugin (the server list follows with the next tick), else the configured one. What a
+     * `SERVER_LIST_PING` handler changes for a single request is not part of it.
+     */
+    SoulStatus (*motd)(SoulPluginId plugin, SoulStrBuf *out);
 };
 
 /**
@@ -14136,7 +14198,7 @@ struct SoulAi {
 /* Tier: core. */
 #define SOUL_WORLDS_NAME "soulshale.worlds"
 #define SOUL_WORLDS_MAJOR 1
-#define SOUL_WORLDS_MINOR 20
+#define SOUL_WORLDS_MINOR 21
 struct SoulWorlds {
     uint32_t size;
     uint16_t major;
@@ -16986,6 +17048,7 @@ struct SoulTranslations {
 #define SOUL_EVENT_CHUNKS_SAVED 1813u
 #define SOUL_EVENT_STRUCTURE_GENERATE 1814u
 #define SOUL_EVENT_STRUCTURES_LOCATE 1815u
+#define SOUL_EVENT_WORLD_INIT 1818u
 #define SOUL_EVENT_RAID_TRIGGER 2049u
 #define SOUL_EVENT_RAID_SPAWN_WAVE 2050u
 #define SOUL_EVENT_RAID_FINISH 2051u
@@ -18313,6 +18376,7 @@ struct SoulTranslations {
  */
 #define SOUL_WORLD_FLAG_LOADED 1u
 #define SOUL_WORLD_FLAG_EXTRA 2u
+#define SOUL_WORLD_FLAG_FLAT 4u
 
 /**
  * Flags of an explosion (`explode`, the event `ENTITY_EXPLODE`).

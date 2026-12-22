@@ -2341,6 +2341,7 @@ dependencies = [
 name = "soulshale-server"
 version = "0.1.0-beta.36"
 dependencies = [
+ "arc-swap",
  "flate2",
  "jiff",
  "log",

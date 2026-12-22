@@ -216,6 +216,9 @@ impl WorldsGlobal for Services {
         if folder.is_some() {
             flags |= world_flag::EXTRA;
         }
+        if dims.is_flat(id) {
+            flags |= world_flag::FLAT;
+        }
         let (min_y, height) = bounds(&*global, kind);
         // A plugin's dimension (not `minecraft:`) lives in the default world's dimension folder,
         // also when it belongs to the default world: Paper's World.getWorldFolder (#763).
@@ -394,7 +397,9 @@ impl WorldsGlobal for Services {
         let id = current(&*global, world)?;
         let distance = distance_of(distance)?;
         distances(&*global, id)?;
-        if !global.run_in_world(id, move |w| w.set_rule_view_distance(distance)) {
+        if !building(&*global, id)
+            && !global.run_in_world(id, move |w| w.set_rule_view_distance(distance))
+        {
             return Err(Error::wrong_phase());
         }
         global
@@ -421,7 +426,9 @@ impl WorldsGlobal for Services {
         let id = current(&*global, world)?;
         let distance = distance_of(distance)?;
         distances(&*global, id)?;
-        if !global.run_in_world(id, move |w| w.set_rule_simulation_distance(distance)) {
+        if !building(&*global, id)
+            && !global.run_in_world(id, move |w| w.set_rule_simulation_distance(distance))
+        {
             return Err(Error::wrong_phase());
         }
         global
@@ -457,14 +464,21 @@ impl WorldsGlobal for Services {
     }
 }
 
-/// The view and simulation distance of a loaded world.
+/// Whether the server still builds world `id` (`WORLD_INIT`): it takes the distances published
+/// for it when the handlers are done.
+fn building(global: &dyn PluginFrame, id: WorldId) -> bool {
+    let dimensions = &global.parts().world.dimensions;
+    dimensions.building_spawn(id).is_some() && !dimensions.is_loaded(id)
+}
+
+/// The view and simulation distance of a world that is loaded or built.
 fn distances(global: &dyn PluginFrame, id: WorldId) -> Result<(u8, u8)> {
     global
         .parts()
         .world
         .dimensions
         .distances(id)
-        .filter(|_| global.parts().world.dimensions.is_loaded(id))
+        .filter(|_| global.parts().world.dimensions.is_loaded(id) || building(global, id))
         .ok_or_else(|| Error::not_found("the world is not loaded"))
 }
 

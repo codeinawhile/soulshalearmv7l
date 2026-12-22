@@ -108,7 +108,7 @@ pub(super) fn after_tick(t: &mut Tick<'_, '_>) {
     st_mut(t.mob()).moistness -= 1;
     t.core_mut().mark_data_dirty();
     if st(t.mob_ref()).moistness <= 0 {
-        let kind = t.env.types.named(names::damage_type::DRY_OUT);
+        let kind = t.env.types.dry_out;
         let source = crate::state::damage::DamageSource::of(kind);
         living::hurt_self(t, source, 1.0);
         if !t.exists() {

@@ -407,13 +407,15 @@ fn find_worlds(
         merged::world_generator(bukkit, paper, name).map(|(_, _, g)| format!("bukkit:{g}"))
     };
     if let Some(mv) = &multiverse {
-        for (name, entry) in multiverse_worlds(mv) {
-            if is_default(&name) {
+        let mv = multiverse_worlds(mv);
+        for (name, entry) in &mv {
+            // The server itself loads the data packs' dimensions.
+            if is_default(name) || entry.data_pack {
                 continue;
             }
             let Some((_, place, _)) = on_disk
                 .iter()
-                .find(|(n, _, _)| n.eq_ignore_ascii_case(&name))
+                .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
             else {
                 log.push(format!(
                     "Multiverse world {name} is not on disk: not registered (Multiverse can \
@@ -428,9 +430,10 @@ fn find_worlds(
                 ));
                 continue;
             }
-            let mut world = ExtraWorld::new(&name);
-            world.environment = entry.environment;
-            if let Some(generator) = entry.generator.or_else(|| bukkit_generator(&name)) {
+            let mut world = ExtraWorld::new(name);
+            world.environment.clone_from(&entry.environment);
+            let generator = entry.generator.clone();
+            if let Some(generator) = generator.or_else(|| bukkit_generator(name)) {
                 world.generator = generator;
             }
             push_world(
@@ -441,9 +444,14 @@ fn find_worlds(
             );
         }
         for (name, place, _) in &on_disk {
-            if !found
+            let pack_name = format!("{level}_minecraft_{name}");
+            let data_pack = mv
                 .iter()
-                .any(|f| f.world.name.eq_ignore_ascii_case(name))
+                .any(|(n, w)| w.data_pack && n.eq_ignore_ascii_case(&pack_name));
+            if !data_pack
+                && !found
+                    .iter()
+                    .any(|f| f.world.name.eq_ignore_ascii_case(name))
             {
                 log.push(format!(
                     "World {place} is not one of Multiverse's: not registered (add \
@@ -582,6 +590,8 @@ fn worlds_on_disk(
 /// A world of Multiverse's `worlds.yml`.
 struct MultiverseWorld {
     environment: String,
+    /// A dimension of a data pack, the only worlds with Bukkit's environment `CUSTOM`.
+    data_pack: bool,
     generator: Option<String>,
     auto_load: bool,
 }
@@ -594,6 +604,7 @@ fn multiverse_worlds(mv: &Yaml) -> Vec<(String, MultiverseWorld)> {
         Some("the_end") => "the_end".to_owned(),
         _ => "normal".to_owned(),
     };
+    let data_pack = |e: Option<&str>| e.is_some_and(|e| e.eq_ignore_ascii_case("custom"));
     let generator = |entry: &Yaml| {
         entry
             .at(&["generator"])
@@ -611,10 +622,12 @@ fn multiverse_worlds(mv: &Yaml) -> Vec<(String, MultiverseWorld)> {
     let mut out = Vec::new();
     if let Some(Yaml::Map(worlds)) = mv.at(&["worlds"]) {
         for (name, entry) in worlds {
+            let env = entry.at(&["environment"]).and_then(Yaml::text);
             out.push((
                 name.clone(),
                 MultiverseWorld {
-                    environment: environment(entry.at(&["environment"]).and_then(Yaml::text)),
+                    environment: environment(env),
+                    data_pack: data_pack(env),
                     generator: generator(entry),
                     auto_load: auto_load(entry),
                 },
@@ -641,10 +654,12 @@ fn multiverse_worlds(mv: &Yaml) -> Vec<(String, MultiverseWorld)> {
                 },
                 str::to_owned,
             );
+        let env = read_only.at(&["environment"]).and_then(Yaml::text);
         out.push((
             name,
             MultiverseWorld {
-                environment: environment(read_only.at(&["environment"]).and_then(Yaml::text)),
+                environment: environment(env),
+                data_pack: data_pack(env),
                 generator: generator(entry),
                 auto_load: auto_load(entry),
             },

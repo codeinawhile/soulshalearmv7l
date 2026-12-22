@@ -448,6 +448,15 @@ impl WorldGen {
         self.is_flat_of(names::dimension::OVERWORLD)
     }
 
+    /// Whether a dimension's generator is Vanilla's flat one (Bukkit's `WorldType.FLAT`).
+    pub(crate) fn has_flat_generator(&self, dimension: &str) -> bool {
+        self.generator(dimension)
+            .and_then(|g| g.get("type")?.as_str())
+            .is_some_and(|t| {
+                soulshale_data::registry::qualify(t) == names::worldgen::chunk_generator::FLAT
+            })
+    }
+
     /// Whether a dimension uses no noise generator (`is_flat` of the login packet).
     pub(crate) fn is_flat_of(&self, dimension: &str) -> bool {
         self.generator(dimension).is_none_or(|g| {

@@ -16,6 +16,11 @@ version shows its section.
   player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
   (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's
   answer with a time limit and disconnects players who decline a required pack.
+- Plugins read the server's Minecraft version and software (`server::version`), the message of the
+  day as it is now, also after another plugin changed it (`server::motd`), and a player's display
+  name and player list name (`Player::display_name`, `Player::list_name`), from any thread. The
+  Rust SDK also sets the display name (`Player::set_display_name`). Plugin ABI `soulshale.server`
+  1.11, `soulshale.players` 1.24.
 - Native and WebAssembly plugins can schedule tasks on any entity: a task on a mob, display or
   item runs in the world the entity is in, also after a portal, and ends when the entity is gone.
   Before, only players worked and every other entity was "not found".
@@ -30,6 +35,10 @@ version shows its section.
 - Plugins can choose where a player respawns, also in another world, before anybody sees the
   player and before the client gets the place: after a death and out of the End
   (`PLAYER_RESPAWN_LOCATION`, plugin ABI events 1.45).
+- Plugins can set up an extra world before its first chunk: spawn limits and flags, distances and
+  the border (`event::WorldInit`, plugin ABI `soulshale.events` 1.47). Bukkit plugins can set
+  everything in `WorldInitEvent` as on Paper, also for worlds with their own generator; before,
+  calls like `World.setSpawnLimit` failed there.
 - Plugins hear of more: the armour a joining player wears, the lock
   of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
   what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
@@ -45,10 +54,28 @@ version shows its section.
   as the world still uses the plugin.
 - Mobs and container contents a generator plugin adds to a chunk no longer disappear or change
   back when the chunk next to it is generated.
+- A player killed by a mace smash is no longer reported as shot: the death message is the one of
+  the mace, Projectile Protection no longer weakens the smash, and the advancement
+  "Over-Overkill" can be earned.
+- Mobs that hold a mace smash with it when they fall on their target, as in Vanilla.
+- The difficulty also scales the damage of a breeze's wind charge and of a witch's potions to
+  players. Fireballs and wither skulls without an owner give the right death message.
+- Tamed wolves no longer attack what must not anger them (a ramming goat, a hot sulfur cube), and
+  a falling block or an arrow without a shooter no longer counts as the player's attacker.
+- Zombies and other mobs swing their arm when they hit in melee, as in Vanilla.
+- `/damage` on a player with `by` names the attacker in the death message and tilts the player's
+  view away from it.
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
+- Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`
+  was often refused with "Bukkit failed to unload world" while chunks of the world were still
+  being written.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
+- The log of the first start in a Paper folder no longer says that the dimensions of data packs
+  Multiverse knows are missing: the server loads them itself.
+- Plugins can tell whether a world is flat (`world_flag::FLAT` in `WorldInfo`, plugin ABI
+  `soulshale.worlds` 1.21).
 - Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
   forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
   relay, moving a server out) works for them.
@@ -61,6 +88,8 @@ version shows its section.
   later.
 - Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
   Nether's own spawn.
+- `Player.loadData` of Bukkit plugins no longer teleports the player to the saved position; it
+  behaves like on Paper.
 - The search for strongholds no longer holds up the server: chunks wait only for a stronghold
   right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
   and stopping the server ends the search and keeps what it found so far.

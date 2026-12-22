@@ -606,14 +606,24 @@ pub(super) fn deliver_simple(
                     continue;
                 };
                 let chunk = chunk_of(pos);
+                // Those the tracker paired it with, else those whose view holds its chunk.
+                let seen = entities.seen_by();
+                let paired = if seen.tracks(entity) {
+                    Some(seen.get(entity))
+                } else {
+                    entities.pair_now(entity)
+                };
                 for (id, p) in entities.all_players() {
-                    let sees = soulshale_world::tracking::Viewer {
-                        entity: id,
-                        view_center: p.chunk_view.center,
-                        view_distance: p.chunk_view.view_distance,
-                        sent_radius: 0,
-                    }
-                    .sees_chunk(chunk);
+                    let sees = paired.map(|viewers| viewers.contains(&id));
+                    let sees = sees.unwrap_or_else(|| {
+                        soulshale_world::tracking::Viewer {
+                            entity: id,
+                            view_center: p.chunk_view.center,
+                            view_distance: p.chunk_view.view_distance,
+                            sent_radius: 0,
+                        }
+                        .sees_chunk(chunk)
+                    });
                     if (id == entity && with_self) || (id != entity && sees) {
                         p.connection.sink.send_shared(packet);
                     }

@@ -274,8 +274,11 @@ fn fireball_tick(t: &mut MissileTick<'_, '_>) {
     }
     crate::mob::missile::shoot_after_move(t);
     crate::mob::missile::update_fluids(t);
-    // `shouldBurn`: the fireball itself burns.
-    if let Some(mut e) = t.ents.store.get_mut(me) {
+    // `shouldBurn`: the fireball itself burns; its clients see it from the next tick on
+    // (`baseTick` ran before `igniteForSeconds`).
+    if (d.life > 1 || hit != Hit::Miss)
+        && let Some(mut e) = t.ents.store.get_mut(me)
+    {
         e.set_flags(EntityFlags::ON_FIRE, true);
     }
     if hit != Hit::Miss && !deflected(t, hit, true) {
@@ -310,10 +313,17 @@ fn fireball_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3
     hit_block(t, hit);
     redirect(t, d, hit);
     let me = t.id;
-    let fireball = t.env.types.named(names::entity_type::FIREBALL);
+    // `damageSources().fireball(this, owner)`.
+    let fireball = if owner(t.ents, d).is_some() {
+        t.env.types.fireball
+    } else {
+        t.env.types.unattributed_fireball
+    };
     match hit {
         Hit::Entity(target, _) => {
-            let src = source(t.ents, fireball, me, d);
+            let mut src = source(t.ents, fireball, me, d);
+            // `unattributed_fireball`: the fireball is its own causing entity.
+            src.cause = src.cause.or(Some(me));
             if d.kind == MissileKind::SmallFireball {
                 let before = fire_ticks(t.ents, target);
                 crate::mob::living::ignite_by(t.level.game_data(), t.ents, target, 100, Some(me));
@@ -782,7 +792,10 @@ fn fangs_bite(t: &mut MissileTick<'_, '_>, d: &MissileData) {
             continue;
         }
         let src = match owner_id {
-            None => DamageSource::of(t.env.types.magic),
+            None => DamageSource {
+                event_damager: Some(me),
+                ..DamageSource::of(t.env.types.magic)
+            },
             Some(o) => {
                 if crate::mob::attack::is_allied(t.ents, t.env, o, target) {
                     continue;
