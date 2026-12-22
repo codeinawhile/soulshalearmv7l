@@ -71,12 +71,13 @@ synchronous chunk loads.
 the transit flag of players (`PlayerPresence::set_transit` is no longer called; the bridge's
 `between_worlds` stays, always false), the inventory view `HookWorld::with_player` for a
 portal's creation, and the journal `Transit` of players (their data is never outside a
-world). Entities without player riders keep their own travel
+world). Single entities (no passengers, no lead) keep their own travel
 (`EntityTraveller`, `entity_arrivals`, journal `Transit`): no plugin call can name them in a
 way that differs from Paper today, and moving them on the server thread would cost a lend per
-tick in portal farms. A vehicle with a player anywhere in its passenger stack departs by the
-step: vehicle, its other passengers and its players (also those riding its passengers) are
-taken and placed together. A plugin's teleport of an entity to another world
+tick in portal farms. Where the target is at hand with its chunks loaded (sequential
+dimensions) they take the step at once instead, as Vanilla does. A vehicle with passengers and
+an entity on a lead always depart by the step: vehicle, its passengers and its players (also
+those riding its passengers) are taken and placed together. A plugin's teleport of an entity to another world
 (`entities.move_now`) takes and places the stack the same way, at once with both worlds lent;
 what rides a passenger comes along too and rides it again.
 
@@ -108,6 +109,14 @@ what rides a passenger comes along too and rides it again.
   move with `add_pearls_of` on placement as today.
 - Leashed mobs and items the player drops during the wait stay in the source; leashes break on
   the step like on Vanilla's level change.
+- An entity that travels on its own and finds no landing (no exit portal and none may be built)
+  goes back to where it was (`travel/refused.rs`). It is once in one owner's hands all the
+  time: the target's `entity_arrivals`, then a task queued on its world, then that world. Its
+  journal `Transit` lives until it is back, so no save point is made without it; its world is
+  not unloaded while it waits elsewhere (`may_send_back_to`) or its way back is queued (the
+  task pins the world's route); a stop places the waiting entities first and runs the ways back
+  before any world saves. A falling block that also landed here
+  (`TravelRequest::Portal::removed_here`) does not come back, its block is placed already.
 - Repeated portal requests while waiting: the portal cooldown Vanilla sets stops them; a
   second request replaces the first, never runs twice.
 

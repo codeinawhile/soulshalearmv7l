@@ -531,7 +531,8 @@ impl GlobalWorlds for LentWorlds<'_> {
     }
 
     fn travelling(&mut self, entity: u128) -> bool {
-        self.worlds_here().iter().any(|w| w.awaits_entity(entity))
+        self.global.returning.contains(entity)
+            || self.worlds_here().iter().any(|w| w.awaits_entity(entity))
     }
 }
 

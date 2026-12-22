@@ -54,7 +54,7 @@ impl Drop for Pending {
     }
 }
 
-/// A player, or a vehicle with players among its passengers, about to leave its world for
+/// A player, or another entity with what rides it, about to leave its world for
 /// `target`. Owner: the world it is in ([`ServerWorld::departures`]). It holds nothing of what
 /// it moves: until the step the player stays a player of its world like any other.
 pub(crate) struct Departure {
@@ -65,7 +65,7 @@ pub(crate) struct Departure {
     /// another world, and the departure goes.
     generation: Option<u32>,
     route: Route,
-    /// A vehicle whose passenger stack holds players: the whole stack moves in the step.
+    /// An entity besides players: its whole passenger stack moves in the step.
     vehicle: bool,
     /// The motion is dropped (`TeleportCommand.performTeleport`, plugin teleports).
     still: bool,
@@ -187,7 +187,7 @@ impl ServerWorld {
         }
     }
 
-    /// A departure of the vehicle `id` whose passenger stack holds players.
+    /// A departure of the entity `id` (not a player) with everything that rides it.
     pub(super) fn vehicle_departure(
         &self,
         id: EntityId,
@@ -576,7 +576,7 @@ fn ask_respawn(
     Some(landing)
 }
 
-/// The step of a vehicle whose passengers include players: its landing, then the vehicle, its
+/// The step of an entity besides players: its landing, then the vehicle, its
 /// other passengers and its players leave together and arrive together
 /// (`teleportCrossDimension`).
 fn step_vehicle(
