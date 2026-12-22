@@ -372,9 +372,7 @@ pub fn load_game_systems(
         .systems
         .game
         .set_functions(functions::load(global, frame, packs, None, None, None));
-    global.systems.game.load(&global.world.level.data, &|key| {
-        global.world.level.legacy(key)
-    });
+    global.systems.game.load(&global.world.level);
 }
 
 /// The advancements of the packs (`ServerAdvancementManager.apply`).
@@ -448,7 +446,7 @@ pub fn tick_scheduled<'a>(
 
 /// Runs a parsed line for a source in a new execution (`Commands.executeCommandInContext`).
 fn run_line(env: &mut Env<'_>, line: engine::Line, source: CommandSource) {
-    let mut engine = functions::new_engine(env.global);
+    let mut engine = functions::new_engine(env.global, source.world);
     engine.queue_command(line, source, engine::Callback::Empty);
     engine.run(env);
     // `ServerScoreboard.onScoreChanged` and its kin send at once: the changes go out before

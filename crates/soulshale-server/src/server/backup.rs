@@ -61,7 +61,7 @@ pub(super) fn lock_and_restore(
     dir: &Path,
     level_dir: &Path,
     config: &Config,
-) -> Result<soulshale_platform::fs::File, StartError> {
+) -> Result<super::WorldLock, StartError> {
     let lock = super::lock_world(level_dir)?;
     super::recover_world(dir, level_dir)?;
     apply_pending_restore(dir, config)?;

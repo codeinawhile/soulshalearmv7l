@@ -758,7 +758,7 @@ impl WorldMobs {
     ) {
         let state = &global.world.level;
         let hooks = crate::plugins::hooks(global, dimension);
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&level.values);
         let network_ids = std::sync::Arc::clone(level.network_ids_arc());
         let mut resume: Option<Hit> = None;
         // Each call runs an action at least, also when writes still wait.
@@ -780,7 +780,7 @@ impl WorldMobs {
                     &level.seeds,
                     &mut random,
                     state,
-                    &rules,
+                    &values,
                     &blocks,
                     &raining,
                     dimension,

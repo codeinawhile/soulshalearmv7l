@@ -573,8 +573,8 @@ interface! {
         fn time(plugin: PluginId, world: WorldHandle) -> i64 [global];
         /// Sets the time of day (`/time set`).
         fn set_time(plugin: PluginId, world: WorldHandle, time: i64) [global];
-        /// The weather. The weather is the server's (Vanilla keeps one for all dimensions), so
-        /// every world reports the same.
+        /// The weather: the world's own, or that of the main world while all worlds share it
+        /// (`worlds.separate-values`).
         fn weather(plugin: PluginId, world: WorldHandle) -> WeatherInfo [global];
         /// Sets the weather ([`weather`]) for a duration in ticks (-1: Vanilla's random
         /// duration), as `/weather`.

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use serde_json::Value;
 use soulshale_data::registry::{HolderSetRef, qualify};
 use soulshale_datapack::LoadedPacks;
+use soulshale_game::level::WorldValues;
 
 use crate::WorldId;
 use crate::level::{DimensionFacts, DimensionTimelines};
@@ -56,6 +57,9 @@ struct Dimension {
     players: PlayersAt,
     /// The spawn its level data gives while it is built ([`Dimensions::building_spawn`]).
     building_spawn: arc_swap::ArcSwapOption<soulshale_game::hooks::Place>,
+    /// Its own game rules, weather, clocks and difficulty once it was loaded, when each world
+    /// has its own.
+    own_values: OnceLock<Arc<WorldValues>>,
 }
 
 /// Players of a world (UUIDs) and where their feet are.
@@ -227,6 +231,7 @@ impl Dimensions {
             simulation_distance: AtomicU8::new(0),
             players: PlayersAt::default(),
             building_spawn: arc_swap::ArcSwapOption::empty(),
+            own_values: OnceLock::new(),
         });
         self.0.len.store(len + 1, Ordering::Release);
         Ok(world)
@@ -288,6 +293,23 @@ impl Dimensions {
         }
     }
 
+    /// The own game rules, weather, clocks and difficulty of world `world`; `None` when it
+    /// shares the main world's.
+    pub fn own_values(&self, world: WorldId) -> Option<&Arc<WorldValues>> {
+        self.get(world)?.own_values.get()
+    }
+
+    /// Records the own values of world `world` as it is built and returns them. A world that
+    /// loads again takes the new values over into the ones it had: who holds those sees them.
+    pub fn set_own_values(&self, world: WorldId, values: Arc<WorldValues>) -> Arc<WorldValues> {
+        let Some(d) = self.get(world) else {
+            return values;
+        };
+        let kept = d.own_values.get_or_init(|| Arc::clone(&values));
+        kept.assign(&values);
+        Arc::clone(kept)
+    }
+
     /// The generation of a world slot: it grows each time a loaded world is unloaded, so
     /// plugins' handles of the earlier load are refused once it is loaded again.
     pub fn generation(&self, world: WorldId) -> Option<u32> {
@@ -345,8 +367,7 @@ impl Dimensions {
     }
 
     /// `Level.canHaveWeather`: the dimension type has sky light and no ceiling, and the world
-    /// is not the End. All such worlds share the server's weather timers and each of them
-    /// advances them once per tick.
+    /// is not the End.
     pub fn can_have_weather(&self, world: WorldId) -> bool {
         self.get(world).is_some_and(|d| {
             d.facts.has_sky_light && !d.facts.has_ceiling && d.id != names::dimension::THE_END

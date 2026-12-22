@@ -5,6 +5,21 @@ version shows its section.
 
 ## Unreleased
 
+### Worlds
+
+- Each world can have its own game rules, weather, time and difficulty, like on Paper. The new
+  option `separate-values` under `[worlds]` in `soulshale.toml` decides: with `"auto"` (default)
+  all worlds share them as in Vanilla, and as soon as there are Java plugins in `plugins/` each
+  world has its own. `true` or `false` always win. `separate-time = false` keeps the time shared.
+  - **Servers with Java plugins switch with this update.** Each world starts with the values the
+    server used until now, so nothing changes at first.
+  - After that `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change only the
+    world they run in. In the console that is the main world. For another world write
+    `execute in minecraft:the_nether run gamerule keep_inventory true`.
+  - The world a player dies in decides whether the inventory is kept.
+  - A server that comes from Paper with Java plugins keeps the values of each world.
+  - More in [Worlds](docs/worlds.md#game-rules-weather-time-and-difficulty).
+
 ### Plugins
 
 - Plugins read the plain address a player connected to again: Minecraft 26.4 clients append what
@@ -54,6 +69,13 @@ version shows its section.
 
 ### Fixes
 
+- Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
+  plants, leaves and other blocks a plugin writes while a chunk is generated count in the
+  heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
+  plugin shaped. Chunks saved with wrong heightmaps are corrected when they are loaded, as long
+  as the world still uses the plugin.
+- Mobs and container contents a generator plugin adds to a chunk no longer disappear or change
+  back when the chunk next to it is generated.
 - A player killed by a mace smash is no longer reported as shot: the death message is the one of
   the mace, Projectile Protection no longer weakens the smash, and the advancement
   "Over-Overkill" can be earned.
@@ -69,6 +91,8 @@ version shows its section.
 - Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`
   was often refused with "Bukkit failed to unload world" while chunks of the world were still
   being written.
+- A world opens again right after it was unloaded, also while a plugin starts another program.
+  Before, this rarely failed because the world folder still counted as in use.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
@@ -98,6 +122,10 @@ version shows its section.
 - Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
   loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
   source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.
+- With extra worlds the weather no longer changes faster than it should.
+- A server folder that goes back to Paper keeps its game time, and one that comes from Paper keeps
+  the difficulty it had there. Vanilla finds the world's seed and generator again when a folder that
+  was used on Paper goes to Vanilla.
 
 ## 0.1.0-beta.36
 
