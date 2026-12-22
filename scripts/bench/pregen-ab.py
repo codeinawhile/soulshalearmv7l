@@ -13,6 +13,8 @@ pregen`, default) and chunky (the same areas with the Bukkit plugin Chunky, `Chu
 this script, through the Open Bukkit Layer the server sets up itself; its RSS includes the JVM),
 chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount). With <layer dir>
 the Chunky runs install that layer build into plugins/openbukkit/ instead of the released one.
+With PREGEN_AB_GENERATOR=<name> the worlds use the generator `plugin:<name>` of the native plugin
+`Generator.soul` next to this script.
 With PREGEN_AB_TRACE=1 each line also has "trace": one sample a second (`soulshale memory` and
 `soulshale status`: RSS, the memory parts, loaded chunks and entities, the chunk work counters,
 and in Chunky runs the JVM heap after the last collection and its committed size).
@@ -26,6 +28,7 @@ DONE = re.compile(r"Pregeneration of .* finished: ([\d,.]+) chunks")
 CHUNKY_DONE = re.compile(r"Task finished for \S+\. Processed: ([\d,.]+) chunks")
 LAYER = None
 CHUNKY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Chunky.jar")
+GENERATOR = os.environ.get("PREGEN_AB_GENERATOR")
 READY = re.compile(r"Done \(|[Rr]eady|Listening|listening")
 TRACE = os.environ.get("PREGEN_AB_TRACE") == "1"
 PART = re.compile(r"• ([A-Za-z ]+): ([\d.]+) (B|KiB|MiB|GiB)$")
@@ -135,6 +138,9 @@ def setup(folder, mode):
         if LAYER:
             # A build of its own: auto-setup keeps it (and adds the Java runtime).
             shutil.copytree(LAYER, os.path.join(plugins, "openbukkit"), dirs_exist_ok=True)
+    if GENERATOR:
+        os.makedirs(plugins, exist_ok=True)
+        shutil.copy(os.path.join(os.path.dirname(CHUNKY), "Generator.soul"), plugins)
     with open(os.path.join(folder, "server.properties"), "w") as f:
         f.write(f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={PORT}\nlevel-seed={SEED}\n"
                 "view-distance=10\nsimulation-distance=10\nmotd=bench\npause-when-empty-seconds=-1\n")
@@ -154,6 +160,8 @@ def run(folder, cpus, threads, radius, mode):
     setup(folder, mode)
     env = dict(os.environ, SOULSHALE_EULA="true", SOULSHALE_COLOR="never",
                SOULSHALE_PERFORMANCE__THREADS__COMPUTE=str(threads))
+    if GENERATOR:
+        env["SOULSHALE_GENERATION__GENERATOR"] = f"plugin:{GENERATOR}"
     jvm = []
     if mode.startswith("chunky") and mode != "chunky":
         jvm.append(f"-Dchunky.maxWorkingCount={int(mode[6:])}")

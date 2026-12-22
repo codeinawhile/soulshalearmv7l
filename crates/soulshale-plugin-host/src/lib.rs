@@ -802,6 +802,34 @@ impl PluginHost {
             }
             loaded.push(library.clone());
         }
+        self.start_package(package, |data_version| {
+            entry::open(&library, manifest, data_version)
+        })
+    }
+
+    /// Loads a plugin that is linked into this program instead of a library of its own, by its
+    /// entry function and the text of its `plugin.toml` (tests of the server's side with a
+    /// plugin written with the SDK).
+    #[doc(hidden)]
+    pub fn load_linked(&self, manifest: &str, entry: abi::EntryFn) -> Result<(), String> {
+        let package = loader::Package {
+            path: self.inner.dir.clone(),
+            manifest: loader::Manifest::parse(manifest)?,
+            library: PathBuf::new(),
+            sha256: String::new(),
+        };
+        self.start_package(&package, |data_version| {
+            entry::check(entry, &package.manifest, data_version)
+        })
+    }
+
+    /// The rest of [`Self::load_package`] once `open` gave the plugin's entry.
+    fn start_package(
+        &self,
+        package: &loader::Package,
+        open: impl FnOnce(i32) -> Result<entry::Entry, String>,
+    ) -> Result<(), String> {
+        let manifest = &package.manifest;
         log::info!(
             "Loading plugin {} {}",
             crate::console::name(&manifest.id),
@@ -815,7 +843,7 @@ impl PluginHost {
                 manifest.uses.join(", ")
             );
         }
-        let info = entry::open(&library, manifest, self.inner.settings.data_version)?;
+        let info = open(self.inner.settings.data_version)?;
         let local = {
             let mut plugins = self
                 .inner

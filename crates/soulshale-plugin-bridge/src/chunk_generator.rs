@@ -452,6 +452,9 @@ impl PluginGenerator {
                 self.world.biomes.len(),
             );
         }
+        for t in targets.iter_mut() {
+            t.note_plugin_blocks();
+        }
         for (index, pos) in marks {
             if let Some(t) = targets.get_mut(index) {
                 t.post_processing.push(pos);
@@ -658,7 +661,9 @@ impl PluginGenerator {
             for (t, (b, q)) in group.iter_mut().zip(blocks.iter().zip(&biomes)) {
                 for (ox, oz, pos) in area.chunks(t.pos) {
                     if pos == t.pos {
-                        area.write(&mut t.chunk, ox, oz, Some(b), q, None, count);
+                        if area.write(&mut t.chunk, ox, oz, Some(b), q, None, count) {
+                            t.note_plugin_blocks();
+                        }
                         if self.inner.population_blocks() {
                             prune_tiles(t);
                         }
@@ -667,7 +672,9 @@ impl PluginGenerator {
                         .is_some_and(|n| area.differs(&n.chunk, ox, oz, b, q, count))
                         && let Some(n) = neighbours.get_mut(pos)
                     {
-                        area.write(&mut n.chunk, ox, oz, Some(b), q, None, count);
+                        if area.write(&mut n.chunk, ox, oz, Some(b), q, None, count) {
+                            n.note_plugin_blocks();
+                        }
                         if self.inner.population_blocks() {
                             prune_tiles(n);
                         }
@@ -694,6 +701,7 @@ impl PluginGenerator {
                     .block_entities
                     .retain(|old| !added.contains_key(&old.pos));
                 chunk.block_entities.extend(added.into_values());
+                chunk.note_plugin_blocks();
             }
             // Finished neighbours take no marks, as Vanilla's `ImposterProtoChunk`.
             for pos in marks {
@@ -964,6 +972,10 @@ impl ChunkGenerator for MissingGenerator {
 
     fn generate(&self, _: ChunkStatus, _: &mut [ProtoChunk], _: &mut Neighbours<'_>) {}
 
+    fn plugins_write_blocks(&self) -> bool {
+        true
+    }
+
     fn failed(&self) -> bool {
         true
     }
@@ -1207,7 +1219,7 @@ impl Area {
     }
 
     /// Writes the arrays into the chunk at offset `ox`, `oz`: changed valid entries, blocks
-    /// equal to `skip` left alone.
+    /// equal to `skip` left alone. Whether a block changed.
     #[allow(clippy::too_many_arguments, reason = "hot path: plain inputs")]
     fn write(
         &self,
@@ -1218,7 +1230,7 @@ impl Area {
         biomes: &[u32],
         skip: Option<u32>,
         biome_count: usize,
-    ) {
+    ) -> bool {
         let count = chunk.section_count().min(self.height / 16);
         for s in 0..count {
             for y in 0..4 {
@@ -1242,7 +1254,7 @@ impl Area {
             }
         }
         let Some(blocks) = blocks else {
-            return;
+            return false;
         };
         // A section at a time, the heightmaps once: as `set_block` on each block in this order.
         let mut any = false;
@@ -1272,6 +1284,7 @@ impl Area {
         if any {
             chunk.prime_live_heightmaps();
         }
+        any
     }
 }
 
