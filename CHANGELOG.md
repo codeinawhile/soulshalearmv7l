@@ -62,10 +62,13 @@ version shows its section.
 
 ### Fixes
 
-- With extra worlds the weather no longer changes faster than it should.
-- A server folder that goes back to Paper keeps its game time, and one that comes from Paper keeps
-  the difficulty it had there. Vanilla finds the world's seed and generator again when a folder that
-  was used on Paper goes to Vanilla.
+- Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
+  plants, leaves and other blocks a plugin writes while a chunk is generated count in the
+  heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
+  plugin shaped. Chunks saved with wrong heightmaps are corrected when they are loaded, as long
+  as the world still uses the plugin.
+- Mobs and container contents a generator plugin adds to a chunk no longer disappear or change
+  back when the chunk next to it is generated.
 - A player killed by a mace smash is no longer reported as shot: the death message is the one of
   the mace, Projectile Protection no longer weakens the smash, and the advancement
   "Over-Overkill" can be earned.
@@ -110,6 +113,10 @@ version shows its section.
 - Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
   loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
   source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.
+- With extra worlds the weather no longer changes faster than it should.
+- A server folder that goes back to Paper keeps its game time, and one that comes from Paper keeps
+  the difficulty it had there. Vanilla finds the world's seed and generator again when a folder that
+  was used on Paper goes to Vanilla.
 
 ## 0.1.0-beta.36
 

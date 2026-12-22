@@ -399,6 +399,7 @@ impl OwnCodec {
             generation: None,
             noise_biomes: noise_biomes.map(Arc::from),
             retrogen_noise_biomes: None,
+            plugin_writes: soulshale_chunk::slots::PluginWrites::default(),
             biome_retrogen,
             block_entities_pending: status < ChunkStatus::Full || biome_retrogen,
             blending,

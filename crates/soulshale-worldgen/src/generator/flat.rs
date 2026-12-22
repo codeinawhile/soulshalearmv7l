@@ -125,6 +125,12 @@ impl FlatTerrain {
 
     /// `FlatLevelSource.buildTerrain`.
     pub(super) fn build(&self, chunk: &mut ProtoChunk) {
+        self.place_layers(chunk);
+        chunk.finish_terrain();
+    }
+
+    /// [`Self::build`] without the end of the terrain stage.
+    pub(super) fn place_layers(&self, chunk: &mut ProtoChunk) {
         let rows = self.layers.len().min(jcast::index(chunk.height()));
         for (index, layer) in self.layers[..rows].iter().enumerate() {
             let Some(state) = *layer else {
@@ -137,6 +143,5 @@ impl FlatTerrain {
                 }
             }
         }
-        chunk.finish_terrain();
     }
 }

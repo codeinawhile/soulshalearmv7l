@@ -2265,6 +2265,7 @@ dependencies = [
  "soulshale-nbt",
  "soulshale-net",
  "soulshale-platform",
+ "soulshale-plugin",
  "soulshale-plugin-host",
  "soulshale-protocol",
  "soulshale-server-state",

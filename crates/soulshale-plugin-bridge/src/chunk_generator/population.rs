@@ -218,5 +218,6 @@ pub(super) fn append_entities(chunk: &mut ProtoChunk, added: Vec<Tag>) -> Option
     let mut bytes = Vec::new();
     soulshale_nbt::write::write_network_compound(&tags, &mut bytes).ok()?;
     chunk.extra = Some(bytes.into());
+    chunk.plugin_writes.entities = true;
     Some(())
 }
