@@ -658,6 +658,26 @@ impl Movement {
         }
     }
 
+    /// Counts a move packet; whether its move, `excess` (squared) longer than the player's
+    /// velocity, is too long for the packets since the last tick ("moved too quickly").
+    fn too_quickly(&mut self, excess: f64, fall_flying: bool, ctx: MoveContext<'_>) -> bool {
+        self.received_move_packets = self.received_move_packets.wrapping_add(1);
+        let mut delta_packets = self
+            .received_move_packets
+            .wrapping_sub(self.known_move_packets);
+        let real_time = ctx.rules.too_fast_lag_compensation
+            && self.spend_lag_allowance(soulshale_platform::time::now());
+        if delta_packets > 5 && !(real_time && delta_packets <= LAG_BURST_PACKETS.cast_signed()) {
+            log::debug!(
+                "Player is sending move packets too frequently ({delta_packets} packets since last tick)"
+            );
+            delta_packets = 1;
+        }
+        let meters_per_tick: f32 = if fall_flying { 300.0 } else { 100.0 };
+        let limit = meters_per_tick * f32::from(i16::try_from(delta_packets).unwrap_or(1));
+        self.should_check_movement(ctx, fall_flying) && excess > f64::from(limit)
+    }
+
     /// `handlePlayerPositionChange` without vehicles.
     #[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
     fn position_change(
@@ -698,43 +718,20 @@ impl Movement {
             }),
             None => (false, true),
         };
-        if ctx.runs_normally {
-            self.received_move_packets = self.received_move_packets.wrapping_add(1);
-            let mut delta_packets = self
-                .received_move_packets
-                .wrapping_sub(self.known_move_packets);
-            let real_time = ctx.rules.too_fast_lag_compensation
-                && self.spend_lag_allowance(soulshale_platform::time::now());
-            if delta_packets > 5 && !(real_time && delta_packets <= LAG_BURST_PACKETS.cast_signed())
-            {
-                log::debug!(
-                    "Player is sending move packets too frequently ({delta_packets} packets since last tick)"
-                );
-                delta_packets = 1;
-            }
-            if self.should_check_movement(ctx, body.fall_flying) {
-                let meters_per_tick: f32 = if body.fall_flying { 300.0 } else { 100.0 };
-                let limit = f64::from(
-                    meters_per_tick * f32::from(i16::try_from(delta_packets).unwrap_or(1)),
-                );
-                let (allowed, warn) = if moved - expected > limit {
-                    ask(MoveCheck::TooQuickly)
-                } else {
-                    (true, false)
-                };
-                if !allowed {
+        if ctx.runs_normally && self.too_quickly(moved - expected, body.fall_flying, ctx) {
+            let (allowed, warn) = ask(MoveCheck::TooQuickly);
+            if !allowed {
+                if warn {
                     let d = Vec3::new(
                         target.x - self.first_good.x,
                         target.y - self.first_good.y,
                         target.z - self.first_good.z,
                     );
-                    if warn {
-                        log::warn!("Player moved too quickly! {},{},{}", d.x, d.y, d.z);
-                    }
-                    let (pos, y, x) = (body.pos, body.y_rot, body.x_rot);
-                    self.teleport(body, pos, y, x, sink);
-                    return;
+                    log::warn!("Player moved too quickly! {},{},{}", d.x, d.y, d.z);
                 }
+                let (pos, y, x) = (body.pos, body.y_rot, body.x_rot);
+                self.teleport(body, pos, y, x, sink);
+                return;
             }
         }
         if Self::lacks_terrain(ctx, body.pos, target) && !ask(MoveCheck::UnloadedChunk).0 {
