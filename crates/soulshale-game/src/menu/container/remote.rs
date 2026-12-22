@@ -1,6 +1,7 @@
 //! Menus spanning two worlds. The viewer keeps the cursor and payments. Only the common
 //! phase, with both levels lent, installs the live target for a click or broadcast.
 use super::{ContainerView, MenuKind, MenuRequest, Storage};
+use crate::hooks::codes::menu_flag;
 use crate::inventory::Drop;
 use crate::menu::MenuSlots;
 use crate::mob::fam::village::{self, merchant};
@@ -126,7 +127,7 @@ pub fn open(
     let storage = request.storage;
     let facts = merchant::player_facts(&home.entities, player)?;
     super::with_player(home, player, |inv, home, who, _, drops, sink| {
-        super::close(inv, home, who, drops, Some(sink));
+        super::close_as(inv, home, who, drops, Some(sink), menu_flag::REPLACED);
         if let Storage::Merchant(id) = storage {
             let m = target.entities.mob_mut(id)?;
             let trade = &mut village::state_mut(m).merchant;
@@ -206,7 +207,7 @@ impl Binding {
                     super::close(inv, level, who, drops, None);
                 });
             } else {
-                super::close_for(home, player);
+                super::close_for_as(home, player, menu_flag::UNUSABLE);
             }
         }
     }

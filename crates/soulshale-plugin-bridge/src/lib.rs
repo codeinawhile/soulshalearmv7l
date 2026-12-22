@@ -61,6 +61,7 @@ mod entity_gaps;
 mod entity_objects;
 mod entity_ops;
 mod entity_props;
+mod event_entities;
 #[cfg(test)]
 mod event_entity_writes_tests;
 mod frame;

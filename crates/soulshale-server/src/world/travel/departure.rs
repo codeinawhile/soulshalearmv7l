@@ -16,7 +16,7 @@ use soulshale_game::portal::{self, PortalKind, TravelRequest};
 use soulshale_game::survival::Rule;
 use soulshale_protocol::packets::play::clientbound::{RemoveEntities, relative};
 use soulshale_world::chunks::FULL_LEVEL;
-use soulshale_world::entity::EntityId;
+use soulshale_world::entity::{EntityId, Pose};
 use std::sync::Arc;
 
 impl ServerWorld {
@@ -887,7 +887,8 @@ impl ServerWorld {
     pub(super) fn take_player(&mut self, id: EntityId, route: Route) -> Option<Traveller> {
         // `Player.remove`: the open menu closes (`doCloseContainer`) before the player leaves,
         // so it is never checked against the other world.
-        soulshale_game::menu::close_for(&mut self.level, id);
+        let why = soulshale_game::hooks::codes::menu_flag::WORLD_LEFT;
+        soulshale_game::menu::close_for_as(&mut self.level, id, why);
         // `removeVehicle` before the teleport or in `setRemoved` of the old player.
         self.level.leave_removed(id);
         // Out of bed before leaving the world.
@@ -928,6 +929,9 @@ impl ServerWorld {
             && entity
                 .flags()
                 .contains(soulshale_world::entity::EntityFlags::SPRINTING);
+        let pose = Some((entity.pose(), entity.dims())).filter(|(pose, _)| {
+            !matches!(route, Route::Respawn { .. }) && !matches!(pose, Pose::Sleeping | Pose::Dying)
+        });
         let tags = self.level.entities.tags_of(id).to_vec();
         let persistent = self.level.entities.persistent_data(id).cloned();
         let (removed, mut data) = self.level.entities.despawn_player(id)?;
@@ -952,6 +956,7 @@ impl ServerWorld {
             y_rot: rot.y_rot,
             x_rot: rot.x_rot,
             sprinting,
+            pose,
             route,
             asked: false,
             tags,
