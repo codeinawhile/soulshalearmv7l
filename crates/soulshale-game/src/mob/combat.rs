@@ -889,7 +889,8 @@ fn protection_with(
     }
     let combat = super::attack::combat_data(data);
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
-    let cx = super::attack::damage_context(data, level, ents, types, tags, target, source);
+    let world = crate::loot::EnchantWorld::new(level, ents);
+    let cx = super::attack::damage_context(&world, data, types, tags, target, source);
     combat
         .enchants
         .damage_protection(data, &equipment, &cx, random)
@@ -915,8 +916,8 @@ fn immune_to_damage(
     }
     let combat = super::attack::combat_data(env.data);
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
-    let cx =
-        super::attack::damage_context(env.data, env.level, ents, env.types, tags, target, source);
+    let world = crate::loot::EnchantWorld::new(env.level, ents);
+    let cx = super::attack::damage_context(&world, env.data, env.types, tags, target, source);
     combat
         .enchants
         .immune_to_damage(env.data, &equipment, &cx, env.random)
@@ -1160,15 +1161,8 @@ pub fn base_mob_attack(
     let damage = if weapon.is_empty() {
         damage
     } else {
-        let ecx = super::attack::damage_context(
-            data,
-            Some(t.level),
-            t.ents,
-            t.env.types,
-            tags,
-            target,
-            &source,
-        );
+        let world = crate::loot::EnchantWorld::new(Some(t.level), t.ents);
+        let ecx = super::attack::damage_context(&world, data, t.env.types, tags, target, &source);
         combat
             .enchants
             .modify_damage(data, &weapon, &ecx, t.env.random, damage)
@@ -1180,15 +1174,9 @@ pub fn base_mob_attack(
         let kb = if weapon.is_empty() {
             base
         } else {
-            let ecx = super::attack::damage_context(
-                data,
-                Some(t.level),
-                t.ents,
-                t.env.types,
-                tags,
-                target,
-                &source,
-            );
+            let world = crate::loot::EnchantWorld::new(Some(t.level), t.ents);
+            let ecx =
+                super::attack::damage_context(&world, data, t.env.types, tags, target, &source);
             combat
                 .enchants
                 .modify_knockback(data, &weapon, &ecx, t.env.random, base)

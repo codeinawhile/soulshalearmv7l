@@ -156,7 +156,7 @@ pub use fam::wildlife::{st as wildlife_st, st_mut as wildlife_st_mut};
 pub use fam::{FamGoal, SpawnContext, SpawnReason, perform_ranged_attack};
 pub use goals::plugin as plugin_goals;
 pub use goals::{Goal, MeleeKind, Slot};
-pub use item_components::entity_component;
+pub use item_components::{class_components, entity_component};
 pub use kinds::{
     FarmClimate, experience_reward, explode_creeper, finalize_spawn, max_head_x_rot,
     mob_dimensions, teleport_randomly, teleport_towards,

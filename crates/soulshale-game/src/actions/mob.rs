@@ -7,9 +7,9 @@ use crate::rules::Difficulty;
 use crate::seeds::Seeds;
 use crate::spawn_data::{ExtraMob, SpawnReason, SpawnTable};
 use crate::state::callback::Tick;
-use crate::state::context::{Env, MobContext};
+use crate::state::context::{EnchantWorld, Env, MobContext};
 use crate::state::damage::Attackers;
-use crate::state::damage::DamageSource;
+use crate::state::damage::{DamageSource, DamageTypes};
 use crate::state::effect::cloud::CloudData;
 use crate::state::environment::Environment;
 use crate::state::experience_orb::ExperienceOrbData;
@@ -32,12 +32,22 @@ use soulshale_data::entity::EntityTypeId;
 use soulshale_data::fluid::FluidState;
 use soulshale_data::tags::BlockTag;
 use soulshale_gamedata::GameData;
+use soulshale_gamedata::enchant::EnchantContext;
+use soulshale_gamedata::predicate::EntityTags;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::{Dimensions, EntityId, EntityRef, NetworkIds, Rotation};
 
 pub(crate) trait MobActions {
+    fn damage_context<'a>(
+        world: &'a EnchantWorld<'a>,
+        data: Option<&GameData>,
+        types: &'a DamageTypes,
+        tags: &'a dyn EntityTags,
+        victim: EntityId,
+        source: &DamageSource,
+    ) -> EnchantContext<'a>;
     fn baby_start_age(kind: Kind) -> i32;
     fn atan2_deg(y: f64, x: f64) -> f64;
     fn aim_deflect(
@@ -79,6 +89,7 @@ pub(crate) trait MobActions {
         moved_by_piston: bool,
     );
     fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[u8]>>;
+    fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)>;
     fn block_shape_changed(level: &mut Level, pos: BlockPos);
     fn shear_off_all_leash_connections(
         ents: &mut Entities,

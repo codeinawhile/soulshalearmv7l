@@ -50,6 +50,9 @@ version shows its section.
   and damage immunity that depend on the attacker or the arrow now work. Breach and other
   enchantments that weaken armour also count for mobs, bows, tridents and attacks between
   players, and post attack enchantments on a bow work.
+- Data pack enchantments can check everything about an entity that Vanilla can: effects,
+  equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
+  players have done. Requirements can also name a predicate of the data pack by its id.
 - A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
   being set back.
 - Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player

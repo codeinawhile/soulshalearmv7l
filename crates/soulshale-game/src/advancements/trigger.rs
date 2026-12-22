@@ -566,6 +566,9 @@ impl World for BlockAt<'_> {
     fn looking_at(&self) -> Option<&EntityView<'static>> {
         self.world.looking_at()
     }
+    fn team_of(&self, holder: &str) -> Option<String> {
+        self.world.team_of(holder)
+    }
     fn loot_condition(
         &self,
         condition: &serde_json::Value,
@@ -625,6 +628,9 @@ impl World for WithProgress<'_> {
     }
     fn looking_at(&self) -> Option<&EntityView<'static>> {
         self.world.looking_at()
+    }
+    fn team_of(&self, holder: &str) -> Option<String> {
+        self.world.team_of(holder)
     }
     fn loot_condition(
         &self,

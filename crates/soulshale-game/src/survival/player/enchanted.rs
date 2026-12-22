@@ -5,8 +5,13 @@ use soulshale_gamedata::predicate::EntityFacts;
 use soulshale_world::entity::{EntityId, EntityMut};
 
 use super::Env;
+use super::lend::{is_lent, lend_world};
+use crate::actions::{Game, MobActions};
+use crate::hooks::DamageWorld;
+use crate::loot::EnchantWorld;
 use crate::state::PlayerData;
 use crate::state::damage::{Attackers, DamageSource, tag};
+use soulshale_gamedata::enchant::ContextEntities;
 
 /// What the hurt of a player reads of the entities behind its damage source.
 #[derive(Clone, Copy, Default)]
@@ -28,8 +33,8 @@ impl std::fmt::Debug for HitFacts<'_> {
 
 /// `EnchantmentHelper.getDamageProtection` of a player's equipment.
 pub(super) fn protection(
-    entity: &EntityMut<'_>,
-    player: &PlayerData,
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
     env: &mut Env<'_>,
     source: &DamageSource,
     attackers: Option<&Attackers>,
@@ -50,8 +55,8 @@ pub(super) fn protection(
 /// bypasses effects or enchantments; chance conditions count as met and the level random is
 /// left alone.
 pub(super) fn protection_preview(
-    entity: &EntityMut<'_>,
-    player: &PlayerData,
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
     env: &mut Env<'_>,
     source: &DamageSource,
     attackers: Option<&Attackers>,
@@ -83,8 +88,8 @@ pub(super) fn protection_preview(
 
 /// `EnchantmentHelper.isImmuneToDamage` of a player's equipment (Frost Walker on magma).
 pub(super) fn immune_to_damage(
-    entity: &EntityMut<'_>,
-    player: &PlayerData,
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
     env: &mut Env<'_>,
     source: &DamageSource,
     attackers: Option<&Attackers>,
@@ -101,15 +106,25 @@ pub(super) fn immune_to_damage(
     .unwrap_or(false)
 }
 
+/// The non-empty equipment of a player.
+fn worn(player: &PlayerData) -> Vec<(crate::item::EquipmentSlot, &crate::item::ItemStack)> {
+    crate::entity_data::EQUIPMENT_SLOTS
+        .iter()
+        .map(|&s| (s, player.inventory.equipment(s)))
+        .filter(|(_, s)| !s.is_empty())
+        .collect()
+}
+
 /// Runs `f` with the enchantment context of `source` hurting the player and its non-empty
-/// equipment; `None` without equipment.
+/// equipment; `None` without equipment. When a worn enchantment asks the entities themselves,
+/// the player goes back into its world for it ([`lend_world`]).
 fn with_damage_context<R>(
-    entity: &EntityMut<'_>,
-    player: &PlayerData,
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
     env: &mut Env<'_>,
     source: &DamageSource,
     attackers: Option<&Attackers>,
-    f: impl FnOnce(
+    f: impl Fn(
         &soulshale_gamedata::enchant::Enchantments,
         &[(crate::item::EquipmentSlot, &crate::item::ItemStack)],
         &soulshale_gamedata::enchant::EnchantContext<'_>,
@@ -117,14 +132,29 @@ fn with_damage_context<R>(
     ) -> R,
 ) -> Option<R> {
     let data = env.data?;
-    let equipment: Vec<(crate::item::EquipmentSlot, &crate::item::ItemStack)> =
-        crate::entity_data::EQUIPMENT_SLOTS
-            .iter()
-            .map(|&s| (s, player.inventory.equipment(s)))
-            .filter(|(_, s)| !s.is_empty())
-            .collect();
+    let equipment = worn(player);
     if equipment.is_empty() {
         return None;
+    }
+    let reads_world = data.enchants.player_reads_world
+        && equipment
+            .iter()
+            .any(|(_, s)| data.enchants.of(s).any(|(e, _)| e.defence_reads_world));
+    if reads_world && is_lent(env) {
+        let own = entity.as_ref().id();
+        let types = env.types;
+        let mut random = env.random.clone();
+        let r = lend_world(env, entity, player, |world| {
+            let Some(DamageWorld::Split(level, ents)) = world else {
+                return None;
+            };
+            let world = EnchantWorld::new(level, ents);
+            let equipment = worn(ents.player(own)?);
+            let cx = Game::damage_context(&world, Some(data), types, data, own, source);
+            Some(f(&data.enchants, &equipment, &cx, &mut random))
+        });
+        *env.random = random;
+        return r;
     }
     let this = crate::state::player::facts::player_facts(entity, player);
     // The player hurts itself (`damage_entity` of its own item).
@@ -153,6 +183,7 @@ fn with_damage_context<R>(
             let level: &dyn soulshale_gamedata::enchant::LocationWorld = l;
             (entity.as_ref().pos(), level)
         }),
+        entities: ContextEntities::default(),
         enchantment_active: None,
         block_state: None,
     };

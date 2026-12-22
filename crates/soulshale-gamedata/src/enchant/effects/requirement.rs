@@ -1,18 +1,60 @@
 //! Enchantment effect requirements (`LootItemCondition`s of effect components).
 
-use super::{EnchantContext, FloatRandom, LevelBased, Report, Target};
-use crate::advancements::predicate::{LocationPredicate, StateMatcher};
+use super::{EnchantContext, FloatRandom, LevelBased, Target};
+use crate::advancements::predicate::{self as full, LocationPredicate, StateMatcher};
 use crate::predicate::{DamageSourcePredicate, EntityPredicate};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use soulshale_base::Vec3;
 use soulshale_data::names;
 use soulshale_data::registry::{HolderSetRef, qualify, qualify_entry};
 use soulshale_item::item::ItemStack;
 
-/// A requirement of an effect (the loot conditions enchantments use).
+/// What parsing requirements needs of the data packs and tells about them.
+#[derive(Clone, Copy)]
+pub struct Parsing<'a, 'p> {
+    /// Takes every part that is not valid or not supported; such a requirement never holds.
+    pub report: &'a dyn Fn(&str),
+    /// The JSON of a predicate of the data packs (`data/<ns>/predicate/`) by id.
+    pub predicates: &'a dyn Fn(&str) -> Option<&'p Value>,
+    /// The predicate being parsed, inside the ones that refer to it.
+    within: Option<&'a Within<'a>>,
+}
+
+struct Within<'a> {
+    id: &'a str,
+    outer: Option<&'a Within<'a>>,
+}
+
+impl<'a, 'p> Parsing<'a, 'p> {
+    pub fn new(
+        report: &'a dyn Fn(&str),
+        predicates: &'a dyn Fn(&str) -> Option<&'p Value>,
+    ) -> Parsing<'a, 'p> {
+        Parsing {
+            report,
+            predicates,
+            within: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for Parsing<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parsing").finish_non_exhaustive()
+    }
+}
+
+/// A requirement of an effect (the loot conditions enchantments use). References to predicates
+/// of the data packs are resolved when it is parsed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Requirement {
+    /// The parts of `entity_properties` the facts of the context answer
+    /// ([`EntityPredicate::split`]).
     Entity(Target, EntityPredicate),
+    /// The other parts, asked of the entity itself ([`super::ContextWorld`]).
+    EntityFull(Target, Box<full::EntityPredicate>),
+    /// `damage_source_properties` without its entities: those are [`Self::Entity`] and
+    /// [`Self::EntityFull`] of the attackers.
     DamageSource(Box<DamageSourcePredicate>),
     AllOf(Vec<Requirement>),
     AnyOf(Vec<Requirement>),
@@ -33,9 +75,6 @@ pub enum Requirement {
     /// `match_block` on the hit block (`hit_block` only): the block holder set entries (any
     /// block without) and the property values.
     MatchBlock(Option<Vec<String>>, StateMatcher),
-    /// A predicate of the data packs by id (a `Holder<LootItemCondition>` reference), read
-    /// when tested.
-    Reference(String),
     /// `table_bonus`: a roll against the chance for the tool's level of the enchantment
     /// (level 0 without a tool, outside item contexts).
     TableBonus(String, Vec<f32>),
@@ -44,10 +83,10 @@ pub enum Requirement {
 }
 
 impl Requirement {
-    /// `report` gets every part that is not supported; such a requirement never holds.
-    pub(super) fn parse(v: &Value, report: Report<'_>) -> Requirement {
+    pub(super) fn parse(v: &Value, cx: Parsing<'_, '_>) -> Requirement {
+        let report = cx.report;
         if let Some(id) = v.as_str() {
-            return Requirement::Reference(qualify(id).into_owned());
+            return Self::referenced(&qualify(id), cx);
         }
         let Some(o) = v.as_object() else {
             return Requirement::Unsupported;
@@ -55,7 +94,7 @@ impl Requirement {
         let list = |k: &str| {
             o.get(k)
                 .and_then(Value::as_array)
-                .map(|a| a.iter().map(|r| Requirement::parse(r, report)).collect())
+                .map(|a| a.iter().map(|r| Requirement::parse(r, cx)).collect())
         };
         let kind = o
             .get("type")
@@ -73,27 +112,19 @@ impl Requirement {
                     report(&format!("the entity {entity} of entity_properties"));
                     return Requirement::Unsupported;
                 };
-                let v = o.get("predicate").unwrap_or(&Value::Null);
-                let p = EntityPredicate::parse(v);
-                if p.unsupported {
-                    let parts = EntityPredicate::unsupported_parts(v);
-                    return Self::unsupported(kind, v, &parts, report);
-                }
-                Requirement::Entity(target, p)
+                // `predicate.isEmpty() || ...`: holds without an entity too.
+                o.get("predicate")
+                    .map_or(Requirement::AllOf(Vec::new()), |v| {
+                        Self::entity(target, v, kind, report)
+                    })
             }
             "damage_source_properties" => {
-                let v = o.get("predicate").unwrap_or(&Value::Null);
-                let p = DamageSourcePredicate::parse(v);
-                if !p.is_supported() {
-                    let parts = DamageSourcePredicate::unsupported_parts(v);
-                    return Self::unsupported(kind, v, &parts, report);
-                }
-                Requirement::DamageSource(Box::new(p))
+                Self::damage_source(o.get("predicate").unwrap_or(&Value::Null), kind, report)
             }
             "all_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AllOf),
             "any_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AnyOf),
             // The inversion of a term that is not understood does not hold either.
-            "inverted" => match o.get("term").map(|r| Requirement::parse(r, report)) {
+            "inverted" => match o.get("term").map(|r| Requirement::parse(r, cx)) {
                 Some(term) if term.is_supported() => Requirement::Inverted(Box::new(term)),
                 _ => Requirement::Unsupported,
             },
@@ -131,6 +162,96 @@ impl Requirement {
         }
     }
 
+    /// The test of the entity `target` against the entity predicate `v` of the condition `of`.
+    fn entity(target: Target, v: &Value, of: &str, report: &dyn Fn(&str)) -> Requirement {
+        let Some(parts) = v.as_object() else {
+            return Self::unsupported(of, v, &[], report);
+        };
+        let (facts, rest) = EntityPredicate::split(parts);
+        let by_facts = Requirement::Entity(target, EntityPredicate::parse(&Value::Object(facts)));
+        if rest.is_empty() {
+            return by_facts;
+        }
+        let only_rest = rest.len() == parts.len();
+        let rest = Value::Object(rest);
+        match full::EntityPredicate::parse(&rest) {
+            Ok(p) if p.is_supported() => {
+                let full = Requirement::EntityFull(target, Box::new(p));
+                if only_rest {
+                    full
+                } else {
+                    Requirement::AllOf(vec![by_facts, full])
+                }
+            }
+            _ => {
+                let parts = full::EntityPredicate::unsupported_parts(&rest);
+                Self::unsupported(of, v, &parts, report)
+            }
+        }
+    }
+
+    /// `DamageSourcePredicate`: its entities are the attackers of the context
+    /// (`Enchantment.damageContext`).
+    fn damage_source(v: &Value, of: &str, report: &dyn Fn(&str)) -> Requirement {
+        let mut own = v.clone();
+        let mut terms = Vec::new();
+        for (key, target) in [
+            ("direct_entity", Target::DirectAttacker),
+            ("source_entity", Target::Attacker),
+        ] {
+            if let Some(p) = own.as_object_mut().and_then(|o| o.remove(key)) {
+                terms.push(Self::entity(
+                    target,
+                    &p,
+                    &format!("`{key}` of {of}"),
+                    report,
+                ));
+            }
+        }
+        let p = DamageSourcePredicate::parse(&own);
+        if p.unsupported {
+            return Self::unsupported(of, &own, &[], report);
+        }
+        let source = Requirement::DamageSource(Box::new(p));
+        if terms.is_empty() {
+            return source;
+        }
+        terms.insert(0, source);
+        Requirement::AllOf(terms)
+    }
+
+    /// The requirement of the data pack predicate `id` (a list is `all_of`).
+    fn referenced(id: &str, cx: Parsing<'_, '_>) -> Requirement {
+        let mut outer = cx.within;
+        while let Some(w) = outer {
+            if w.id == id {
+                (cx.report)(&format!("the predicate `{id}` inside itself"));
+                return Requirement::Unsupported;
+            }
+            outer = w.outer;
+        }
+        let Some(json) = (cx.predicates)(id) else {
+            (cx.report)(&format!("the unknown or invalid predicate `{id}`"));
+            return Requirement::Unsupported;
+        };
+        let within = Within {
+            id,
+            outer: cx.within,
+        };
+        let report = |what: &str| (cx.report)(&format!("{what} in the predicate `{id}`"));
+        let inner = Parsing {
+            report: &report,
+            predicates: cx.predicates,
+            within: Some(&within),
+        };
+        match json {
+            Value::Array(list) => {
+                Requirement::AllOf(list.iter().map(|r| Self::parse(r, inner)).collect())
+            }
+            v => Self::parse(v, inner),
+        }
+    }
+
     fn is_supported(&self) -> bool {
         match self {
             Requirement::Unsupported => false,
@@ -140,21 +261,42 @@ impl Requirement {
         }
     }
 
-    /// Whether testing it may read the entities behind the damage. A data pack predicate counts:
-    /// it is read only when tested.
+    /// Whether it or a term of it is `f`.
+    fn any(&self, f: &mut dyn FnMut(&Requirement) -> bool) -> bool {
+        f(self)
+            || match self {
+                Requirement::AllOf(l) | Requirement::AnyOf(l) => l.iter().any(|r| r.any(f)),
+                Requirement::Inverted(r) => r.any(f),
+                _ => false,
+            }
+    }
+
+    /// Whether testing it may read the facts of the entities behind the damage.
     pub(super) fn reads_attacker(&self) -> bool {
+        self.any(&mut |r| matches!(r, Requirement::Entity(target, _) if *target != Target::This))
+    }
+
+    /// Whether testing it may ask the entities themselves ([`super::ContextWorld`]).
+    pub fn reads_world(&self) -> bool {
+        self.any(&mut |r| matches!(r, Requirement::EntityFull(..)))
+    }
+
+    /// Its tests of the entities themselves.
+    pub(super) fn world_tests<'r>(&'r self, out: &mut Vec<(Target, &'r full::EntityPredicate)>) {
         match self {
-            Requirement::Entity(target, _) => *target != Target::This,
-            Requirement::DamageSource(p) => p.entities().next().is_some(),
-            Requirement::AllOf(l) | Requirement::AnyOf(l) => l.iter().any(Self::reads_attacker),
-            Requirement::Inverted(r) => r.reads_attacker(),
-            Requirement::Reference(_) => true,
-            _ => false,
+            Requirement::EntityFull(target, p) => out.push((*target, p)),
+            Requirement::AllOf(l) | Requirement::AnyOf(l) => {
+                for r in l {
+                    r.world_tests(out);
+                }
+            }
+            Requirement::Inverted(r) => r.world_tests(out),
+            _ => {}
         }
     }
 
     /// `location_check`: the whole `LocationPredicate` and the offset.
-    fn parse_location_check(o: &serde_json::Map<String, Value>, report: Report<'_>) -> Requirement {
+    fn parse_location_check(o: &Map<String, Value>, report: &dyn Fn(&str)) -> Requirement {
         let mut offset = [0; 3];
         for (k, axis) in ["offsetX", "offsetY", "offsetZ"]
             .into_iter()
@@ -182,7 +324,7 @@ impl Requirement {
     }
 
     /// Reports the unsupported `parts` of the predicate `v` of a condition, or the whole.
-    fn unsupported(kind: &str, v: &Value, parts: &[String], report: Report<'_>) -> Requirement {
+    fn unsupported(kind: &str, v: &Value, parts: &[String], report: &dyn Fn(&str)) -> Requirement {
         for part in parts {
             report(&format!("{part} of {kind}"));
         }
@@ -192,7 +334,7 @@ impl Requirement {
         Requirement::Unsupported
     }
 
-    fn parse_match_block(o: &serde_json::Map<String, Value>) -> Requirement {
+    fn parse_match_block(o: &Map<String, Value>) -> Requirement {
         let known = o
             .keys()
             .all(|k| matches!(k.as_str(), "type" | "blocks" | "state"));
@@ -210,7 +352,7 @@ impl Requirement {
         }
     }
 
-    fn parse_table_bonus(o: &serde_json::Map<String, Value>) -> Requirement {
+    fn parse_table_bonus(o: &Map<String, Value>) -> Requirement {
         let chances: Option<Vec<f32>> = o.get("chances").and_then(Value::as_array).map(|a| {
             a.iter()
                 .filter_map(Value::as_f64)
@@ -225,7 +367,7 @@ impl Requirement {
         }
     }
 
-    fn parse_match_tool(o: &serde_json::Map<String, Value>) -> Requirement {
+    fn parse_match_tool(o: &Map<String, Value>) -> Requirement {
         let predicate = o.get("predicate").and_then(Value::as_object);
         let items = predicate
             .filter(|p| p.len() == 1)
@@ -259,6 +401,7 @@ impl Requirement {
                 };
                 p.test(e, cx.tags, cx.location)
             }
+            Requirement::EntityFull(target, p) => cx.entity_matches(*target, p),
             Requirement::DamageSource(p) => cx
                 .source
                 .as_ref()
@@ -291,8 +434,6 @@ impl Requirement {
                     })
                 }) && properties.matches(s)
             }),
-            Requirement::Reference(id) => Self::referenced(game_data, id)
-                .is_some_and(|r| r.test(game_data, cx, level, random)),
             // `table_bonus` and `match_tool` need the tool: item contexts only.
             Requirement::TableBonus(..) | Requirement::MatchTool(_) | Requirement::Unsupported => {
                 false
@@ -309,30 +450,6 @@ impl Requirement {
             .copied()
             .unwrap_or(0.0);
         random.next_float() < chance
-    }
-
-    /// The requirement of a data pack predicate (a list is `all_of`); `None` for an unknown
-    /// one or one nested too deep (a cycle).
-    fn referenced(game_data: Option<&crate::GameData>, id: &str) -> Option<Requirement> {
-        thread_local! {
-            static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-        }
-        if DEPTH.get() >= 64 {
-            return None;
-        }
-        let data = game_data?;
-        let json = data.loot.predicate_json(id)?;
-        DEPTH.set(DEPTH.get().saturating_add(1));
-        let r = match json {
-            Value::Array(list) => Requirement::AllOf(
-                list.iter()
-                    .map(|r| Requirement::parse(r, &|_| {}))
-                    .collect(),
-            ),
-            v => Requirement::parse(v, &|_| {}),
-        };
-        DEPTH.set(DEPTH.get().saturating_sub(1));
-        Some(r)
     }
 
     /// The test in an item context (`Enchantment.itemContext`: only the tool is known).
@@ -355,9 +472,6 @@ impl Requirement {
             Requirement::AnyOf(l) => l.iter().any(|r| r.test_item(data, tool, level, random)),
             Requirement::Inverted(r) => !r.test_item(data, tool, level, random),
             Requirement::RandomChance(c) => random.next_float() < c.calculate(level),
-            Requirement::Reference(id) => {
-                Self::referenced(data, id).is_some_and(|r| r.test_item(data, tool, level, random))
-            }
             Requirement::TableBonus(enchantment, chances) => {
                 let tool_level = match (tool, data) {
                     (Some(t), Some(d)) => d.enchantment_level(t, enchantment),
@@ -366,6 +480,7 @@ impl Requirement {
                 Self::table_bonus(chances, tool_level, random)
             }
             Requirement::Entity(..)
+            | Requirement::EntityFull(..)
             | Requirement::DamageSource(_)
             | Requirement::WeatherCheck { .. }
             | Requirement::LocationCheck(..)

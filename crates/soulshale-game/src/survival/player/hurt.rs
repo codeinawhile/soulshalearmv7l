@@ -701,8 +701,8 @@ fn actually_hurt(
 /// What reduces a player's damage after the plugins' damage event ([`actually_hurt`] and the
 /// helmet of [`hurt_apply`]), as it is now.
 fn reductions(
-    entity: &EntityMut<'_>,
-    player: &PlayerData,
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
     env: &mut Env<'_>,
     source: &DamageSource,
     attackers: Option<&crate::state::damage::Attackers>,
