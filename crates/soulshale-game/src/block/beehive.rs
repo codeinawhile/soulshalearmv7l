@@ -200,7 +200,7 @@ fn decode_bees(mut data: &[u8]) -> Option<Vec<Occupant>> {
     let mut out = Vec::with_capacity(count.min(MAX_OCCUPANTS));
     for _ in 0..count {
         let kind = EntityTypeId(u16::try_from(varint(&mut data)?).ok()?);
-        let mut budget = soulshale_nbt::Budget::stored_value(data.len());
+        let mut budget = soulshale_nbt::Budget::input(data.len());
         let tag = soulshale_nbt::read::read_network(&mut data, &mut budget).ok()??;
         let Tag::Compound(mut entity_data) = tag else {
             return None;

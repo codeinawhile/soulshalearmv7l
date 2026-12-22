@@ -44,6 +44,7 @@ mod packets;
 mod permissions;
 mod pins;
 mod player_data;
+mod quota;
 mod registry;
 mod restart;
 mod scheduler;
@@ -255,6 +256,8 @@ pub(crate) struct Plugin {
     pub(crate) gate: api::route::Counts,
     /// It holds an empty server awake (`lifecycle.keep_awake`), counted while it is enabled.
     pub(crate) keeps_awake: AtomicBool,
+    /// The keys a child plugin made ([`quota::key`]).
+    pub(crate) new_keys: std::sync::atomic::AtomicU32,
 }
 
 impl std::fmt::Debug for Plugin {
@@ -452,8 +455,8 @@ pub(crate) struct Inner {
     /// Click callbacks in texts.
     pub(crate) clicks: click::ClickCallbacks,
     pub(crate) permission: CheckedRwLock<Option<PermissionProvider>>,
-    /// Registered permission nodes with their [`abi::commands::permission_default`].
-    pub(crate) permission_defaults: CheckedRwLock<HashMap<String, u32>>,
+    /// Registered permission nodes with who has them.
+    pub(crate) permission_defaults: CheckedRwLock<HashMap<String, permissions::NodeDefault>>,
     /// The plugins' grants (`commands.grant`), answered before the provider.
     pub(crate) grants: permissions::Grants,
     /// The loaded packages with a data pack ([`PluginHost::data_packs`]).
@@ -874,6 +877,7 @@ impl PluginHost {
                 writes: AtomicU64::new(0),
                 gate: api::route::Counts::default(),
                 keeps_awake: AtomicBool::new(false),
+                new_keys: std::sync::atomic::AtomicU32::new(0),
             }));
             local
         };
@@ -1175,6 +1179,7 @@ impl PluginHost {
             writes: AtomicU64::new(0),
             gate: api::route::Counts::default(),
             keeps_awake: AtomicBool::new(false),
+            new_keys: std::sync::atomic::AtomicU32::new(0),
         });
         if let Some(slot) = self
             .inner
@@ -1257,6 +1262,14 @@ impl PluginHost {
         self.inner.tasks.run_global(&self.inner, tick, worlds);
     }
 
+    /// [`Self::run_global_tasks`] in a tick of a paused server, where the game's `tick` stands:
+    /// the delays of the global and exclusive tasks go on, as in Paper's scheduler. Tasks of
+    /// worlds and entities wait for their world's next tick.
+    pub fn run_paused_tasks(&self, tick: u64, worlds: &mut dyn GlobalWorlds) {
+        self.inner.tasks.count_paused_tick();
+        self.run_global_tasks(tick, worlds);
+    }
+
     /// How many tasks due at once the calling thread has put on world queues so far: a value
     /// that changed while a player's packet was handled means a plugin deferred a change to
     /// the end of the packets, so the player's next packets wait for it (as on Paper, where
@@ -1315,6 +1328,14 @@ impl PluginHost {
         permissions::permission_answer(&self.inner, player, node, operator, at)
     }
 
+    /// Whether `caller` may decide who has the permission node `node`: a child plugin only
+    /// nodes of its own ([`permissions::check_node`]).
+    pub fn check_permission_node(&self, caller: &api::Caller<'_>, node: &str) -> api::Result<()> {
+        caller.plugin().map_or(Ok(()), |plugin| {
+            permissions::check_node(&self.inner, plugin, node)
+        })
+    }
+
     /// A plugin grants (`value`) or denies a node to a player until the server tick `until`
     /// (`None`: until revoked), answered before the permission provider; the grant's handle.
     pub fn grant_permission(
@@ -1326,6 +1347,20 @@ impl PluginHost {
         until: Option<u64>,
     ) -> u64 {
         self.inner.grants.add(plugin, player, node, value, until)
+    }
+
+    /// Whether `caller` may have one more grant ([`PluginHost::grant_permission`]).
+    pub fn check_grants(&self, caller: &api::Caller<'_>) -> api::Result<()> {
+        if caller.sandboxed() && self.inner.grants.count(caller.id()) >= quota::GRANTS {
+            return Err(api::Error::new(
+                abi::status::LIMIT,
+                format!(
+                    "a sandboxed plugin has at most {} grants at once",
+                    quota::GRANTS
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Ends a plugin's grant; what it granted, `None` when it ended already.

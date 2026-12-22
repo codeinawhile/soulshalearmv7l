@@ -251,7 +251,7 @@ impl ServerWorld {
                 ));
                 if let Some(entry) = global.roster.players.remove(uuid) {
                     crate::plugins::holding(global, self, || {
-                        crate::plugins::connection_close(&**frame, &entry);
+                        crate::plugins::connection_close(&**frame, &entry, None);
                     });
                 }
             } else {

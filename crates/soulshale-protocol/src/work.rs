@@ -19,7 +19,8 @@ pub const CLIENT_NODES: u32 = 16_384;
 #[derive(Debug)]
 pub struct Work {
     left: Cell<u32>,
-    stored: bool,
+    /// Whether a client sent the data: its NBT keeps Vanilla's network quota.
+    client: bool,
 }
 
 impl Work {
@@ -27,31 +28,32 @@ impl Work {
     pub const fn new(nodes: u32) -> Self {
         Self {
             left: Cell::new(nodes),
-            stored: false,
+            client: false,
         }
     }
 
     /// The limit of one item stack from a client ([`CLIENT_NODES`]).
     pub const fn client() -> Self {
-        Self::new(CLIENT_NODES)
+        Self {
+            left: Cell::new(CLIENT_NODES),
+            client: true,
+        }
     }
 
     /// For data of the server itself (worlds, data packs, plugins), which must never be lost to
     /// a limit: the work is linear in its size, the nesting is bounded all the same.
     pub const fn stored() -> Self {
-        Self {
-            left: Cell::new(u32::MAX),
-            stored: true,
-        }
+        Self::new(u32::MAX)
     }
 
-    /// The limits of one NBT tag at the start of the `len` bytes left: Vanilla's network quota
-    /// (`NbtAccounter.defaultQuota`), and for data of the server itself what those bytes can hold.
-    pub(crate) fn nbt_budget(&self, len: usize) -> Budget {
-        if self.stored {
-            Budget::stored_value(len)
-        } else {
+    /// The budget of one NBT tag in a value of `len` bytes: 2 MiB from a client
+    /// (`NbtAccounter.defaultQuota`), else as large as the value is. Vanilla reads its own data
+    /// with the persistent codecs, which have no quota.
+    pub(crate) fn nbt(&self, len: usize) -> Budget {
+        if self.client {
             Budget::network()
+        } else {
+            Budget::input(len)
         }
     }
 

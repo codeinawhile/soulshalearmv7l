@@ -32,7 +32,7 @@ use std::borrow::Cow;
 use soulshale_base::jcast;
 use soulshale_data::names;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, Registry, qualify};
-use soulshale_nbt::{Compound, List, Tag};
+use soulshale_nbt::{Budget, Compound, List, Tag};
 
 use crate::codec::{Error, Reader, Result, write_varint};
 use crate::components::{Registries, STACK_SIZES};
@@ -99,7 +99,7 @@ pub fn to_nbt(type_id: u16, wire: &[u8], names: &dyn RegistryNames) -> Result<Ta
 }
 
 /// The wire form of one component value from its persistent NBT form, checked like a value
-/// from a client.
+/// from a client but for its size.
 pub fn from_nbt(type_id: u16, tag: &Tag, names: &dyn RegistryNames) -> Result<Box<[u8]>> {
     let work = Work::stored();
     let mut c = Conv::new(names, At::start(&work));
@@ -1047,10 +1047,10 @@ fn write_tag(tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
     soulshale_nbt::write::write_network(tag, out).map_err(Error::from)
 }
 
-fn read_tag(r: &mut Reader<'_>, at: At<'_>) -> Result<Tag> {
+fn read_tag(r: &mut Reader<'_>) -> Result<Tag> {
     let mut input = r.rest();
     let before = input.len();
-    let mut budget = at.work.nbt_budget(before);
+    let mut budget = Budget::input(before);
     let tag = soulshale_nbt::read::read_network(&mut input, &mut budget)?;
     r.skip(before.saturating_sub(input.len()))?;
     tag.ok_or(Error::Invalid("expected non-empty tag"))

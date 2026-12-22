@@ -214,16 +214,18 @@ impl ServerWorld {
 
     /// `handlePortal`'s teleport of an entity besides players through a nether or end portal
     /// (`teleportCrossDimension`): it leaves this world with its stored data, without its
-    /// passengers, and arrives in the other one. Returns whether it went.
+    /// passengers, and arrives in the other one; without a landing there it stays
+    /// ([`super::refused`]). `removed_here`: it is gone in this world all the same.
     fn send_entity(
         &mut self,
         ctx: &mut TickContext<'_>,
         id: EntityId,
         kind: PortalKind,
         entry: BlockPos,
-    ) -> bool {
+        removed_here: bool,
+    ) {
         let Some((target, route)) = self.portal_route(ctx.global, id, kind, entry) else {
-            return false;
+            return;
         };
         // `ThrownEnderpearl.canTeleport`: out of the End to the overworld (Bukkit's
         // `getTypeKey`) only once its player owner has seen the credits.
@@ -239,34 +241,37 @@ impl ServerWorld {
                         .and_then(|o| entities.player(o))
                         .is_some_and(|p| !p.survival.portal.seen_credits)
             }) {
-                return false;
+                return;
             }
         }
         let Some((target, route)) = self.portal_event(ctx.global, id, kind, target, route) else {
-            return false;
+            return;
         };
-        // A stack with players leaves in the hand-over step, all of it at once.
-        // Like an entity's teleport, at once when the target is at hand (sequential
-        // dimensions), so the stack ticks there in this tick as on Vanilla.
-        if carries_player(&self.level.entities, id) {
+        // A stack, and what hangs on a lead, leaves in the hand-over step, all of it at once
+        // and only when its landing is known: getting off and dropping the lead cannot be taken
+        // back. So does everything whose landing can be looked up now (sequential dimensions):
+        // it ticks there in this tick as on Vanilla.
+        let entities = &self.level.entities;
+        let bound = !entities.passengers_of(id).is_empty() || entities.is_leashed(id);
+        if bound || self.lands_at_once(ctx, target, &route) {
             let departure = self.vehicle_departure(id, target, route);
             self.depart_now(ctx, departure);
-            return true;
+            return;
         }
-        let Some(traveller) = self.take_vehicle(ctx.global, id, target, route) else {
-            return false;
-        };
         let Some(global) = ctx.global.arc() else {
-            return true;
+            return;
         };
+        let Some(mut traveller) = self.take_vehicle(&global, id, target, route) else {
+            return;
+        };
+        traveller.home = (!removed_here).then_some(self.id);
         if target == self.id {
             self.arrive_entity(&global, traveller);
-            return true;
+            return;
         }
         ctx.in_world(target, move |world: &mut ServerWorld| {
             world.arrive_entity(&global, traveller);
         });
-        true
     }
 
     /// `teleportCrossDimension` of the entity `id` to `target`: `ejectPassengers` first, then
@@ -330,6 +335,7 @@ impl ServerWorld {
                 .writer()
                 .journal()
                 .map(|j| j.travelling(self.id.0, target.0)),
+            home: None,
             nbt,
             width,
             height,
@@ -420,8 +426,8 @@ impl ServerWorld {
         self.place_arrivals(global, &std::sync::Arc::clone(&self.frame));
     }
 
-    /// Finds or builds the destination of an entity and adds it there; it is lost when there
-    /// is no place for it (Vanilla's `teleport` returns `null`).
+    /// Finds or builds the destination of an entity and adds it there; when there is no place
+    /// for it, it goes back to its world (Vanilla looks before the entity leaves).
     pub(super) fn place_entity(
         &mut self,
         global: &Global,
@@ -436,8 +442,9 @@ impl ServerWorld {
             traveller.width,
             traveller.height,
         );
-        if let Some(landing) = landing {
-            self.place_entity_at(global, frame, traveller, landing);
+        match landing {
+            Some(landing) => self.place_entity_at(global, frame, traveller, landing),
+            None => self.send_back(global, traveller),
         }
     }
 
@@ -517,11 +524,7 @@ impl ServerWorld {
         mob::ender_pearl_arrived(&mut self.level.entities, id, |uuid| {
             global.roster.players.contains(Uuid(uuid))
         });
-        if cooldown > 0
-            && let Some(kinds) = self.level.entities.kinds_of_mut(id)
-        {
-            kinds.portals.entry(id).or_default().cooldown = cooldown;
-        }
+        self.set_portal_cooldown(id, cooldown);
         crate::blocks::merge_after_teleport(
             &mut self.level,
             id,
@@ -569,6 +572,15 @@ impl ServerWorld {
             );
             let mount = rider.mount.or(vehicle_uuid);
             self.place_rider(global, frame, rider, at, Some(mount).flatten());
+        }
+    }
+
+    /// `setPortalCooldown` of an entity that keeps what it had left.
+    pub(super) fn set_portal_cooldown(&mut self, id: EntityId, cooldown: i32) {
+        if cooldown > 0
+            && let Some(kinds) = self.level.entities.kinds_of_mut(id)
+        {
+            kinds.portals.entry(id).or_default().cooldown = cooldown;
         }
     }
 
@@ -1023,7 +1035,9 @@ impl ServerWorld {
                     entry,
                     removed_here,
                 } => {
-                    if !self.send_entity(ctx, entity, kind, entry) && removed_here {
+                    self.send_entity(ctx, entity, kind, entry, removed_here);
+                    // Still here when it did not go, or waits to: it is gone all the same.
+                    if removed_here && self.level.entities.store.contains(entity) {
                         self.level.despawn(entity);
                     }
                 }
@@ -1071,14 +1085,6 @@ impl ServerWorld {
             }
         }
     }
-}
-
-/// Whether a player rides `id` or any of its passengers (`getIndirectPassengers`).
-fn carries_player(entities: &soulshale_game::entities::Entities, id: EntityId) -> bool {
-    entities
-        .passengers_of(id)
-        .iter()
-        .any(|&p| entities.player(p).is_some() || carries_player(entities, p))
 }
 
 /// The doubles of an NBT list (`0.0` for other tags), empty for anything else.

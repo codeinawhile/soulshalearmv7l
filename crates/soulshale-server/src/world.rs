@@ -206,7 +206,7 @@ pub struct ServerWorld {
     tickets_dirty: bool,
     /// The generator is not built: not used yet, or [`ServerWorld::release_memory`] ran.
     memory_released: bool,
-    /// Players (and vehicles carrying players) of this world about to leave it, waiting for
+    /// Players and entities with passengers or a lead of this world about to leave it, waiting for
     /// their destination's chunks ([`travel::step`]).
     departures: Vec<travel::Departure>,
     /// The chunks departures of other worlds (and of this one) need here.

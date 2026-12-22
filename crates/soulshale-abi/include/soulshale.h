@@ -13957,8 +13957,7 @@ struct SoulEntities {
      */
     SoulStatus (*data)(SoulContext *ctx, SoulUuid entity, SoulStr key, const SoulListSink_DataValue *out);
     /**
-     * Sets a persistent data value (at most `data_limits::MAX_VALUE` bytes and
-     * `data_limits::MAX_KEYS` keys).
+     * Sets a persistent data value (at most `data_limits::MAX_KEYS` keys).
      */
     SoulStatus (*set_data)(SoulContext *ctx, SoulUuid entity, SoulStr key, const SoulDataValue *value);
     /**

@@ -304,6 +304,8 @@ impl Waiting {
 #[derive(Debug, Default)]
 pub(crate) struct Tasks {
     next_id: AtomicU64,
+    /// Ticks the server was paused, on top of the game's tick ([`Tasks::now`]).
+    paused_ticks: AtomicU64,
     queues: CheckedRwLock<HashMap<Queue, Arc<CheckedMutex<Waiting>>>>,
     /// Tasks cancelled while they ran (they are not put back), with a count for the fast path.
     cancelled: CheckedMutex<std::collections::HashSet<u64>>,
@@ -438,6 +440,21 @@ impl Tasks {
             .push(due, task);
     }
 
+    /// What the due ticks of a queue count: the game's ticks, for the global and exclusive
+    /// owner also the ticks the server was paused.
+    fn now(&self, inner: &Inner, queue: Queue) -> u64 {
+        let tick = inner.tick.load(Ordering::Acquire);
+        match queue {
+            Queue::World(_) | Queue::Entity => tick,
+            _ => tick.saturating_add(self.paused_ticks.load(Ordering::Acquire)),
+        }
+    }
+
+    /// Counts a tick of a paused server ([`Self::now`]).
+    pub(crate) fn count_paused_tick(&self) {
+        self.paused_ticks.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Schedules a task; its id. On an error the caller keeps its user data.
     pub(crate) fn schedule(
         &self,
@@ -446,7 +463,7 @@ impl Tasks {
         request: &Request,
     ) -> Result<u64, Status> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let now = inner.tick.load(Ordering::Acquire);
+        let now = self.now(inner, request.queue);
         let task = Task {
             id,
             plugin: plugin.local,
@@ -646,7 +663,8 @@ impl Tasks {
     /// world lent before the first of those runs; then finds the worlds of the entity tasks
     /// that wait for theirs.
     pub(crate) fn run_global(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
-        for task in self.take_due(Queue::Global, tick) {
+        let turn = self.now(inner, Queue::Global);
+        for task in self.take_due(Queue::Global, turn) {
             if task.background {
                 // A delayed background task: now off to a background thread.
                 if let (Some(server), Some(host)) = (inner.server(), inner.self_arc()) {
@@ -658,11 +676,11 @@ impl Tasks {
                 continue;
             }
             let ran = run_with(inner, &task, task.run, None);
-            self.finish(inner, task, Queue::Global, tick, ran);
+            self.finish(inner, task, Queue::Global, turn, ran);
         }
         self.report_slow(false);
-        let due = self.take_due(Queue::Exclusive, tick);
-        self.run_exclusive(inner, due, Queue::Exclusive, tick, worlds);
+        let due = self.take_due(Queue::Exclusive, turn);
+        self.run_exclusive(inner, due, Queue::Exclusive, turn, worlds);
         self.find_entities(inner, tick, worlds);
     }
 
@@ -996,8 +1014,8 @@ fn run_background(inner: &Inner, task: Task) {
     IN_BACKGROUND.set(true);
     let ran = run_with(inner, &task, task.run, None);
     IN_BACKGROUND.set(false);
-    let tick = inner.tick.load(Ordering::Acquire);
-    inner.tasks.finish(inner, task, Queue::Global, tick, ran);
+    let turn = inner.tasks.now(inner, Queue::Global);
+    inner.tasks.finish(inner, task, Queue::Global, turn, ran);
 }
 
 /// The owner of a callback's context ([`abi::scheduler::Scheduler::current`]).

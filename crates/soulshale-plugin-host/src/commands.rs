@@ -325,6 +325,8 @@ impl Commands {
             }
             return Ok(());
         }
+        let own = || trees.iter().filter(|t| t.plugin == plugin.local).count();
+        crate::quota::tree(plugin, own)?;
         if trees.len() >= 0xffff {
             return Err(Error::new(status::ERROR, "too many command trees"));
         }

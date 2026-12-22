@@ -18,13 +18,19 @@ use crate::dimensions::Environment;
 const WAIT: Duration = Duration::from_secs(180);
 
 fn start(name: &str, toml: &str) -> (PathBuf, Server) {
+    let dir = new_dir(name);
+    (dir.clone(), start_in(&dir, toml))
+}
+
+/// An empty folder for the test `name`.
+fn new_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "soulshale-extra-worlds-{name}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    (dir.clone(), start_in(&dir, toml))
+    dir
 }
 
 /// Starts a server in the folder `dir`, keeping what is in it.
@@ -1123,6 +1129,9 @@ mod shoot_bow;
 
 #[path = "extra_worlds_tests/travel.rs"]
 mod travel;
+
+#[path = "extra_worlds_tests/refused_portals.rs"]
+mod refused_portals;
 
 #[path = "extra_worlds_tests/player_ping.rs"]
 mod player_ping;

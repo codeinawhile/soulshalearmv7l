@@ -163,7 +163,7 @@ pub fn block_entity_data_contains(stack: &ItemStack, key: &str) -> bool {
         return false;
     }
     let mut rest = reader.rest();
-    let mut budget = soulshale_nbt::Budget::stored_value(rest.len());
+    let mut budget = soulshale_nbt::Budget::input(rest.len());
     matches!(
         soulshale_nbt::read::read_network(&mut rest, &mut budget),
         Ok(Some(Tag::Compound(data))) if data.get(key).is_some()
@@ -189,7 +189,7 @@ pub fn apply_block_entity_data(
         return false;
     };
     let mut rest = reader.rest();
-    let mut budget = soulshale_nbt::Budget::stored_value(rest.len());
+    let mut budget = soulshale_nbt::Budget::input(rest.len());
     let Ok(Some(Tag::Compound(data))) = soulshale_nbt::read::read_network(&mut rest, &mut budget)
     else {
         return false;

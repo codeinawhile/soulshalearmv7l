@@ -611,7 +611,7 @@ pub fn load_orb(
         velocity,
         uuid,
         ExperienceOrbData {
-            value: int(tag, "Value").unwrap_or(1),
+            value: int(tag, "Value").unwrap_or(0),
             count: int(tag, "Count").unwrap_or(1).max(1),
             age: int(tag, "Age").unwrap_or(0),
             health: int(tag, "Health").unwrap_or(5),
@@ -635,7 +635,7 @@ pub fn load_orb(
 /// `ExperienceOrb.readAdditionalSaveData` into a live orb (`/data merge`, plugins): what
 /// [`save_orb`] writes; who it follows, its random and its movement state stay.
 pub fn apply_orb(o: &mut ExperienceOrbData, tag: &Compound) {
-    o.value = int(tag, "Value").unwrap_or(1);
+    o.value = int(tag, "Value").unwrap_or(0);
     o.count = int(tag, "Count").unwrap_or(1).max(1);
     o.age = int(tag, "Age").unwrap_or(0);
     o.health = int(tag, "Health").unwrap_or(5);

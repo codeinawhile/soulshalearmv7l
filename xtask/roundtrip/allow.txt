@@ -34,6 +34,17 @@ p0-p0x file only B data/minecraft/game_rules.dat
 p0-p0x file only B data/minecraft/weather.dat
 p0-p0x value data/minecraft/world_clocks.dat/data/*/total_ticks
 p0-p0x value level.dat/Data/Time
+# Values per world: the game time of our last save, by which we notice that another server wrote
+# since, and Paper's own file of each world, whose game time we keep current. Our spawn names its
+# dimension, as in level.dat; Paper leaves it out when it saves. Vanilla needs the world generation
+# settings Paper keeps with each world in the world folder too, so we copy them there.
+n0-n0x value level.dat/Data/soulshale/time
+p0-p0x value dimensions/*/data/paper/level_overrides.dat/data/game_time
+p0-p0x only B dimensions/*/data/paper/level_overrides.dat/data/spawn/dimension
+p0x-p0xp only A dimensions/*/data/paper/level_overrides.dat/data/spawn/dimension
+p0-p0x file only B data/minecraft/world_gen_settings.dat
+# The test sets a rule in the overworld only, which is that world's own on Paper.
+p0-p0x log WARN Other worlds have other game rules or another difficulty than the main world.*
 
 # --- World UUIDs -------------------------------------------------------------------------------
 # A world has its UUID where Paper keeps it; Vanilla ignores the file. Two servers that upgrade

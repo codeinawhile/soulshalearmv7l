@@ -1121,8 +1121,7 @@ interface! {
         /// Keys are `namespace:path`; without a namespace the plugin's id. Saved with the
         /// entity.
         fn data(ctx: Ctx, entity: Uuid, key: Str) -> Each<DataValue> [read(entity)];
-        /// Sets a persistent data value (at most [`data_limits::MAX_VALUE`] bytes and
-        /// [`data_limits::MAX_KEYS`] keys).
+        /// Sets a persistent data value (at most [`data_limits::MAX_KEYS`] keys).
         fn set_data(ctx: Ctx, entity: Uuid, key: Str, value: In<DataValue>) [write(entity)];
         /// Removes a persistent data value; OK when there is none.
         fn remove_data(ctx: Ctx, entity: Uuid, key: Str) [write(entity)];

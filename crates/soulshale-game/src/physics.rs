@@ -21,6 +21,8 @@ use crate::state::level::fluid_shapes::FluidShapes;
 
 use crate::state::level::border::WorldBorder;
 
+mod far;
+
 /// `Shapes.EPSILON`.
 const EPSILON: f64 = 1.0e-7;
 
@@ -925,6 +927,7 @@ pub fn collide_in_context(
 
 /// [`collide_in_context`] with the boxes of the entities the mover collides with
 /// (`getEntityCollisions`), in the movement and in the step up.
+/// A move of more than 32 blocks at once does not step up ([`far`]).
 #[allow(
     clippy::too_many_arguments,
     reason = "the Vanilla method's inputs, passed as plain values"
@@ -943,7 +946,16 @@ pub fn collide_with_entities(
 ) -> Vec3 {
     let lava_bottom = on_lava.then_some(aabb.min_y);
     let entity_bottom = entity.then_some(aabb.min_y);
-    let step = if movement.length_sqr() == 0.0 {
+    let length = movement.length_sqr();
+    if length > far::WHOLE_BOX_SQR {
+        let context = far::Context {
+            lava_bottom,
+            snow,
+            entity_bottom,
+        };
+        return far::collide(blocks, aabb, movement, &context, solid, scratch);
+    }
+    let step = if length == 0.0 {
         movement
     } else {
         scratch.clear();

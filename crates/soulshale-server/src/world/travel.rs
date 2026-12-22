@@ -40,7 +40,9 @@ pub(crate) use placement::valid_destination;
 
 mod arrival;
 mod departure;
+mod refused;
 pub(crate) mod step;
+pub(crate) use refused::Returning;
 pub(crate) use step::{Departure, Departures, TravelArea};
 
 /// The overworld: where players respawn and where the End's exit portal leads.
@@ -171,6 +173,9 @@ enum Route {
 /// (`teleportCrossDimension` without passengers).
 pub(crate) struct EntityTraveller {
     _transit: Option<soulshale_storage::journal::Transit>,
+    /// The world it goes back to when it finds no landing; none when its landing is known, or
+    /// when it is gone in its world all the same ([`portal::TravelRequest::Portal`]).
+    home: Option<WorldId>,
     /// Its stored data (`restoreFrom`), without passengers.
     nbt: soulshale_nbt::Compound,
     /// Its box size when it left.

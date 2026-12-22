@@ -34,6 +34,10 @@ version shows its section.
   no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
   The new `handshake_host` has the address as the client sent it (plugin ABI `soulshale.events`
   1.46, `soulshale.players` 1.23).
+- When a player leaves with a menu open, plugins get the close event of that menu, before the quit
+  event, as on Paper. What the plugin changes in the player's inventory there is saved.
+- Plugins can read and write the persistent data of a player or an entity on their own threads. The
+  server refused every key there, so HuskSync could not save a player who had such data.
 - An entity a plugin teleports keeps the yaw it was given (180 stays 180 instead of -180), and an
   item frame keeps the sign of a stored item rotation, like in Vanilla.
 - Plugins can offer a player resource packs while it connects: the client loads them before the
@@ -101,8 +105,27 @@ version shows its section.
 - A listener reaches every world also when a plugin's own call into another world caused its event,
   such as an entity removed there or a chunk loaded. Its calls into the remaining worlds failed
   until now, also after a `/kill` that hit entities of another world and during a save.
+- Plugins write large items back as they read them: the server takes item, entity and block entity
+  data and persistent values of any length.
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
+- WebAssembly plugins ask for approval for everything that is not plainly part of the game: each
+  function of the plugin API now needs it until it was looked at and found harmless. New
+  capabilities: running commands as another sender (`commands.run`), permission nodes that are
+  not their own (`commands.permissions`), the command storage (`commands.storage`), messages to a
+  proxy (`network.proxy`), ban lists and the whitelist (`server.lists`), the player limit and
+  maintenance (`server.settings`), backups and pregeneration (`server.jobs`), being the economy,
+  groups or protection of other plugins (`services.provide`), removing chunks (`trim.manage`) and
+  players' addresses, cookies and saved data (`players.addresses`, `players.cookies`,
+  `players.offline`, `players.storage`). Installed plugins keep running and lose no data. Those
+  that use `run`, `grant`, `register_permission` or one of the others need your approval once: the
+  console names the plugin, the capability and the command, `/wasm grant <plugin> <capability>`.
+- What a WebAssembly plugin may use is limited in more places: waiting and time in the server
+  count towards its deadlines, tables count towards its memory, and the server keeps only so many
+  item stacks, tasks, commands and loaded chunks for it. It does not read secret settings.
+- The ids `native`, `lang`, `data`, `assets` and the device names of Windows (`con`, `nul`, ...)
+  are reserved for hosted plugins, and a plugin folder with two different libraries for the same
+  platform is refused with a message that names both.
 
 ### Bedrock
 
@@ -113,10 +136,20 @@ version shows its section.
 
 ### Fixes
 
+- Plugins see the connection of a player close right after its quit, before another player logs in or
+  quits (`PLAYER_CONNECTION_CLOSE`, Paper's `PlayerConnectionCloseEvent`). It came at the end of the
+  tick.
+- Delayed and repeating tasks of plugins go on while an empty server is paused
+  (`pause-when-empty-seconds`), like on Paper: a plugin's backup, restart or save timer no longer
+  stands still until a player joins. Tasks on a world or an entity still wait for it.
+- An experience orb summoned without a `Value` gives no experience, like in Vanilla (it gave 1).
 - On servers with Java plugins a player takes no damage after a change of world until its client has
   loaded the new world, at most 60 ticks, like on Paper. Before, the protection ended with the
   teleport, so a player a plugin sent into another world could be hurt while still loading. Without
   Java plugins it stays as in Vanilla.
+- Animals, minecarts, boats and items that enter a Nether portal stay in their world when no portal
+  can be built on the other side, for example because a protection plugin forbids it. They keep
+  their contents, passengers and leads. Until now they disappeared.
 - Plugins that read players of several worlds from their own threads, such as TAB, no longer get
   such a read refused now and then. The server took a world that a plugin thread was done with for
   one that thread still held up, and logged "a call … was refused (reason=cycle…)".
@@ -141,6 +174,8 @@ version shows its section.
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
 - Item names and lore whose hover texts show further items are read once, with one limit for the
   whole item, and packets count against the rate limits before they are read.
+- Players on a slow connection are no longer set back when they get into a boat, a minecart or onto
+  a mount: like in Vanilla, the vehicle places them.
 - An item's `max_stack_size` is always 1 to 99 as in Vanilla, also inside containers and bundles.
   Items saved with another value get the nearest one when they are loaded.
 - Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use soulshale_abi::events::event;
 use soulshale_base::Vec3;
-use soulshale_plugin_host::{GameEvent, Location, NewText};
+use soulshale_plugin_host::{GameEvent, GlobalWorlds, Location, NewText};
 use soulshale_protocol::text::Component;
 
 use super::player_events::{is_empty, new_component};
@@ -86,8 +86,12 @@ pub fn spawn_location(
 }
 
 /// Paper's `PlayerConnectionCloseEvent` (`PLAYER_CONNECTION_CLOSE`): a player who joined is
-/// gone from the player list.
-pub fn connection_close(global: &dyn PluginFrame, entry: &PlayerEntry) {
+/// gone from the player list. `worlds` are the worlds the caller has lent to the handlers.
+pub fn connection_close(
+    global: &dyn PluginFrame,
+    entry: &PlayerEntry,
+    worlds: Option<&mut dyn GlobalWorlds>,
+) {
     let host = &global.plugin().plugins;
     if !host.wants(event::PLAYER_CONNECTION_CLOSE) {
         return;
@@ -100,7 +104,10 @@ pub fn connection_close(global: &dyn PluginFrame, entry: &PlayerEntry) {
         text: &entry.ip,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    match worlds {
+        Some(worlds) => host.menu_event(worlds, &mut ev),
+        None => host.game_event(None, &mut ev),
+    };
 }
 
 /// Bukkit's `ServerCommandEvent` and `RemoteServerCommandEvent` (`SERVER_COMMAND`): the

@@ -263,21 +263,22 @@ impl ItemStack {
     /// every component value must pass [`crate::components::validate`] with `registries`, all of
     /// them within the work of one stack ([`Work::client`]).
     pub fn decode_untrusted(r: &mut Reader<'_>, registries: &dyn Registries) -> Result<ItemStack> {
-        let limits = (MAX_COMPONENT_BYTES, MAX_PATCH_BYTES);
-        Self::decode_delimited(r, registries, limits, &Work::client())
+        // One limit for all values of the stack.
+        let work = Work::client();
+        Self::decode_delimited(r, registries, &work, MAX_COMPONENT_BYTES, MAX_PATCH_BYTES)
     }
 
-    /// The same codec from data of the server itself: no limit below the data's own size.
+    /// Decodes what [`Self::encode_untrusted`] wrote into saved data: values of any size.
     pub fn decode_stored(r: &mut Reader<'_>, registries: &dyn Registries) -> Result<ItemStack> {
-        Self::decode_delimited(r, registries, (usize::MAX, usize::MAX), &Work::stored())
+        Self::decode_delimited(r, registries, &Work::stored(), usize::MAX, usize::MAX)
     }
 
-    /// `work` is one limit for all values of the stack.
     fn decode_delimited(
         r: &mut Reader<'_>,
         registries: &dyn Registries,
-        (max_component, max_patch): (usize, usize),
         work: &Work,
+        max_component: usize,
+        max_patch: usize,
     ) -> Result<ItemStack> {
         let count = r.varint()?;
         if count <= 0 {

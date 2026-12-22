@@ -51,10 +51,10 @@ impl Budget {
 
     /// The budget of a record the server wrote itself (a chunk, entities or player record of
     /// `len` uncompressed bytes): room for a value of the maximum depth inside the record's own
-    /// nesting, and a quota no record of that length can exceed, at least the file quota. Every charged element takes at least one input byte and is
-    /// charged at most [`RECORD_CHARGE_PER_BYTE`] per byte, so whatever the server writes it
-    /// reads back, while allocations stay proportional to the input. Vanilla reads these
-    /// records without a quota.
+    /// nesting, and a quota no record of that length can exceed, at least the file quota. Every
+    /// charged element takes at least one input byte and is charged at most
+    /// [`RECORD_CHARGE_PER_BYTE`] per byte, so whatever the server writes it reads back, while
+    /// allocations stay proportional to the input. Vanilla reads these records without a quota.
     pub fn record(len: usize) -> Self {
         let scaled = u64::try_from(len)
             .unwrap_or(u64::MAX)
@@ -65,13 +65,10 @@ impl Budget {
         )
     }
 
-    /// The budget of one value inside such a record (`len` bytes, or up to them): the same
-    /// quota, with the depth limit of a value.
-    pub fn stored_value(len: usize) -> Self {
-        Self {
-            max_depth: MAX_DEPTH,
-            ..Self::record(len)
-        }
+    /// The budget of `len` bytes that never came from a client (a plugin's data, a value the
+    /// server holds): Vanilla's depth limit and a quota no input of that length can exceed.
+    pub fn input(len: usize) -> Self {
+        Self::new(Self::record(len).quota, MAX_DEPTH)
     }
 
     /// Estimated bytes charged so far.

@@ -371,6 +371,7 @@ pub(crate) fn plugin_named(
         writes: AtomicU64::new(0),
         gate: super::Counts::default(),
         keeps_awake: AtomicBool::new(false),
+        new_keys: std::sync::atomic::AtomicU32::new(0),
     });
     inner
         .plugins
@@ -480,6 +481,23 @@ fn a_call_a_step_cannot_make_runs_once_more_on_the_whole_world() {
     let answer = on_owner(&mut ctx, &other, port_write).map_err(|e| e.code);
     assert_eq!(answer, Err(status::NOT_FOUND));
     assert_eq!(*server.asked.lock().expect("asked"), [(2, false)]);
+}
+
+/// A call through a thread's context has its plugin as the caller, as a callback's has: the
+/// persistent data of a player read by key on a plugin's own thread was refused without it.
+#[test]
+fn a_call_from_another_thread_knows_its_plugin() {
+    let (_host, plugin, _server) = host();
+    let key = || api::persistent::key("points").map_err(|e| e.code);
+    let mut read = None;
+    let raw = crate::context::thread_ctx(&plugin);
+    let done = api::with_context(raw, |_| {
+        read = Some(key());
+        Ok(())
+    });
+    assert!(done.is_ok());
+    assert_eq!(read, Some(Ok(format!("{}:points", plugin.id()))));
+    assert_eq!(key(), Err(status::WRONG_PHASE), "only during the call");
 }
 
 /// A callback's read that waits long for another world's owner is counted (made as a critical

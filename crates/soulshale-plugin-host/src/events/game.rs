@@ -78,7 +78,8 @@ impl PluginHost {
         self.dispatch_game(bus::Scope::Local(world), event)
     }
 
-    /// Dispatch a shared menu action while the global owner holds the worlds.
+    /// [`Self::game_event`] while the global owner holds the worlds (shared menu actions, closed
+    /// connections).
     pub fn menu_event(
         &self,
         worlds: &mut dyn crate::GlobalWorlds,
