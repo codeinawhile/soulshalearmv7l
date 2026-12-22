@@ -49,6 +49,7 @@ pub use crate::random_sequences::RandomSequences;
 
 mod block_changes;
 mod block_level;
+mod travelled;
 
 /// The loot random sequences the levels of a server share.
 pub type SharedRandomSequences = Arc<std::sync::Mutex<RandomSequences>>;

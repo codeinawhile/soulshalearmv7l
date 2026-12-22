@@ -567,6 +567,10 @@ impl PlayLevel for WorldLevel<'_> {
         soulshale_game::mob::use_end_crystal(self.level, uuid, on, placing)
     }
 
+    fn act_as(&mut self, id: EntityId) {
+        self.actor = self.level.entities.store.get(id).map(|e| (id, e.aabb()));
+    }
+
     fn actor_moved(&mut self, pos: Vec3) {
         // `makeBoundingBox` at the new position with the player's dimensions (the pose changes
         // in the tick, not with a packet).

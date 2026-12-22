@@ -128,13 +128,15 @@ impl ServerWorld {
 
     /// Synchronous command travel between worlds already lent to a plugin task. Finish all
     /// fallible preparation before removing the player from its world. While one of the two
-    /// worlds fires events, the other waits held, so their plugin calls reach it (H).
+    /// worlds fires events, the other waits held, so their plugin calls reach it (H). A
+    /// handler that moves the destination drops `relatives`.
     pub(crate) fn move_player_now(
         &mut self,
         global: &Global,
         uuid: u128,
         target: &mut Self,
         to: &soulshale_abi::Location,
+        mut relatives: i32,
     ) -> Result<(), soulshale_abi::Status> {
         use soulshale_abi::status;
         use soulshale_game::hooks::{EventKind, HookWorld, Place};
@@ -153,10 +155,11 @@ impl ServerWorld {
         if !placement::valid_destination(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
             return Err(status::INVALID_ARGUMENT);
         }
-        let mut place = Place {
+        let wanted = Place {
             world: Some(to.world.index),
             ..Place::looking(pos, to.yaw, to.pitch)
         };
+        let mut place = wanted;
         if let Some(hooks) = self.level.hooks_for(EventKind::PlayerTeleport) {
             place = crate::plugins::holding(global, target, || {
                 player::teleport_event(
@@ -172,23 +175,16 @@ impl ServerWorld {
         if place.world != Some(to.world.index) || !placement::valid_destination(place.vec()) {
             return Err(status::DENIED);
         }
+        if place != wanted {
+            relatives = 0;
+        }
         let route = Route::Command {
             pos: place.vec(),
             y_rot: soulshale_base::math::wrap_degrees_f(place.yaw),
             x_rot: soulshale_base::math::wrap_degrees_f(place.pitch),
-            keep_rotation: false,
+            relatives: relatives & super::KEEP_MOTION,
         };
-        let (center, radius) = super::arrival_area(&route).ok_or(status::ERROR)?;
-        crate::plugins::holding(global, self, || {
-            for x in center.x - radius..=center.x + radius {
-                for z in center.z - radius..=center.z + radius {
-                    target.level.load_chunk(ChunkPos::new(x, z));
-                }
-            }
-        });
-        if !target.area_loaded(center, radius) {
-            return Err(status::NOT_LOADED);
-        }
+        self.load_destination(global, target, &route)?;
         let departure = self.departure(id, target.id, route).drop_motion();
         let pair = super::step::Pair::Two {
             source: self,
@@ -198,6 +194,29 @@ impl ServerWorld {
             return Err(status::NOT_LOADED);
         }
         Ok(())
+    }
+
+    /// Loads the chunks `route` needs in the lent world `target`.
+    pub(super) fn load_destination(
+        &mut self,
+        global: &Global,
+        target: &mut Self,
+        route: &Route,
+    ) -> Result<(), soulshale_abi::Status> {
+        use soulshale_abi::status;
+        let (center, radius) = super::arrival_area(route).ok_or(status::ERROR)?;
+        crate::plugins::holding(global, self, || {
+            for x in center.x - radius..=center.x + radius {
+                for z in center.z - radius..=center.z + radius {
+                    target.level.load_chunk(ChunkPos::new(x, z));
+                }
+            }
+        });
+        if target.area_loaded(center, radius) {
+            Ok(())
+        } else {
+            Err(status::NOT_LOADED)
+        }
     }
 
     pub(super) fn place_arrivals(
@@ -888,16 +907,20 @@ impl ServerWorld {
                 pos,
                 y_rot,
                 x_rot,
-                keep_rotation,
+                relatives,
             } => Some(Landing {
                 pos,
-                y_rot: if keep_rotation { 0.0 } else { y_rot },
-                x_rot: if keep_rotation { 0.0 } else { x_rot },
-                relatives: if keep_rotation {
-                    relative::Y_ROT | relative::X_ROT
+                y_rot: if relatives & relative::Y_ROT != 0 {
+                    0.0
                 } else {
-                    0
+                    y_rot
                 },
+                x_rot: if relatives & relative::X_ROT != 0 {
+                    0.0
+                } else {
+                    x_rot
+                },
+                relatives,
                 sound: false,
                 ticket: None,
                 missing: false,

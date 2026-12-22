@@ -273,8 +273,17 @@ struct World {
     /// Java `reduced_debug_info` (no coordinates) and no death screen (`doImmediateRespawn`).
     reduced_debug: bool,
     immediate_respawn: bool,
+    rain_level: f32,
+    thunder_level: f32,
     /// The charge of a mount jump.
     ride_jump: vehicle::RideJump,
+}
+
+impl World {
+    /// `Level.isThundering`.
+    fn thunders(&self) -> bool {
+        self.rain_level * self.thunder_level > 0.9
+    }
 }
 
 /// The layout of a Java dimension (`dim_type`: its dimension type name).
@@ -440,6 +449,8 @@ pub(crate) struct Session {
     gestures: Vec<(Instant, i32)>,
     /// The burning fuses of sulfur cubes.
     fuses: Vec<play::fuse::Fuse>,
+    /// Dancing parrots and their jukeboxes.
+    dancers: Vec<(i32, [i32; 3])>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
     /// swing is no punch (the Java server swings for those itself).
     interacted: bool,
@@ -567,6 +578,7 @@ impl Session {
             spawning: None,
             gestures: Vec::new(),
             fuses: Vec::new(),
+            dancers: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
@@ -795,6 +807,7 @@ impl Session {
         self.expire_spawn();
         self.expire_gestures(now);
         self.tick_fuses(now);
+        self.expire_dances();
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;
@@ -970,6 +983,8 @@ impl Session {
             max_health: 20.0,
             reduced_debug: l.reduced_debug_info,
             immediate_respawn: !l.show_death_screen,
+            rain_level: 0.0,
+            thunder_level: 0.0,
             ride_jump: vehicle::RideJump::default(),
         });
     }

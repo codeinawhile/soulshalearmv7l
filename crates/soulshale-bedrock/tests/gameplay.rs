@@ -696,6 +696,59 @@ fn an_armadillo_rolls_up() {
     thread.join().unwrap();
 }
 
+/// A camel sits down and stands up, also for a player who joins while it sits.
+#[test]
+fn a_camel_sits() {
+    let dir = test_dir("camel", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let sits = |body: &[u8]| {
+        let at = body.windows(3).position(|w| w == [0, 7, 7])?;
+        Some((varint(&body[at + 3..]) >> 1) & (1 << 24) != 0)
+    };
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000011", "Watcher").await;
+        let pose = |tick: i32| {
+            handle.console(format!(
+                "data merge entity @e[type=minecraft:camel,limit=1] {{LastPoseTick:{tick}L}}"
+            ));
+        };
+        handle.console("execute at .Watcher run summon minecraft:camel ~3 ~ ~ {NoAI:1b}".into());
+        let (_, camel) = added(&mut c, "minecraft:camel").await;
+        pose(-1);
+        watch(&mut c, "sits", &["mob.camel.sit"], |body| {
+            (varint(body) == camel && sits(body)?).then_some(())
+        })
+        .await;
+        let mut late = join(bedrock_addr, "2535400000000012", "Late").await;
+        let mob = "minecraft:camel";
+        let (camel, seen) = watch_for(&mut late, "seen late", id::ADD_ACTOR, &[], |body| {
+            let name = body.windows(mob.len()).position(|w| w == mob.as_bytes())?;
+            let unique = body.iter().position(|b| b & 0x80 == 0)? + 1;
+            Some((varint(&body[unique..]), sits(&body[name + mob.len()..])))
+        })
+        .await;
+        assert_eq!(seen, Some(true), "seen late");
+        pose(1);
+        watch(&mut late, "stands up", &["mob.camel.stand"], |body| {
+            (varint(body) == camel && !sits(body)?).then_some(())
+        })
+        .await;
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
 /// The size, `VARIANT` and baby flag in the entity data of a packet.
 fn look(body: &[u8]) -> (Option<f32>, Option<u64>, bool) {
     // The key, then the type twice.

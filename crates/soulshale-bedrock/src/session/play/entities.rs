@@ -1,6 +1,6 @@
 //! Spawning, removing and the entity data of Java entities.
 
-use super::super::{EYE, Entity, Kind, Session, f3, uid};
+use super::super::{EYE, Entity, Kind, Session, World, f3, uid};
 use super::{
     actor_flags, base_flags, bedrock_block, java_type_name, painting_center, painting_size,
 };
@@ -12,6 +12,18 @@ use soulshale_protocol::packets::play::serverbound::Hand;
 
 /// The Bedrock owner of a pet whose owner is not the own player: above every runtime id.
 const ABSENT_OWNER: i64 = 1 << 40;
+
+/// Whether the new entity data changes the look of a mob, and the actor event of a gesture that
+/// starts. Counters of the Java data change every tick without a change of the look.
+fn look_change(old: &Entity, new: &Entity, java_name: &str) -> (bool, Option<u8>) {
+    if new.look == old.look && new.baby == old.baby {
+        return (false, None);
+    }
+    let [before, after] = [old, new].map(|e| super::look_of(e, java_name));
+    let event = |l: Option<crate::looks::Look>| l.and_then(|l| l.event);
+    let starts = event(after).filter(|_| event(after) != event(before));
+    (before != after, starts)
+}
 
 impl Session {
     /// The player part of [`Self::add_entity`]: `entity` (a player named `name`) is stored and
@@ -222,6 +234,7 @@ impl Session {
         let Some((e, _)) = self.spawning.take() else {
             return;
         };
+        let thunder = i32::from(self.world.as_ref().is_some_and(World::thunders));
         let Some(w) = self
             .world
             .as_mut()
@@ -230,6 +243,9 @@ impl Session {
             return;
         };
         let java_name = entity::shown_type(java_type_name(w.java_type), self.version);
+        if let Some(mob) = crate::looks::of(java_name) {
+            mob.read(&mut w.look, crate::looks::THUNDER, thunder);
+        }
         if let Some(d) = data.filter(|d| d.entity_id == e.entity_id) {
             let data = entity::read_data(&d.items.0, java_name);
             w.flags = data.flags.unwrap_or(w.flags);
@@ -265,11 +281,53 @@ impl Session {
     fn look_data(&self, m: bp::Metadata, java: i32, e: &Entity) -> bp::Metadata {
         let name = entity::shown_type(java_type_name(e.java_type), self.version);
         match super::look_of(e, name) {
-            Some(l) => l.write(m, self.scale_attribute(java), |state| {
-                bedrock_block(self.version.palette.blocks(), state)
-            }),
+            Some(l) => l.write(
+                m,
+                self.scale_attribute(java),
+                |state| bedrock_block(self.version.palette.blocks(), state),
+                |target| self.actor(target.unwrap_or(java)),
+            ),
             None => m,
         }
+    }
+
+    /// Records what the look of a mob follows from besides its entity data (the indices from
+    /// [`crate::looks::MAIN_HAND`] on) and shows the change.
+    pub(super) fn change_look(&mut self, java: i32, values: &[(u8, i32)]) {
+        let version = self.version;
+        let Some(e) = self.world.as_mut().and_then(|w| w.entities.get_mut(&java)) else {
+            return;
+        };
+        let Some(mob) = crate::looks::of(entity::shown_type(java_type_name(e.java_type), version))
+        else {
+            return;
+        };
+        let before = mob.look(&e.look, e.baby);
+        for &(index, v) in values {
+            mob.read(&mut e.look, index, v);
+        }
+        if mob.look(&e.look, e.baby) == before {
+            return;
+        }
+        let e = e.clone();
+        let (fl, fl2, _) = self.data_flags(java, &e, None, [false; 3]);
+        let m = bp::Metadata::default()
+            .long(meta::FLAGS, fl)
+            .long(meta::FLAGS_TWO, fl2);
+        let m = self.look_data(m, java, &e);
+        let runtime = self.actor(java);
+        self.send(id::SET_ACTOR_DATA, &bp::set_actor_data(runtime, &m));
+    }
+
+    /// The mobs whose look follows from the value at `index`.
+    pub(super) fn mobs_reading(&self, index: u8) -> Vec<i32> {
+        let entities = self.world.iter().flat_map(|w| &w.entities);
+        entities
+            .filter(|(_, e)| {
+                crate::looks::of(java_type_name(e.java_type)).is_some_and(|m| m.reads(index))
+            })
+            .map(|(java, _)| *java)
+            .collect()
     }
 
     /// The scale of an entity: what Bedrock scales the mob with, times the `scale` attribute.
@@ -439,18 +497,6 @@ impl Session {
         if next.pose == entity::POSE_SWIMMING && next.flags & shared::SWIMMING == 0 {
             fl2 |= 1i64.wrapping_shl(meta::FLAG2_CRAWLING);
         }
-        let warden_flag = match next.pose {
-            entity::POSE_ROARING => Some(meta::FLAG2_ROARING),
-            entity::POSE_SNIFFING => Some(meta::FLAG2_SNIFFING),
-            entity::POSE_EMERGING => Some(meta::FLAG2_EMERGING),
-            entity::POSE_DIGGING => Some(meta::FLAG2_DIGGING),
-            _ => None,
-        };
-        if let Some(flag) = warden_flag
-            && java_type_name(next.java_type) == "minecraft:warden"
-        {
-            fl2 |= 1i64.wrapping_shl(flag);
-        }
         // A riptide spin attack of another player.
         if player && !own && next.using & 4 != 0 {
             fl |= 1i64.wrapping_shl(meta::FLAG_DAMAGE_NEARBY_MOBS);
@@ -476,6 +522,16 @@ impl Session {
             }
         }
         (fl, fl2, frozen)
+    }
+
+    /// An item frame is a block on Bedrock: a map in it changes the block's look.
+    fn frame_item(&mut self, e: &Entity, data: &entity::Data, java_name: &str) {
+        if let Some(item) = &data.frame_item {
+            let glow = java_name == "minecraft:glow_item_frame";
+            let map = item.item == soulshale_data::item::ids::FILLED_MAP.0;
+            let rid = self.version.palette.frame_block(glow, map, e.direction);
+            self.send(id::UPDATE_BLOCK, &bp::update_block(e.block, rid, 0));
+        }
     }
 
     pub(crate) fn java_entity_data(&mut self, d: &pcb::SetEntityData) {
@@ -515,12 +571,7 @@ impl Session {
             return;
         }
         if e.kind == Kind::Frame {
-            if let Some(item) = &data.frame_item {
-                let glow = java_name == "minecraft:glow_item_frame";
-                let map = item.item == soulshale_data::item::ids::FILLED_MAP.0;
-                let rid = self.version.palette.frame_block(glow, map, e.direction);
-                self.send(id::UPDATE_BLOCK, &bp::update_block(e.block, rid, 0));
-            }
+            self.frame_item(&e, &data, java_name);
             return;
         }
         if matches!(
@@ -567,7 +618,7 @@ impl Session {
             }
         }
         let bed_changed = next.bed != e.bed;
-        let look_changed = next.look != e.look || next.baby != e.baby;
+        let (look_changed, gesture) = look_change(&e, &next, java_name);
         let changed = next.flags != e.flags
             || next.name != e.name
             || look_changed
@@ -631,6 +682,9 @@ impl Session {
         let m = self.pet_data(m, &next, java_name);
         let m = other_data(m, &data, &next, player);
         self.send(id::SET_ACTOR_DATA, &bp::set_actor_data(runtime, &m));
+        if let Some(event) = gesture {
+            self.send(id::ACTOR_EVENT, &bp::actor_event(runtime, event, 0));
+        }
     }
 
     /// One attribute of the own player (maximum 1024).

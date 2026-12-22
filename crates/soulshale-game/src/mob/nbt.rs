@@ -136,8 +136,7 @@ pub fn load_special(
     super::boss::special::seed(&mut data, seed);
     let pos = vec3_of(tag, "Pos")?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
-    let rot = entity_nbt::rotation(tag.get("Rotation"))
-        .map_or_else(Rotation::default, |(y, x)| loaded_rotation(y, x));
+    let rot = entity_nbt::loaded_rotation(tag);
     // Generated entities (the pillars' crystals) have no UUID yet.
     let uuid = uuid_of(tag).unwrap_or_else(|| {
         let mut r = soulshale_base::random::LegacyRandom::new(seed);
@@ -394,7 +393,7 @@ pub fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
     let kind = Kind::of(type_of(tag)?)?;
     let pos = vec3_of(tag, "Pos")?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
-    let (y_rot, x_rot) = entity_nbt::rotation(tag.get("Rotation")).unwrap_or_default();
+    let rot = entity_nbt::loaded_rotation(tag);
     let uuid = uuid_of(tag).unwrap_or_else(|| {
         let mut r = soulshale_base::random::LegacyRandom::new(seed);
         crate::seeds::random_uuid(&mut r)
@@ -402,11 +401,11 @@ pub fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
     let mut m = MobData::new(kind, seed);
     read_mob(&mut m, tag);
     // `setYBodyRot(getYRot())`: an armor stand's override (`snapToYRot`) turns its body too.
-    m.y_body_rot = y_rot;
+    m.y_body_rot = rot.y_head_rot;
     Some(LoadedMob {
         pos,
         velocity,
-        rot: loaded_rotation(y_rot, x_rot),
+        rot,
         uuid,
         on_ground: tag.get_bool_or("OnGround", false),
         data: m,
@@ -645,22 +644,12 @@ pub fn apply_orb(o: &mut ExperienceOrbData, tag: &Compound) {
 
 pub use crate::state::mob::entity_nbt::LoadedEntity;
 
-/// `Entity.load`: the head takes the stored yaw, then `setRot` keeps yaw and pitch `% 360`.
-fn loaded_rotation(y_rot: f32, x_rot: f32) -> Rotation {
-    Rotation {
-        y_rot: y_rot % 360.0,
-        x_rot: x_rot % 360.0,
-        y_head_rot: y_rot,
-    }
-}
-
 fn load_entity(tag: &Compound) -> Option<LoadedEntity> {
     let pos = vec3_of(tag, "Pos")?;
-    let (y_rot, x_rot) = entity_nbt::rotation(tag.get("Rotation")).unwrap_or_default();
     Some(LoadedEntity {
         pos,
         velocity: entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO),
-        rot: loaded_rotation(y_rot, x_rot),
+        rot: entity_nbt::loaded_rotation(tag),
         uuid: uuid_of(tag)?,
         on_ground: tag.get_bool_or("OnGround", false),
     })

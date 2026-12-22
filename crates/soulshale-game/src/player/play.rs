@@ -257,6 +257,7 @@ impl<'a> PlayContext<'a> {
                         survival,
                         game_mode: self.actor.game_mode,
                         selected: self.inventory.selected,
+                        on_ground: Some(self.actor.on_ground),
                         connection,
                         stats: self
                             .stats

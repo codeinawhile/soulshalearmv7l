@@ -475,20 +475,6 @@ impl Level {
         self.entities.store.last_with_uuid(uuid)
     }
 
-    /// `teleportCrossDimension` into this level of an entity saved in another one, without its
-    /// passengers: `EntityType.create` (a new entity: its random takes the next entity seed)
-    /// and `restoreFrom` the stored data. Returns the new entity.
-    pub fn load_travelled_entity(&mut self, nbt: Compound) -> Option<EntityId> {
-        let uuid = nbt.get_uuid("UUID")?;
-        self.next_entity_seed = Some(crate::seeds::new_entity_seed(&self.seeds));
-        let loaded = self.load_entity(nbt);
-        self.next_entity_seed = None;
-        if !loaded {
-            return None;
-        }
-        self.entities.store.last_with_uuid(uuid)
-    }
-
     /// Writes the live entities of a chunk and its parked ones back into the chunk's stored
     /// entities (`storeChunkSections`).
     pub(super) fn write_entities(&mut self, chunk: ChunkPos) {
@@ -1267,6 +1253,7 @@ fn create_entity_in(
     if let Some((pos, velocity, uuid, orb)) = Game::load_orb(seeds, &nbt) {
         let mut new = NewEntity::new(ids::EXPERIENCE_ORB, network_ids.next(), uuid, pos);
         new.velocity = velocity;
+        new.rot = crate::entity_nbt::loaded_rotation(&nbt);
         return Some(Some(ents.spawn_experience_orb(new, orb)));
     }
     if let Some((e, data)) = Game::load_arrow(seeds, &nbt, next) {

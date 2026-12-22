@@ -318,8 +318,8 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
             None
         }
         fn known_recipes(&self, _: &mut dyn FnMut(&str)) {}
-        fn break_block(&mut self, _: soulshale_base::BlockPos) -> bool {
-            false
+        fn break_block(&mut self, _: u128, _: soulshale_base::BlockPos) -> Option<bool> {
+            None
         }
     }
 

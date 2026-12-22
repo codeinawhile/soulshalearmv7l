@@ -46,6 +46,9 @@ version shows its section.
 
 ### Fixes
 
+- Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
+  mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
+  with "not loaded or not found", for the mining player and for everyone else.
 - Players on older Minecraft versions see how custom items look: item models and tooltip
   styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
   textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
@@ -85,6 +88,12 @@ version shows its section.
   now really show.
 - Bedrock: a lit sulfur cube with TNT flashes and swells before it explodes, as Java players
   see it.
+- Bedrock: mobs show their gestures. Camels sit down and dash, pandas sit, lie, roll, sneeze and
+  eat, frogs croak, leap and catch with their tongue, sniffers sniff, search and dig, foxes stalk
+  and get stuck in the snow, polar bears rear up, horses graze, turtles dig their nest, and
+  parrots dance to a jukebox. Skeletons, pillagers and piglins raise their weapons, piglins admire
+  gold, guardians aim their beam, breezes inhale and shoot, ravagers bite, the wither's heads
+  look at their targets, and the ender dragon sits and has its death animation.
 - Bedrock: holding the button is one use, as for Java players: a crossbow loads once and fires
   with the next click instead of while it loads, a plugin's menu no longer opens again and again,
   and a shield or an ender eye used with a click no longer stays in use.
@@ -137,6 +146,10 @@ version shows its section.
   drink, and `EntityTeleportEvent` when a chorus fruit, a death protection item or a cat's
   morning gift teleports a mob; cancelled, it stays. Suspicious stew and ominous bottles name
   the cause `UNKNOWN`, as on Paper.
+- An entity a plugin teleports stops, as on Paper, unless the plugin asks to keep its velocity.
+  Vehicles take their passengers along, and entities other than players also reach other worlds.
+- An entity that changes worlds through a portal, `/tp` or a plugin no longer counts as a new
+  spawn. A plugin that blocks spawns there made the entity disappear.
 
 ## 0.1.0-beta.35
 

@@ -149,6 +149,12 @@ macro_rules! seen {
             $crate::api::write_behind::Seen::Location(*$to),
         )])
     };
+    ($args:ident, EntitiesWrite teleport_with ($entity:ident, $to:ident, $flags:ident)) => {
+        Ok::<_, $crate::api::Error>(vec![(
+            $crate::api::write_behind::Aspect::Location($entity.to_u128()),
+            $crate::api::write_behind::Seen::Location(*$to),
+        )])
+    };
     ($args:ident, EntitiesWrite set_velocity ($entity:ident, $v:ident)) => {
         Ok::<_, $crate::api::Error>(vec![(
             $crate::api::write_behind::Aspect::Velocity($entity.to_u128()),

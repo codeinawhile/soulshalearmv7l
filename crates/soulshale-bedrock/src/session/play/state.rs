@@ -219,6 +219,7 @@ impl Session {
                 );
             }
             7 => {
+                self.storm_level(|w| w.rain_level = e.param);
                 let (event, data) = if e.param > 0.0 {
                     (level_event::START_RAIN, level(e.param))
                 } else {
@@ -227,6 +228,7 @@ impl Session {
                 self.send(id::LEVEL_EVENT, &bp::level_event(event, pos, data));
             }
             8 => {
+                self.storm_level(|w| w.thunder_level = e.param);
                 let (event, data) = if e.param > 0.0 {
                     (level_event::START_THUNDER, level(e.param))
                 } else {
@@ -366,6 +368,8 @@ impl Session {
             .collect();
         w.entities.clear();
         w.skins.retain(|u, _| w.listed.contains(u));
+        w.rain_level = 0.0;
+        w.thunder_level = 0.0;
         w.lecterns.clear();
         w.passengers.clear();
         w.vehicle = None;

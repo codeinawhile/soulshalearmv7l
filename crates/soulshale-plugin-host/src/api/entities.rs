@@ -24,6 +24,18 @@ soulshale_abi::soulshale_entities!(crate::api::generate::host_interface {
 use super::write_behind;
 
 impl EntitiesHost for crate::api::HostCall<'_> {
+    fn move_now(
+        &self,
+        ctx: &mut crate::context::CallCtx<'_, '_>,
+        entity: Uuid,
+        to: &Location,
+        flags: u32,
+    ) -> crate::api::Result<()> {
+        super::players::transfer_worlds(ctx)?
+            .move_entity_now(entity.to_u128(), to, flags)
+            .map_err(crate::api::Error::from)
+    }
+
     fn watch_removal(&self, entity: Uuid, watch: bool) -> crate::api::Result<()> {
         if self
             .inner
