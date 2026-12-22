@@ -972,6 +972,8 @@ fn summon_with_data(
         ]),
     );
     full.insert("UUID", Tag::uuid(uuid));
+    // [`summon_for`] makes the passengers.
+    full.remove("Passengers");
     // A projectile's or decoration's own random starts from the seed its constructor took.
     let seed = fresh_seed.filter(|_| {
         soulshale_game::mob::is_arrow_kind(kind)

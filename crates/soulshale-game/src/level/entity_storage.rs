@@ -24,7 +24,7 @@
 
 use crate::actions::{
     DecorationActions, EffectActions, Game, ItemEntityActions, MinecartActions, MobActions,
-    MobMissile, MobNbt, MobProjectile, RaidActions, Spawn, VehicleActions,
+    MobKinds, MobMissile, MobNbt, MobProjectile, RaidActions, Spawn, VehicleActions,
 };
 
 use std::sync::Arc;
@@ -420,14 +420,95 @@ impl Level {
         r
     }
 
-    /// [`Self::load_entity`] of an entity new to the world (placed with a structure): the
-    /// plugins' spawn event fires for it and its passengers with `reason`
-    /// (`crate::hooks::codes::spawn_reason`); the ones a plugin cancels are not added.
-    pub fn load_new_entity(&mut self, nbt: Compound, reason: u32) -> bool {
+    /// Adds an entity placed with a structure or feature (`StructureTemplate.placeEntities`:
+    /// `EntityType.create`, `snapTo`, `finalizeSpawn` of a mob with `finalize`, then
+    /// `addFreshEntityWithPassengers`). Its data has no `UUID`: it gets a new one. Nothing is
+    /// added in a chunk that is not loaded.
+    pub fn place_entity(&mut self, nbt: Compound, finalize: bool) {
+        let Some(pos) = crate::entity_nbt::vec3(nbt.get("Pos")) else {
+            return;
+        };
+        let block = BlockPos::containing(pos.x, pos.y, pos.z);
+        if self.chunks.chunk(block.chunk()).is_none() {
+            return;
+        }
+        let turned = crate::entity_nbt::rotation(nbt.get("Rotation"));
+        let mut loaded = Vec::new();
+        let Some(Some(id)) = self.load_with_passengers(nbt, &mut loaded, false, true) else {
+            return;
+        };
+        // `snapTo` keeps the yaw as it was turned; the load took it modulo 360 and a hanging
+        // entity's from its side.
+        if let Some((y_rot, x_rot)) = turned {
+            if let Some(mut e) = self.entities.store.get_mut(id) {
+                e.set_rot(Rotation {
+                    y_rot,
+                    x_rot,
+                    y_head_rot: y_rot,
+                });
+            }
+            if let Some(m) = self.entities.mob_mut(id) {
+                m.y_body_rot = y_rot;
+            }
+        }
+        let extra = if finalize {
+            self.finalize_placed(id, pos)
+        } else {
+            Vec::new()
+        };
+        let reason = crate::spawn_data::SpawnReason::Structure;
+        self.added_new(loaded, reason.code());
+        if !extra.is_empty() && self.entities.store.contains(id) {
+            let y_rot = turned.map_or(0.0, |(y_rot, _)| y_rot);
+            Game::add_extra_mobs(self, id, pos, y_rot, extra, reason);
+        }
+    }
+
+    /// `Mob.finalizeSpawn` for `STRUCTURE` of a mob loaded but not added yet; returns the mobs
+    /// that spawn with it.
+    fn finalize_placed(&mut self, id: EntityId, pos: Vec3) -> Vec<crate::spawn_data::ExtraMob> {
+        // Armor stands and mannequins are no `Mob`.
+        let Some(mut mob) = self
+            .entities
+            .mob(id)
+            .filter(|m| m.kind.family() != crate::mob_kind::Family::Decor)
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        let env = self.spawner_env.env;
+        let difficulty = self.spawner_env.difficulty;
+        let block = BlockPos::containing(pos.x, pos.y, pos.z);
+        let reason = crate::spawn_data::SpawnReason::Structure;
+        let extra = Game::with_level_random(self, |level, random| {
+            Game::mob_finalize(
+                level, None, &env, &mut mob, block, difficulty, 0, reason, random,
+            )
+        });
+        let dims = Game::mob_dimensions(&mob);
+        if let Some(m) = self.entities.mob_mut(id) {
+            *m = mob;
+        }
+        if let Some(mut e) = self.entities.store.get_mut(id) {
+            e.set_dims(dims);
+        }
+        extra
+    }
+
+    /// [`Self::load_entity`] of an entity new to the world: the plugins' spawn event fires for
+    /// it and its passengers with `reason` (`crate::hooks::codes::spawn_reason`); the ones a
+    /// plugin cancels are not added.
+    fn load_new_entity(&mut self, nbt: Compound, reason: u32) -> bool {
         let mut loaded = Vec::new();
         let ok = self
             .load_with_passengers(nbt, &mut loaded, false, true)
             .is_some();
+        self.added_new(loaded, reason);
+        ok
+    }
+
+    /// `addFreshEntity` of loaded entities, with their spawn events.
+    fn added_new(&mut self, loaded: Vec<EntityId>, reason: u32) {
         if self
             .entities
             .hooks_for(crate::hooks::EventKind::EntitySpawn)
@@ -447,7 +528,6 @@ impl Level {
                 self.entities.added_fresh(id, reason);
             }
         }
-        ok
     }
 
     /// [`Self::load_entity`] of an entity whose constructor already took `seed` from the
@@ -588,7 +668,15 @@ impl Level {
             Some(Tag::List(list)) => list.0,
             _ => Vec::new(),
         };
-        let next = self.next_entity_seed.take();
+        let mut next = self.next_entity_seed.take();
+        // The constructor's UUID stays when the data has none. Every kind needs one, and one
+        // of its own: the seed below is the same for all entities without one in a tick.
+        if nbt.get_uuid("UUID").is_none() {
+            if fresh {
+                next = next.or_else(|| Some(crate::seeds::new_entity_seed(&self.seeds)));
+            }
+            nbt.insert("UUID", Tag::uuid(crate::seeds::new_uuid(&self.seeds)));
+        }
         let seed = next.unwrap_or_else(|| {
             nbt.get_uuid("UUID").map_or(0, |uuid| uuid as i64) ^ self.game_time()
         });
@@ -683,7 +771,7 @@ impl Level {
 
     /// `Entity.saveWithoutId` with `Tags` and `Passengers`: the entity and the entities riding
     /// it; players and kinds that are not saved are left out.
-    pub(super) fn save_with_passengers(&self, id: EntityId) -> Option<Compound> {
+    pub(crate) fn save_with_passengers(&self, id: EntityId) -> Option<Compound> {
         // A plugin's NPC is never saved: the plugin spawns it again; nor is an entity a plugin
         // made not persistent (`Entity.setPersistent(false)`).
         if self.entities.npc(id).is_some() || !self.entities.saved(id) {

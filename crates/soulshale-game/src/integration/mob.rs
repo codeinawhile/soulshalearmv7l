@@ -827,6 +827,17 @@ impl Spawn for Game {
         crate::mob::spawn::add_mob_with(level, mob, pos, y_rot, extra, reason)
     }
     #[inline(always)]
+    fn add_extra_mobs(
+        level: &mut Level,
+        id: EntityId,
+        pos: Vec3,
+        y_rot: f32,
+        extra: Vec<ExtraMob>,
+        reason: SpawnReason,
+    ) {
+        crate::mob::spawn::add_extra(level, id, pos, y_rot, extra, reason.code());
+    }
+    #[inline(always)]
     fn mob_finalize(
         level: &Level,
         table: Option<&SpawnTable>,

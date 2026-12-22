@@ -6,6 +6,7 @@ use super::super::nearby::NearbyPlayers;
 use super::super::{Environment, MobData};
 use super::SpawnTable;
 use crate::rules::Difficulty;
+use crate::spawn_data::INSTALLED;
 use crate::state::Level;
 use soulshale_base::random::LegacyRandom;
 use soulshale_base::{BlockPos, ChunkPos, Vec3};
@@ -67,7 +68,11 @@ pub fn finalize_in_group(
     reason: SpawnReason,
     random: &mut LegacyRandom,
 ) -> Vec<ExtraMob> {
-    let biome = table.and_then(|t| t.biome(level.biome(pos)));
+    // Spawner blocks and placed structures have no table at hand.
+    let installed = table.is_none().then(|| INSTALLED.get()).flatten();
+    let biome = table
+        .or(installed.as_deref().map(AsRef::as_ref))
+        .and_then(|t| t.biome(level.biome(pos)));
     // `level.getCurrentDifficultyAt(mob.blockPosition())`.
     let instance = crate::level::difficulty::DifficultyInstance {
         base: difficulty,
@@ -177,9 +182,21 @@ fn add_mob_with_look(
     let id = add_mob_raw_looking(level, mob, pos, y_rot, head, body);
     loaded(level, id);
     level.spawned(id, reason, 0);
-    if extra.is_empty() || !level.entities.store.contains(id) {
-        return id;
+    if !extra.is_empty() && level.entities.store.contains(id) {
+        add_extra(level, id, pos, y_rot, extra, reason);
     }
+    id
+}
+
+/// Adds the mobs spawned with the mob `id` (its riders, vehicles and companions).
+pub(crate) fn add_extra(
+    level: &mut Level,
+    id: EntityId,
+    pos: Vec3,
+    y_rot: f32,
+    extra: Vec<ExtraMob>,
+    reason: u32,
+) {
     let parent = level.entities.store.get(id).map_or(0, |e| e.uuid());
     let mut spawned = Vec::with_capacity(extra.len());
     for e in extra {
@@ -214,7 +231,6 @@ fn add_mob_with_look(
         };
         level.spawned(other, reason, parent);
     }
-    id
 }
 
 /// Adds a finished mob to the level (`addFreshEntity`) for `reason`; a plugin may cancel it
