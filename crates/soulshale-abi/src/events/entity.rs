@@ -475,7 +475,8 @@ decl! {
             pub projectile_kind: Key,
             /// The hand holding the bow ([`hand`]).
             pub hand: u32,
-            /// The force: a bow's draw (0 to 1), a crossbow's projectile speed.
+            /// The force: a bow's draw (0 to 1), a crossbow's projectile speed. Before 1.48 a
+            /// bow's was the arrow's speed: three times the draw of a player, 1.6 of a mob.
             pub force: f32,
         }
         /// `ENTITY_CHANGE_BLOCK`. Since 1.3.
