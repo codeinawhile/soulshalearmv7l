@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 soulshale-base.workspace = true
 soulshale-block.workspace = true
+soulshale-chunk.workspace = true
 soulshale-command.workspace = true
 soulshale-config.workspace = true
 soulshale-data.workspace = true

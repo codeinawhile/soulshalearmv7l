@@ -7,7 +7,7 @@
 )]
 
 use soulshale_base::random::RandomSource;
-use soulshale_base::{BlockPos, Vec3};
+use soulshale_base::{BlockPos, Direction, Vec3};
 use soulshale_data::names;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::clientbound::SoundSource;
@@ -861,13 +861,12 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                 return false;
             }
             let below = BlockPos::new(t.block_pos().x, t.block_pos().y - 1, t.block_pos().z);
-            let tags = crate::block::block_tags();
             for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                 let rel = BlockPos::new(below.x + dx, below.y, below.z + dz);
                 let state = t.level.block(rel);
-                let supports =
-                    crate::mob::is_water(state) || tags.supports_frogspawn.contains(state);
-                if state.collision_shape().is_empty() && supports {
+                if soulshale_block::is_face_empty(state.collision_shape(), Direction::Up)
+                    && soulshale_block::supports_frogspawn(state)
+                {
                     let spawn = BlockPos::new(rel.x, rel.y + 1, rel.z);
                     if t.level.block(spawn).is_air()
                         && let Some(id) =
@@ -895,7 +894,7 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
             speed,
             next_ok,
         } => {
-            if crate::mob::is_water(t.level.block(t.block_pos())) {
+            if crate::physics::is_water_source(t.level.block(t.block_pos())) {
                 return false;
             }
             if now < *next_ok {
@@ -921,7 +920,9 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                 for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                     let side = BlockPos::new(p.x + dx, p.y, p.z + dz);
                     let below = BlockPos::new(side.x, side.y - 1, side.z);
-                    if t.level.block(side).is_air() && crate::mob::is_water(t.level.block(below)) {
+                    if t.level.block(side).is_air()
+                        && crate::physics::is_water_source(t.level.block(below))
+                    {
                         found = Some(p);
                         return true;
                     }
