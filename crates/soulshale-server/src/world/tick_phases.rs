@@ -200,8 +200,8 @@ impl ServerWorld {
         // a sculk sensor picks the vibration in this tick's block entity tick.
         self.post_survival_game_events();
         self.pair_added(ctx.global, ctx.frame);
-        for id in self.players.take_respawns() {
-            self.respawn(ctx, id);
+        for (id, by_plugin) in self.players.take_respawns() {
+            self.respawn(ctx, id, by_plugin);
         }
     }
 

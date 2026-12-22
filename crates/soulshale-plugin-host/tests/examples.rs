@@ -19,9 +19,10 @@ mod translations;
 #[path = "examples/trim.rs"]
 mod trim;
 
+use soulshale_abi::events::respawn_reason;
 use soulshale_plugin_host::{
-    ConfiguringPlayer, EventWorlds, NewText, NoWorlds, OfferedPack, PacketInterest, PacketProtocol,
-    PluginHost, Protocol, Settings, loader,
+    ConfiguringPlayer, EventWorlds, Location, NewText, NoWorlds, OfferedPack, PacketInterest,
+    PacketProtocol, PluginHost, Protocol, RespawnPlace, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -174,6 +175,32 @@ fn assert_sleep_safe(host: &PluginHost) {
     );
 }
 
+/// The conformance plugin moves a respawn (events 1.45): up, not at all, into a world that is gone.
+fn respawns_move(host: &PluginHost) {
+    let place = |reason| RespawnPlace {
+        reason,
+        bed: true,
+        anchor: false,
+        missing: false,
+        location: Location {
+            world: 0,
+            pos: [1.5, 64.0, -2.5],
+            yaw: 90.0,
+            pitch: 0.0,
+        },
+    };
+    let chosen = |reason| {
+        host.respawn_location(None, 7, &place(reason))
+            .map(|to| (to.world, to.pos))
+    };
+    assert_eq!(chosen(respawn_reason::DEATH), Some((0, [1.5, 65.0, -2.5])));
+    assert_eq!(chosen(respawn_reason::END_PORTAL), None);
+    assert_eq!(
+        chosen(respawn_reason::PLUGIN),
+        Some((u32::MAX, [1.5, 64.0, -2.5]))
+    );
+}
+
 #[test]
 fn examples_and_conformance_load_through_the_abi() {
     let mut packages: Vec<String> = EXAMPLES
@@ -278,6 +305,8 @@ fn examples_and_conformance_load_through_the_abi() {
             prompt: Some(NewText::Plain("Please".into())),
         }]
     );
+
+    respawns_move(&host);
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {

@@ -306,6 +306,7 @@ impl PlayersGlobal for Services {
             brand: Str::new(""),
             address: Str::new(""),
             virtual_host: Str::new(""),
+            handshake_host: Str::new(""),
         };
         if protocol != own {
             info.flags |= client_flag::TRANSLATED;
@@ -328,13 +329,10 @@ impl PlayersGlobal for Services {
             Err(_) => entry.ip.clone(),
         };
         info.address = Str::new(&address);
-        let host = entry
-            .details
-            .as_ref()
-            .and_then(|d| d.virtual_host())
-            .unwrap_or_default()
-            .to_owned();
-        info.virtual_host = Str::new(&host);
+        let details = entry.details.as_ref();
+        info.virtual_host = Str::new(details.and_then(|d| d.virtual_host()).unwrap_or_default());
+        info.handshake_host =
+            Str::new(details.and_then(|d| d.handshake_host()).unwrap_or_default());
         out(&info);
         Ok(())
     }

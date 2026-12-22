@@ -205,7 +205,8 @@ pub type HttpReceiver = tokio::sync::mpsc::Receiver<HttpHandoff>;
 pub struct StatusRequest<'a> {
     /// The client's address.
     pub address: SocketAddr,
-    /// The host name the client connected to, as its handshake names it.
+    /// The host name the client connected to, as its handshake sent it (with all that clients
+    /// and proxies append).
     pub host: &'a str,
     /// The port the client connected to.
     pub port: u16,

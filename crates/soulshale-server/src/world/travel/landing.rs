@@ -1,7 +1,13 @@
-//! Where a traveller lands ([`Landing`]) and the plugins' say on it (`ENTITY_PORTAL_EXIT`).
+//! Where a traveller lands ([`Landing`]) and the plugins' say on it (`ENTITY_PORTAL_EXIT`, the
+//! teleport event of portals, `PLAYER_RESPAWN_LOCATION`).
+
+use std::sync::Arc;
 
 use soulshale_base::{BlockPos, Vec3};
+use soulshale_game::survival::Rule;
 use soulshale_nbt::Compound;
+use soulshale_plugin_host::{Location, RespawnPlace};
+use soulshale_world::entity::EntityId;
 
 use super::OVERWORLD;
 use super::placement::containing;
@@ -119,6 +125,118 @@ impl ServerWorld {
             return Some(true);
         }
         Some(false)
+    }
+}
+
+impl super::Route {
+    /// Why a player on this route respawns (`respawn_reason`), `None` when it does not
+    /// (`findRespawnPositionAndUseSpawnBlock`'s `RespawnReason` on Paper).
+    pub(super) fn respawn_reason(&self) -> Option<u32> {
+        use soulshale_abi::events::respawn_reason;
+        match self {
+            super::Route::Spawn | super::Route::Respawn { keep_all: true, .. } => {
+                Some(respawn_reason::END_PORTAL)
+            }
+            super::Route::Respawn {
+                by_plugin: true, ..
+            } => Some(respawn_reason::PLUGIN),
+            super::Route::Respawn { .. } => Some(respawn_reason::DEATH),
+            _ => None,
+        }
+    }
+}
+
+/// A place a plugin chose for a respawn: the world, the position, the yaw and pitch.
+type ChosenPlace = (WorldId, Vec3, [f32; 2]);
+
+impl ServerWorld {
+    /// What the plugins are told of a respawn at `landing` in this world.
+    pub(super) fn respawn_place(
+        &self,
+        route: &super::Route,
+        leaver: &super::step::Leaver,
+        landing: &Landing,
+    ) -> RespawnPlace {
+        let (bed, anchor) = leaver
+            .respawn
+            .as_ref()
+            .filter(|r| r.dimension == self.dimension && !landing.missing)
+            .map_or((false, false), |r| {
+                soulshale_game::survival::respawn_block(&self.level, r)
+            });
+        RespawnPlace {
+            reason: route.respawn_reason().unwrap_or_default(),
+            bed,
+            anchor,
+            missing: landing.missing,
+            location: Location {
+                world: u32::from(self.id.0),
+                pos: [landing.pos.x, landing.pos.y, landing.pos.z],
+                yaw: landing.y_rot,
+                pitch: landing.x_rot,
+            },
+        }
+    }
+
+    /// `PLAYER_RESPAWN_LOCATION` (Paper's `PlayerRespawnEvent`) of the player `id` of this
+    /// world: `None` when it is not here any more, `Some(None)` when it respawns at `place`,
+    /// else where a handler sends it. One that a handler kicked respawns before it leaves. An
+    /// unusable choice (not finite, outside the limits, a world that is not loaded) counts as
+    /// none. What a death does not leave the player goes before the handlers, so it keeps the
+    /// items they give it.
+    #[allow(clippy::option_option, reason = "gone, unchanged or moved")]
+    pub(super) fn ask_respawn_place(
+        &mut self,
+        global: &Global,
+        id: EntityId,
+        route: &super::Route,
+        place: &RespawnPlace,
+    ) -> Option<Option<ChosenPlace>> {
+        let uuid = self.level.entities.store.get(id)?.uuid();
+        let player = self.level.entities.player_mut(id)?;
+        if matches!(
+            route,
+            super::Route::Respawn {
+                keep_all: false,
+                ..
+            }
+        ) {
+            let keep = global.world.level.rules().bool(Rule::KEEP_INVENTORY);
+            player.clear_unkept_inventory(keep);
+        }
+        let plugins = global.plugin.plugins.clone();
+        let frame = Arc::clone(&self.frame);
+        let chosen = plugins.respawn_location(
+            Some(&mut crate::plugins::PluginWorld(self, &*frame)),
+            uuid,
+            place,
+        );
+        let player = self.level.entities.player(id)?;
+        let Some(to) = chosen else {
+            return Some(None);
+        };
+        let [x, y, z] = to.pos;
+        let pos = Vec3::new(x, y, z);
+        let world = crate::commands::exec::plugin_world(&global.parts(), to.world);
+        match world {
+            Some(world)
+                if super::placement::valid_destination(pos)
+                    && to.yaw.is_finite()
+                    && to.pitch.is_finite() =>
+            {
+                let yaw = soulshale_base::math::wrap_degrees_f(to.yaw);
+                Some(Some((world, pos, [yaw, to.pitch.clamp(-90.0, 90.0)])))
+            }
+            _ => {
+                log::warn!(
+                    "A plugin sent the respawn of {} to a place that does not exist ({pos:?} in \
+                     world {}): it respawns at its usual place",
+                    player.profile.name,
+                    to.world
+                );
+                Some(None)
+            }
+        }
     }
 }
 

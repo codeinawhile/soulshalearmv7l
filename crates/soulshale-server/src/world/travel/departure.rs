@@ -664,8 +664,8 @@ impl ServerWorld {
     }
 
     /// `PlayerList.respawn` for a player that asked for it: dead, or back from the end
-    /// credits. Players respawn in the overworld.
-    pub(crate) fn respawn(&mut self, ctx: &mut TickContext<'_>, id: EntityId) {
+    /// credits; `by_plugin`: a plugin asked for it. Players respawn in the overworld.
+    pub(crate) fn respawn(&mut self, ctx: &mut TickContext<'_>, id: EntityId, by_plugin: bool) {
         let Some(player) = self.level.entities.player(id) else {
             return;
         };
@@ -717,7 +717,11 @@ impl ServerWorld {
                 ids: soulshale_protocol::types::VarIntList(seen.into_iter().map(|n| n.0).collect()),
             });
         }
-        let departure = self.departure(id, target, Route::Respawn { keep_all });
+        let route = Route::Respawn {
+            keep_all,
+            by_plugin,
+        };
+        let departure = self.departure(id, target, route);
         self.depart_now(ctx, departure);
     }
 
@@ -954,6 +958,7 @@ impl ServerWorld {
             x_rot: rot.x_rot,
             sprinting,
             route,
+            asked: false,
             tags,
             persistent,
             mount: None,

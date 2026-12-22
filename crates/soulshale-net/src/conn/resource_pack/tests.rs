@@ -98,7 +98,11 @@ fn join(
         .expect("timeout");
     let mut client = TestClient::new(stream);
     client
-        .handshake("play.example.org", 25565, Intent::Login)
+        .handshake(
+            "play.example.org.?_o=example.org%3A25565",
+            25565,
+            Intent::Login,
+        )
         .expect("handshake");
     std::thread::scope(|scope| {
         let login = scope.spawn(|| client.login("Alice", None));

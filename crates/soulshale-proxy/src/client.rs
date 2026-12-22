@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use soulshale_net::{AuthResult, ConnectionGuard, is_valid_player_name};
-use soulshale_protocol::packets::handshake::Intent;
+use soulshale_protocol::packets::handshake::{Intent, plain_host};
 use soulshale_protocol::packets::{login, status};
 use soulshale_protocol::sets::{ServerboundHandshake, ServerboundLogin, ServerboundStatus};
 use soulshale_protocol::text::{Component, JsonComponent};
@@ -199,13 +199,7 @@ async fn pre_play(
     let flush = limits.read_timeout;
     let ServerboundHandshake::Intention(hs) =
         recv(rx, deadline, ServerboundHandshake::decode).await?;
-    // Forge and similar clients append data after a NUL; a trailing dot is a FQDN.
-    let address = hs
-        .host
-        .split('\0')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('.');
+    let address = plain_host(&hs.host);
     let host = address.to_ascii_lowercase();
     // Where the client reconnects to after a transfer: the address it used.
     let transfer_to = (hs.protocol_version >= TRANSFER_SINCE && vouched.is_none())
