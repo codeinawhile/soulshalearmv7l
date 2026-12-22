@@ -102,7 +102,7 @@ impl UidPlace {
                 return Ok(());
             }
         }
-        fs::remove_file(&self.world.join(UID_DAT))?;
+        fs::remove_file(self.world.join(UID_DAT))?;
         fs::remove_dir(&self.world)
     }
 }
