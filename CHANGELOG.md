@@ -72,6 +72,9 @@ version shows its section.
   there during `ShootBowEvent`, what they write flies, and another entity's UUID in
   `ShootBowEvent.projectile` takes its place (`soulshale.events` 1.49). A projectile removed there,
   or whose launch is cancelled, ends a crossbow's volley and costs the weapon no durability.
+- **Changed for plugins:** a cancelled `ShootBowEvent` (`EntityShootBowEvent`) uses up the arrow, or
+  what the crossbow had loaded, as on Paper. Before, it stayed, so a plugin that cancels the shot
+  and gives the arrow back made one too many. The weapon still does not wear.
 - `VehicleDamageEvent.direct` names the entity that hit a boat or minecart: the arrow of a shot,
   while `attacker` stays the shooter (`soulshale.events` 1.49).
 - Plugins can read and write the biome of every block of a section, replace the data of block
