@@ -792,7 +792,8 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
     }
 }
 
-/// `ShootTongue.eatEntity`: the frog bites; a killed slime or magma cube drops a froglight.
+/// `ShootTongue.eatEntity`: the frog bites; what it kills is gone at once (a magma cube's
+/// froglight is in its loot table).
 fn eat_entity(t: &mut Tick<'_, '_>) {
     super::entity_sound_at(
         t,
@@ -807,34 +808,11 @@ fn eat_entity(t: &mut Tick<'_, '_>) {
     if !bh::is_alive(t, target) {
         return;
     }
-    let target_kind = t.ents.mob(target).map(|m| m.kind);
     crate::mob::combat::mob_attack(t.level.game_data(), t, target);
     if !t.exists() {
         return;
     }
     if !bh::is_alive(t, target) {
-        // `MagmaCube`/`Slime` killed by a frog drop a froglight by the frog's variant.
-        if target_kind == Some(Kind::MagmaCube) {
-            let light = match state(t.mob_ref()).variant {
-                0 => names::block::VERDANT_FROGLIGHT,
-                2 => names::block::PEARLESCENT_FROGLIGHT,
-                _ => names::block::OCHRE_FROGLIGHT,
-            };
-            if let Some(p) = bh::entity_pos(t, target) {
-                let (uuid, y_rot, velocity, item_random) =
-                    crate::seeds::new_item_entity(&t.level.seeds);
-                t.env.out.push(crate::output::Effect::DropItem {
-                    dropper: None,
-                    random: item_random,
-                    uuid,
-                    pos: p,
-                    velocity,
-                    y_rot,
-                    pickup_delay: 10,
-                    stack: crate::mob::equipment::stack(light),
-                });
-            }
-        }
         if let Some(m) = t.ents.mob_mut(target) {
             m.removed = true;
         }
