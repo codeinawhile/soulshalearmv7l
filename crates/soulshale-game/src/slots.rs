@@ -425,7 +425,7 @@ pub struct MenuEventInfo<'a> {
 /// slots, `EventKind::InventoryClick` for other clicks (drag steps fire none). `false` when a plugin
 /// cancelled it: the caller then skips the click and corrects the client ([`send_all`],
 /// Vanilla's `sendAllDataToRemote`); a cancelled drag is forgotten.
-pub fn click_event<S: MenuSlots + crate::hooks::LentMenu>(
+pub fn click_event<S: crate::hooks::LentMenu>(
     s: &mut S,
     hooks: &dyn crate::hooks::GameHooks,
     info: MenuEventInfo<'_>,
@@ -433,20 +433,20 @@ pub fn click_event<S: MenuSlots + crate::hooks::LentMenu>(
     button: i8,
     input: ContainerInput,
 ) -> bool {
-    let Some(mut ev) = click_record(s, hooks, info, slot, button, input) else {
+    let Some(mut ev) = click_record(s.slots(), hooks, info, slot, button, input) else {
         return true;
     };
     // The handlers' changes to the player's slots, cursor and menu are made at once: the
     // click goes on with them (Bukkit's `setCurrentItem`, `setCursor`).
     hooks.event_lent(info.world, &mut ev, info.player, s);
     if ev.cancelled && input == ContainerInput::QuickCraft {
-        s.state().reset_quickcraft();
+        s.slots_mut().state().reset_quickcraft();
     }
     !ev.cancelled
 }
 
 pub(crate) fn click_record(
-    s: &impl MenuSlots,
+    s: &(impl MenuSlots + ?Sized),
     hooks: &dyn crate::hooks::GameHooks,
     info: MenuEventInfo<'_>,
     slot: i16,

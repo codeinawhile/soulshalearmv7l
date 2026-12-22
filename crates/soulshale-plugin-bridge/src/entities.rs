@@ -258,35 +258,32 @@ impl LevelView<'_> {
     }
 
     fn event_level(&mut self) -> Result<&mut soulshale_game::level::Level> {
-        if let Some(level) = self.peers.as_deref_mut() {
-            return Ok(level);
-        }
-        if let Some(DamageWorld::Level(level)) = &mut self.damage {
-            return Ok(level);
-        }
-        self.play
-            .as_deref_mut()
-            .and_then(|play| play.level_mut())
-            .ok_or_else(Error::wrong_owner)
+        let level = match (&mut self.peers, &mut self.damage) {
+            (Some(level), _) => Some(&mut **level),
+            (None, Some(DamageWorld::Level(level))) => Some(&mut **level),
+            _ => match (&mut self.play, &mut self.lent) {
+                (Some(play), _) => play.level_mut(),
+                (None, Some((_, lent))) => lent.play_mut().and_then(|play| play.level_mut()),
+                (None, None) => None,
+            },
+        };
+        level.ok_or_else(Error::wrong_owner)
     }
 
     pub(super) fn event_entities(&mut self) -> Result<&mut Entities> {
-        if let Some(level) = self.peers.as_deref_mut() {
-            return Ok(&mut *level.entities);
+        if self.peers.is_none() {
+            if self.lent_entities.is_some() {
+                let lent = self.lent_entities.as_deref_mut();
+                return lent.ok_or_else(Error::wrong_owner);
+            }
+            if matches!(self.damage, Some(DamageWorld::Split(..))) {
+                return match &mut self.damage {
+                    Some(DamageWorld::Split(_, entities)) => Ok(entities),
+                    _ => Err(Error::wrong_owner()),
+                };
+            }
         }
-        if let Some(entities) = self.lent_entities.as_deref_mut() {
-            return Ok(entities);
-        }
-        match &mut self.damage {
-            Some(DamageWorld::Split(_, entities)) => Ok(entities),
-            Some(DamageWorld::Level(level)) => Ok(&mut *level.entities),
-            _ => self
-                .play
-                .as_deref_mut()
-                .and_then(|play| play.level_mut())
-                .map(|level| &mut *level.entities)
-                .ok_or_else(Error::wrong_owner),
-        }
+        Ok(&mut *self.event_level()?.entities)
     }
 }
 
@@ -1123,10 +1120,10 @@ impl EntitiesWrite for LevelView<'_> {
         spec: &SpawnSpec,
     ) -> Result<Uuid> {
         let (pos, nbt) = drop_data(spec)?;
-        let expected = self.stacks.get(expected)?;
+        let stacks = self.stacks;
+        let expected = stacks.get(expected)?;
         let (level, inventory) = self
-            .play
-            .as_deref_mut()
+            .play_mut()
             .filter(|play| {
                 play.world()
                     .player
@@ -1197,6 +1194,9 @@ impl EntitiesWrite for LevelView<'_> {
             let on = matches!(p, prop::NO_AI | prop::SILENT | prop::PERSISTENT)
                 && player_props::whole(value, 0..=1).map_err(err)? == 1;
             return entity_props::set_live_mob(entities, id, p, value, on).map_err(err);
+        }
+        if p == prop::PLAYER_GAME_MODE {
+            return player_props::set_acting_game_mode(self, uuid, number(value)?).map_err(err);
         }
         // The acting player's own numbers apply at once; the rest of its data is out of reach
         // while its packets are handled and waits for the world's next apply point.
@@ -1271,8 +1271,14 @@ impl EntitiesWrite for LevelView<'_> {
             .then_some(())
             .ok_or_else(|| err(soulshale_abi::status::ERROR));
         }
-        // The acting player's own movement takes no flags: with some, the teleport waits.
-        if relatives != 0 {
+        // The acting player's own movement takes no flags: with some, the teleport waits. So
+        // does one out of a vehicle in a menu's event, which has to leave it first.
+        let rides = self.play.is_none()
+            && ReadWorld::entities(self).is_ok_and(|entities| {
+                let id = entities.player_by_uuid(uuid);
+                id.is_some_and(|id| entities.vehicle_of(id).is_some())
+            });
+        if relatives != 0 || rides {
             return Err(Error::wrong_owner());
         }
         self.acting_player(uuid)?
@@ -1303,13 +1309,6 @@ impl EntitiesWrite for LevelView<'_> {
             .then_some(())
             .ok_or_else(|| err(soulshale_abi::status::ERROR));
         }
-        let (entities, survival) = self
-            .acting_player(uuid)?
-            .entities_and_survival()
-            .ok_or_else(Error::wrong_owner)?;
-        let id = entities
-            .player_by_uuid(uuid)
-            .ok_or_else(Error::wrong_owner)?;
         if !soulshale_game::effect::can_be_affected(
             data.as_deref(),
             soulshale_data::entity::ids::PLAYER,
@@ -1317,7 +1316,9 @@ impl EntitiesWrite for LevelView<'_> {
         ) {
             return Err(Error::invalid("the player cannot receive this effect"));
         }
-        soulshale_game::effect::add_lent(entities, id, survival, instance)
+        self.acting_player(uuid)?
+            .add_effect(instance)
+            .ok_or_else(Error::wrong_owner)?
             .then_some(())
             .ok_or_else(|| err(soulshale_abi::status::ERROR))
     }

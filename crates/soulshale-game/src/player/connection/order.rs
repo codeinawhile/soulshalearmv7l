@@ -66,11 +66,24 @@ impl Connection {
             play.actor.on_ground = state.body.on_ground;
             play.actor.sneaking = state.shift_key_down;
             let deferred = play.hooks.deferred_writes();
+            let mode = play.actor.game_mode;
             let dropped = play.drops.len();
             #[cfg(feature = "test-support")]
             let block_use = matches!(inbound.packet, ServerboundPlay::UseItemOn(_));
             if let Err(Kick(reason)) = self.handle(inbound.packet, state, ctx, chat, play) {
                 return Handled::Kick(reason);
+            }
+            let mode_changed = play.actor.game_mode != mode;
+            if mode_changed && let Some(connection) = &play.connection {
+                state.flying = connection.flying;
+            }
+            if !play.moved.is_empty() {
+                super::super::acting::apply_moves(
+                    std::mem::take(&mut play.moved),
+                    &mut self.movement,
+                    &mut state.body,
+                    self.sink.as_ref(),
+                );
             }
             // The apply point after the packet: what plugins wrote in its events; writes to
             // this player wait, its data is out of the level while its packets are handled.
@@ -89,8 +102,10 @@ impl Connection {
             // A plugin deferred a change in this packet's events (it could not write while
             // the packets are handled): the next packets wait for it until the next tick, so
             // they do not act on what it changed (a cancelled click paid twice).
+            // What `ctx` says of the game mode is from before the packets: a new one waits too.
             if !disconnected
-                && (play.hooks.deferred_writes() != deferred
+                && (mode_changed
+                    || play.hooks.deferred_writes() != deferred
                     || play.inventory.container.as_ref().is_some_and(|m| {
                         m.pending_action.is_some()
                             || m.remote.as_ref().is_some_and(|q| !q.is_empty())

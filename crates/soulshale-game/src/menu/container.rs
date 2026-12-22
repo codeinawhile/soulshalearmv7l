@@ -146,6 +146,9 @@ pub struct ContainerView<'a> {
     /// The player's own random (`Entity.random`: anvil wear, enchantment seed); `None`: the
     /// level random.
     pub random: Option<&'a mut soulshale_base::random::LegacyRandom>,
+    /// Both are in the level instead (`Entities::acting`): the plugins' handlers read
+    /// and change them during the menu's events.
+    pub acting: bool,
 }
 
 /// `getSlot(slot).getItem()` of an open container menu.
@@ -166,6 +169,38 @@ fn slot_item<'a>(
 }
 
 impl ContainerView<'_> {
+    /// The player's experience ([`Self::xp`], or in the level: [`Self::acting`]).
+    pub(super) fn experience(&self) -> Option<&crate::state::survival::player::Experience> {
+        match self.level.entities.acting.as_deref() {
+            Some(acting) if self.acting => Some(&acting.survival.xp),
+            _ => self.xp.as_deref(),
+        }
+    }
+
+    /// [`Self::experience`], to change.
+    pub(super) fn experience_mut(
+        &mut self,
+    ) -> Option<&mut crate::state::survival::player::Experience> {
+        match self.level.entities.acting.as_deref_mut() {
+            Some(acting) if self.acting => Some(&mut acting.survival.xp),
+            _ => self.xp.as_deref_mut(),
+        }
+    }
+
+    /// The player's own random ([`Self::random`], or in the level), else the level's.
+    pub(super) fn player_random(&mut self) -> &mut soulshale_base::random::LegacyRandom {
+        match (self.random.as_deref_mut(), self.acting) {
+            (Some(random), _) => random,
+            (None, true) if self.level.entities.acting.is_some() => {
+                match self.level.entities.acting.as_deref_mut() {
+                    Some(acting) => &mut acting.survival.random,
+                    None => &mut self.level.random,
+                }
+            }
+            (None, _) => self.level.random(),
+        }
+    }
+
     /// The plugin events of a click on this menu before it runs (`INVENTORY_CLICK`,
     /// `INVENTORY_DRAG`, `CRAFT_ITEM` on a crafting table's result). `false` when a plugin
     /// cancelled it: the caller skips the click and resends the menu.
@@ -245,7 +280,12 @@ impl ContainerView<'_> {
         in_range: &dyn Fn(BlockPos) -> bool,
         in_entity_range: &dyn Fn(&soulshale_base::Aabb) -> bool,
     ) -> bool {
-        writes == self.level.plugin_writes()
+        // The handlers change entities at once, without counting it as a block write.
+        let entity = matches!(
+            self.menu.storage,
+            Storage::Entity(_) | Storage::Merchant(_) | Storage::Mount(_)
+        );
+        writes == self.level.plugin_writes() && !(entity && self.level.entities.acting.is_some())
             || !detached::changed(self.menu, self.level)
                 && menu_still_valid(self.menu, self.level, player, in_range, in_entity_range)
     }
@@ -860,7 +900,9 @@ fn open_with(
     };
     // The menu's constructor counts the viewer (`container.startOpen`).
     for pos in menu.viewed().into_iter().flatten() {
-        blocks::start_open(level, pos, who.spectator, menu.opener);
+        crate::hooks::acting::with_inventory(inv, level, true, |level| {
+            blocks::start_open(level, pos, who.spectator, menu.opener);
+        });
     }
     if let Storage::Mount(mount) = request.storage {
         // `openHorseInventory` / `openNautilusInventory`.
@@ -934,14 +976,16 @@ pub fn open_requests(level: &mut Level, requests: Vec<MenuRequest>) {
         };
         let sink = std::sync::Arc::clone(&p.connection.sink);
         let mut out = Vec::new();
-        open(
-            &mut p.inventory,
-            level,
-            request,
-            who,
-            &mut out,
-            sink.as_ref(),
-        );
+        p.acting(level, player, |p, level| {
+            open(
+                &mut p.inventory,
+                level,
+                request,
+                who,
+                &mut out,
+                sink.as_ref(),
+            );
+        });
         drops.extend(out.into_iter().map(|d| (pos, d)));
         opened.push(player);
     }
@@ -989,9 +1033,13 @@ fn with_player_target<R>(
             disconnected: false,
         };
         let sink = std::sync::Arc::clone(&p.connection.sink);
-        f(&mut p.inventory, level, who, pos, &mut drops, sink.as_ref())
+        p.acting(level, player, |p, level| {
+            f(&mut p.inventory, level, who, pos, &mut drops, sink.as_ref())
+        })
     });
     level.entities.restore_players(players);
+    // A handler may have teleported the player.
+    let pos = level.entities.store.get(player).map_or(pos, |e| e.pos());
     for drop in drops {
         crate::block::drops::spawn_item(level, pos, drop.stack, Vec3::default(), 40, None);
     }
@@ -1068,6 +1116,7 @@ pub fn with_view<R>(
             player_pos,
             xp,
             random,
+            acting: false,
         };
         f(&mut view)
     };
@@ -1081,7 +1130,7 @@ pub fn with_view<R>(
 pub fn close(
     inv: &mut PlayerInventory,
     level: &mut Level,
-    who: Opener,
+    mut who: Opener,
     drops: &mut Vec<Drop>,
     sink: Option<&dyn PacketSink>,
 ) {
@@ -1110,8 +1159,13 @@ pub fn close(
             player_pos: Vec3::default(),
             xp: None,
             random: None,
+            acting: false,
         };
         hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, &mut view);
+        // `hasInfiniteMaterials` of what goes back is read live.
+        if let Some(acting) = level.entities.acting.as_deref() {
+            who.infinite = acting.game_mode() == soulshale_config::GameMode::Creative;
+        }
     }
     if let Some(sink) = sink {
         sink.send(&ContainerCloseClientbound {
@@ -1124,7 +1178,9 @@ pub fn close(
     // `ChestMenu.removed` etc.: one viewer less.
     for pos in menu.viewed().into_iter().flatten() {
         if detached::can_stop(&menu, level, pos) {
-            blocks::stop_open(level, pos, who.spectator, menu.opener);
+            crate::hooks::acting::with_inventory(inv, level, true, |level| {
+                blocks::stop_open(level, pos, who.spectator, menu.opener);
+            });
         }
     }
     // `stopOpen` of a chest minecart or chest boat (hopper minecarts have none); a vehicle

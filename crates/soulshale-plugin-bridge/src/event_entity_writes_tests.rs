@@ -306,10 +306,15 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
         fn survival_mut(&mut self) -> Option<&mut Survival> {
             Some(self.survival)
         }
-        fn entities_and_survival(
+        fn add_effect(&mut self, _: soulshale_game::effect::EffectInstance) -> Option<bool> {
+            None
+        }
+        fn with_survival(
             &mut self,
-        ) -> Option<(&soulshale_game::entities::Entities, &mut Survival)> {
-            Some((&self.level.entities, self.survival))
+            f: &mut dyn FnMut(&soulshale_game::entities::Entities, &mut Survival),
+        ) -> bool {
+            f(&self.level.entities, self.survival);
+            true
         }
         fn teleport(&mut self, _: Place) -> bool {
             false

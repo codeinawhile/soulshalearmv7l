@@ -491,41 +491,6 @@ impl PlayerInventory {
         self.result_updates.push(result);
     }
 
-    /// The plugin events of a click on the inventory menu before it runs
-    /// (`INVENTORY_CLICK`, `INVENTORY_DRAG`, `CRAFT_ITEM` on the result slot). `false` when
-    /// a plugin cancelled it: the caller skips the click and resends the menu. `world` is what
-    /// the handlers may read of the player's world.
-    #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
-    pub fn click_events(
-        &mut self,
-        game_data: Option<&soulshale_gamedata::GameData>,
-        hooks: &dyn crate::hooks::GameHooks,
-        world: crate::hooks::HookWorld<'_>,
-        player: u128,
-        slot: i16,
-        button: i8,
-        input: ContainerInput,
-    ) -> bool {
-        let info = menu::MenuEventInfo {
-            player,
-            key: names::creative_mode_tab::INVENTORY,
-            flags: 0,
-            world,
-        };
-        menu::click_event(self, hooks, info, slot, button, input)
-            && (slot != 0
-                || menu::craft_item_event(
-                    game_data,
-                    hooks,
-                    info,
-                    self,
-                    |inv| (&inv.craft_result, &inv.menu.carried, (&inv.craft[..], 2, 2)),
-                    slot,
-                    button,
-                    input,
-                ))
-    }
-
     /// `CRAFT_PREPARE` (Bukkit's `PrepareItemCraftEvent`) for a 2 × 2 crafting result computed
     /// since the last [`Self::flush_result_updates`], in `world` (whose handlers read the grid
     /// through this inventory): the result a plugin set, for [`Self::set_craft_prepared`].
@@ -738,6 +703,40 @@ pub(crate) fn take_ingredient<S: MenuSlots + ?Sized>(
             thrown: false,
         });
     }
+}
+
+/// The plugin events of a click on the inventory menu before it runs (`INVENTORY_CLICK`,
+/// `INVENTORY_DRAG`, `CRAFT_ITEM` on the result slot). `false` when a plugin cancelled it: the
+/// caller skips the click and resends the menu. `menu` lends the inventory, with what else the
+/// handlers may read and change.
+pub fn click_events<L: crate::hooks::LentMenu>(
+    menu: &mut L,
+    game_data: Option<&soulshale_gamedata::GameData>,
+    hooks: &dyn crate::hooks::GameHooks,
+    player: u128,
+    (slot, button, input): (i16, i8, ContainerInput),
+) -> bool {
+    let info = menu::MenuEventInfo {
+        player,
+        key: names::creative_mode_tab::INVENTORY,
+        flags: 0,
+        world: crate::hooks::HookWorld::NONE,
+    };
+    menu::click_event(menu, hooks, info, slot, button, input)
+        && (slot != 0
+            || menu::craft_item_event(
+                game_data,
+                hooks,
+                info,
+                menu,
+                |menu| {
+                    let inv = menu.inventory();
+                    (&inv.craft_result, &inv.menu.carried, (&inv.craft[..], 2, 2))
+                },
+                slot,
+                button,
+                input,
+            ))
 }
 
 impl crate::hooks::LentMenu for PlayerInventory {

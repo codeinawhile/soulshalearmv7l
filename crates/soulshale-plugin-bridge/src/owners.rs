@@ -134,8 +134,7 @@ impl ReadWorld for LevelView<'_> {
     }
 
     fn lent_play(&self, player: u128) -> Option<&dyn LentPlay> {
-        self.play
-            .as_deref()
+        self.play()
             .filter(|p| p.world().player.is_some_and(|(id, _)| id == player))
     }
 
@@ -148,6 +147,11 @@ impl ReadWorld for LevelView<'_> {
             .as_ref()
             .map_or(self.world, |p| p.world())
             .attributes
+            .or_else(|| {
+                // The acting player's, where its level has them.
+                let entities = ReadWorld::entities(self).ok()?;
+                soulshale_game::hooks::HookWorld::entities(entities).attributes
+            })
             .filter(|a| a.uuid == player)
     }
 

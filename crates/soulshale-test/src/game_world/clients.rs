@@ -232,6 +232,7 @@ impl GameWorld {
                     stats: Some(std::cell::RefCell::new(&mut player.stats)),
                     advancements: Some(&mut player.advancements),
                     connection: None,
+                    moved: Vec::new(),
                 };
                 let chat = ChatContext {
                     uuid,
@@ -430,6 +431,7 @@ impl GameWorld {
                     stats: Some(std::cell::RefCell::new(&mut player.stats)),
                     advancements: Some(&mut player.advancements),
                     connection: None,
+                    moved: Vec::new(),
                 };
                 player.connection.play.tick(&mut play, &NoSink);
             }
@@ -563,7 +565,7 @@ pub(super) fn touch_orb(
         &mut player.inventory,
         &data.enchanting,
         &mut |n| random.next_int_bounded(n),
-        &mut |_, _, repair, _| Some(repair),
+        &mut |_, _, _, repair, _| Some(repair),
     ) else {
         return;
     };
