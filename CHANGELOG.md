@@ -62,6 +62,9 @@ version shows its section.
 
 ### Fixes
 
+- Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
+  remember places by world UUID (`World.getUID`) find them again. A server that already ran on
+  Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
 - Mobs of structures in newly generated chunks start like in Vanilla: cats and other animals get
   their variants, piglins, drowned and illagers their equipment and enchantments, and all of them
   their attributes, the same for the same seed. Existing chunks do not change.

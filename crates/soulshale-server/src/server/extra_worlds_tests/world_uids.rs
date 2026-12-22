@@ -63,7 +63,7 @@ fn worlds_of_an_existing_server_keep_their_uuids() {
     for _ in 0..2 {
         let server = start_in(&dir, extra);
         for name in ["overworld", "the_nether", "the_end", "lobby"] {
-            let key = format!("minecraft:{name}");
+            let key = soulshale_data::registry::qualify(name).into_owned();
             assert_eq!(uid(&server, &key), by_name(&key), "{name}");
         }
         server.shutdown();
