@@ -789,16 +789,6 @@ impl FamilyHooks for Hooks {
         }
     }
 
-    fn on_die(h: &mut Hurt<'_, '_>) {
-        let Some(kind) = h.ents.mob(h.target).map(|m| m.kind) else {
-            return;
-        };
-        if kind == Kind::Piglin {
-            let mut t = hurt_tick(h);
-            piglin::drop_inventory(&mut t);
-        }
-    }
-
     fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let Some(kind) = ix.ents.mob(ix.target).map(|m| m.kind) else {
             return Interaction::Pass;

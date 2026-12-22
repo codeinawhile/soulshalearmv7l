@@ -2,6 +2,7 @@
 
 use super::super::living::event;
 use super::super::{Kind, MobContext, kinds};
+use super::carried;
 use super::rewards::{equipment_drop_chances, mob_experience};
 use super::{
     attacker_name, blame, entity_source, named_table_loot, names, source_names, table_loot,
@@ -237,10 +238,15 @@ pub(super) fn die(
     ));
     // `dropAllDeathLoot`: the loot table, then the experience.
     let mut drops = fox_mouth_item(ents, cx, target, pos);
-    if !loot_baby && env.rules.bool(Rule::MOB_DROPS) {
+    let drops_loot = !loot_baby && env.rules.bool(Rule::MOB_DROPS);
+    if drops_loot {
         let loot = death_loot(level, ents, env, cx, target, &source, killed_by_player);
         drops.extend(loot);
     }
+    let carried = ents
+        .mob(target)
+        .map(|m| carried::add_drops(level.game_data(), m, drops_loot, &mut drops))
+        .unwrap_or_default();
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
         if !consumed && killed_by_player && !baby && env.rules.bool(Rule::MOB_DROPS) {
@@ -278,6 +284,7 @@ pub(super) fn die(
         }
         experience = crate::hooks::experience_value(ev.value);
     }
+    carried::clear(ents, env, target, carried);
     spawn_death_drops(env, victim_uuid, killer_uuid, pos, drops, experience);
     create_wither_rose(level, ents, env, cx, pos, credit);
     let victim = if ents.store.detached(target) {

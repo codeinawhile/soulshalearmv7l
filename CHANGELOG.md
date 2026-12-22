@@ -27,6 +27,10 @@ version shows its section.
   no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
   The new `handshake_host` has the address as the client sent it (plugin ABI `soulshale.events`
   1.46, `soulshale.players` 1.23).
+- What piglins, allays and horses with a chest carry is part of their death's drops: plugins see
+  it in the drops event and can change or clear it, and it no longer drops beside the event.
+- `mob.inventory.<n>` reaches a piglin's inventory, in `/item` and for plugins, as in Vanilla. A
+  piglin drops its inventory only while the `mob_drops` game rule is on.
 - An entity a plugin teleports keeps the yaw it was given (180 stays 180 instead of -180), and an
   item frame keeps the sign of a stored item rotation, like in Vanilla.
 - Plugins can offer a player resource packs while it connects: the client loads them before the

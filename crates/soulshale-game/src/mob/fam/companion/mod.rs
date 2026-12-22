@@ -754,9 +754,7 @@ impl FamilyHooks for Hooks {
         let Some(kind) = h.ents.mob(h.target).map(|m| m.kind) else {
             return;
         };
-        if is_horse(kind) {
-            horse::on_die(h);
-        } else if kind == Kind::Fox {
+        if kind == Kind::Fox {
             fox::on_die(h);
         }
     }
