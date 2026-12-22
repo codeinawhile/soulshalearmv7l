@@ -300,13 +300,16 @@ impl Session {
         if i.has(input::STOP_SNEAKING) {
             w.sneaking = false;
         }
-        if i.has(input::START_SPRINTING) && !w.sprinting {
-            w.sprinting = true;
-            commands.push(psb::PlayerAction::StartSprinting);
-        }
-        if i.has(input::STOP_SPRINTING) && w.sprinting {
+        let resume = std::mem::take(&mut w.sprint_stopped) && w.sprinting;
+        // Sneaking on foot ends a sprint on Bedrock, also on its own server.
+        let swimming = w.me.flags & crate::entity::shared::SWIMMING != 0;
+        let sneaks = i.has(input::START_SNEAKING) && w.sprinting && !w.flying && !swimming;
+        if i.has(input::STOP_SPRINTING) || sneaks {
             w.sprinting = false;
             commands.push(psb::PlayerAction::StopSprinting);
+        } else if i.has(input::START_SPRINTING) || resume {
+            w.sprinting = true;
+            commands.push(psb::PlayerAction::StartSprinting);
         }
         let was_flying = w.flying;
         if i.has(input::START_FLYING) {
