@@ -7,7 +7,7 @@ version shows its section.
 
 ### Plugins
 
-- Bundles the Open Bukkit Layer 0.1.48 and the WebAssembly plugin layer 0.1.1.
+- Bundles the Open Bukkit Layer 0.1.49 and the WebAssembly plugin layer 0.1.1.
 - `plugins.wasm.auto-setup` installs the WebAssembly plugin layer by itself, like the Open
   Bukkit Layer.
 - Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
@@ -132,6 +132,14 @@ version shows its section.
   and a shield or an ender eye used with a click no longer stays in use.
 - Bedrock: a menu a plugin opens for a click on a block or an entity without a container (the
   ground, a shop's villager) shows as a form. Before, nothing appeared.
+
+### Worlds
+
+- Players keep the right world when you move back to Paper: a player who had changed worlds on
+  Soulshale could end up in the old world there.
+- If you may want to go back to Paper, set `world-format = "anvil"` under `[storage]` in
+  `soulshale.toml` before you create new worlds. Paper cannot read worlds created in Soulshale's
+  own format.
 
 ### Fixes
 
