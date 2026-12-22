@@ -292,7 +292,7 @@ pub fn damage_view(
         tags: t.tags,
         direct: source.direct.and_then(|d| snapshot(data, ents, d)),
         cause: source.cause.and_then(|c| snapshot(data, ents, c)),
-        is_direct: source.cause == source.direct,
+        is_direct: source.is_direct(),
         position: source.position,
     }
 }

@@ -13,6 +13,7 @@ use crate::seeds::Seeds;
 use crate::spawn_data::{ExtraMob, SpawnReason, SpawnTable};
 use crate::state::callback::Tick;
 use crate::state::context::{Env, MobContext};
+use crate::state::damage::Attackers;
 use crate::state::damage::DamageSource;
 use crate::state::effect::cloud::CloudData;
 use crate::state::environment::Environment;
@@ -294,6 +295,15 @@ impl MobCombat for Game {
     #[inline(always)]
     fn attacker_name(ents: &Entities, env: &Env<'_>, id: EntityId) -> Option<AttackerName> {
         crate::mob::combat::attacker_name(ents, env, id)
+    }
+    #[inline(always)]
+    fn attackers(
+        data: Option<&GameData>,
+        ents: &Entities,
+        target: EntityId,
+        source: &DamageSource,
+    ) -> Option<Box<Attackers>> {
+        crate::mob::attack::attackers(data, ents, target, source)
     }
     #[inline(always)]
     fn custom_named_item(stack: &ItemStack) -> Option<Component> {

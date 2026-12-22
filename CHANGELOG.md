@@ -40,6 +40,12 @@ version shows its section.
 
 ### Fixes
 
+- Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
+  and damage immunity that depend on the attacker or the arrow now work. Breach and other
+  enchantments that weaken armour also count for mobs, bows, tridents and attacks between
+  players, and post attack enchantments on a bow work.
+- A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
+  being set back.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear

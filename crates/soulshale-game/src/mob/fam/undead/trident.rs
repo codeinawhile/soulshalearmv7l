@@ -498,20 +498,22 @@ fn hit_entity(
             &soulshale_gamedata::enchant::Enchantments,
             &dyn soulshale_gamedata::predicate::EntityTags,
         ) = (&combat.enchants, combat);
-        let cx = soulshale_gamedata::enchant::EnchantContext {
-            types: t.env.types,
+        let mut cx = crate::mob::attack::damage_context(
+            t.level.game_data(),
+            Some(t.level),
+            t.ents,
+            t.env.types,
             tags,
-            this: crate::mob::attack::facts(t.level.game_data(), t.ents, target),
-            attacker: crate::mob::attack::facts(t.level.game_data(), t.ents, owner),
-            direct_attacker: None,
-            attacking_player: None,
-            source: None,
-            raining: t.level.is_raining(),
-            thundering: t.level.is_thundering(),
-            location: crate::mob::attack::origin(Some(t.level), t.ents, target),
-            enchantment_active: None,
-            block_state: None,
-        };
+            target,
+            &source,
+        );
+        // The trident is at the hit, its stored position still at the start of the tick.
+        if let Some(trident) = &mut cx.direct_attacker {
+            trident.pos = Some(pos);
+        }
+        if let Some(s) = &mut cx.source {
+            s.direct = cx.direct_attacker;
+        }
         damage = enchants.modify_damage(t.level.game_data(), &d.item, &cx, t.env.random, damage);
     }
     d.ints[2] |= DEALT;

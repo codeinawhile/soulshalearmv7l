@@ -245,9 +245,7 @@ pub fn hurt(
     let Some(source) = player_source(ents, env, target, source) else {
         return false;
     };
-    let armor = super::attack::armor_effectiveness(
-        env.seeds, env.data, env.level, ents, env.types, target, &source,
-    );
+    let hit = super::attack::PlayerHit::of(ents, env, target, &source);
     let attackers = if player::wants_attackers(env.hooks) {
         let uuid_of = |id: Option<EntityId>| id.and_then(|i| ents.store.get(i)).map(|e| e.uuid());
         (uuid_of(source.cause), uuid_of(source.direct))
@@ -271,7 +269,7 @@ pub fn hurt(
                 env,
                 source,
                 amount,
-                armor.as_deref(),
+                hit.facts(),
                 attackers,
                 names,
             );
@@ -1345,7 +1343,7 @@ fn named_table_loot(
         last_damage_player: last_player,
         source: Some(soulshale_gamedata::predicate::SourceFacts {
             kind: source.kind,
-            is_direct: source.cause.is_some() && source.cause == source.direct,
+            is_direct: source.is_direct(),
             direct,
             cause: attacker,
         }),

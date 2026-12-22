@@ -280,4 +280,6 @@ pub struct PlayerHost<'a, 'b, 'c> {
     pub players: &'a [(EntityId, u128, bool)],
     /// Names and positions for death messages and knockback, resolved before borrowing the player.
     pub names: &'a [(EntityId, AttackerName, Vec3)],
+    /// The entities that may cause the damage, for the player's enchantments.
+    pub attackers: Option<&'a crate::state::damage::Attackers>,
 }

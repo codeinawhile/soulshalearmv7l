@@ -699,7 +699,7 @@ impl DamageSourcePredicate {
         p
     }
 
-    fn entities(&self) -> impl Iterator<Item = &EntityPredicate> {
+    pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityPredicate> {
         self.direct_entity.iter().chain(&self.source_entity)
     }
 

@@ -880,13 +880,13 @@ impl WorldSurvival {
                 ahead: &[],
                 lend: None,
             };
-            let step = survival::lend_player(
-                Some(world),
+            let step = soulshale_game::mob::step_player_hurt(
+                world,
                 &mut entities,
                 &mut env,
                 &mut spares,
                 id,
-                |e, data, env| hurt.step(e, data, env, None),
+                &mut hurt,
             );
             world.entities = entities;
             match step {

@@ -672,6 +672,9 @@ pub struct Enchantment {
     pub damage_protection: Vec<Conditional<ValueEffect>>,
     /// `minecraft:damage_immunity` (Frost Walker against `#burn_from_stepping`).
     pub damage_immunity: Vec<Conditional<()>>,
+    /// Whether a requirement of the two above reads the entities behind the damage
+    /// ([`Enchantments::new`]).
+    pub defence_reads_attacker: bool,
     pub armor_effectiveness: Vec<Conditional<ValueEffect>>,
     pub smash_damage_per_fallen_block: Vec<Conditional<ValueEffect>>,
     pub post_attack: Vec<PostAttack>,
@@ -830,6 +833,7 @@ impl Enchantment {
                 report,
                 |_| Some(()),
             ),
+            defence_reads_attacker: false,
             armor_effectiveness: values(
                 names::enchantment_effect_component_type::ARMOR_EFFECTIVENESS,
             ),
@@ -978,6 +982,8 @@ impl std::fmt::Debug for EnchantContext<'_> {
 #[derive(Clone, Debug, Default)]
 pub struct Enchantments {
     pub list: Vec<Enchantment>,
+    /// Whether any enchantment has [`Enchantment::defence_reads_attacker`].
+    pub defence_reads_attacker: bool,
 }
 
 #[cfg(test)]
