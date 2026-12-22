@@ -33,6 +33,9 @@ version shows its section.
 - Plugins hear of more: the armour a joining player wears, the lock
   of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
   what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
+- Plugins can read and write the biome of every block of a section, replace the data of block
+  entities and entities instead of merging into it, and set blocks with Vanilla's own update flags
+  (plugin ABI `soulshale.chunks` 1.5, `soulshale.blocks` 1.15, `soulshale.entities` 1.25).
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 

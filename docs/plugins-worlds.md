@@ -110,7 +110,9 @@ action, with what it takes: `ctx.entity(goat).act(&Action::goat_ram().target(vic
 `entities_near` and `entities_in` find them.
 
 Since `soulshale.entities` 1.17 `get_many` reads several properties in one call, and
-`nbt_bytes` and `merge_nbt_bytes` read and merge an entity's data as binary NBT.
+`nbt_bytes` and `merge_nbt_bytes` read and merge an entity's data as binary NBT. Since 1.25
+`load_nbt_bytes` replaces the data as Vanilla's `Entity.load` does: what the NBT leaves out gets
+its default, only the UUID and the passengers stay.
 
 Since `soulshale.worlds` 1.17 `particles` and `play_sound` show particles or play a sound to the
 players of a world in range (Vanilla's range, or a `Broadcast::range` of the plugin's) in one
