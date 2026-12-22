@@ -29,6 +29,11 @@ fn start(name: &str, toml: &str) -> (PathBuf, Server) {
 
 /// Starts a server in the folder `dir`, keeping what is in it.
 fn start_in(dir: &Path, toml: &str) -> Server {
+    start_loading(dir, toml, true)
+}
+
+/// [`start_in`]; `at_once`: a chunk ticket loads its chunks before the tick goes on.
+fn start_loading(dir: &Path, toml: &str, at_once: bool) -> Server {
     fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
     // The watchdog's limit above `WAIT`: a synchronous world open under heavy parallel test
     // load can take longer than the default 60 s tick, and the watchdog would end the whole
@@ -48,7 +53,7 @@ fn start_in(dir: &Path, toml: &str) -> Server {
     .unwrap();
     let mut builder = ServerBuilder::new(dir);
     builder.vanilla_pack(VanillaPack::None).network(false);
-    builder.harness = true;
+    builder.harness = at_once;
     builder.start().expect("server starts")
 }
 

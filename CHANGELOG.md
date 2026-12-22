@@ -16,6 +16,11 @@ version shows its section.
 - Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
   translations: the server shows their own text keys to each player in the player's language,
   like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
+- Native and WebAssembly plugins can schedule tasks on any entity: a task on a mob, display or
+  item runs in the world the entity is in, also after a portal, and ends when the entity is gone.
+  Before, only players worked and every other entity was "not found".
+- Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
+  instead of the error "not found" (rebuild the plugin with the new SDK).
 - Bundles the Open Bukkit Layer 0.1.46.
 - A menu that opens reports the items the player already carries to plugins
   (`PlayerInventorySlotChangeEvent`), like on Paper.

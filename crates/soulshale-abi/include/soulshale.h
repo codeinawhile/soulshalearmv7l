@@ -10325,7 +10325,8 @@ struct SoulTaskSpec {
     void *user;
     /**
      * `owner::ENTITY` tasks: runs once instead of `run` when the task is due and its
-     * entity is gone (removed, dead or unloaded), on the owner it was on, then `drop`.
+     * entity is gone (removed, dead or unloaded: no loaded world has it), on the owner
+     * it was on, then `drop`. On the global owner when that is unknown or unloaded.
      */
     SoulTaskFn retired;
     /**
@@ -15226,7 +15227,9 @@ struct SoulScheduler {
     uint16_t major;
     uint16_t minor;
     /**
-     * Schedules a task; writes its id. From any thread. `status::INVALID_ARGUMENT` for
+     * Schedules a task; writes its id. From any thread. An `owner::ENTITY` task runs in
+     * the world its entity is in when it is due, for every kind of entity; the owner's
+     * `world` may be `WorldHandle::NONE`. `status::INVALID_ARGUMENT` for
      * an unknown owner kind or flag, or `task_flag::BETWEEN_TICKS` on a task it does not
      * allow.
      */
@@ -15240,7 +15243,8 @@ struct SoulScheduler {
      */
     SoulStatus (*current)(SoulContext *ctx, SoulOwner *out);
     /**
-     * The owner of an entity now: a task on it may touch the entity.
+     * The owner of an entity: a task on it may touch the entity and follows it between
+     * worlds. It names the world of an online player, `WorldHandle::NONE` for others.
      */
     SoulStatus (*of_entity)(SoulPluginId plugin, SoulUuid entity, SoulOwner *out);
     /**

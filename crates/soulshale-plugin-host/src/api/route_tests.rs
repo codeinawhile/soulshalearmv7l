@@ -146,6 +146,8 @@ struct Server {
     chunk_requests: CheckedMutex<Vec<u64>>,
     /// [`WORLD`] was unloaded: it has no current handle.
     unloaded: AtomicBool,
+    /// [`OTHER`] has a current handle too.
+    two_worlds: bool,
 }
 
 impl Handover for Server {
@@ -261,6 +263,9 @@ impl api::WorldsGlobal for Server {
 
 impl api::WorldHandles for Server {
     fn current_handle(&self, index: u32) -> Option<WorldHandle> {
+        if index == OTHER.index && self.two_worlds {
+            return Some(OTHER);
+        }
         (index == WORLD.index && !self.unloaded.load(Ordering::Relaxed)).then_some(WORLD)
     }
 }
@@ -1373,3 +1378,6 @@ fn a_refusal_is_reported_when_its_host_function_ends() {
     assert_eq!(code, status::WRONG_OWNER);
     assert!(LAST_ERROR.with_borrow(|last| last.2.is_none()));
 }
+
+#[path = "entity_task_tests.rs"]
+mod entity_tasks;
