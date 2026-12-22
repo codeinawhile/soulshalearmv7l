@@ -4,6 +4,7 @@ use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_nbt::Compound;
 
 use super::*;
+use crate::item::EquipmentSlot;
 use crate::mob::fam::{FamilyHooks, SpawnContext, SpawnReason};
 use crate::survival::rules::Difficulty;
 
@@ -242,4 +243,73 @@ fn wolf_taming_side_effects() {
         [crate::effect::attribute::Attribute::MAX_HEALTH]
     );
     assert!((m.attrs.max_health - 40.0).abs() < f64::EPSILON);
+}
+
+/// Ticks a fox about to eat `stack` until it ate; its mouth and health, and what it dropped.
+fn fox_eats(stack: &ItemStack) -> (ItemStack, f32, bool, Vec<ItemStack>) {
+    use crate::output::Effect;
+    let mut level = crate::level::tests::flat_level();
+    level.chunks.load_now(soulshale_base::ChunkPos::new(0, 0));
+    let id = crate::mob::spawn::add_mob(
+        &mut level,
+        MobData::new(Kind::Fox, 5),
+        soulshale_base::Vec3::new(4.5, -60.0, 4.5),
+        0.0,
+        SpawnReason::Command,
+    );
+    let mut drops = Vec::new();
+    for time in 0..3 {
+        crate::mob::brain::tests::with_tick(&mut level, id, time, |t| {
+            if time == 1 {
+                let m = t.mob();
+                m.health = 5.0;
+                m.equipment.set(EquipmentSlot::MainHand, stack.clone());
+                st_mut(m).ticks_since_eaten = 600;
+            }
+            crate::mob::tick(t.level, t.ents, t.env, t.cx, t.id);
+            drops.extend(t.env.out.iter().filter_map(|e| match e {
+                Effect::DropItem { stack, .. } => Some(stack.clone()),
+                _ => None,
+            }));
+        });
+    }
+    let m = level.entities.mob(id).expect("fox");
+    let mouth = m.equipment.get(EquipmentSlot::MainHand).clone();
+    let regenerates = m
+        .effects
+        .has(soulshale_item::effect::MobEffect::REGENERATION);
+    (mouth, m.health, regenerates, drops)
+}
+
+/// `finishUsingItem`: the food gives its effects and no health, and exactly one of the stack
+/// is used up, also when its effects kill the fox and it drops the rest.
+#[test]
+fn a_fox_uses_up_one_of_its_food() {
+    let stack = |name: &str, n| crate::mob::equipment::stack(name).with_count(n);
+    let (mouth, health, regenerates, drops) = fox_eats(&stack("minecraft:golden_apple", 3));
+    assert_eq!((mouth.count, health, regenerates), (2, 5.0, true));
+    assert_eq!(drops, [] as [ItemStack; 0]);
+
+    let (mouth, ..) = fox_eats(&stack("minecraft:chorus_fruit", 2));
+    assert_eq!(mouth.count, 1);
+    let (mouth, ..) = fox_eats(&stack("minecraft:honey_bottle", 1));
+    assert_eq!(
+        crate::item::item_id(&mouth).name(),
+        "minecraft:glass_bottle"
+    );
+
+    let harming = soulshale_data::registry::POTION
+        .id("minecraft:strong_harming")
+        .expect("potion");
+    for count in [1, 3] {
+        let mut deadly = stack("minecraft:apple", count);
+        deadly.set_component(
+            soulshale_protocol::components::ids::POTION_CONTENTS,
+            crate::status::potion::PotionContents::of(harming).encode(),
+        );
+        let (mouth, health, _, drops) = fox_eats(&deadly);
+        assert!(health <= 0.0);
+        assert!(mouth.is_empty());
+        assert_eq!(drops.iter().map(|d| d.count).sum::<i32>(), count - 1);
+    }
 }
