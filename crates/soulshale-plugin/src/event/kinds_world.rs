@@ -1217,7 +1217,7 @@ impl EventKind for StructuresLocate {
     type Event<'a> = StructuresLocateEvent<'a>;
 }
 
-///  Since 1.46. An extra world is built and has no chunk yet
+///  Since 1.47. An extra world is built and has no chunk yet
 ///  (`WorldLoadEvent`): before a new one's spawn is
 ///  searched and the chunks of its saved tickets load. The handlers run with the
 ///  world, for the settings that must hold from its first chunk on (spawn limits and

@@ -726,7 +726,7 @@ decl! {
             /// nothing is found. A handler may change what is searched or give the result. Runs
             /// on the world's owner, read-only.
             STRUCTURES_LOCATE = 0x717,
-            /// Since 1.46. An extra world is built and has no chunk yet
+            /// Since 1.47. An extra world is built and has no chunk yet
             /// ([`WorldLoadEvent`](crate::events::WorldLoadEvent)): before a new one's spawn is
             /// searched and the chunks of its saved tickets load. The handlers run with the
             /// world, for the settings that must hold from its first chunk on (spawn limits and

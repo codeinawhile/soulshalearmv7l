@@ -164,7 +164,7 @@ and `event::PlayerChangeWorld` follow instead of `event::PlayerRespawn`.
 
 ## Setting up a world before its first chunk
 
-`event::WorldInit` (events 1.46) fires for an extra world that a plugin or the config opens, once
+`event::WorldInit` (events 1.47) fires for an extra world that a plugin or the config opens, once
 it is built and before it has a chunk (Paper's `WorldInitEvent`). The handler runs with that world:
 spawn limits and flags, distances and the world border set there hold from the first chunk on. A
 new world's spawn is searched afterwards and replaces one set here. `event::WorldLoad` follows when

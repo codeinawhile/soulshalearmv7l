@@ -31,7 +31,7 @@ version shows its section.
 - Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
   instead of the error "not found" (rebuild the plugin with the new SDK).
 - Plugins can set up an extra world before its first chunk: spawn limits and flags, distances and
-  the border (`event::WorldInit`, plugin ABI `soulshale.events` 1.46). Bukkit plugins can set
+  the border (`event::WorldInit`, plugin ABI `soulshale.events` 1.47). Bukkit plugins can set
   everything in `WorldInitEvent` as on Paper, also for worlds with their own generator; before,
   calls like `World.setSpawnLimit` failed there.
 - Bundles the Open Bukkit Layer 0.1.46.
