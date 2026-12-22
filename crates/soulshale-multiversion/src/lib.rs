@@ -65,6 +65,7 @@ pub mod data_paths {
 mod io;
 mod items;
 mod legacy;
+mod looks;
 mod portable;
 mod recipe;
 mod stand_ins;
