@@ -700,9 +700,8 @@ impl WorldSurvival {
             let raining = |_| false;
             let mut no_gateway = |_| false;
             // The hooks the level keeps, else those of its dimension.
-            let installed = level.hooks().cloned();
             let fallback;
-            let hooks: &dyn soulshale_game::hooks::GameHooks = if let Some(hooks) = &installed {
+            let hooks: &dyn soulshale_game::hooks::GameHooks = if let Some(hooks) = level.hooks() {
                 &**hooks
             } else {
                 fallback = crate::plugins::hooks(global, dimension);
@@ -773,43 +772,46 @@ impl WorldSurvival {
         level.despawn_removed(cx);
         // The End fight is the world's: it takes these before its next tick.
         level.output().dragon_events.append(&mut cx.dragon_events);
-        // To the trackers with the world's next delivery.
-        level.tracking_effects.extend(out.extract_if(.., |e| {
-            matches!(
-                e,
-                Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. }
-            )
-        }));
-        kills::award_now(level, global, frame, dimension, out);
-        let seeds = level.seeds.clone();
-        let deliver = |level: &mut Level, part: &[Effect]| {
-            if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
-                return;
-            }
-            let mut random = level.lend_random();
-            level.with_spawn_world(|entities, level, network_ids| {
-                deliver_simple(
-                    &seeds,
-                    part,
-                    entities,
-                    level,
-                    network_ids,
-                    &mut random,
-                    global,
-                    frame,
-                );
-            });
-            level.restore_random(random);
-        };
-        kills::spawn_with_deaths(level, global, frame, dimension, out, deliver);
-        for effect in out.iter() {
-            if let Effect::GameEvent {
-                event,
-                pos,
-                context,
-            } = effect
-            {
-                level.game_event(*event, *pos, *context);
+        // Most uses that only look (the filters of a hit) leave no effect.
+        if !out.is_empty() {
+            // To the trackers with the world's next delivery.
+            level.tracking_effects.extend(out.extract_if(.., |e| {
+                matches!(
+                    e,
+                    Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. }
+                )
+            }));
+            kills::award_now(level, global, frame, dimension, out);
+            let seeds = level.seeds.clone();
+            let deliver = |level: &mut Level, part: &[Effect]| {
+                if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
+                    return;
+                }
+                let mut random = level.lend_random();
+                level.with_spawn_world(|entities, level, network_ids| {
+                    deliver_simple(
+                        &seeds,
+                        part,
+                        entities,
+                        level,
+                        network_ids,
+                        &mut random,
+                        global,
+                        frame,
+                    );
+                });
+                level.restore_random(random);
+            };
+            kills::spawn_with_deaths(level, global, frame, dimension, out, deliver);
+            for effect in out.iter() {
+                if let Effect::GameEvent {
+                    event,
+                    pos,
+                    context,
+                } = effect
+                {
+                    level.game_event(*event, *pos, *context);
+                }
             }
         }
         level.post_dismounts();

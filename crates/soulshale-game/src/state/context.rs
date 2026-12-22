@@ -124,6 +124,14 @@ fn emptied<T>(v: &mut Vec<T>) {
     }
 }
 
+/// [`emptied`] for a map.
+fn emptied_map<K: Eq + std::hash::Hash, V>(m: &mut soulshale_base::hash::FxHashMap<K, V>) {
+    m.clear();
+    if m.capacity() > KEPT_CAPACITY {
+        m.shrink_to(KEPT_CAPACITY);
+    }
+}
+
 /// The mob state of a world besides the entities: search buffers, queued world changes and
 /// this tick's environment.
 #[derive(Debug, Default)]
@@ -219,8 +227,8 @@ impl MobContext {
             sensor_range,
         } = self;
         *team_push = None;
-        *finder = path::PathFinder::default();
-        *paths = nav::PathQueue::default();
+        finder.reset();
+        paths.reset();
         emptied(boxes);
         emptied(colliders);
         emptied(movements);
@@ -233,10 +241,8 @@ impl MobContext {
         *has_players = false;
         emptied(discarded);
         emptied(killed);
-        discard_causes.clear();
-        discard_causes.shrink_to(KEPT_CAPACITY);
-        boss_bars.clear();
-        boss_bars.shrink_to(KEPT_CAPACITY);
+        emptied_map(discard_causes);
+        emptied_map(boss_bars);
         *dragon_fight = None;
         emptied(dragon_events);
         emptied(menus);
