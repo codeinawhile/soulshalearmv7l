@@ -636,8 +636,14 @@ pub trait ChunkGenerator: Send + Sync {
 
     /// Precomputes what the first steps would otherwise compute on demand (Vanilla's
     /// `ensureStructuresGenerated` when a level loads). Runs as a job when players are about to
-    /// need the generator (after the start, a login); `generate` must work without it.
+    /// need the generator (after the start, a login); `generate` must work without it. What
+    /// takes long goes on in the background after it returned, until [`Self::stop`].
     fn prepare(&self) {}
+
+    /// The world stops: ends the background work of [`Self::prepare`] and keeps what it found
+    /// for the next start. A generation step that cannot be finished without it may be given
+    /// up; the generator then has [failed](Self::failed), so the step is dropped.
+    fn stop(&self) {}
 
     /// Frees what the generator can make again when it is needed (tables, caches). Called
     /// when the server has been empty for a while; what `generate` produces must not change.
@@ -693,7 +699,8 @@ pub trait ChunkGenerator: Send + Sync {
         false
     }
 
-    /// Whether the generator failed for good (a plugin's generator returned an error): the
+    /// Whether the generator failed for good (a plugin's generator returned an error, or a step
+    /// was given up because the world [stops](Self::stop)): the
     /// world starts no more generation steps (chunks that need one wait; stored chunks still
     /// load) and drops a step that ran while it failed, so no chunk is kept or saved with a
     /// step missing. The other worlds go on.
@@ -932,6 +939,10 @@ pub struct PluginDensity {
     /// the points it samples and returns its own. Its values then lie within its bounds or the
     /// replaced function's, and depend on the axes of both.
     pub wraps: bool,
+    /// Identifies what it computes across starts: the plugin's code and the settings its
+    /// values depend on. `None` when the plugin does not tell: nothing derived from its values
+    /// may be kept for the next start.
+    pub key: Option<u64>,
     /// Computes its values.
     pub source: Arc<dyn DensitySource>,
 }
@@ -944,6 +955,11 @@ pub trait DensitySource: Send + Sync + std::fmt::Debug {
     /// value there, which `out` holds on entry). When the plugin fails, `out` holds anything
     /// and its world's generator fails ([`ChunkGenerator::failed`]).
     fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]);
+
+    /// Whether a call failed so far: what was computed since may be wrong.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 /// The built-in stand-in generator until Vanilla's noise generator fills the slot: flat

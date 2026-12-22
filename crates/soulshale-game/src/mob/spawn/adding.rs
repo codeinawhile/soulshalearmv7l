@@ -69,9 +69,10 @@ pub fn finalize_in_group(
     random: &mut LegacyRandom,
 ) -> Vec<ExtraMob> {
     // Spawner blocks and placed structures have no table at hand.
+    // `&***t` fits both kinds of snapshot: a shared reference and an `Arc`.
     let installed = table.is_none().then(|| INSTALLED.get()).flatten();
     let biome = table
-        .or(installed.as_deref().map(AsRef::as_ref))
+        .or(installed.as_ref().map(|t| &***t))
         .and_then(|t| t.biome(level.biome(pos)));
     // `level.getCurrentDifficultyAt(mob.blockPosition())`.
     let instance = crate::level::difficulty::DifficultyInstance {

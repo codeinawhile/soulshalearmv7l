@@ -819,6 +819,8 @@ pub struct Density {
     pub axes: u32,
     /// Whether it wraps the function it replaces ([`Self::wrapping`]).
     pub wraps: bool,
+    /// Identifies the settings its values depend on ([`Self::keyed`]); 0: not told.
+    pub key: u64,
 }
 
 impl std::fmt::Debug for Density {
@@ -841,6 +843,7 @@ impl Density {
             max,
             axes: density_axis::X | density_axis::Y | density_axis::Z,
             wraps: false,
+            key: 0,
         }
     }
 
@@ -848,6 +851,25 @@ impl Density {
     #[must_use]
     pub fn columns(mut self) -> Self {
         self.axes &= !density_axis::Y;
+        self
+    }
+
+    /// Names everything its values depend on besides the plugin's own library and the world
+    /// (seed, name, generator id, height, biomes): the text of the configuration in effect, of
+    /// other files it reads; empty when there is nothing else. The server then keeps what it
+    /// searches with the density functions of a world (the stronghold positions) for the next
+    /// start, if each of them is keyed; a change of the library or of `settings` searches again.
+    /// Leaving something out keeps wrong positions.
+    #[must_use]
+    pub fn keyed(mut self, settings: impl AsRef<[u8]>) -> Self {
+        // FNV-1a: stable across versions of the SDK and Rust. 0 would mean no key.
+        self.key = settings
+            .as_ref()
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325, |hash: u64, &byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+            .max(1);
         self
     }
 
@@ -892,7 +914,8 @@ pub fn density_function(
             match f(&GenWorldView { raw: world }) {
                 // Hosts before `soulshale.slots` 1.13 cannot wrap.
                 Ok(density)
-                    if density.wraps && (out.size as usize) < size_of::<DensityInstance>() =>
+                    if density.wraps
+                        && (out.size as usize) < std::mem::offset_of!(DensityInstance, key) =>
                 {
                     raw::log(
                         abi::log_level::ERROR,
@@ -906,6 +929,10 @@ pub fn density_function(
                     out.axes = density.axes;
                     if density.wraps {
                         out.flags |= density_flag::WRAP;
+                    }
+                    // Hosts before `soulshale.slots` 1.14 keep nothing.
+                    if out.size as usize >= size_of::<DensityInstance>() {
+                        out.key = density.key;
                     }
                     out.instance = Box::into_raw(Box::new(density.function)).cast();
                     status::OK

@@ -127,6 +127,7 @@ fn compiled_density(
         max: range.max().min(1e6),
         axes: function.domain_axes(),
         wraps: false,
+        key: None,
         source: Arc::clone(&source) as Arc<dyn DensitySource>,
     };
     (density, source)
@@ -166,6 +167,7 @@ fn wrapper(target: &str, carve: Option<f32>) -> (PluginDensity, Arc<Wrapper>) {
         max: value,
         axes: 0,
         wraps: true,
+        key: None,
         source: Arc::clone(&source) as Arc<dyn DensitySource>,
     };
     (density, source)

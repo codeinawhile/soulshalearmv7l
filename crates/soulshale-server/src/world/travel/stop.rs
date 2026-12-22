@@ -21,6 +21,7 @@ impl ServerWorld {
         if save {
             self.leave_all(global, frame);
         }
+        self.level.chunks.stop_generator();
         self.save(true, !save, true);
         if let Some(j) = global.world.level.writer().journal()
             && (!save || self.in_transit() || self.level().chunks.outstanding_writes())
