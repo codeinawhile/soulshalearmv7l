@@ -12,6 +12,8 @@ version shows its section.
   no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
   The new `handshake_host` has the address as the client sent it (plugin ABI `soulshale.events`
   1.46, `soulshale.players` 1.23).
+- An entity a plugin teleports keeps the yaw it was given (180 stays 180 instead of -180), and an
+  item frame keeps the sign of a stored item rotation, like in Vanilla.
 - Plugins can offer a player resource packs while it connects: the client loads them before the
   player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
   (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's

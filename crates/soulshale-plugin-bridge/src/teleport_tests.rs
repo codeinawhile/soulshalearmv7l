@@ -49,8 +49,11 @@ fn a_plugin_teleport_ends_the_motion() {
     for (uuid, kind) in (1..).zip(kinds) {
         let id = spawn(&mut level, uuid, kind);
         assert_eq!(state(&level, id).1, MOTION, "{kind}");
-        teleport(&mut level, id, 90.0, 0);
+        // The yaw stays as given (`Entity.setYRot`), it is not wrapped like the command's.
+        teleport(&mut level, id, 180.0, 0);
         assert_eq!(state(&level, id), (TO, Vec3::ZERO), "{kind}");
+        let rot = level.entities.store.get(id).expect("entity").rot();
+        assert_eq!(rot.y_rot, 180.0, "{kind}");
         let flags = level.entities.store.get(id).expect("entity").flags();
         assert!(!flags.contains(EntityFlags::ON_GROUND), "{kind}");
     }
