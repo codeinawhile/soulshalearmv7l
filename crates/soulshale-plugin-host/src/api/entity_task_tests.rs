@@ -126,10 +126,14 @@ impl Game {
 
     /// Schedules a task on the owner of `entity`, outside every callback.
     fn schedule(&self, entity: u128, delay_ticks: u64, period_ticks: u64) -> u64 {
+        self.schedule_on(abi::owner::ENTITY, entity, delay_ticks, period_ticks)
+    }
+
+    fn schedule_on(&self, kind: u32, entity: u128, delay_ticks: u64, period_ticks: u64) -> u64 {
         let spec = TaskSpec {
             size: abi::size_of::<TaskSpec>(),
             owner: abi::Owner {
-                kind: abi::owner::ENTITY,
+                kind,
                 world: WorldHandle::NONE,
                 pos: BlockPos { x: 0, y: 0, z: 0 },
                 entity: abi::Uuid::from_u128(entity),
@@ -166,6 +170,23 @@ impl Game {
         }
         did()
     }
+}
+
+#[test]
+fn global_delays_go_on_while_the_server_is_paused() {
+    let mut game = Game::new();
+    game.step();
+    game.schedule_on(abi::owner::GLOBAL, 0, 3, 2);
+    game.schedule_on(abi::owner::EXCLUSIVE, 0, 3, 0);
+    let mut runs = Vec::new();
+    for _ in 0..6 {
+        game.host.run_paused_tasks(game.tick, &mut game.worlds);
+        runs.push(did().iter().filter(|d| d.0 == "run").count());
+    }
+    assert_eq!(runs, [0, 0, 2, 0, 1, 0]);
+    // The game goes on: the period is kept.
+    assert_eq!(game.step().len(), 1);
+    assert_eq!(game.step().len(), 0);
 }
 
 const MOB: u128 = 7;

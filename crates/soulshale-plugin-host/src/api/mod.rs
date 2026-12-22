@@ -201,6 +201,16 @@ impl Caller<'_> {
         self.plugin.map_or(Self::SERVER, |p| p.id())
     }
 
+    /// The calling plugin, `None` for the server.
+    pub(crate) fn plugin(&self) -> Option<&Plugin> {
+        self.plugin
+    }
+
+    /// Whether the caller is a child plugin: one another plugin runs in a sandbox.
+    pub fn sandboxed(&self) -> bool {
+        self.plugin.is_some_and(|p| p.parent.is_some())
+    }
+
     /// The plugin's number, unique among the plugins of this run; 0 for the server.
     pub fn number(&self) -> u32 {
         self.plugin.map_or(0, |p| p.abi_id)
@@ -536,7 +546,7 @@ pub(crate) fn with_context(
         return f(&mut ctx);
     }
     let plugin = crate::context::thread_plugin(raw).ok_or_else(Error::wrong_phase)?;
-    f(&mut CallCtx::thread(&plugin))
+    crate::context::calling_from_thread(&plugin, f)
 }
 
 /// A string field of a record a plugin passed; refused unless UTF-8.

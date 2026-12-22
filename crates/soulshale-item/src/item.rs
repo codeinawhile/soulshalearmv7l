@@ -748,7 +748,7 @@ pub fn read_attribute_modifiers(data: &[u8]) -> Option<Vec<PatchedModifier>> {
         if r.varint().ok()? == 2 {
             let mut rest = r.rest();
             let before = rest.len();
-            let mut budget = soulshale_nbt::read::Budget::new(2 * 1024 * 1024, 512);
+            let mut budget = soulshale_nbt::read::Budget::input(before);
             soulshale_nbt::read::read_network(&mut rest, &mut budget).ok()?;
             r.take(before.checked_sub(rest.len())?).ok()?;
         }

@@ -236,6 +236,74 @@ fn player_moved_while_quitting_is_saved_once_where_it_ends() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Takes the item in the first inventory slot when a menu closes.
+#[derive(Default)]
+struct TakesOnClose(std::sync::atomic::AtomicUsize);
+
+impl soulshale_game::hooks::GameHooks for TakesOnClose {
+    fn wants(&self, kind: soulshale_game::hooks::EventKind) -> bool {
+        kind == soulshale_game::hooks::EventKind::InventoryClose
+    }
+
+    fn event_lent(
+        &self,
+        _: soulshale_game::hooks::HookWorld<'_>,
+        _: &mut soulshale_game::hooks::Event,
+        _: u128,
+        menu: &mut dyn soulshale_game::hooks::LentMenu,
+    ) {
+        menu.inventory_mut().items[0] = soulshale_game::item::ItemStack::default();
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The close event of a menu comes before the quit event, once, and what it takes is not saved.
+#[test]
+fn an_open_menu_closes_before_its_player_quits() {
+    use crate::players::Leave;
+    use soulshale_data::item::ids::OAK_LOG;
+    use soulshale_game::{inventory::PlayerInventory, item::ItemStack, menu};
+    use soulshale_plugin_host::GlobalWorlds;
+    use soulshale_protocol::text::Component;
+    use soulshale_storage::player_data::{PlayerFiles, PlayerRecordStore};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let (dir, mut server) = start("quit-menu", "");
+    let _a = server.join_unread("Leaver", 1, None, 2);
+    server.step_until_held(WorldId(0), 1);
+    let global = Arc::clone(&server.global);
+    let hooks = Arc::new(TakesOnClose::default());
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    let world = worlds.world(0).unwrap();
+    let level = world.level_mut();
+    level.set_hooks(hooks.clone());
+    let id = level.entities.player_by_uuid(1).unwrap();
+    let items = &mut level.entities.player_mut(id).unwrap().inventory.items;
+    items[0] = ItemStack::new(OAK_LOG.0, 5);
+    items[1] = ItemStack::new(OAK_LOG.0, 3);
+    let kind = menu::MenuKind::Generic { rows: 1 };
+    let stacks = vec![ItemStack::default(); 9];
+    menu::open_plugin(level, id, kind, Component::text("shop"), stacks).unwrap();
+    let leaving = world.leave_start(&global, 1, Leave::Disconnected).unwrap();
+    assert_eq!(hooks.0.load(Relaxed), 1, "closed before the quit event");
+    world.leave_end(&global, leaving, None);
+    assert_eq!(hooks.0.load(Relaxed), 1);
+    drop(worlds);
+    // The server lists it as gone at the end of the tick; then a joint save writes the rest.
+    server.step_once();
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    worlds.save_players_now().unwrap();
+    drop(worlds);
+    let data = PlayerFiles::new(&dir.join("world"));
+    let saved = PlayerInventory::load(&data.read_data(1).unwrap().unwrap());
+    let counts = [0, 1].map(|slot: usize| saved.items[slot].count);
+    assert_eq!(counts, [0, 3]);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A plugin's teleport of a vehicle to another world (`entities.move_now`): the whole stack is
 /// there once when it returns, rides again and stands still; with the velocity flags it keeps
 /// its motion. A refused move leaves it as it is.

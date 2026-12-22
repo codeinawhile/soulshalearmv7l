@@ -228,6 +228,10 @@ thread_local! {
     /// The contexts host functions of this thread hold right now ([`ctx`]), with the plugin
     /// and the callback each belongs to.
     static IN_USE: RefCell<Vec<(usize, abi::PluginId, u64)>> = const { RefCell::new(Vec::new()) };
+    /// The caller of the host call this thread makes through its own context
+    /// ([`calling_from_thread`]), as `IN_USE` has a callback's.
+    static THREAD_CALLER: std::cell::Cell<Option<(abi::PluginId, u64)>> =
+        const { std::cell::Cell::new(None) };
     /// The contexts of this thread outside every callback ([`thread_ctx`]), one per plugin.
     #[allow(clippy::vec_box, reason = "plugins hold their addresses, which must not move")]
     static THREAD_CTXS: RefCell<Vec<Box<ThreadCtx>>> = const { RefCell::new(Vec::new()) };
@@ -258,7 +262,26 @@ pub(crate) fn calling_plugin() -> Option<abi::PluginId> {
 /// The plugin and the callback of the innermost host function of this thread: who made a
 /// write that waits for its world ([`crate::api::write_behind`]).
 pub(crate) fn calling_callback() -> Option<(abi::PluginId, u64)> {
-    IN_USE.with_borrow(|held| held.last().map(|&(_, plugin, serial)| (plugin, serial)))
+    IN_USE
+        .with_borrow(|held| held.last().map(|&(_, plugin, serial)| (plugin, serial)))
+        .or_else(|| THREAD_CALLER.get())
+}
+
+/// Runs `f`, a host call through a thread's context ([`thread_ctx`]), with its plugin as the
+/// caller: the persistent data it reads by key, or a write it queues, asks for it.
+pub(crate) fn calling_from_thread<R>(
+    plugin: &Plugin,
+    f: impl FnOnce(&mut CallCtx<'_, '_>) -> R,
+) -> R {
+    struct Restore(Option<(abi::PluginId, u64)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            THREAD_CALLER.set(self.0);
+        }
+    }
+    let mut ctx = CallCtx::thread(plugin);
+    let _restore = Restore(THREAD_CALLER.replace(Some((plugin.abi_id, ctx.serial))));
+    f(&mut ctx)
 }
 
 /// A queued write runs for the plugin and callback that made it: the host functions it calls

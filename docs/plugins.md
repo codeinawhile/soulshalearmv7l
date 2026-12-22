@@ -98,7 +98,8 @@ startup (`plugins.enabled`). The API reference is the crate documentation:
 A package is a folder or a zip file with the extension `.soul`, holding `plugin.toml` and the
 library in `native/<target-triple>/` (one per platform, e.g.
 `native/x86_64-unknown-linux-gnu/libmy_plugin.so`). A folder may also hold the library next to
-`plugin.toml`, which suits development builds. Libraries for another platform are refused.
+`plugin.toml`, which suits development builds; one that holds two different libraries for the
+same platform, one in each place, is refused. Libraries for another platform are refused.
 
 | Key | Required | Meaning |
 |---|---|---|

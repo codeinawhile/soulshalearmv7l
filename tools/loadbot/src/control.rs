@@ -62,7 +62,8 @@ fn menu_click(
 /// the stack on the cursor, `!close`), a tab completion
 /// request (`!tab <line>`, the answer in the view's effects), a dialog's custom click
 /// (`!customclick <id> [key=value ...]`, see [`click_payload`]), a plugin message
-/// (`!payload <channel> [hex]`), a player action (see [`player_action`]), a command or chat.
+/// (`!payload <channel> [hex]`), the end of the connection (`!leave`), a player action
+/// (see [`player_action`]), a command or chat.
 pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) -> BotResult<()> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
@@ -142,6 +143,7 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
         Some("!close") => conn.queue(&ContainerClose {
             container_id: screen,
         })?,
+        Some("!leave") => return Err("left as told".to_owned()),
         Some("!customclick") => {
             if let Some(id) = words.get(1).and_then(|id| Identifier::new(id).ok()) {
                 conn.queue(&CustomClickAction {

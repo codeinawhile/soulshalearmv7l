@@ -42,6 +42,11 @@ fn manifest(spec: &ChildPlugin) -> Result<Manifest> {
             "a child's id is 1 to 64 of a-z, 0-9, _ and -",
         ));
     }
+    if crate::loader::reserved_child_id(&id) {
+        return Err(Error::invalid(format!(
+            "the id {id} is reserved: plugin packages and the system use folders of that name"
+        )));
+    }
     let authors = text(spec.authors, MAX_LONG, "author list")?;
     Ok(Manifest {
         name: text(spec.name, MAX_SHORT, "name")?,
@@ -124,6 +129,7 @@ impl Inner {
             writes: std::sync::atomic::AtomicU64::new(0),
             gate: crate::api::route::Counts::default(),
             keeps_awake: AtomicBool::new(false),
+            new_keys: std::sync::atomic::AtomicU32::new(0),
             manifest,
         }));
         Ok((u32::from(self.index) << 16) | local)
@@ -189,8 +195,13 @@ impl Inner {
         self.forget(child.local);
         self.commands.drop_plugin(child.local);
         self.commands.request_rebuild();
+        self.drop_permission_defaults(child.local);
         child.removed.store(true, Ordering::Release);
         // Again after the flag: a report set meanwhile got in before `set` saw it.
         crate::hang_report::remove_plugin(child.abi_id);
     }
 }
+
+#[cfg(test)]
+#[path = "children_tests.rs"]
+mod tests;
