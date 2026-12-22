@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::rules::{Difficulty, GameRules, Rule};
-use crate::survival::{Clocks, WeatherData};
+use crate::state::survival::{clock::Clocks, weather::WeatherData};
 
 /// The game rules, weather, clocks and difficulty of a world. All worlds hold the same parts
 /// (Vanilla: one set for the server) or each has its own (Paper); the code that reads them asks

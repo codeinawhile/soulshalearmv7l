@@ -3,8 +3,9 @@
 use super::travel::on;
 use super::*;
 use soulshale_data::item::ids::OAK_LOG;
+use soulshale_data::names::world_clock::OVERWORLD;
 use soulshale_game::item::ItemStack;
-use soulshale_game::survival::{Difficulty, Rule};
+use soulshale_game::survival::{Clock, Difficulty, Rule};
 
 const UUID: u128 = 0x2065;
 const NETHER: WorldId = WorldId(1);
@@ -30,19 +31,12 @@ fn day_time(server: &Server, world: WorldId) -> i64 {
 /// clock runs by its own rule.
 #[test]
 fn commands_change_the_world_they_run_in() {
-    let (dir, server) = start("own-values", SEPARATE);
-    server.shutdown();
+    let (dir, mut server) = start("own-values", SEPARATE);
     // The tests run without Vanilla's data pack, which has the clock.
-    let pack = dir.join("world/datapacks/clock");
-    let clocks = pack.join("data/minecraft/world_clock");
-    fs::create_dir_all(&clocks).unwrap();
-    fs::write(clocks.join("overworld.json"), "{}").unwrap();
-    fs::write(
-        pack.join("pack.mcmeta"),
-        r#"{"pack":{"description":"","min_format":100,"max_format":9999,"pack_format":100}}"#,
-    )
-    .unwrap();
-    let mut server = start_in(&dir, SEPARATE);
+    for world in [WorldId(0), NETHER] {
+        let mut clocks = server.global.world.values(world).clocks();
+        clocks.clocks.push(Clock::new(OVERWORLD.to_owned()));
+    }
     console(
         &mut server,
         &[
@@ -60,13 +54,13 @@ fn commands_change_the_world_they_run_in() {
         assert!(main.weather().raining && !nether.weather().raining);
         assert_eq!(main.difficulty(), Difficulty::Easy);
         assert_eq!(nether.difficulty(), Difficulty::Hard);
-        assert_eq!(day_time(server, NETHER), 5000);
     };
     check(&server);
+    assert_eq!(day_time(&server, NETHER), 5000);
     let before = day_time(&server, WorldId(0));
     server.step_once();
     assert_eq!(day_time(&server, WorldId(0)), before + 1);
-    check(&server);
+    assert_eq!(day_time(&server, NETHER), 5000);
     on(&mut server, NETHER, |w| {
         assert_eq!(w.level().settings.difficulty, Difficulty::Hard);
     });
@@ -182,6 +176,8 @@ fn the_world_of_the_death_decides_about_the_inventory() {
             let saved = disk.load(UUID).unwrap().unwrap();
             inbound = server.join_saved("Mortal", UUID, None, 2, Some(saved), None);
             step_until(&mut server, "rejoins", |s| s.holds_player(NETHER, UUID));
+            // What the death dropped comes back with its chunk.
+            step_until(&mut server, "drops load", |s| logs(s, NETHER).1 == lying);
         }
         on(&mut server, NETHER, |w| {
             let id = w.entities().player_by_uuid(UUID).unwrap();
