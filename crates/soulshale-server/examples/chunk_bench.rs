@@ -169,6 +169,15 @@ impl ChunkCodec for TimedCodec {
         chunk
     }
 
+    fn stored_status(
+        &self,
+        pos: ChunkPos,
+        meta: &RecordMeta,
+        bytes: &[u8],
+    ) -> std::io::Result<ChunkStatus> {
+        self.0.stored_status(pos, meta, bytes)
+    }
+
     fn encode(&self, chunk: &ProtoChunk) -> std::io::Result<(RecordMeta, Arc<[u8]>)> {
         let start = thread_cpu_ns();
         let record = self.0.encode(chunk);

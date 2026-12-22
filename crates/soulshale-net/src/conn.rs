@@ -12,7 +12,7 @@ use crate::velocity;
 mod forwarded;
 use soulshale_platform::time::{Duration, UNIX_EPOCH};
 use soulshale_protocol::frame::{FrameDecoder, Limits};
-use soulshale_protocol::packets::common::{ClientInfo, ResourcePackAction};
+use soulshale_protocol::packets::common::ClientInfo;
 use soulshale_protocol::packets::handshake::Intent;
 use soulshale_protocol::packets::{configuration as cfg, login, play, status};
 use soulshale_protocol::sets::{
@@ -141,11 +141,13 @@ pub(crate) struct Conn {
     standing: Option<velocity::Standing>,
     /// The client's own protocol number, as a Soulshale proxy in front told it.
     client_version: Option<i32>,
-    /// The resource pack the client was sent in configuration.
-    pack: Option<crate::ResourcePackInfo>,
+    /// The resource packs of the configuration.
+    packs: resource_pack::Packs,
     guard: Option<ConnectionGuard>,
     /// An in-process client that takes all chunks at once (Vanilla's `memoryConnection`).
     memory: bool,
+    /// A Java client: not a Bedrock player's connection.
+    pub(crate) java: bool,
     /// Translates the packets of a client of an older version (multi-version layer).
     adapter: Option<soulshale_multiversion::ServerboundHalf>,
     /// Wakes the read loop when the adapter answered a packet in the client's place.
@@ -183,6 +185,7 @@ mod handshake_tap;
 mod ping;
 mod resource_pack;
 use ping::status_hook;
+use resource_pack::{Ready, in_time};
 mod legacy_login;
 mod verdict;
 #[cfg(test)]
@@ -345,9 +348,10 @@ impl Conn {
             vouched,
             standing: None,
             client_version: None,
-            pack: None,
+            packs: resource_pack::Packs::default(),
             guard,
             memory: false,
+            java: true,
             adapter: None,
             adapter_wake: None,
             packet_rate: PacketRate {
@@ -570,7 +574,8 @@ impl Conn {
         }
     }
 
-    /// [`Conn::recv`], or `None` when the last configuration hold was released meanwhile.
+    /// [`Conn::recv`], or `None` when the last configuration hold was released or a wait for
+    /// resource packs ended ([`resource_pack::Packs::ready`]) meanwhile.
     async fn recv_or_released<T>(
         &mut self,
         decode: fn(&[u8]) -> soulshale_protocol::Result<T>,
@@ -649,7 +654,7 @@ impl Conn {
     }
 
     /// Receives and decodes the next packet, handling timeouts and keepalives while waiting;
-    /// `None` when the last configuration hold was released.
+    /// `None` when the last configuration hold was released or a wait for resource packs ended.
     async fn recv_packet<T>(
         &mut self,
         decode: fn(&[u8]) -> soulshale_protocol::Result<T>,
@@ -733,6 +738,7 @@ impl Conn {
                 () = injected_ready(self.injected.as_deref()) => {}
                 () = adapter_ready(self.adapter_wake.as_deref()) => {}
                 () = released(&self.holds) => return Ok(None),
+                () = self.packs.due() => return Ok(None),
                 () = evicted(self.guard.as_ref()) => return Err(End::Timeout),
                 () = handover::detaching(&mut self.detach) => return Err(End::Detach),
             }
@@ -905,7 +911,7 @@ impl Conn {
                 self.peer.player = profile.id.0;
                 self.peer.address = Some(self.addr);
                 self.out.control(Out::Player(profile.id.0, self.addr));
-                let client_info = self.configure(ClientInfo::default(), false).await?;
+                let client_info = self.configure(&profile, None, false).await?;
                 let transferred = hs.intent == Intent::Transfer;
                 self.play_on(profile, client_info, overridden, transferred)
                     .await
@@ -1147,17 +1153,22 @@ impl Conn {
         self.out.control(Out::Adapter(Box::new(clientbound)));
     }
 
-    /// The configuration phase; `info` until the client sends its information. `again`: the
-    /// world sent the player back (`switchToConfig`); like Vanilla's `returnToWorld`, only the
+    /// The configuration phase; `info`: what the client sent before. `again`: the world sent
+    /// the player back (`switchToConfig`); like Vanilla's `returnToWorld`, only the
     /// plugins' holds run then, the client keeps what it was sent before.
-    async fn configure(&mut self, mut info: ClientInfo, again: bool) -> Result<ClientInfo> {
+    async fn configure(
+        &mut self,
+        profile: &GameProfile,
+        mut info: Option<ClientInfo>,
+        again: bool,
+    ) -> Result<ClientInfo> {
         self.enter(
             State::Configuration,
             Some(self.shared.config.configuration_timeout),
         );
         let data = self.shared.configuration();
         let mut task = if again {
-            self.next_task(Task::ResourcePack, &info)
+            self.next_task(Task::ResourcePack, profile, info.as_ref())
         } else {
             self.start_configuration(&data);
             Task::KnownPacks
@@ -1167,14 +1178,23 @@ impl Conn {
                 .recv_or_released(ServerboundConfiguration::decode, None)
                 .await?
             else {
-                if task == Task::Plugins && self.holds.is_free() {
-                    task = self.finish_configuration();
-                }
+                task = match (task, self.packs.ready.take()) {
+                    (Task::Offers, Some(Ready::Offers(offers))) => {
+                        let offers = in_time(offers, profile);
+                        self.resource_packs(offers, profile, info.as_ref())
+                    }
+                    (Task::ResourcePack, Some(Ready::Overdue)) => {
+                        self.packs_overdue()?;
+                        self.next_task(task, profile, info.as_ref())
+                    }
+                    (Task::Plugins, _) if self.holds.is_free() => self.finish_configuration(),
+                    _ => task,
+                };
                 continue;
             };
             self.rate(packet.cost())?;
             match packet {
-                ServerboundConfiguration::ClientInformation(c) => info = c.0,
+                ServerboundConfiguration::ClientInformation(c) => info = Some(c.0),
                 ServerboundConfiguration::SelectKnownPacks(p) if task == Task::KnownPacks => {
                     let registries = if p.packs == data.offered_packs {
                         &data.registries_known
@@ -1185,20 +1205,20 @@ impl Conn {
                         self.out.send_shared(r);
                     }
                     self.out.send_shared(&data.tags);
-                    task = self.next_task(Task::KnownPacks, &info);
+                    task = self.next_task(task, profile, info.as_ref());
                 }
                 ServerboundConfiguration::AcceptCodeOfConduct(_) if task == Task::CodeOfConduct => {
-                    task = self.next_task(Task::CodeOfConduct, &info);
+                    task = self.next_task(task, profile, info.as_ref());
                 }
                 ServerboundConfiguration::ResourcePack(p) => {
-                    self.resource_pack_answer(p.action)?;
-                    if task == Task::ResourcePack && is_terminal(p.action) {
-                        task = self.next_task(Task::ResourcePack, &info);
+                    if self.configuration_pack_answer(p.id, p.action)? && task == Task::ResourcePack
+                    {
+                        task = self.next_task(task, profile, info.as_ref());
                     }
                 }
                 ServerboundConfiguration::FinishConfiguration(_) if task == Task::Join => {
                     self.holds.close();
-                    return Ok(info);
+                    return Ok(info.unwrap_or_default());
                 }
                 ServerboundConfiguration::KeepAlive(k) => self.keepalive_answer(k.id)?,
                 ServerboundConfiguration::CustomPayload(p) => {
@@ -1248,8 +1268,9 @@ impl Conn {
     }
 
     /// Starts the configuration task after `done` and returns it: the code of conduct, the
-    /// resource pack, then joining (`finish_configuration`).
-    fn next_task(&mut self, done: Task, info: &ClientInfo) -> Task {
+    /// resource packs, then joining (`finish_configuration`).
+    fn next_task(&mut self, done: Task, profile: &GameProfile, info: Option<&ClientInfo>) -> Task {
+        let locale = info.map(|i| i.language.as_str());
         let config = &self.shared.config;
         // Clients of the multi-version layer older than 1.21.9 cannot show (or accept) it.
         let shows_conduct = self
@@ -1259,7 +1280,7 @@ impl Conn {
         if done < Task::CodeOfConduct && !config.code_of_conduct.is_empty() && shows_conduct {
             let text = config
                 .code_of_conduct
-                .get(&info.language.to_lowercase())
+                .get(&locale.unwrap_or("en_us").to_lowercase())
                 .or_else(|| config.code_of_conduct.get("en_us"))
                 .or_else(|| config.code_of_conduct.values().next())
                 .cloned()
@@ -1267,13 +1288,30 @@ impl Conn {
             self.out.send(&cfg::clientbound::CodeOfConduct { text });
             return Task::CodeOfConduct;
         }
-        if done < Task::ResourcePack && self.send_resource_pack() {
-            return Task::ResourcePack;
+        if done < Task::Offers {
+            if self.ask_plugins(profile, locale) {
+                return Task::Offers;
+            }
+            return self.resource_packs(Vec::new(), profile, info);
         }
         if !self.holds.is_free() {
             return Task::Plugins;
         }
         self.finish_configuration()
+    }
+
+    /// Sends the resource packs, the plugins' `offers` among them; the task to wait for.
+    fn resource_packs(
+        &mut self,
+        offers: Vec<crate::ResourcePackInfo>,
+        profile: &GameProfile,
+        info: Option<&ClientInfo>,
+    ) -> Task {
+        if self.send_resource_packs(offers) {
+            Task::ResourcePack
+        } else {
+            self.next_task(Task::ResourcePack, profile, info)
+        }
     }
 
     /// Sends `finish_configuration`: the client joins once it answers.
@@ -1294,20 +1332,14 @@ enum Task {
     KnownPacks,
     /// `ServerCodeOfConductConfigurationTask`.
     CodeOfConduct,
+    /// The plugins offer the player resource packs.
+    Offers,
     /// `ServerResourcePackConfigurationTask`.
     ResourcePack,
     /// Plugins keep the client in configuration (Paper's configuration tasks).
     Plugins,
     /// `JoinWorldTask`: the client's `finish_configuration`.
     Join,
-}
-
-/// `ServerboundResourcePackPacket.Action.isTerminal`.
-fn is_terminal(action: ResourcePackAction) -> bool {
-    !matches!(
-        action,
-        ResourcePackAction::Accepted | ResourcePackAction::Downloaded
-    )
 }
 
 /// The kick of a client that sends too much.

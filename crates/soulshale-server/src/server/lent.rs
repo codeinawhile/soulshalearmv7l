@@ -524,6 +524,10 @@ impl GlobalWorlds for LentWorlds<'_> {
             found.then_some(world)
         })
     }
+
+    fn travelling(&mut self, entity: u128) -> bool {
+        self.worlds_here().iter().any(|w| w.awaits_entity(entity))
+    }
 }
 
 /// Only the owner identities outlive the joint borrow. No world reference escapes.

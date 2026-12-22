@@ -15,6 +15,7 @@ use crate::{Inner, PluginHost};
 pub(crate) mod bus;
 mod chat;
 mod game;
+mod packs;
 pub(crate) mod removal_watch;
 mod server_events;
 
@@ -22,6 +23,7 @@ use bus::record;
 pub(crate) use bus::{Events, Slot};
 pub use chat::{ChatLine, ChatRenderer};
 pub use game::GameEvent;
+pub use packs::{ConfiguringPlayer, OfferedPack, check_resource_pack};
 pub use server_events::PingStatus;
 
 fn uuid(v: Option<u128>) -> abi::Uuid {

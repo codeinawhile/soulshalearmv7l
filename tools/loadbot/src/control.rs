@@ -164,7 +164,8 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
 /// `!swap` (hands), `!release` (stop using an item), `!finish x y z` (stop digging),
 /// `!abort x y z` (give up digging),
 /// `!attack <entity id>`, `!interact <entity id> [sneak]` (`sneak`: as a sneaking player, whose
-/// interaction the server takes as sneaking), `!sneak`/`!unsneak`, `!sprint`/`!unsprint`
+/// interaction the server takes as sneaking), `!rightclick <entity id>` (both hands at once, as a
+/// client clicks an entity that does nothing for the first hand), `!sneak`/`!unsneak`, `!sprint`/`!unsprint`
 /// and `!move x y z [yaw pitch]` (one position update). `false` for other texts.
 fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResult<bool> {
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
@@ -216,18 +217,25 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
                 conn.queue(&Attack { entity_id })?;
             }
         }
-        Some("!interact") => {
+        Some(click @ ("!interact" | "!rightclick")) => {
             if let Some(entity_id) = num(1) {
-                conn.queue(&Interact {
-                    entity_id,
-                    hand: Hand::MainHand,
-                    location: LpVec3(Vec3 {
-                        x: 0.0,
-                        y: 0.5,
-                        z: 0.0,
-                    }),
-                    using_secondary_action: words.get(2) == Some(&"sneak"),
-                })?;
+                let hands: &[Hand] = if click == "!interact" {
+                    &[Hand::MainHand]
+                } else {
+                    &[Hand::MainHand, Hand::OffHand]
+                };
+                for &hand in hands {
+                    conn.queue(&Interact {
+                        entity_id,
+                        hand,
+                        location: LpVec3(Vec3 {
+                            x: 0.0,
+                            y: 0.5,
+                            z: 0.0,
+                        }),
+                        using_secondary_action: words.get(2) == Some(&"sneak"),
+                    })?;
+                }
             }
         }
         Some("!sneak") => conn.queue(&PlayerInput(input(true)))?,

@@ -13,9 +13,18 @@ version shows its section.
 
 ### Plugins
 
+- Plugins can offer a player resource packs while it connects: the client loads them before the
+  player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
+  (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's
+  answer with a time limit and disconnects players who decline a required pack.
 - Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
   translations: the server shows their own text keys to each player in the player's language,
   like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
+- Native and WebAssembly plugins can schedule tasks on any entity: a task on a mob, display or
+  item runs in the world the entity is in, also after a portal, and ends when the entity is gone.
+  Before, only players worked and every other entity was "not found".
+- Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
+  instead of the error "not found" (rebuild the plugin with the new SDK).
 - Bundles the Open Bukkit Layer 0.1.46.
 - A menu that opens reports the items the player already carries to plugins
   (`PlayerInventorySlotChangeEvent`), like on Paper.
@@ -56,6 +65,8 @@ version shows its section.
 - The search for strongholds no longer holds up the server: chunks wait only for a stronghold
   right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
   and stopping the server ends the search and keeps what it found so far.
+- Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
+  counted as having loaded it without ever getting it.
 - Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes
   them, instead of losing the items.
 - Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection

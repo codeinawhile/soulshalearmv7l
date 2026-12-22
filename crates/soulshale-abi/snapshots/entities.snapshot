@@ -1,4 +1,4 @@
-abi 1.23
+abi 1.24
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -325,6 +325,7 @@ const teleport_flag::VELOCITY_X: u32 = 32
 const teleport_flag::VELOCITY_Y: u32 = 64
 const teleport_flag::VELOCITY_Z: u32 = 128
 const teleport_flag::VELOCITY_ROTATION: u32 = 256
+const teleport_flag::VEHICLE: u32 = 512
 const entity_limits::MAX_BOX_SIDE: u32 = 2048
 struct DamageSpec size=72 align=8
   size: u32 @0

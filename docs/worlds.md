@@ -333,9 +333,11 @@ covers and how much disk space they take (see [Commands](commands.md)):
   goes in a spiral from the center and, once a ring of the spiral takes longer than chunks stay
   loaded, region by region (32 × 32 chunks) around it, so the neighbours a chunk needs are
   still in memory.
-- Chunks that exist are skipped from the region index without loading them; a stopped
-  pregeneration (`pause`, `cancel`, a restart) costs nothing to start again. In Anvil worlds
-  every stored chunk counts as generated, since their index keeps no generation status.
+- Finished chunks are skipped without loading them, so a stopped pregeneration (`pause`,
+  `cancel`, a restart) is quick to start again. Chunks saved half finished, as they lie around
+  every explored area, are finished. Anvil files keep the generation status only inside each
+  chunk, so there the server reads it from the chunk first; the default format has it in its
+  index.
 - It uses the spare capacity of the server at full speed and admits no new chunks while ticks
   get slow, so players online do not lag. Its progress survives restarts.
 - Every generated chunk takes disk space: about 5 KiB in the overworld in the default format,

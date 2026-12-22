@@ -458,11 +458,18 @@ pub(crate) fn read_published_first(
 pub(crate) fn read(
     raw: abi::Ctx,
     subject: Subject,
+    f: impl FnMut(&dyn WorldRead) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| read_in(ctx, &subject, f))
+}
+
+/// [`read`] with the context taken.
+pub(crate) fn read_in(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
     mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
 ) -> Result<()> {
-    with_context(raw, |ctx| {
-        route::read_on_owner(ctx, &subject, |world| f(world))
-    })
+    route::read_on_owner(ctx, subject, |world| f(world))
 }
 
 /// Runs a `[read]` function of an inventory on the world that owns its holder `subject`, also
@@ -470,11 +477,18 @@ pub(crate) fn read(
 pub(crate) fn read_inventory(
     raw: abi::Ctx,
     subject: Subject,
+    f: impl FnMut(&dyn WorldRead) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| read_inventory_in(ctx, &subject, f))
+}
+
+/// [`read_inventory`] with the context taken.
+pub(crate) fn read_inventory_in(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
     mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
 ) -> Result<()> {
-    with_context(raw, |ctx| {
-        route::read_inventory_on_owner(ctx, &subject, |world| f(world))
-    })
+    route::read_inventory_on_owner(ctx, subject, |world| f(world))
 }
 
 /// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of

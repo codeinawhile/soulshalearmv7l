@@ -1,7 +1,8 @@
-abi 1.43
+abi 1.44
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
+type ResourcePackAddFn = unsafeextern"C"fn(state:*mutc_void,id:Uuid,url:Str,hash:Str,prompt:Text,required:Bool,)->Status
 const event::PLAYER_JOIN: u32 = 257
 const event::PLAYER_LEAVE: u32 = 258
 const event::PLAYER_LOGIN: u32 = 259
@@ -36,6 +37,7 @@ const event::PLAYER_GAME_MODE_CHANGE: u32 = 287
 const event::PLAYER_ADVANCEMENT_DONE: u32 = 288
 const event::PLAYER_PLUGIN_MESSAGE: u32 = 289
 const event::PLAYER_CUSTOM_CLICK: u32 = 290
+const event::PLAYER_CONFIGURE: u32 = 320
 const event::PLAYER_ADVANCEMENT_CRITERION_REVOKE: u32 = 321
 const event::PLAYER_ADVANCEMENT_REVOKE: u32 = 322
 const event::PLAYER_TRACK_ENTITY: u32 = 323
@@ -623,6 +625,20 @@ struct LoginEvent size=136 align=8
   hostname: Str @96
   properties: Str @112
   profile_out: *constTextOut @128
+struct PlayerConfigureEvent size=120 align=8
+  header: EventHeader @0
+  player: Uuid @16
+  name: Str @32
+  address: Str @48
+  hostname: Str @64
+  locale: Str @80
+  protocol: i32 @96
+  connection: u64 @104
+  packs_out: *constResourcePacksOut @112
+struct ResourcePacksOut size=24 align=8
+  size: u32 @0
+  state: *mutc_void @8
+  add: ResourcePackAddFn @16
 struct PlayerTextEvent size=112 align=8
   header: EventHeader @0
   player: Uuid @16

@@ -358,8 +358,7 @@ pub(super) fn ai_step(t: &mut Tick<'_, '_>) {
     }
     let roll = is_angry(t)
         && !flag(t.mob_ref(), FLAG_HAS_STUNG)
-        && t.mob_ref()
-            .target
+        && t.target()
             .and_then(|id| t.other(id))
             .is_some_and(|o| o.pos.distance_to_sqr(t.pos()) < 4.0);
     // Paper's `rollingOverride`.

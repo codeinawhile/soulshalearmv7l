@@ -46,6 +46,8 @@ typedef struct SoulSubscribeSpec SoulSubscribeSpec;
 typedef struct SoulCustomEvent SoulCustomEvent;
 typedef struct SoulPlayerJoinEvent SoulPlayerJoinEvent;
 typedef struct SoulLoginEvent SoulLoginEvent;
+typedef struct SoulPlayerConfigureEvent SoulPlayerConfigureEvent;
+typedef struct SoulResourcePacksOut SoulResourcePacksOut;
 typedef struct SoulPlayerTextEvent SoulPlayerTextEvent;
 typedef struct SoulChatRendererOut SoulChatRendererOut;
 typedef struct SoulChatRenderRequest SoulChatRenderRequest;
@@ -792,6 +794,14 @@ typedef SoulStatus (*SoulChatRenderFn)(void *user, SoulContext *ctx, const SoulC
  * handler's context, `render` null removes it.
  */
 typedef void (*SoulChatRendererSetFn)(void *state, SoulContext *ctx, SoulChatRenderFn render, void *user);
+
+/**
+ * Since 1.44. Offers a resource pack (`ResourcePacksOut`), with the fields of
+ * `ResourcePackSpec` (`push_resource_pack`); the host copies them.
+ * `crate::status::INVALID_ARGUMENT` for a missing or too long URL or a hash that is
+ * no SHA-1, `crate::status::LIMIT` for more than 32 packs.
+ */
+typedef SoulStatus (*SoulResourcePackAddFn)(void *state, SoulUuid id, SoulStr url, SoulStr hash, SoulText prompt, SoulBool required);
 
 /**
  * Runs a command; `result` receives the command's result value.
@@ -2019,6 +2029,77 @@ struct SoulLoginEvent {
      * the protocol allows is ignored.
      */
     const SoulTextOut *profile_out;
+};
+
+/**
+ * Since 1.44. `PLAYER_CONFIGURE`.
+ */
+struct SoulPlayerConfigureEvent {
+    /**
+     * Header (not cancellable).
+     */
+    SoulEventHeader header;
+    /**
+     * The player who joins.
+     */
+    SoulUuid player;
+    /**
+     * Its name.
+     */
+    SoulStr name;
+    /**
+     * Its IP address.
+     */
+    SoulStr address;
+    /**
+     * The address and port the client connected to, from its handshake
+     * (e.g. `mc.example.org:25565`); empty when unknown.
+     */
+    SoulStr hostname;
+    /**
+     * The client's language as it sent it (e.g. `en_us`); empty when it has not yet.
+     */
+    SoulStr locale;
+    /**
+     * The client's protocol version (its own for an older client, also behind a
+     * Soulshale proxy; other proxies show theirs).
+     */
+    int32_t protocol;
+    /**
+     * The number of its connection (`soulshale.network`).
+     */
+    uint64_t connection;
+    /**
+     * Offers the player resource packs.
+     */
+    const SoulResourcePacksOut *packs_out;
+};
+
+/**
+ * Since 1.44. Where a `PLAYER_CONFIGURE` handler offers resource packs. The client
+ * gets the server's own pack first and then these in the order they were offered, so
+ * later ones lie on top; a pack with the id, or the URL and hash, of an earlier one
+ * (the server's too) takes its place and is sent once. The player joins once the
+ * client answered for every pack, at the latest after the server's configuration
+ * timeout (60 seconds); a client that declines a `required` pack, or answers for one
+ * not in time, is disconnected. The answers come as `PLAYER_RESOURCE_PACK` events
+ * right after the join, and `push_resource_pack` and `pop_resource_pack` address the
+ * packs by their ids from then on. Clients before 1.20.3 hold one pack: they get the
+ * last one only, those before 1.20.2 right after the join.
+ */
+struct SoulResourcePacksOut {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Passed to `add`.
+     */
+    void *state;
+    /**
+     * Offers one more pack.
+     */
+    SoulResourcePackAddFn add;
 };
 
 /**
@@ -10325,7 +10406,8 @@ struct SoulTaskSpec {
     void *user;
     /**
      * `owner::ENTITY` tasks: runs once instead of `run` when the task is due and its
-     * entity is gone (removed, dead or unloaded), on the owner it was on, then `drop`.
+     * entity is gone (removed, dead or unloaded: no loaded world has it), on the owner
+     * it was on, then `drop`. On the global owner when that is unknown or unloaded.
      */
     SoulTaskFn retired;
     /**
@@ -12696,7 +12778,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 43
+#define SOUL_EVENTS_MINOR 44
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -13599,7 +13681,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 23
+#define SOUL_ENTITIES_MINOR 24
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13855,9 +13937,10 @@ struct SoulEntities {
      */
     SoulStatus (*watch_removal)(SoulPluginId plugin, SoulUuid entity, SoulBool watch);
     /**
-     * Since 1.23. Teleports the entity within its world: it gets off its vehicle, what
-     * rides it comes along, and its motion and theirs end except for what `flags`
-     * (`teleport_flag`) keep. As for `teleport`, only a player's teleport fires an event.
+     * Since 1.23. Teleports the entity within its world: it gets off its vehicle (unless
+     * `flags` keep it), what rides it comes along, and its motion and theirs end except for
+     * what `flags` (`teleport_flag`) keep. As for `teleport`, only a player's teleport
+     * fires an event.
      */
     SoulStatus (*teleport_with)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
     /**
@@ -15236,7 +15319,9 @@ struct SoulScheduler {
     uint16_t major;
     uint16_t minor;
     /**
-     * Schedules a task; writes its id. From any thread. `status::INVALID_ARGUMENT` for
+     * Schedules a task; writes its id. From any thread. An `owner::ENTITY` task runs in
+     * the world its entity is in when it is due, for every kind of entity; the owner's
+     * `world` may be `WorldHandle::NONE`. `status::INVALID_ARGUMENT` for
      * an unknown owner kind or flag, or `task_flag::BETWEEN_TICKS` on a task it does not
      * allow.
      */
@@ -15250,7 +15335,8 @@ struct SoulScheduler {
      */
     SoulStatus (*current)(SoulContext *ctx, SoulOwner *out);
     /**
-     * The owner of an entity now: a task on it may touch the entity.
+     * The owner of an entity: a task on it may touch the entity and follows it between
+     * worlds. It names the world of an online player, `WorldHandle::NONE` for others.
      */
     SoulStatus (*of_entity)(SoulPluginId plugin, SoulUuid entity, SoulOwner *out);
     /**
@@ -16628,6 +16714,7 @@ struct SoulTranslations {
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_DONE 288u
 #define SOUL_EVENT_PLAYER_PLUGIN_MESSAGE 289u
 #define SOUL_EVENT_PLAYER_CUSTOM_CLICK 290u
+#define SOUL_EVENT_PLAYER_CONFIGURE 320u
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_CRITERION_REVOKE 321u
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_REVOKE 322u
 #define SOUL_EVENT_PLAYER_TRACK_ENTITY 323u
@@ -18001,6 +18088,7 @@ struct SoulTranslations {
 #define SOUL_TELEPORT_FLAG_VELOCITY_Y 64u
 #define SOUL_TELEPORT_FLAG_VELOCITY_Z 128u
 #define SOUL_TELEPORT_FLAG_VELOCITY_ROTATION 256u
+#define SOUL_TELEPORT_FLAG_VEHICLE 512u
 
 /**
  * Limits of entity queries.

@@ -128,6 +128,10 @@ impl MobActions for Game {
         crate::mob::goals::valid_for_others(ents, id)
     }
     #[inline(always)]
+    fn mob_has_target(ents: &Entities, difficulty: Difficulty, id: EntityId) -> bool {
+        crate::mob::goals::has_target(ents, difficulty, id)
+    }
+    #[inline(always)]
     fn can_spawn_golem(level: &Level, top: BlockPos) -> bool {
         crate::mob::golem_build::can_spawn_golem(level, top)
     }
@@ -821,6 +825,17 @@ impl Spawn for Game {
         reason: SpawnReason,
     ) -> EntityId {
         crate::mob::spawn::add_mob_with(level, mob, pos, y_rot, extra, reason)
+    }
+    #[inline(always)]
+    fn add_extra_mobs(
+        level: &mut Level,
+        id: EntityId,
+        pos: Vec3,
+        y_rot: f32,
+        extra: Vec<ExtraMob>,
+        reason: SpawnReason,
+    ) {
+        crate::mob::spawn::add_extra(level, id, pos, y_rot, extra, reason.code());
     }
     #[inline(always)]
     fn mob_finalize(

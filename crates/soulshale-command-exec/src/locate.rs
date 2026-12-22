@@ -391,10 +391,17 @@ fn generation(
     Some((std::sync::Arc::clone(packs), generator.terrain()))
 }
 
-/// The random of a placement (`level.getRandom()`).
+/// The random of a placement: the level's own (`level.getRandom()`), given back with
+/// [`return_random`].
 fn placement_random(env: &mut Env<'_>) -> soulshale_base::random::DecorationRandom {
-    use soulshale_base::random::RandomSource;
-    soulshale_base::random::DecorationRandom::new(env.level.random().next_long())
+    soulshale_base::random::DecorationRandom::legacy(env.level.random().clone())
+}
+
+/// The level's random goes on where the placement left it.
+fn return_random(env: &mut Env<'_>, random: soulshale_base::random::DecorationRandom) {
+    if let Some(random) = random.into_legacy() {
+        *env.level.random() = random;
+    }
 }
 
 /// `PlaceCommand`: generates on a copy of the live chunks around the placement and replays it
@@ -469,6 +476,7 @@ fn place_in(
             let mut random = placement_random(env);
             let mut area = PlaceArea::copy(env.level, &generator, around.0, around.1);
             let placed = area.run(&generator, |region| feature.place(region, &mut random, pos));
+            return_random(env, random);
             area.apply(env.level);
             if !placed {
                 return Err(failed());
@@ -514,6 +522,7 @@ fn place_in(
             area.run(&generator, |region| {
                 wgp::place_jigsaw(&generator, &mut pieces, region, &mut random, pos, false);
             });
+            return_random(env, random);
             area.apply(env.level);
             source.send_success(
                 env.global,
@@ -548,6 +557,7 @@ fn place_in(
             area.run(&generator, |region| {
                 wgp::place_structure(&generator, &start, region, &mut random, (min, max));
             });
+            return_random(env, random);
             area.apply(env.level);
             let mut a = vec![Arg::String(id.clone())];
             a.extend(coords());
@@ -832,7 +842,7 @@ fn place_template(
     if !placed {
         return Err(CommandError::new("commands.place.template.failed", vec![]));
     }
-    let mut a = vec![Arg::from(Component::translatable(id.clone(), vec![]))];
+    let mut a = vec![Arg::String(id.clone())];
     a.extend([Arg::Int(pos.x), Arg::Int(pos.y), Arg::Int(pos.z)]);
     source.send_success(
         env.global,

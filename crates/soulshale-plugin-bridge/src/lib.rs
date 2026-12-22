@@ -92,6 +92,7 @@ mod packet_bridge;
 mod paper_props;
 pub mod permission_grants;
 mod physics;
+pub mod player_configure;
 pub mod player_data;
 mod player_events;
 mod player_profile;

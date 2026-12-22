@@ -349,7 +349,7 @@ pub fn hold_ground_can_use(t: &mut Tick<'_, '_>) -> bool {
     let by_player = m
         .last_hurt_by_mob
         .is_some_and(|by| t.ents.player(by).is_some());
-    st(m).raid.is_none() && st(m).patrolling && m.target.is_some() && !m.aggressive && !by_player
+    st(m).raid.is_none() && st(m).patrolling && t.target().is_some() && !m.aggressive && !by_player
 }
 
 /// The raiders within 8 blocks (`getNearbyEntities(Raider.class, shoutTargeting, ...)`).
@@ -505,23 +505,11 @@ fn alert_others(t: &mut Tick<'_, '_>, by: EntityId) {
         if id == t.id {
             continue;
         }
-        let alerted = t.ents.mob(id).is_some_and(|m| {
-            m.kind == kind
-                && m.target.is_none()
-                && m.is_alive()
-                && !(is_illager(kind) && by_illager)
-        });
-        if alerted
-            && crate::mob::goals::target_event(
-                t.ents,
-                id,
-                None,
-                Some(by),
-                crate::hooks::codes::target_reason::RETALIATE,
-            )
-            && let Some(m) = t.ents.mob_mut(id)
-        {
-            m.target = Some(by);
+        let alerted = t.ents.mob(id).is_some_and(|m| m.kind == kind)
+            && !goals::has_target(t.ents, t.env.difficulty, id)
+            && !(is_illager(kind) && by_illager);
+        if alerted {
+            crate::mob::goals::alert_other(t, id, by);
         }
     }
     t.cx.ids = ids;
