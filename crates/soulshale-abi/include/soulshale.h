@@ -267,6 +267,7 @@ typedef struct SoulEntityBarState SoulEntityBarState;
 typedef struct SoulEntityBarInfo SoulEntityBarInfo;
 typedef struct SoulServerStats SoulServerStats;
 typedef struct SoulTickWindowStats SoulTickWindowStats;
+typedef struct SoulServerVersion SoulServerVersion;
 typedef struct SoulAccessEntry SoulAccessEntry;
 typedef struct SoulDamageSpec SoulDamageSpec;
 typedef struct SoulSpawnSpec SoulSpawnSpec;
@@ -686,6 +687,9 @@ typedef struct SoulListSink_ScoreInfo { uint32_t size; void *state; void (*push)
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_ServerCommand { uint32_t size; void *state; void (*push)(void *state, const SoulServerCommand *item); } SoulListSink_ServerCommand;
+
+/** Receives a list one element after another. */
+typedef struct SoulListSink_ServerVersion { uint32_t size; void *state; void (*push)(void *state, const SoulServerVersion *item); } SoulListSink_ServerVersion;
 
 /** Receives a list one element after another. */
 typedef struct SoulListSink_ServiceProvider { uint32_t size; void *state; void (*push)(void *state, const SoulServiceProvider *item); } SoulListSink_ServiceProvider;
@@ -8680,6 +8684,34 @@ struct SoulTickWindowStats {
 };
 
 /**
+ * Since 1.11. What `version` reports.
+ */
+struct SoulServerVersion {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * The Java protocol version of `game`, as `network.protocol_version`.
+     */
+    int32_t protocol;
+    /**
+     * The name of the Minecraft version the server runs, e.g. `26.4.1` (Paper's
+     * `getMinecraftVersion`); a client's own is in
+     * `ClientInfo`.
+     */
+    SoulStr game;
+    /**
+     * The name of the server software, e.g. `Soulshale`.
+     */
+    SoulStr software;
+    /**
+     * The version of the server software alone, e.g. `0.1.0-beta.36`.
+     */
+    SoulStr software_version;
+};
+
+/**
  * An entry of an access list (`access_set`).
  */
 struct SoulAccessEntry {
@@ -9822,7 +9854,7 @@ struct SoulBellState {
 
 /**
  * One 16×16×16 section of a `ChunkData`: block states as a palette with 4096
- * indices, and the 64 biomes.
+ * indices, and the biomes.
  */
 struct SoulChunkSection {
     /**
@@ -9851,7 +9883,10 @@ struct SoulChunkSection {
     /**
      * 64 numeric biome ids (the order of `data.registry_entries` for
      * `minecraft:worldgen/biome`) at `(y * 4 + z) * 4 + x` in quart coordinates; empty
-     * to skip them. In writes an entry of `u32::MAX` keeps the biome that is there.
+     * to skip them. In writes an entry of `u32::MAX` keeps the biome that is there. A
+     * read gives a cell the biome of its first block, a write sets all 64 blocks of it.
+     * Since 1.5 also 4096 entries, the biome of each block at `(y * 16 + z) * 16 + x`
+     * like `indices`; the length tells which.
      */
     SoulItemsMut_u32 biomes;
 };
@@ -13033,7 +13068,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 23
+#define SOUL_PLAYERS_MINOR 24
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -13401,6 +13436,22 @@ struct SoulPlayers {
      * at once (`status::ERROR` beyond).
      */
     SoulStatus (*click_callback)(SoulPluginId plugin, const SoulClickCallbackSpec *spec, uint64_t *out);
+    /**
+     * Since 1.24. The online player's display name, the name chat messages show (Bukkit's
+     * `Player.displayName`), as a JSON text component: what a plugin set with
+     * `Players::set_display_name`, else the player's name as plain text, without its
+     * team's prefix, suffix and colour. The player list has its own name (`list_name`).
+     * `status::NOT_FOUND` for a player that is not online.
+     */
+    SoulStatus (*display_name)(SoulPluginId plugin, SoulUuid player, SoulStrBuf *out);
+    /**
+     * Since 1.24. The online player's name in the player list (Bukkit's
+     * `Player.playerListName`), as a JSON text component: what a plugin set with
+     * `Players::set_list_name`, else the player's name as plain text; clients then show
+     * it in its team's format, which is not part of the answer. Independent of
+     * `display_name`. `status::NOT_FOUND` for a player that is not online.
+     */
+    SoulStatus (*list_name)(SoulPluginId plugin, SoulUuid player, SoulStrBuf *out);
 };
 
 /**
@@ -13580,7 +13631,7 @@ struct SoulBossBars {
 /* Tier: core. */
 #define SOUL_SERVER_NAME "soulshale.server"
 #define SOUL_SERVER_MAJOR 1
-#define SOUL_SERVER_MINOR 10
+#define SOUL_SERVER_MINOR 11
 struct SoulServer {
     uint32_t size;
     uint16_t major;
@@ -13756,6 +13807,18 @@ struct SoulServer {
      * `percentile` (0 to 1). `status::INVALID_ARGUMENT` for a percentile outside 0 to 1.
      */
     SoulStatus (*tick_window)(SoulPluginId plugin, uint32_t ticks, double percentile, SoulTickWindowStats *out);
+    /**
+     * Since 1.11. The Minecraft version and the software the server runs (one element);
+     * constant while the server runs.
+     */
+    SoulStatus (*version)(SoulPluginId plugin, const SoulListSink_ServerVersion *out);
+    /**
+     * Since 1.11. The server list's message of the day as it is now, as a JSON text
+     * component: what a plugin last set with `Server::set_motd`, at once for every
+     * plugin (the server list follows with the next tick), else the configured one. What a
+     * `SERVER_LIST_PING` handler changes for a single request is not part of it.
+     */
+    SoulStatus (*motd)(SoulPluginId plugin, SoulStrBuf *out);
 };
 
 /**
@@ -13764,7 +13827,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 24
+#define SOUL_ENTITIES_MINOR 25
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -14033,6 +14096,15 @@ struct SoulEntities {
      * UUID stays, its network id changes.
      */
     SoulStatus (*move_now)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
+    /**
+     * Since 1.25. Loads binary NBT (an uncompressed compound with an empty name) as the
+     * entity's whole data (`Entity.load`: what it leaves out gets its default), where
+     * `merge_nbt_bytes` keeps it. The entity keeps its UUID, its world and what it rides
+     * or carries, whatever the compound says; contents it replaces are gone, not dropped.
+     * Not players. `status::INVALID_ARGUMENT` for the `id` of another type, nothing
+     * changes then.
+     */
+    SoulStatus (*load_nbt_bytes)(SoulContext *ctx, SoulUuid entity, SoulBytes nbt);
 };
 
 /**
@@ -14192,8 +14264,8 @@ struct SoulWorlds {
      */
     SoulStatus (*set_time)(SoulPluginId plugin, SoulWorldHandle world, int64_t time);
     /**
-     * The weather. The weather is the server's (Vanilla keeps one for all dimensions), so
-     * every world reports the same.
+     * The weather: the world's own, or that of the main world while all worlds share it
+     * (`worlds.separate-values`).
      */
     SoulStatus (*weather)(SoulPluginId plugin, SoulWorldHandle world, SoulWeatherInfo *out);
     /**
@@ -14472,7 +14544,7 @@ struct SoulWorlds {
 /* Tier: common. */
 #define SOUL_BLOCKS_NAME "soulshale.blocks"
 #define SOUL_BLOCKS_MAJOR 1
-#define SOUL_BLOCKS_MINOR 14
+#define SOUL_BLOCKS_MINOR 15
 struct SoulBlocks {
     uint32_t size;
     uint16_t major;
@@ -14703,7 +14775,7 @@ struct SoulBlocks {
 /* Tier: common. */
 #define SOUL_CHUNKS_NAME "soulshale.chunks"
 #define SOUL_CHUNKS_MAJOR 1
-#define SOUL_CHUNKS_MINOR 4
+#define SOUL_CHUNKS_MINOR 5
 struct SoulChunks {
     uint32_t size;
     uint16_t major;
@@ -18401,6 +18473,7 @@ struct SoulTranslations {
 #define SOUL_SET_MODE_NO_PHYSICS 1u
 #define SOUL_SET_MODE_SKIP_BLOCK_ENTITY_DROPS 256u
 #define SOUL_SET_MODE_LOAD_EDGE_CHUNKS 512u
+#define SOUL_SET_MODE_VANILLA_FLAGS 1024u
 
 /**
  * Limits of block boxes.
@@ -18492,6 +18565,7 @@ struct SoulTranslations {
  */
 #define SOUL_BATCH_FLAG_LOAD 1u
 #define SOUL_BATCH_FLAG_UPDATE 2u
+#define SOUL_BATCH_FLAG_REPLACE_BLOCK_ENTITIES 4u
 
 /**
  * Since 1.4. Limits of the chunks interface.

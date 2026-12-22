@@ -435,7 +435,6 @@ impl Codec {
         let post_processing =
             unpack_post_processing(post_processing_tag.as_ref(), pos, min_section);
 
-        let extra = extra_bytes(extra, &section_tags);
         let mut chunk = ProtoChunk {
             pos,
             status,
@@ -449,10 +448,11 @@ impl Codec {
             post_processing,
             entities: Vec::new(),
             poi: None,
-            extra,
+            extra: extra_bytes(extra, &section_tags),
             generation: None,
             noise_biomes,
             retrogen_noise_biomes: None,
+            plugin_writes: soulshale_chunk::slots::PluginWrites::default(),
             biome_retrogen,
             block_entities_pending,
             blending,

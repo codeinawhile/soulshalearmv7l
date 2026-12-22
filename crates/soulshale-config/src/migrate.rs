@@ -992,6 +992,11 @@ const SPIGOT_WORLD: &[Mapping] = &[
 /// `config/paper-global.yml`.
 const PAPER_GLOBAL_MAP: &[Mapping] = &[
     map(
+        "time.affects-all-worlds",
+        &["worlds.separate-time"],
+        Conv::Not,
+    ),
+    map(
         "misc.max-joins-per-tick",
         &["security.max-joins-per-tick"],
         Conv::Value,

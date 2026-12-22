@@ -461,7 +461,7 @@ fn arrive(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, pos: Vec3, t
 /// After the owner's teleport to a pearl (in the pearl's world or brought over from another
 /// one): `resetFallDistance`, `resetCurrentImpulseContext`, then 5 ender pearl damage.
 pub fn land(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
-    let source = DamageSource::of(env.types.named(names::damage_type::ENDER_PEARL));
+    let source = DamageSource::of(env.types.ender_pearl);
     // The plugins' events of the hurt see the player in the world.
     crate::survival::player::lend_player(None, ents, env, &mut None, player, |e, data, env| {
         // `ServerPlayer.resetFallDistance`: `FALL_FROM_HEIGHT` and the start of the fall.
@@ -644,7 +644,7 @@ mod tests {
     /// How many of 200 pearls landing for an owner elsewhere leave an endermite with
     /// `spawn_mobs` at `spawn_mobs`.
     fn endermites(spawn_mobs: bool) -> usize {
-        let mut rules = crate::survival::GameRules::default();
+        let rules = crate::survival::GameRules::default();
         rules.set(Rule::SPAWN_MOBS, i32::from(spawn_mobs));
         // The environment borrows its rules for any lifetime.
         let rules: &'static crate::survival::GameRules = Box::leak(Box::new(rules));

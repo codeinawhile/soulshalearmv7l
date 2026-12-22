@@ -164,9 +164,21 @@ pub(super) fn initial_spawn(
     }
 }
 
+/// The locked `session.lock` of a world folder; the folder is free as soon as this is dropped.
+pub(crate) struct WorldLock(pub(super) File);
+
+impl Drop for WorldLock {
+    fn drop(&mut self) {
+        // Explicitly: a child process that is just starting still has a copy of the open file.
+        if let Err(e) = fs::unlock(&self.0) {
+            log::warn!("Cannot unlock a world folder: {e}");
+        }
+    }
+}
+
 /// Locks the world folder for this process (`session.lock`, like Vanilla): a second server on
 /// the same folder fails to start instead of corrupting it.
-pub(crate) fn lock_world(level_dir: &Path) -> Result<File, StartError> {
+pub(crate) fn lock_world(level_dir: &Path) -> Result<WorldLock, StartError> {
     fs::create_dir_all(level_dir).map_err(|e| StartError::io(level_dir, &e))?;
     let path = level_dir.join("session.lock");
     let mut file = File::options()
@@ -184,5 +196,5 @@ pub(crate) fn lock_world(level_dir: &Path) -> Result<File, StartError> {
     file.set_len(0)
         .and_then(|()| file.write_all("\u{2603}".as_bytes()))
         .map_err(|e| StartError::io(&path, &e))?;
-    Ok(file)
+    Ok(WorldLock(file))
 }

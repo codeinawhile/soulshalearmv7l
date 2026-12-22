@@ -343,10 +343,10 @@ impl ServerWorld {
         // (`PlayerSpawnFinder.findSpawn`).
         let fresh = (arrival.saved.is_none() && arrival.spawn_at.is_none()).then(|| {
             let (spawn, _) = effective_spawn(&self.level, self.players.level.spawn);
-            let radius = global
-                .world
+            let radius = self
                 .level
-                .rules()
+                .values
+                .rules
                 .get(soulshale_game::survival::Rule::RESPAWN_RADIUS);
             soulshale_game::survival::find_spawn(
                 &mut self.level,

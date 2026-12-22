@@ -670,7 +670,7 @@ fn filter_matches(
                 ctx.global.world.level.game_time() ^ (target.uuid as i64),
             );
             let weather = {
-                let w = ctx.global.world.level.weather();
+                let w = ctx.level.values.weather();
                 (w.raining, w.thundering)
             };
             let passes = super::loot_cmd::test_predicate(

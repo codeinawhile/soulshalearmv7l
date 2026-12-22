@@ -304,6 +304,29 @@ impl Chunks {
         }
     }
 
+    /// Finishes the saves under way before this world goes without a save: every chunk handed to
+    /// the encoders is written and committed. The chunks its save round did not reach yet are
+    /// captured too with `round`, else their changes are dropped.
+    pub fn settle_saves(&mut self, round: bool) {
+        self.wait_for_fence();
+        if !self.save.outstanding() {
+            return;
+        }
+        let pending = self.save.take_round();
+        if round {
+            let mut captured = Vec::with_capacity(pending.len());
+            self.with_system(|system, world| {
+                for pos in pending {
+                    captured.extend(world.capture(pos, system));
+                }
+            });
+            self.save.submit(&captured, true);
+        }
+        self.wait_until(|chunks, _| chunks.save.is_idle());
+        self.save.finish_round(self.tick);
+        self.wait_for_commit();
+    }
+
     /// Applies results until `done` holds, blocking the caller.
     pub(super) fn wait_until(&mut self, mut done: impl FnMut(&Self, &system::ChunkSystem) -> bool) {
         self.slots.executor.blocked(true);

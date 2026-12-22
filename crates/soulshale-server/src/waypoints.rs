@@ -596,7 +596,7 @@ impl Waypoints {
     pub(crate) fn tick(
         &mut self,
         entities: &mut Entities,
-        global: &Global,
+        (global, world): (&Global, crate::world::WorldId),
         compute: &Compute,
         tap: &PacketTap,
         tick: u64,
@@ -605,8 +605,8 @@ impl Waypoints {
         let retrack = std::mem::take(&mut entities.waypoint_retrack);
         let enabled = global
             .world
-            .level
-            .rules()
+            .values(world)
+            .rules
             .bool(soulshale_game::survival::Rule::LOCATOR_BAR);
         if !enabled {
             // `breakAllConnections`.

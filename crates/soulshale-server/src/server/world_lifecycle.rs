@@ -245,7 +245,7 @@ impl Server {
         &mut self,
         id: WorldId,
         key: &str,
-        lock: File,
+        lock: WorldLock,
         prepared: Result<ServerWorld, StartError>,
     ) -> Result<WorldId, StartError> {
         self.preparing.remove(key);
@@ -326,6 +326,12 @@ impl Server {
         lent::LentWorlds::new(self).holding(id, &mut || {
             crate::plugins::hooks_of_world(&global, id).event(&mut ev);
         });
+    }
+
+    /// What Paper's level data of the new extra world `id` says beside its spawn.
+    fn paper_defaults(&self, id: WorldId) -> soulshale_nbt::Compound {
+        let world = &self.global.world;
+        crate::worlds::level_overrides_defaults(&world.level, world.values(id))
     }
 
     /// Builds the extra world `id` stored in `place` (chunks in the folder of the dimension
@@ -483,8 +489,7 @@ impl Server {
                 level_data: level_data
                     .unwrap_or_else(|| soulshale_storage::level_dat::LevelData::new(&name)),
                 fixed: None,
-                paper_defaults: direct
-                    .then(|| crate::worlds::level_overrides_defaults(&self.global.world.level)),
+                paper_defaults: direct.then(|| self.paper_defaults(id)),
             }),
         };
         Ok((world, prep))

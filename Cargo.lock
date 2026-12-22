@@ -2265,6 +2265,7 @@ dependencies = [
  "soulshale-nbt",
  "soulshale-net",
  "soulshale-platform",
+ "soulshale-plugin",
  "soulshale-plugin-host",
  "soulshale-protocol",
  "soulshale-server-state",
@@ -2340,6 +2341,7 @@ dependencies = [
 name = "soulshale-server"
 version = "0.1.0-beta.36"
 dependencies = [
+ "arc-swap",
  "flate2",
  "jiff",
  "log",

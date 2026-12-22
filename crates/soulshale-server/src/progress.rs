@@ -128,7 +128,7 @@ impl World for LevelWorld<'_> {
             })
             .unwrap_or(soulshale_base::Vec3::ZERO);
         let weather = {
-            let w = self.global.world.level.weather();
+            let w = self.level.values.weather();
             (w.raining, w.thundering)
         };
         crate::commands::loot_cmd::test_predicate(
@@ -881,11 +881,16 @@ fn announcement(
     uuid: u128,
 ) -> Option<Component> {
     let display = a.display.as_ref()?;
+    let world = global
+        .roster
+        .players
+        .world_of(crate::player_list::Uuid(uuid))
+        .unwrap_or_default();
     (display.announce_to_chat
         && global
             .world
-            .level
-            .rules()
+            .values(world)
+            .rules
             .bool(Rule::SHOW_ADVANCEMENT_MESSAGES))
     .then(|| {
         Component::translatable(
@@ -1107,7 +1112,7 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
     }
 
     fn clock_ticks(&self, clock: &str) -> Option<i64> {
-        let clocks = self.world.global.world.level.clocks();
+        let clocks = self.world.level.values.clocks();
         let i = clocks.index(clock)?;
         clocks.ticks(i)
     }
@@ -1230,7 +1235,7 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
                 .climate()
                 .map(|c| c.biomes.get(level.biome(p)).name.clone())
         });
-        let clocks = global.world.level.clocks();
+        let clocks = level.values.clocks();
         let clock_ticks = |clock: usize| clocks.total_ticks(clock);
         Some(global.world.game().environment.discrete_value(
             attribute,

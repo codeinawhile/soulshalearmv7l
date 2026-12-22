@@ -93,11 +93,12 @@ pub fn own_spawn(data: &SavedDataStore, keys: ExtraData) -> Option<Spawn> {
 }
 
 /// Writes `spawn` into the place `keys` says, keeping the file's other entries.
-fn store_own_spawn(data: &SavedDataStore, keys: ExtraData, spawn: &Spawn) {
+pub fn store_own_spawn(data: &SavedDataStore, keys: ExtraData, spawn: &Spawn) {
     let [file, _] = spawn_files(keys);
-    let mut overrides = data.read(file).ok().flatten().unwrap_or_default();
-    overrides.insert("spawn", spawn.to_nbt());
-    data.write(file, overrides);
+    let spawn = spawn.to_nbt();
+    data.update(file, "spawn", move |overrides| {
+        overrides.insert("spawn", spawn.clone());
+    });
 }
 
 /// Stores a new own spawn of the Nether or End (its first start, as Paper's initial spawn of

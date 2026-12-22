@@ -224,6 +224,46 @@ In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packet
   the sign editor: on a real sign the edit is applied with the `SIGN_CHANGE` event, elsewhere
   only packet listeners see it.
 
+## Names, message of the day and server version
+
+A placeholder or chat plugin reads these from any thread, without a task on the player's owner:
+
+```rust
+use soulshale_plugin::{Player, Result, Text, Uuid, server};
+
+/// `%player_displayname%`, `%player_listname%`, `%server_motd%`: texts as JSON components.
+fn text_placeholder(player: Uuid, name: &str) -> Result<Text> {
+    match name {
+        "player_displayname" => Player::new(player).display_name(),
+        "player_listname" => Player::new(player).list_name(),
+        _ => server::motd(),
+    }
+}
+
+/// `%server_version%`, e.g. `26.4.1`.
+fn version_placeholder() -> Result<String> {
+    Ok(server::version()?.game)
+}
+```
+
+| Value | Read | Set | When no plugin set it |
+|---|---|---|---|
+| Display name: chat messages (`Player.displayName`) | `Player::display_name` | `Player::set_display_name` | The player's name as plain text |
+| Player list name (`Player.playerListName`) | `Player::list_name` | `Player::set_list_name` | The player's name as plain text |
+| Server list text | `server::motd` | `server::set_motd` | The configured `motd` |
+| Minecraft version, protocol number, software name and version | `server::version` | | |
+
+- The two names are independent: setting one does not change the other. Neither contains the
+  prefix, suffix and colour of the player's team, which the server and the clients add only to a
+  name no plugin set. An empty text resets a name; both end when the player leaves. For a player
+  who is not online the answer is `NotFound`.
+- `server::motd` returns a text a plugin set at once; the server list shows it from the next tick
+  on. What a plugin changes for a single request in `event::ServerListPing` is not included.
+- `server::version` describes the server; the version of a player's client is in `Player::client`.
+
+They need `soulshale.server` 1.11 and `soulshale.players` 1.24; an older server refuses a plugin
+built with them and names the version it lacks.
+
 ## Known players
 
 Since `soulshale.players` 1.15, `known` lists every player with saved data in the default world

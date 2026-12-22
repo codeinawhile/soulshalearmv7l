@@ -301,6 +301,10 @@ impl Files for Wasi {
         Ok(())
     }
 
+    fn unlock(_file: &File) -> io::Result<()> {
+        Ok(())
+    }
+
     #[cfg(feature = "browser")]
     fn folder_archive(dir: &Path) -> Option<std::path::PathBuf> {
         browser::folder_archive(dir)

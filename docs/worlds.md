@@ -174,9 +174,10 @@ dimension keys in its files, the one of its environment is used.
 
 Its dimension key is `minecraft:<name in lower case>` (for `/execute in`, `/tp` and data
 packs), and its rules come from `[worlds."minecraft:<name>"]` like those of any dimension.
-Time, weather, game rules, difficulty and the player data are the server's, as Vanilla shares
-them between its dimensions: one player data file per player, as Bukkit keeps it. Without
-extra worlds nothing changes.
+The player data is the server's: one file per player, as Bukkit keeps it. Time, weather, game
+rules and difficulty are shared or the world's own, see
+[Game rules, weather, time and difficulty](#game-rules-weather-time-and-difficulty). Without extra
+worlds nothing changes.
 
 Extra worlds are declared in `soulshale.toml` and loaded at startup (the first start in a Paper
 or Spigot folder declares that server's worlds, see [Moving from Paper or Spigot](migration.md)):
@@ -198,9 +199,11 @@ Plugins create, load and unload extra worlds while the server runs (`Server::cre
 `load_world`, `unload_world`; events `on_world_load` and `on_world_unload`) and move players
 between worlds (`Server::move_player`). A world loads in the next global phase (the server
 thread waits for its spawn area, like Bukkit's `createWorld`); unloading saves it, releases its
-folder and frees its memory, and is refused while players are in it. A plugin that deletes an
-unloaded world (Multiverse's `/mv delete`) removes its folder. Each world ticks on its
-own thread with `performance.tick.parallel-dimensions`, like every dimension.
+folder and frees its memory, and is refused while players are in it. Unloading without saving
+drops the changes of loaded chunks, finishes the writes already under way and then never touches
+the folder again. A plugin that deletes an unloaded world (Multiverse's `/mv delete`) removes its
+folder. Each world ticks on its own thread with `performance.tick.parallel-dimensions`, like
+every dimension.
 
 **Portals and respawns** work as on Spigot: a nether portal in an extra world leads to the
 default world's Nether (from a world of the `nether` environment to the Overworld), an end
@@ -209,6 +212,49 @@ point a portal elsewhere, also into another world (`on_entity_portal`, Multivers
 style). Beds and respawn anchors in an extra world make it the player's respawn world;
 without a respawn point players respawn at the default world's spawn, which is also where new
 players join.
+
+## Game rules, weather, time and difficulty
+
+In Vanilla all worlds share these. On Paper each world has its own, and Java plugins expect that.
+Soulshale can do both, with one option in `soulshale.toml`:
+
+```toml
+[worlds]
+separate-values = "auto"   # "auto", true or false
+separate-time = "auto"     # false: own rules, weather and difficulty, but the time is shared
+```
+
+| `separate-values` | What happens |
+|---|---|
+| `"auto"` (default) | All worlds share the values, as in Vanilla. As soon as there are Java plugins (Paper or Spigot plugins in `plugins/`), each world has its own. |
+| `true` | Each world has its own, with or without plugins. |
+| `false` | All worlds share the values, also with Java plugins. |
+
+**When each world has its own values**, a command changes the world it runs in: for a player the
+world they are in, for the console the main world. Use `/execute in` to reach another world:
+
+```
+gamerule keep_inventory true
+execute in minecraft:the_nether run gamerule keep_inventory true
+execute in minecraft:the_nether run difficulty hard
+execute in minecraft:lobby run weather clear
+```
+
+This applies to `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn`. The world a
+player dies in decides whether the player keeps the inventory (`keep_inventory`), not the world of
+the respawn. `/setworldspawn` still sets the place where players without a bed respawn. The game
+time (`/time query gametime`), hardcore, the difficulty lock and `/schedule` stay the server's.
+`difficulty` in `server.properties` is the difficulty of new worlds.
+
+**Nothing changes for players at the switch.** The first time the worlds become separate, each one
+starts with a copy of the values used until then. If a world still had other values in its files
+(for example from an earlier time on Paper), the log names them with the command that sets them
+again, and the old files are kept in the world's folder in `data/soulshale/values_before_<game time>/`.
+If Paper was the last server that used the folder and there are Java plugins, each world keeps its
+values from Paper.
+
+With `"auto"` the worlds stay separate when the last Java plugin is removed later. Set `false` to
+share the values again: all worlds then use those of the main world.
 
 ## World generators
 

@@ -33,7 +33,7 @@ pub struct Roster {
 /// The game state all worlds share. Owner: the level and world handling.
 #[derive(Debug)]
 pub struct WorldState {
-    /// Game time, clocks, game rules, weather and the survival registries.
+    /// Game time, the main world's clocks, game rules and weather, the survival registries.
     pub level: crate::level::LevelState,
     /// The dimensions; a world's index here is its [`WorldId`](crate::WorldId).
     pub dimensions: crate::dimensions::Dimensions,
@@ -78,6 +78,15 @@ impl WorldState {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
+    }
+
+    /// The game rules, weather, clocks and difficulty of `world`: its own, or the ones all
+    /// worlds share. The world's own tick reads them from its level
+    /// ([`Level::values`](soulshale_game::level::Level::values)).
+    pub fn values(&self, world: crate::WorldId) -> &Arc<soulshale_game::level::WorldValues> {
+        self.dimensions
+            .own_values(world)
+            .unwrap_or_else(|| self.level.values())
     }
 
     /// Replaces the game data after a reload; each world hands it to its level at the start

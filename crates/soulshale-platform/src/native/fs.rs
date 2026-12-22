@@ -134,4 +134,8 @@ impl Files for Native {
     fn try_lock(file: &File) -> Result<(), TryLockError> {
         file.try_lock()
     }
+
+    fn unlock(file: &File) -> io::Result<()> {
+        file.unlock()
+    }
 }

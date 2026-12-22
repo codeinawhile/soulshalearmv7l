@@ -100,7 +100,7 @@ impl<'a> crate::Hooks<'a> {
             stacks: &plugin.item_stacks,
             spawn: state.level.spawn_reader(),
             own_spawn: None,
-            weather: state.level.weather_cell(),
+            values: world.map_or_else(|| state.level.values(), |w| state.values(w)),
             slot: crate::world_slots::SlotRef::Found(
                 world.and_then(|w| plugin.worlds.get(w, generation)),
             ),
@@ -145,6 +145,9 @@ pub trait PluginFrame: CommandFrame {
     /// Runs `line` as the console's command with the server's next tick; false when the
     /// server does not run.
     fn console(&self, line: String) -> bool;
+
+    /// The message of the day as it is now, as a JSON text component.
+    fn motd(&self) -> Arc<String>;
 
     /// Sets the message of the day the server list shows (a plugin's).
     fn set_motd(&self, motd: Component);

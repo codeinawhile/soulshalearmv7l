@@ -855,8 +855,7 @@ pub fn filter_hurt(
     if damage < 0.01 {
         return Err(false);
     }
-    // `ALWAYS_HURTS_ENDER_DRAGONS` is `#is_explosion`.
-    if !(cause_is_player || env.types.is(source.kind, tag::IS_EXPLOSION)) {
+    if !(cause_is_player || env.types.is(source.kind, tag::ALWAYS_HURTS_ENDER_DRAGONS)) {
         return Err(true);
     }
     s.health_before = health;

@@ -92,7 +92,7 @@ impl Server {
     /// its ticks. `then` receives the result after the chunk commits and small file writes.
     pub(crate) fn save_everything(&mut self, flush: bool, force: bool, then: Option<AfterSave>) {
         let skip_chunks = !force && !self.global.world.level.auto_save.load(Ordering::Relaxed);
-        self.global.systems.game.save(&self.global.world.level.data);
+        self.global.systems.game.save(&self.global.world.level);
         self.global.world.level.save();
         let loaded = self.loaded_worlds();
         let done = Arc::new(SaveDone {
@@ -205,7 +205,7 @@ impl Server {
     /// Starts a save round in every loaded world ahead of the next cut, full chunks first: the
     /// ticks' remaining time captures what changed so far, and the cut captures only what
     /// changed since. Their records join the cut's group like every record written before it.
-    fn start_pre_rounds(&mut self) {
+    pub(super) fn start_pre_rounds(&mut self) {
         for id in self.loaded_worlds() {
             self.run_in_world(
                 id,

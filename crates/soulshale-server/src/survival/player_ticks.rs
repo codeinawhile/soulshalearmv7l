@@ -166,7 +166,7 @@ impl WorldSurvival {
         );
         let mut removed = std::mem::take(&mut self.scratch);
         let level = &global.world.level;
-        let rules = level.rules().clone();
+        let values = std::sync::Arc::clone(&world_mut.values);
         // The players' `pushEntities` and `touch` see the level without its entities, as the
         // mob ticks do.
         let mut ents = std::mem::take(&mut world_mut.entities);
@@ -209,7 +209,7 @@ impl WorldSurvival {
                     &world_mut.seeds,
                     &mut random,
                     level,
-                    &rules,
+                    &values,
                     &blocks,
                     &raining,
                     dimension,
