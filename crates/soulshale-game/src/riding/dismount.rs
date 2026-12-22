@@ -16,7 +16,6 @@ use soulshale_world::entity::{EntityFlags, EntityId};
 use super::is_animal;
 use crate::mob::{Kind, physics};
 use crate::state::Entities;
-use crate::state::context::Env;
 
 /// `dismountTo`: players are teleported (a plugin may cancel or move it: Bukkit's
 /// `PlayerTeleportEvent` with `DISMOUNT`, which Bukkit's `connection.teleport` leaves out for a
@@ -28,14 +27,24 @@ pub(super) fn dismount_to(
     passenger: EntityId,
     target: Vec3,
 ) {
+    use soulshale_protocol::packets::play::clientbound::relative;
     let Some(e) = ents.store.get(passenger) else {
         return;
     };
-    let e_rot = e.rot();
-    let mut rot = e_rot;
+    let from = e.pos();
+    let mut rot = e.rot();
     let mut target = target;
+    // `ServerPlayer.teleportTo(x, y, z)`: `Relative.union(DELTA, ROTATION)`, the client keeps
+    // its motion and rotation.
+    let mut relatives = relative::DELTA_X
+        | relative::DELTA_Y
+        | relative::DELTA_Z
+        | relative::ROTATE_DELTA
+        | relative::Y_ROT
+        | relative::X_ROT;
+    let (mut y_rot, mut x_rot) = (0.0, 0.0);
     if ents.player(passenger).is_some()
-        && target != e.pos()
+        && target != from
         && hooks.wants(crate::hooks::EventKind::PlayerTeleport)
     {
         let to = crate::hooks::Place::looking(target, rot.y_rot, rot.x_rot);
@@ -46,18 +55,14 @@ pub(super) fn dismount_to(
             attributes: None,
             held: None,
         };
-        let Some(place) = Game::teleport_event(
-            Some(hooks),
-            world,
-            passenger,
-            crate::hooks::codes::teleport_cause::DISMOUNT,
-            to,
-        ) else {
-            return;
-        };
-        if place.world.is_none() {
+        let cause = crate::hooks::codes::teleport_cause::DISMOUNT;
+        let place = Game::teleport_event(Some(hooks), world, passenger, cause, to);
+        if place != Some(to) {
+            // Cancelled, it goes to where it was; there or elsewhere the player stands still.
+            let place = place.unwrap_or(crate::hooks::Place::looking(from, rot.y_rot, rot.x_rot));
             target = place.vec();
-            (rot.y_rot, rot.x_rot) = (place.yaw, place.pitch);
+            (y_rot, x_rot) = (place.yaw, place.pitch);
+            relatives = 0;
         }
     }
     let Some(e) = ents.store.get(passenger) else {
@@ -75,19 +80,6 @@ pub(super) fn dismount_to(
         fall_flying: false,
     };
     if let Some(p) = ents.player_mut(passenger) {
-        // `ServerPlayer.teleportTo(x, y, z)`: `Relative.union(DELTA, ROTATION)`, the client
-        // keeps its motion and (unless a plugin turned it) its rotation.
-        use soulshale_protocol::packets::play::clientbound::relative;
-        let turned = rot.y_rot.to_bits() != e_rot.y_rot.to_bits()
-            || rot.x_rot.to_bits() != e_rot.x_rot.to_bits();
-        let mut relatives =
-            relative::DELTA_X | relative::DELTA_Y | relative::DELTA_Z | relative::ROTATE_DELTA;
-        let (y_rot, x_rot) = if turned {
-            (rot.y_rot, rot.x_rot)
-        } else {
-            relatives |= relative::Y_ROT | relative::X_ROT;
-            (0.0, 0.0)
-        };
         let sink = std::sync::Arc::clone(&p.connection.sink);
         p.connection.movement.teleport_relative(
             &mut body,
@@ -115,9 +107,9 @@ pub(super) fn dismount_to(
 }
 
 /// The blocks of the survival environment as collision blocks (unloaded = air).
-struct EnvBlocks<'a>(
-    &'a dyn crate::state::survival::blocks::BlockAccess,
-    Option<&'a crate::state::level::border::WorldBorder>,
+pub(super) struct EnvBlocks<'a>(
+    pub(super) &'a dyn crate::state::survival::blocks::BlockAccess,
+    pub(super) Option<&'a crate::state::level::border::WorldBorder>,
 );
 
 impl physics::Blocks for EnvBlocks<'_> {
@@ -175,36 +167,35 @@ fn can_dismount_to(
     physics::no_collision(level, &b, scratch)
 }
 
-/// `LivingEntity.dismountVehicle`: the vehicle's dismount location, or, when the vehicle is
-/// being removed or stands in a portal, the passenger's own spot at the higher of both
-/// heights moved to the nearest free spot (`findFreePosition` within its own box).
+/// `LivingEntity.dismountVehicle` off a `vehicle` that stays: its dismount location, or in a
+/// portal the same as off a removed one ([`removed_vehicle_spot`]).
 pub(super) fn dismount_vehicle(
     ents: &Entities,
-    env: &Env<'_>,
+    blocks: &dyn physics::Blocks,
+    data: Option<&soulshale_gamedata::GameData>,
     vehicle: EntityId,
     passenger: EntityId,
-    removed: bool,
 ) -> Option<Vec3> {
     let v = ents.store.get(vehicle)?;
     let vpos = v.pos();
     let in_portal = {
         let at = BlockPos::containing(vpos.x, vpos.y, vpos.z);
-        env.blocks
-            .block_state(at)
-            .zip(env.data)
-            .is_some_and(|(s, d)| {
-                d.tags
-                    .block(s.block().0, soulshale_data::tags::block::PORTALS)
-            })
+        data.is_some_and(|d| {
+            d.tags.block(
+                blocks.state(at).block().0,
+                soulshale_data::tags::block::PORTALS,
+            )
+        })
     };
-    if !removed && !in_portal {
-        return dismount_location(ents, env, vehicle, passenger);
+    if !in_portal {
+        return dismount_location(ents, blocks, vehicle, passenger);
     }
-    let blocks = EnvBlocks(env.blocks, env.border);
-    removed_vehicle_spot(ents, Some(&blocks), vehicle, passenger)
+    removed_vehicle_spot(ents, Some(blocks), vehicle, passenger)
 }
 
-/// [`dismount_vehicle`] off a removed vehicle; without `blocks` the free spot is not searched.
+/// `LivingEntity.dismountVehicle` off a removed vehicle: the passenger's own spot at the higher
+/// of both heights moved to the nearest free spot (`findFreePosition` within its own box);
+/// without `blocks` the free spot is not searched.
 pub(super) fn removed_vehicle_spot(
     ents: &Entities,
     blocks: Option<&dyn physics::Blocks>,
@@ -242,13 +233,12 @@ pub(super) fn removed_vehicle_spot(
 /// `getDismountLocationForPassenger`.
 fn dismount_location(
     ents: &Entities,
-    env: &Env<'_>,
+    level: &dyn physics::Blocks,
     vehicle: EntityId,
     passenger: EntityId,
 ) -> Option<Vec3> {
     let v = ents.store.get(vehicle)?;
     let p = ents.store.get(passenger)?;
-    let level = &EnvBlocks(env.blocks, env.border);
     let vpos = v.pos();
     let fallback = Vec3::new(vpos.x, v.aabb().max_y, vpos.z);
     let (pw, ph) = (f64::from(p.dims().width), f64::from(p.dims().height));

@@ -456,7 +456,7 @@ pub fn add_item_entity(
         if let Some(data) = level.entities.item_mut(id) {
             *data.stack = ItemStack::EMPTY;
         }
-        level.entities.despawn(id);
+        level.despawn(id);
         return true;
     }
     if rest.count < count

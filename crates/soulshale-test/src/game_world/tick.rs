@@ -199,7 +199,10 @@ impl GameWorld {
         level.entities = ents;
         if !burn.is_none() {
             soulshale_game::item_entity::burn_effects(level, id, &burn);
-            soulshale_server::finish_item(&mut level.entities, settings, &mut self.item_scratch);
+            let mut ents = level.lend_entities();
+            soulshale_server::finish_item(&mut ents, level, settings, &mut self.item_scratch);
+            level.return_entities(ents);
+            level.post_dismounts();
         }
         self.enter_portals(id);
     }

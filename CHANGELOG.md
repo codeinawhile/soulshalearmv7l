@@ -46,6 +46,12 @@ version shows its section.
   players, and post attack enchantments on a bow work.
 - A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
   being set back.
+- Players on older Minecraft versions see how custom items look: item models and tooltip
+  styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
+  textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
+  pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
+- Items a player on an older Minecraft version moves in the creative inventory keep these
+  looks, and containers they move this way keep the right items inside.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear
@@ -53,6 +59,12 @@ version shows its section.
   tendrils, primed TNT minecarts, guardian beams, spear charge hits, ocelots that start to
   trust, dolphins that show the way and mobs that drown. A fishing rod pulls a hooked Bedrock
   player, and a ravager's roar pushes them away.
+- Bedrock: wardens emerge from the ground, sniff, roar and dig back in, as Java players see it.
+- Bedrock: armadillos roll up, peek out and unroll, as Java players see it. Bedrock players also
+  see bees with nectar, the warm and cold cows, pigs, chickens and eggs, coral zombie nautiluses,
+  the oxidation, flower and chest work of copper golems, creakings that freeze, sway and fall
+  apart, and the block in a sulfur cube. Celebrating pillagers, charging ghasts, dancing allays
+  and piglins safe from zombification no longer turn into babies for them.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this

@@ -289,10 +289,11 @@ impl GameHooks for PlayerExits {
     }
 }
 
-/// A riding player that dies, goes to another world or quits gets off once, as on Paper, even
-/// when a plugin cancels it. The boat stays, only the quitting player takes it along.
+/// A riding player that dies, goes to another world or quits gets off, also when a plugin cancels
+/// it; at a quit the vehicle's own removal asks again, as on Paper. The boat stays, only the
+/// quitting player takes it along.
 #[test]
-fn a_riding_player_that_leaves_gets_off_once() {
+fn a_riding_player_that_leaves_gets_off() {
     let (dir, mut server) = start("travel-exits", "");
     let hooks = Arc::new(Teleports::default());
     let (_inbound, end, at) = ready(&mut server, &hooks);
@@ -365,7 +366,7 @@ fn a_riding_player_that_leaves_gets_off_once() {
                 });
             }
         }
-        assert_eq!(*exits.0.lock().unwrap(), 1, "{way}");
+        assert_eq!(*exits.0.lock().unwrap(), [1, 1, 2][i], "{way}");
         assert_eq!(boats(&mut server), [1, 2, 2][i], "{way}");
     }
     server.shutdown();

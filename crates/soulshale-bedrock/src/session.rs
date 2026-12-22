@@ -192,6 +192,11 @@ struct Entity {
     hooked: i32,
     /// `FLAGS_TWO` bits an entity event set for a while.
     event_flags: i64,
+    /// What the entity properties of a mob come from, and the values the client has.
+    mob_data: crate::properties::JavaData,
+    properties: crate::properties::Values,
+    /// The gesture of an entity event that is an entity property shows.
+    gesture: bool,
 }
 
 /// The player's world on the Java side, after the Java `login`.
@@ -430,6 +435,8 @@ pub(crate) struct Session {
     combat: combat::Combat,
     /// When the flags entity events set change next: the Java entity and its new flags.
     event_flags: Vec<(Instant, i32, i64)>,
+    /// When the gesture of an entity ends.
+    gestures: Vec<(Instant, i32)>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
     /// swing is no punch (the Java server swings for those itself).
     interacted: bool,
@@ -555,6 +562,7 @@ impl Session {
             swing_pending: false,
             combat: combat::Combat::new(attack_indicator),
             event_flags: Vec::new(),
+            gestures: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
@@ -780,6 +788,7 @@ impl Session {
         self.resync_inventory(now);
         self.flush_book(now);
         self.expire_event_flags(now);
+        self.expire_gestures(now);
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;
@@ -1053,6 +1062,9 @@ impl Session {
         self.send(id::JIGSAW_STRUCTURE_DATA, &bp::jigsaw_structure_data());
         self.send(id::VOXEL_SHAPES, &bp::voxel_shapes());
         self.send(id::START_GAME, &body);
+        for definition in crate::properties::sync_packets(self.version) {
+            self.send(id::SYNC_ACTOR_PROPERTY, &definition);
+        }
         self.send(id::ITEM_REGISTRY, self.version.palette.item_registry);
         self.send(id::BIOME_DEFINITION_LIST, crate::data::BIOME_DEFINITIONS);
         self.send(

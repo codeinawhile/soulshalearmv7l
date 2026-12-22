@@ -1247,12 +1247,11 @@ pub fn hurt_boat(
         if crate::mob::tame::leash_holder(ents, id).is_some() {
             crate::mob::tame::drop_leash(ents, env, id, true);
         }
-        crate::riding::eject_passengers_of_removed(ents, env, id);
         if let Some(mut e) = ents.store.get_mut(id) {
             e.set_flags(EntityFlags::HURT_MARKED, false);
         }
         if destroy {
-            crate::minecart::die_game_event(ents, cx, id);
+            cx.killed.push(id);
         }
         // `destroy` ends in `kill`: plugins see it die (also from a creative player's hit, as
         // Paper reports it).
