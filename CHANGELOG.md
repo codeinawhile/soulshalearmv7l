@@ -99,6 +99,10 @@ version shows its section.
 
 ### Fixes
 
+- On servers with Java plugins a player takes no damage after a change of world until its client has
+  loaded the new world, at most 60 ticks, like on Paper. Before, the protection ended with the
+  teleport, so a player a plugin sent into another world could be hurt while still loading. Without
+  Java plugins it stays as in Vanilla.
 - Plugins that read players of several worlds from their own threads, such as TAB, no longer get
   such a read refused now and then. The server took a world that a plugin thread was done with for
   one that thread still held up, and logged "a call … was refused (reason=cycle…)".
