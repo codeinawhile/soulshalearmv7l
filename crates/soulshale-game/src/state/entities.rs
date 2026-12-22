@@ -177,6 +177,9 @@ pub struct Entities {
     pub remote_awards: Vec<crate::state::advancements::view::RemoteAward>,
     /// Vehicles and their passengers (`Entity.vehicle`, `Entity.passengers`).
     pub(crate) riding: Riding,
+    /// The passengers whose exit events run now, innermost last: the step that fired the event
+    /// gets them off.
+    pub(crate) leaving: Vec<EntityId>,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.
     pub(crate) leashes:
         crate::state::cut::TrackedMap<EntityId, EntityId, soulshale_base::hash::FxBuildHasher>,

@@ -200,9 +200,24 @@ pub(super) fn dismount_vehicle(
     if !removed && !in_portal {
         return dismount_location(ents, env, vehicle, passenger);
     }
+    let blocks = EnvBlocks(env.blocks, env.border);
+    removed_vehicle_spot(ents, Some(&blocks), vehicle, passenger)
+}
+
+/// [`dismount_vehicle`] off a removed vehicle; without `blocks` the free spot is not searched.
+pub(super) fn removed_vehicle_spot(
+    ents: &Entities,
+    blocks: Option<&dyn physics::Blocks>,
+    vehicle: EntityId,
+    passenger: EntityId,
+) -> Option<Vec3> {
+    let vpos = ents.store.get(vehicle)?.pos();
     let p = ents.store.get(passenger)?;
     let ppos = p.pos();
     let target = Vec3::new(ppos.x, ppos.y.max(vpos.y), ppos.z);
+    let Some(blocks) = blocks else {
+        return Some(target);
+    };
     let (w, h) = (f64::from(p.dims().width), f64::from(p.dims().height));
     if w > 4.0 || h > 4.0 {
         return Some(target);
@@ -218,9 +233,8 @@ pub(super) fn dismount_vehicle(
         center.y + half,
         center.z + w / 2.0,
     );
-    let level = &EnvBlocks(env.blocks, env.border);
     Some(
-        crate::experience_orb::find_free_position(level, &allowed, center, [w, h, w])
+        crate::experience_orb::find_free_position(blocks, &allowed, center, [w, h, w])
             .map_or(target, |c| Vec3::new(c.x, c.y - half, c.z)),
     )
 }
