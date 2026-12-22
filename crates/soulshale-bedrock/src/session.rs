@@ -443,6 +443,8 @@ pub(crate) struct Session {
     )>,
     /// When the gesture of an entity ends.
     gestures: Vec<(Instant, i32)>,
+    /// The burning fuses of sulfur cubes.
+    fuses: Vec<play::fuse::Fuse>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
     /// swing is no punch (the Java server swings for those itself).
     interacted: bool,
@@ -570,6 +572,7 @@ impl Session {
             event_flags: Vec::new(),
             spawning: None,
             gestures: Vec::new(),
+            fuses: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
@@ -797,6 +800,7 @@ impl Session {
         self.expire_event_flags(now);
         self.expire_spawn();
         self.expire_gestures(now);
+        self.tick_fuses(now);
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;

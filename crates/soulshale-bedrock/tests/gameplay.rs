@@ -784,3 +784,73 @@ fn mobs_arrive_with_their_look() {
     handle.stop();
     thread.join().unwrap();
 }
+
+/// Waits for the next fuse in entity data.
+async fn fuse(c: &mut (Client, [f32; 3]), what: &str) -> i64 {
+    watch(c, what, &["random.fuse"], |body| {
+        // Key 55 of type int (2, written twice): a zigzag `VarInt`.
+        let at = body.windows(3).position(|w| w == [55, 2, 2])?;
+        let zigzag = varint(&body[at + 3..]);
+        Some((zigzag >> 1).cast_signed() ^ -(zigzag & 1).cast_signed())
+    })
+    .await
+}
+
+/// The fuse of a lit sulfur cube counts down, also for a player who joins while it burns, and
+/// ends when the cube is put out.
+#[test]
+fn a_lit_sulfur_cube_flashes() {
+    let dir = test_dir("sulfur-cube", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000009", "Watcher").await;
+        let summon = |fuse: u32| {
+            handle.console(format!(
+                "execute at .Watcher run summon minecraft:sulfur_cube ~3 ~ ~ \
+                 {{Size:1,NoAI:1b,fuse:{fuse},equipment:{{body:{{id:\"minecraft:tnt\"}}}}}}"
+            ));
+        };
+        summon(22);
+        assert_eq!(fuse(&mut c, "lit").await, 22);
+        // Java sends the data of a new entity again with its first update.
+        let mut left = 22;
+        while left > 0 {
+            let next = fuse(&mut c, "burns").await;
+            assert!(
+                (0..left).contains(&next) || next == 22 && left == 22,
+                "{next} after {left}"
+            );
+            left = next;
+        }
+        handle.console("kill @e[type=minecraft:sulfur_cube]".into());
+
+        summon(100_000);
+        assert_eq!(fuse(&mut c, "lit for long").await, 100_000);
+        let late = async {
+            let mut late = join(bedrock_addr, "2535400000000010", "Late").await;
+            let first = fuse(&mut late, "seen late").await;
+            while fuse(&mut late, "burns, seen late").await >= first {}
+        };
+        let burning = async {
+            for _ in 0..3 {
+                assert!(fuse(&mut c, "burns for long").await > 0);
+            }
+        };
+        tokio::join!(burning, late);
+        handle.console("data merge entity @e[type=minecraft:sulfur_cube,limit=1] {fuse:-1}".into());
+        while fuse(&mut c, "put out").await >= 0 {}
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}

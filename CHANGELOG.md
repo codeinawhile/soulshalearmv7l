@@ -65,6 +65,8 @@ version shows its section.
   slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
   wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
   now really show.
+- Bedrock: a lit sulfur cube with TNT flashes and swells before it explodes, as Java players
+  see it.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
