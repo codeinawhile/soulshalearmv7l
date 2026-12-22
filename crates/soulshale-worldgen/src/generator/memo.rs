@@ -71,7 +71,8 @@ impl TerrainMemo {
         if r.take(8)? != MAGIC || r.u64()? != key {
             return None;
         }
-        let origin = r.position()?;
+        let mut origin = None;
+        r.position(&mut origin)?;
         let sets = r.len()?;
         let mut rings = Vec::new();
         for _ in 0..sets {
@@ -80,9 +81,9 @@ impl TerrainMemo {
             if r.0.len() < count.checked_mul(9)? {
                 return None;
             }
-            let mut positions = Vec::with_capacity(count);
-            for _ in 0..count {
-                positions.push(r.position()?);
+            let mut positions = vec![None; count];
+            for position in &mut positions {
+                r.position(position)?;
             }
             rings.push((index, positions));
         }
@@ -192,15 +193,16 @@ impl<'a> Reader<'a> {
         self.array().map(i32::from_le_bytes)
     }
 
-    /// What [`push_position`] wrote.
-    fn position(&mut self) -> Option<Option<ChunkPos>> {
+    /// Reads what [`push_position`] wrote into `position`; `None` if it is nothing of that.
+    fn position(&mut self, position: &mut Option<ChunkPos>) -> Option<()> {
         let known = self.take(1)?;
-        let position = ChunkPos::new(self.i32()?, self.i32()?);
-        match known {
-            [0] => Some(None),
-            [1] => Some(Some(position)),
-            _ => None,
-        }
+        let read = ChunkPos::new(self.i32()?, self.i32()?);
+        *position = match known {
+            [0] => None,
+            [1] => Some(read),
+            _ => return None,
+        };
+        Some(())
     }
 
     fn len(&mut self) -> Option<usize> {
