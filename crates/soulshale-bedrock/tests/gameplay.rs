@@ -696,6 +696,59 @@ fn an_armadillo_rolls_up() {
     thread.join().unwrap();
 }
 
+/// A camel sits down and stands up, also for a player who joins while it sits.
+#[test]
+fn a_camel_sits() {
+    let dir = test_dir("camel", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let sits = |body: &[u8]| {
+        let at = body.windows(3).position(|w| w == [0, 7, 7])?;
+        Some((varint(&body[at + 3..]) >> 1) & (1 << 24) != 0)
+    };
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000011", "Watcher").await;
+        let pose = |tick: i32| {
+            handle.console(format!(
+                "data merge entity @e[type=minecraft:camel,limit=1] {{LastPoseTick:{tick}L}}"
+            ));
+        };
+        handle.console("execute at .Watcher run summon minecraft:camel ~3 ~ ~ {NoAI:1b}".into());
+        let (_, camel) = added(&mut c, "minecraft:camel").await;
+        pose(-1);
+        watch(&mut c, "sits", &["mob.camel.sit"], |body| {
+            (varint(body) == camel && sits(body)?).then_some(())
+        })
+        .await;
+        let mut late = join(bedrock_addr, "2535400000000012", "Late").await;
+        let mob = "minecraft:camel";
+        let (camel, seen) = watch_for(&mut late, "seen late", id::ADD_ACTOR, &[], |body| {
+            let name = body.windows(mob.len()).position(|w| w == mob.as_bytes())?;
+            let unique = body.iter().position(|b| b & 0x80 == 0)? + 1;
+            Some((varint(&body[unique..]), sits(&body[name + mob.len()..])))
+        })
+        .await;
+        assert_eq!(seen, Some(true), "seen late");
+        pose(1);
+        watch(&mut late, "stands up", &["mob.camel.stand"], |body| {
+            (varint(body) == camel && !sits(body)?).then_some(())
+        })
+        .await;
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
 /// The size, `VARIANT` and baby flag in the entity data of a packet.
 fn look(body: &[u8]) -> (Option<f32>, Option<u64>, bool) {
     // The key, then the type twice.
@@ -779,6 +832,96 @@ fn mobs_arrive_with_their_look() {
         })
         .await;
         assert_eq!(large, 1.6);
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// Bedrock repeats a use in the air while the button is held. A crossbow held through its loading
+/// loads once and fires only with a new click; a shield clicked in the air does not stay raised.
+#[test]
+fn a_held_button_is_one_use() {
+    let version = Version::oldest();
+    let dir = test_dir("use", version);
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (mut c, eye) = join(bedrock_addr, "2535400000000009", "Archer").await;
+        let input = AuthInput {
+            pitch: 0.0,
+            yaw: 0.0,
+            position: eye,
+            head_yaw: 0.0,
+            move_vector: [0.0; 2],
+            flags: 1 << input_flag::VERTICAL_COLLISION,
+            tick: 1,
+            delta: [0.0; 3],
+        };
+        c.send(id::PLAYER_AUTH_INPUT, &client::auth_input(&input, version))
+            .await
+            .unwrap();
+        for command in [
+            "gamemode creative .Archer",
+            "item replace entity .Archer hotbar.0 with crossbow",
+            "item replace entity .Archer hotbar.1 with shield",
+        ] {
+            handle.console(command.into());
+        }
+        until(&mut c, "shield given", id::INVENTORY_SLOT, |b| {
+            b.get(..2) == Some(&[0, 1])
+        })
+        .await;
+        let send = async |c: &mut Client, repeat, loaded| {
+            let click = client::use_item(version, 0, repeat, loaded);
+            c.send(id::INVENTORY_TRANSACTION, &click).await.unwrap();
+        };
+        send(&mut c, false, false).await;
+        send(&mut c, true, false).await;
+        until(&mut c, "crossbow loaded", id::ACTOR_EVENT, |b| {
+            b.get(1) == Some(&74)
+        })
+        .await;
+        until(&mut c, "loaded crossbow", id::INVENTORY_SLOT, |b| {
+            b.get(..2) == Some(&[0, 0])
+        })
+        .await;
+        // The client has not heard of it yet: the click would fire it.
+        send(&mut c, true, false).await;
+        let shot = |b: &[u8]| b.windows(15).any(|w| w == b"minecraft:arrow");
+        loop {
+            let (p, b) = c.next(TIMEOUT).await.unwrap();
+            assert!(p != id::ADD_ACTOR || !shot(&b), "fired while loading");
+            if p == id::INVENTORY_SLOT && b.get(..2) == Some(&[0, 0]) {
+                break;
+            }
+        }
+        send(&mut c, false, true).await;
+        until(&mut c, "arrow fired", id::ADD_ACTOR, shot).await;
+
+        let click = client::use_item(version, 1, false, false);
+        c.send(id::INVENTORY_TRANSACTION, &click).await.unwrap();
+        let end = std::time::Instant::now() + Duration::from_millis(500);
+        while let Ok((p, body)) = c
+            .next(end.saturating_duration_since(std::time::Instant::now()))
+            .await
+        {
+            if p == id::SET_ACTOR_DATA
+                && let Some(at) = body.windows(3).position(|w| w == [92, 7, 7])
+            {
+                let flags = varint(&body[at + 3..]) >> 1;
+                assert_eq!(flags & (1 << (72 - 64)), 0, "the shield stays raised");
+            }
+        }
     });
 
     handle.stop();

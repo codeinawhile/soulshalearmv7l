@@ -1,4 +1,4 @@
-abi 1.22
+abi 1.23
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -318,6 +318,13 @@ const effect_flag::HIDE_ICON: u32 = 4
 const attribute_op::ADD_VALUE: u32 = 0
 const attribute_op::ADD_MULTIPLIED_BASE: u32 = 1
 const attribute_op::ADD_MULTIPLIED_TOTAL: u32 = 2
+const teleport_flag::POSITION_X: u32 = 1
+const teleport_flag::POSITION_Y: u32 = 2
+const teleport_flag::POSITION_Z: u32 = 4
+const teleport_flag::VELOCITY_X: u32 = 32
+const teleport_flag::VELOCITY_Y: u32 = 64
+const teleport_flag::VELOCITY_Z: u32 = 128
+const teleport_flag::VELOCITY_ROTATION: u32 = 256
 const entity_limits::MAX_BOX_SIDE: u32 = 2048
 struct DamageSpec size=72 align=8
   size: u32 @0
@@ -359,7 +366,7 @@ struct ActionSpec size=64 align=8
   target: Uuid @16
   pos: BlockPos @32
   data: Str @48
-struct Entities size=432 align=8
+struct Entities size=448 align=8
   location(ctx:Ctx,entity:Uuid)->Location [read(entity)] @8
   kind(ctx:Ctx,entity:Uuid)->Key [read(entity)] @16
   teleport(ctx:Ctx,entity:Uuid,to:In<Location>) [write(entity)] @24
@@ -413,3 +420,5 @@ struct Entities size=432 align=8
   in_box_into(ctx:Ctx,world:WorldHandle,area:Aabb,kind:Key,found:ItemsMut<EntityInfo>)->u32 [read(world)] @408
   all_into(ctx:Ctx,world:WorldHandle,kind:Key,found:ItemsMut<EntityInfo>)->u32 [read(world)] @416
   watch_removal(plugin:PluginId,entity:Uuid,watch:Bool) [host] @424
+  teleport_with(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [write(entity)] @432
+  move_now(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [host] @440

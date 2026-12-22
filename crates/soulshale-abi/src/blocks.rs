@@ -279,7 +279,8 @@ interface! {
         /// Writes whether the block changed; air does not.
         fn destroy(ctx: Ctx, world: WorldHandle, pos: BlockPos, tool: ItemStack, breaker: Uuid, flags: u32) -> Bool [write(world, pos)];
         /// Since 1.1. The loot the block would drop when broken with `tool` by `breaker`
-        /// (`Block.getDrops`), rolled once with a random of its own; nothing changes.
+        /// (`Block.getDrops`), rolled once with a random of its own; nothing changes. A breaker
+        /// that is not in this world counts as one the loot knows nothing about.
         fn drops(ctx: Ctx, world: WorldHandle, pos: BlockPos, tool: ItemStack, breaker: Uuid) -> Each<ItemStack> [read(world, pos)];
         /// Since 1.1. A redstone signal at `pos` ([`signal_kind`]; `face` from [`face`],
         /// ignored by `DIRECT_TO` and `NEIGHBOR`), 0 to 15.

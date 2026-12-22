@@ -21,7 +21,7 @@ use soulshale_config::GameMode;
 use soulshale_data::entity::{EntityTypeId, ids};
 use soulshale_data::registry::qualify;
 use soulshale_nbt::{Compound, List, Tag};
-use soulshale_world::entity::{EntityFlags, EntityId};
+use soulshale_world::entity::{EntityFlags, EntityId, Rotation};
 
 use crate::state::Entities;
 use soulshale_item::effect::MobEffect;
@@ -87,6 +87,16 @@ pub fn vec3(tag: Option<&Tag>) -> Option<Vec3> {
 /// `Rotation` as yaw and pitch (`Vec2.CODEC`).
 pub fn rotation(tag: Option<&Tag>) -> Option<(f32, f32)> {
     numbers::<2>(tag).map(|[y, x]| (y as f32, x as f32))
+}
+
+/// `Entity.load`: the head takes the stored yaw, then `setRot` keeps yaw and pitch `% 360`.
+pub fn loaded_rotation(tag: &Compound) -> Rotation {
+    let (y_rot, x_rot) = rotation(tag.get("Rotation")).unwrap_or_default();
+    Rotation {
+        y_rot: y_rot % 360.0,
+        x_rot: x_rot % 360.0,
+        y_head_rot: y_rot,
+    }
 }
 
 /// `Entity.load`'s motion: a component beyond 10 becomes 0.

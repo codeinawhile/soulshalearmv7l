@@ -9,6 +9,7 @@
 pub(crate) const CHANGES: &[(&str, &[&str])] = &[
     ("Advancements", &["load", "remove"]),
     ("Chunks", &["write_queued", "request"]),
+    ("Entities", &["move_now"]),
     (
         "Commands",
         &["run_console", "grant", "revoke", "remove", "set_storage"],

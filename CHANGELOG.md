@@ -49,12 +49,24 @@ version shows its section.
   players have done. Requirements can also name a predicate of the data pack by its id.
 - A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
   being set back.
+- Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
+  mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
+  with "not loaded or not found", for the mining player and for everyone else.
 - Players on older Minecraft versions see how custom items look: item models and tooltip
   styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
   textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
   pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
 - Items a player on an older Minecraft version moves in the creative inventory keep these
   looks, and containers they move this way keep the right items inside.
+- Bedrock: sprinting makes players faster and keeps the wider view, also with Speed,
+  after a sprint hit and while swimming.
+- A Speed or Slowness effect that starts or ends while a player sprints no longer takes away
+  the sprint speed (Java and Bedrock).
+- Bedrock: blocks show cracks while they are mined, by the player or by others, at the speed
+  they really break.
+- Bedrock: beds that are already in the world have their real colour. Food put on a campfire and
+  other changes to banners, heads, decorated pots, beacons and spawners show at once, also when
+  the block was there before the player came.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear
@@ -74,6 +86,17 @@ version shows its section.
   slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
   wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
   now really show.
+- Bedrock: mobs show their gestures. Camels sit down and dash, pandas sit, lie, roll, sneeze and
+  eat, frogs croak, leap and catch with their tongue, sniffers sniff, search and dig, foxes stalk
+  and get stuck in the snow, polar bears rear up, horses graze, turtles dig their nest, and
+  parrots dance to a jukebox. Skeletons, pillagers and piglins raise their weapons, piglins admire
+  gold, guardians aim their beam, breezes inhale and shoot, ravagers bite, the wither's heads
+  look at their targets, and the ender dragon sits and has its death animation.
+- Bedrock: holding the button is one use, as for Java players: a crossbow loads once and fires
+  with the next click instead of while it loads, a plugin's menu no longer opens again and again,
+  and a shield or an ender eye used with a click no longer stays in use.
+- Bedrock: a menu a plugin opens for a click on a block or an entity without a container (the
+  ground, a shop's villager) shows as a form. Before, nothing appeared.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
@@ -107,6 +130,10 @@ version shows its section.
   foxes, pandas and sulfur cubes taking, using or giving away items.
 - Foxes always drop the item in their mouth when they die, and keep the empty bottle or bowl
   after eating from one.
+- An entity a plugin teleports stops, as on Paper, unless the plugin asks to keep its velocity.
+  Vehicles take their passengers along, and entities other than players also reach other worlds.
+- An entity that changes worlds through a portal, `/tp` or a plugin no longer counts as a new
+  spawn. A plugin that blocks spawns there made the entity disappear.
 
 ## 0.1.0-beta.35
 

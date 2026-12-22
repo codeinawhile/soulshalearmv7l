@@ -196,7 +196,7 @@ impl ServerWorld {
             pos,
             y_rot: 0.0,
             x_rot: 0.0,
-            keep_rotation: false,
+            relatives: 0,
         };
         self.departure(id, target, route)
     }
@@ -452,7 +452,8 @@ pub(crate) fn step(
     pair.link(global);
     let mut traveller = pair.in_source(global, |s| s.take_player(id, route))?;
     traveller.data.survival.portal.departing = false;
-    if still || moved {
+    // A plugin's teleport may keep the motion (`landing.relatives`).
+    if moved || still && landing.relatives & super::KEEP_MOTION == 0 {
         traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
     }
     if still {
@@ -498,6 +499,18 @@ fn step_vehicle(
     let landing: Landing = pair.in_target(global, |t| {
         t.entity_landing(global, &route, uuid, width, height)
     })?;
+    move_stack(global, &mut pair, id, route, landing);
+    None
+}
+
+/// Moves the entity `id` with what rides it from the source to `landing` in the target.
+fn move_stack(
+    global: &Global,
+    pair: &mut Pair<'_>,
+    id: EntityId,
+    route: Route,
+    landing: Landing,
+) -> Option<()> {
     pair.link(global);
     let target = pair.target().id;
     let traveller = pair.in_source(global, |s| s.take_vehicle(global, id, target, route))?;
@@ -505,5 +518,66 @@ fn step_vehicle(
         let frame = Arc::clone(&t.frame);
         t.place_entity_at(global, &frame, traveller, landing);
     });
-    None
+    Some(())
+}
+
+impl ServerWorld {
+    /// `Entity.teleport` of a plugin across worlds, both lent: the entity `uuid` (not a player)
+    /// gets off its vehicle and is in `target` with what rides it when this returns; an error
+    /// before it leaves changes nothing.
+    pub(crate) fn move_entity_now(
+        &mut self,
+        global: &Global,
+        uuid: u128,
+        target: &mut Self,
+        to: &soulshale_abi::Location,
+        relatives: i32,
+    ) -> Result<(), soulshale_abi::Status> {
+        use soulshale_abi::status;
+        let entities = &self.level.entities;
+        let id = crate::commands::find_uuid(entities, uuid).ok_or(status::NOT_FOUND)?;
+        let taken = |id| {
+            let uuid = entities.store.get(id).map(|e| e.uuid());
+            uuid.is_some_and(|u| crate::commands::find_uuid(&target.level.entities, u).is_some())
+        };
+        if entities.store.detached(id) || stack(entities, id).into_iter().any(taken) {
+            return Err(status::DENIED);
+        }
+        let pos = Vec3::new(to.pos.x, to.pos.y, to.pos.z);
+        if !placement::valid_destination(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
+            return Err(status::INVALID_ARGUMENT);
+        }
+        let landing = Landing {
+            pos,
+            y_rot: soulshale_base::math::wrap_degrees_f(to.yaw),
+            x_rot: soulshale_base::math::wrap_degrees_f(to.pitch),
+            relatives: relatives & super::KEEP_MOTION,
+            sound: false,
+            ticket: None,
+            missing: false,
+        };
+        let route = Route::Passenger(landing);
+        self.load_destination(global, target, &route)?;
+        // `stopRiding`.
+        if self.level.entities.vehicle_of(id).is_some() {
+            soulshale_game::riding::stop_riding_in_level(&mut self.level, id);
+        }
+        let mut pair = Pair::Two {
+            source: self,
+            target,
+        };
+        // The handlers of the exit events may have removed it.
+        move_stack(global, &mut pair, id, route, landing).ok_or(status::DENIED)
+    }
+}
+
+/// `id` and everything that rides it.
+fn stack(entities: &soulshale_game::entities::Entities, id: EntityId) -> Vec<EntityId> {
+    let mut all = vec![id];
+    let mut i = 0;
+    while let Some(&vehicle) = all.get(i) {
+        all.extend_from_slice(entities.passengers_of(vehicle));
+        i += 1;
+    }
+    all
 }

@@ -878,10 +878,17 @@ impl PlayerWalk<'_> {
     /// before the connection tick acknowledges the block changes
     /// ([`WorldPlayers::tick_players`]), so their level events reach the client first.
     pub(crate) fn dig(&self, level: &mut Level, id: EntityId, target: Option<BlockPos>) -> bool {
+        let Some(row) = level.entities.player_row(id) else {
+            return false;
+        };
         let mut removed = false;
         let mut players = level.entities.lend_players();
-        let player = (level.entities.player_row(id)).and_then(|row| players.get_mut(row));
-        if let (Some(player), Some(entity)) = (player, level.entities.store.get(id)) {
+        // Listeners of the break read the other players: they stay in the level.
+        let peers = players.len() > 1 && self.gear_hooks.is_some();
+        super::joining::with_packet_player(level, &mut players, row, id, peers, |player, level| {
+            let Some(entity) = level.entities.store.get(id) else {
+                return;
+            };
             let actor = actor_of(
                 &entity,
                 player.game_mode,
@@ -904,7 +911,7 @@ impl PlayerWalk<'_> {
                 hide_items: self.hide_items,
             };
             removed = tick_play(&ctx, level, player, &me, target);
-        }
+        });
         level.entities.restore_players(players);
         if target.is_some() {
             broadcast_inventories(level, Some(&[id]));
