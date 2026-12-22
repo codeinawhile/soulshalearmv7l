@@ -732,6 +732,7 @@ pub fn added_to_world(entities: &crate::state::Entities, id: soulshale_world::en
 /// about to leave `entities` for `cause` (`remove_cause`).
 pub fn removed_from_world(
     entities: &crate::state::Entities,
+    level: Option<&crate::state::Level>,
     id: soulshale_world::entity::EntityId,
     cause: u32,
 ) {
@@ -740,7 +741,10 @@ pub fn removed_from_world(
         return;
     };
     if let Some(a) = Action::of(entities, action::REMOVE_FROM_WORLD, id) {
-        a.cause(cause).fire(&*hooks, HookWorld::entities(entities));
+        let world = level.map_or(HookWorld::entities(entities), |l| {
+            HookWorld::split(l, entities)
+        });
+        a.cause(cause).fire(&*hooks, world);
     }
 }
 

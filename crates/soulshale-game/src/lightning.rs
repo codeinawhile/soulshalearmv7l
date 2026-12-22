@@ -348,9 +348,7 @@ pub fn tick(level: &mut Level, id: EntityId, hits: &mut Vec<EntityId>) {
     if bolt.life < 0 {
         if bolt.flashes == 0 {
             strike_triggers(level_data.as_deref(), &mut level.entities, id, pos);
-            level
-                .entities
-                .despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+            level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
             return;
         }
         if bolt.life < -bolt.random.next_int_bounded(10) {

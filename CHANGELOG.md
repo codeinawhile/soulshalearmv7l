@@ -40,6 +40,12 @@ version shows its section.
 
 ### Fixes
 
+- Players on older Minecraft versions see how custom items look: item models and tooltip
+  styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
+  textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
+  pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
+- Items a player on an older Minecraft version moves in the creative inventory keep these
+  looks, and containers they move this way keep the right items inside.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear

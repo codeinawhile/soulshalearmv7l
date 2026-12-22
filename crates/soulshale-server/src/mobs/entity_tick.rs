@@ -130,7 +130,11 @@ pub(super) fn tick_leashes(
         let mut discarded = Vec::new();
         mob::tick_leashes(level, ents, &mut env, &mut discarded);
         for d in discarded {
-            ents.despawn(d);
+            ents.despawn_in(
+                Some(level),
+                d,
+                soulshale_game::gameplay_actions::remove_cause::DISCARD,
+            );
         }
     }
     level.restore_random(random);

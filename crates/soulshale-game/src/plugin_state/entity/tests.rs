@@ -567,7 +567,7 @@ fn removed_seat_drops_living_rider_at_seat_height() {
         let y = |ents: &crate::state::Entities, id| ents.store.get(id).expect("entity").pos().y;
         let seat_y = y(t.ents, seat);
         assert!(y(t.ents, rider) < seat_y);
-        crate::riding::eject_passengers_of_removed(t.ents, t.env, seat);
+        crate::riding::eject_from_removed(t.ents, Some(t.level), seat, true);
         assert_eq!(t.ents.vehicle_of(rider), None);
         assert_eq!(y(t.ents, rider), seat_y);
 
@@ -670,32 +670,40 @@ fn remove_in_exit_event(always: bool, other_y: f64) {
     assert_eq!(heard, [(2, at), (3, at)]);
 }
 
-/// What the exit listener of [`ride_with_exits`] does besides cancelling every exit.
+/// What the exit listener of [`ride_with_exits`] does; all but `Allow` cancel every exit.
 #[derive(Clone, Copy, PartialEq)]
 enum OnExit {
+    Allow,
     Cancel,
     RemovePassenger,
     RemoveVehicle,
 }
 
-/// The exits and the `entity_dismount` game events (who, where) a listener saw.
+/// The exits, the `entity_dismount` game events (who, where) and the causes of the teleports a
+/// listener saw.
 #[derive(Default)]
 struct Exits {
     on: std::sync::Mutex<Option<OnExit>>,
     left: std::sync::Mutex<Vec<(u128, u128)>>,
     dismounts: std::sync::Mutex<Vec<(u128, [f64; 3])>>,
+    teleports: std::sync::Mutex<Vec<u32>>,
 }
 
 impl crate::hooks::GameHooks for Exits {
     fn wants(&self, kind: crate::hooks::EventKind) -> bool {
         use crate::hooks::EventKind;
-        matches!(kind, EventKind::VehicleExit | EventKind::GenericGameEvent)
+        matches!(
+            kind,
+            EventKind::VehicleExit | EventKind::GenericGameEvent | EventKind::PlayerTeleport
+        )
     }
 
     fn event(&self, _: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
         if event.key == "minecraft:entity_dismount" {
             let mut dismounts = self.dismounts.lock().expect("dismounts");
             dismounts.push((event.entity, event.to.pos));
+        } else if event.kind == crate::hooks::EventKind::PlayerTeleport {
+            self.teleports.lock().expect("teleports").push(event.cause);
         }
     }
 
@@ -711,13 +719,17 @@ impl crate::hooks::GameHooks for Exits {
         );
         let pair = (event.entity, event.other);
         self.left.lock().expect("left").push(pair);
-        event.cancelled = true;
-        let gone = match self.on.lock().expect("on").expect("set") {
-            OnExit::Cancel => return,
+        let on = self.on.lock().expect("on").expect("set");
+        event.cancelled = on != OnExit::Allow;
+        let gone = match on {
+            OnExit::Allow | OnExit::Cancel => return,
             OnExit::RemovePassenger => event.entity,
             OnExit::RemoveVehicle => event.other,
         };
         let id = ents.store.by_uuid(gone).expect("still there");
+        if ents.player(id).is_some() {
+            return;
+        }
         assert!(ents.remove_by_plugin_in(level, id));
         assert!(ents.store.by_uuid(gone).is_none());
     }
@@ -770,8 +782,6 @@ fn a_removed_passenger_leaves_its_vehicle_once() {
                 let mut ents = level.lend_entities();
                 ents.despawn_removed_mob(Some(&level), pig);
                 level.return_entities(ents);
-                assert!(exits.dismounts.lock().expect("dismounts").is_empty());
-                level.post_dismounts();
             }
             level.post_dismounts();
             let ents = &mut level.entities;
@@ -783,7 +793,7 @@ fn a_removed_passenger_leaves_its_vehicle_once() {
             let mut destroyed = ents.take_destroyed();
             destroyed.sort_unstable();
             let expected: &[u128] = match on {
-                OnExit::Cancel => &[2],
+                OnExit::Allow | OnExit::Cancel => &[2],
                 OnExit::RemovePassenger => &[2, 3],
                 OnExit::RemoveVehicle => &[1, 2],
             };
@@ -813,62 +823,139 @@ fn unloading_a_passenger_fires_no_exit() {
 /// `entity_dismount`.
 #[test]
 fn a_cancelled_exit_still_posts_the_dismount() {
-    let (mut level, [boat, pig, _], _exits) = ride_with_exits(OnExit::Cancel);
+    let (mut level, [boat, pig, _], exits) = ride_with_exits(OnExit::Cancel);
     let at = level.entities.store.get(boat).expect("boat").pos();
     with_tick(&mut level, pig, 0, |t| {
         assert_eq!(crate::riding::stop_riding(t.ents, t.env, pig), None);
         assert_eq!(t.ents.vehicle_of(pig), Some(boat));
-        let dismount = crate::game_events::events().entity_dismount;
-        let posted: Vec<_> = (t.env.out.iter())
-            .filter_map(|e| match e {
-                crate::output::Effect::GameEvent {
-                    event,
-                    pos,
-                    context,
-                } if *event == dismount => Some((*pos, context.source)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(posted, [(at, Some(pig))]);
     });
+    level.post_dismounts();
+    let dismounts = exits.dismounts.lock().expect("dismounts");
+    assert_eq!(*dismounts, [(2, [at.x, at.y, at.z])]);
 }
 
 /// A quitting player takes its vehicle stack along (it is saved with the player): the player
-/// and the other passengers get off with their events, and nothing of the stack stays behind
-/// even when the handlers remove the vehicles.
+/// and the other passengers get off with their events in Paper's order, asked again by the
+/// vehicle's removal where a plugin cancelled it, and nothing of the stack stays behind even when
+/// the handlers remove the vehicles. What rides the player gets off before it is saved and stays.
 #[test]
 fn a_quitting_player_takes_its_whole_vehicle_stack() {
-    for (on, on_top) in [
-        (OnExit::Cancel, false),
-        (OnExit::RemoveVehicle, false),
-        (OnExit::RemoveVehicle, true),
-    ] {
+    const PLAYER: u128 = 0xABCD;
+    const HAT: (u128, u128) = (4, PLAYER);
+    const ON_BOAT: (u128, u128) = (PLAYER, 1);
+    type Case = (OnExit, bool, &'static [(u128, u128)]);
+    let cases: [Case; 4] = [
+        (OnExit::Allow, false, &[HAT, ON_BOAT, (3, 2), (2, 1)]),
+        (
+            OnExit::Cancel,
+            false,
+            &[HAT, ON_BOAT, (3, 2), ON_BOAT, (2, 1), HAT],
+        ),
+        (
+            OnExit::RemoveVehicle,
+            false,
+            &[HAT, ON_BOAT, (2, 1), (3, 2), HAT],
+        ),
+        (
+            OnExit::RemoveVehicle,
+            true,
+            &[HAT, (PLAYER, 3), (3, 2), (2, 1), HAT],
+        ),
+    ];
+    for (on, on_top, expected) in cases {
         let (mut level, [boat, pig, chicken], exits) = ride_with_exits(on);
+        let seat = Vec3::new(4.5, -55.0, 4.5);
         let player = crate::block::spawner_tests::add_player(
             &mut level,
-            Vec3::new(4.5, -55.0, 4.5),
+            seat,
             soulshale_config::GameMode::Survival,
         );
         let vehicle = if on_top { chicken } else { boat };
         level.entities.add_passenger(player, vehicle, true);
-        // What rides the player is not saved with it: it stays.
-        let hat = load(
+        let bat = load(
             &mut level,
             r#"{id:"minecraft:bat",Pos:[4.5d,-55.0d,4.5d],UUID:[I;0,0,0,4]}"#,
         );
-        level.entities.add_passenger(hat, player, false);
+        level.entities.add_passenger(bat, player, false);
+        level.disconnect_riders(player);
         level.remove_root_vehicle(player);
-        assert_eq!(level.entities.vehicle_of(hat), Some(player));
-        level.entities.remove_passenger(hat);
+        assert_eq!(*exits.left.lock().expect("left"), expected);
+        let allowed = on == OnExit::Allow;
+        assert_eq!(level.entities.vehicle_of(player), None);
+        assert_eq!(level.entities.vehicle_of(bat).is_some(), !allowed);
         for id in [boat, pig, chicken] {
             assert!(!level.entities.store.contains(id));
         }
-        assert!(level.entities.store.contains(player));
-        assert!(level.entities.riding_is_empty());
-        let left = exits.left.lock().expect("left");
-        let mut who: Vec<u128> = left.iter().map(|&(who, _)| who).collect();
-        who.sort_unstable();
-        assert_eq!(who, [2, 3, 0xABCD]);
+        // A cancelled exit places the player nowhere.
+        let dismount = crate::hooks::codes::teleport_cause::DISMOUNT;
+        let teleports = exits.teleports.lock().expect("teleports").clone();
+        assert_eq!(teleports, vec![dismount; usize::from(allowed)]);
+        let at = level.entities.store.get(player).expect("player").pos();
+        assert_eq!(at != seat, allowed);
+        level.despawn(player);
+        assert!(level.entities.store.contains(bat));
+        assert!(level.entities.riding_is_empty() && level.entities.removing.is_empty());
+    }
+}
+
+/// A rail or a sinking boat that ejects asks the plugins: a cancelled exit keeps the passenger.
+#[test]
+fn a_cancelled_exit_survives_an_eject() {
+    for on in [OnExit::Allow, OnExit::Cancel] {
+        let (mut level, [boat, pig, _], exits) = ride_with_exits(on);
+        with_tick(&mut level, pig, 0, |t| {
+            crate::riding::eject_passengers(t.ents, t.env, boat);
+        });
+        let stays = level.entities.vehicle_of(pig) == Some(boat);
+        assert_eq!(stays, on == OnExit::Cancel);
+        assert_eq!(*exits.left.lock().expect("left"), [(2, 1)]);
+    }
+}
+
+/// A removed passenger is heard getting off a happy ghast, whose home is cleared, and off a
+/// cushion; not off a cushion that is removed itself.
+#[test]
+fn a_removed_passenger_is_heard_getting_off() {
+    use crate::state::entities::LeftBehind;
+    use soulshale_data::names::sound_event;
+
+    for (kind, remove_vehicle, expected) in [
+        (
+            "happy_ghast",
+            false,
+            Some(sound_event::ENTITY_HAPPY_GHAST_HARNESS_GOGGLES_UP),
+        ),
+        ("cushion", false, Some(sound_event::ENTITY_CUSHION_GET_UP)),
+        ("cushion", true, None),
+    ] {
+        let mut level = flat_level();
+        let vehicle = load(
+            &mut level,
+            &format!(
+                r#"{{id:"minecraft:{kind}",Pos:[4.5d,-55.0d,4.5d],block_pos:[I;4,-55,4],UUID:[I;1,1,1,1]}}"#
+            ),
+        );
+        let pig = load(
+            &mut level,
+            r#"{id:"minecraft:pig",Pos:[4.5d,-55.0d,4.5d],UUID:[I;1,1,1,2]}"#,
+        );
+        level.entities.add_passenger(pig, vehicle, false);
+        if let Some(m) = level.entities.mob_mut(vehicle) {
+            m.restrict_radius = 64;
+        }
+        let gone = if remove_vehicle { vehicle } else { pig };
+        assert!(level.entities.remove_by_plugin(gone));
+        if let Some(m) = level.entities.mob(vehicle) {
+            assert_eq!(m.restrict_radius, -1);
+        }
+        let heard = level.entities.left_behind.iter().find_map(|l| match l {
+            LeftBehind::Sound { sound, .. } => Some(*sound),
+            LeftBehind::Event { .. } => None,
+        });
+        let expected = expected.map(crate::decoration::hanging::sound_id);
+        assert_eq!(heard, expected, "{kind}");
+        level.post_dismounts();
+        assert!(level.entities.left_behind.is_empty());
     }
 }
 
