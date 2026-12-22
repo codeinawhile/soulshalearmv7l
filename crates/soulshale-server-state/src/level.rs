@@ -131,6 +131,7 @@ pub struct LevelState {
     pub paper_worlds: Vec<PathBuf>,
     /// Set when each world has values of its own.
     separate: Option<Separate>,
+    java_plugins: bool,
     pub damage_types: DamageTypes,
     pub block_facts: BlockFacts,
     /// `level.dat`.
@@ -330,6 +331,7 @@ impl LevelState {
             },
             per_world: (per_world || separate.is_some()).then_some(overworld),
             separate,
+            java_plugins: setup.values.java_plugins,
             damage_types,
             block_facts,
             spawn_reader: SpawnReader(Arc::clone(&level_data)),
@@ -371,6 +373,12 @@ impl LevelState {
     /// Whether each world has its own values (`worlds.separate-values`).
     pub fn separate_values(&self) -> bool {
         self.separate.is_some()
+    }
+
+    /// Paper or Spigot plugins run on this server: what they expect of Paper applies where it
+    /// differs from Vanilla.
+    pub fn java_plugins(&self) -> bool {
+        self.java_plugins
     }
 
     /// The own values of the world with the saved data `data` (`root`: the world folder of a
