@@ -125,6 +125,10 @@ version shows its section.
 - `/damage` on a player with `by` names the attacker in the death message and tilts the player's
   view away from it.
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
+- Item names and lore whose hover texts show further items are read once, with one limit for the
+  whole item, and packets count against the rate limits before they are read.
+- An item's `max_stack_size` is always 1 to 99 as in Vanilla, also inside containers and bundles.
+  Items saved with another value get the nearest one when they are loaded.
 - Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`
   was often refused with "Bukkit failed to unload world" while chunks of the world were still
   being written.
