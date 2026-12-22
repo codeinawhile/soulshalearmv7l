@@ -752,6 +752,45 @@ fn failed_save_keeps_a_lent_world_and_its_generation() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// An unload joins the world's thread while every world waits: the thread must end at once, not
+/// at the next poll of its wait for the world (a second later).
+#[test]
+fn unloading_a_world_ends_its_thread_at_once() {
+    use soulshale_plugin_host::GlobalWorlds;
+
+    let (dir, mut server) = start(
+        "unload-thread",
+        "[performance.tick]\nparallel-dimensions = true\n",
+    );
+    let creator = WorldCreator {
+        name: "Arena",
+        environment: environment::NORMAL,
+        generator: "void",
+        seed: Some(7),
+        structures: false,
+        dimension_type: "",
+        spawn: Some(([0.0, 80.0, 0.0], 0.0)),
+        base: "",
+    };
+    let mut fastest = Duration::MAX;
+    for _ in 0..4 {
+        let mut worlds = lent::LentWorlds::new(&mut server);
+        worlds.lend();
+        let index = worlds.open_world(&creator, true).unwrap();
+        let mut handle = None;
+        worlds.with_world(index, &mut |w| {
+            handle = Some(w.handle());
+            status::OK
+        });
+        let started = Instant::now();
+        worlds.unload_now(handle.unwrap(), true).unwrap();
+        fastest = fastest.min(started.elapsed());
+    }
+    assert!(fastest < Duration::from_millis(700), "{fastest:?}");
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn folders_of_the_default_world_are_no_extra_worlds() {
     let (dir, mut server) = start("names", "");
