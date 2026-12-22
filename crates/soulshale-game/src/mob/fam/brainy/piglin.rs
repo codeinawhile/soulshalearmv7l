@@ -854,7 +854,8 @@ pub fn brute_was_hurt_by(t: &mut Tick<'_, '_>, attacker: EntityId) {
 /// `SimpleContainer.canAddItem`.
 fn can_add_to_inventory(m: &MobData, stack: &ItemStack) -> bool {
     state(m).inventory.iter().any(|s| {
-        s.is_empty() || (crate::item::matches(s, stack) && s.count < crate::item::max_stack_size(s))
+        s.is_empty()
+            || (s.same_item_same_components(stack) && s.count < crate::item::max_stack_size(s))
     })
 }
 
@@ -869,7 +870,7 @@ fn add_to_inventory(m: &mut MobData, stack: ItemStack) -> ItemStack {
         if stack.is_empty() {
             break;
         }
-        if !s.is_empty() && crate::item::matches(s, &stack) {
+        if !s.is_empty() && s.same_item_same_components(&stack) {
             let room = crate::item::max_stack_size(s) - s.count;
             let n = room.min(stack.count).max(0);
             s.count += n;
