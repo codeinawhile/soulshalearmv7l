@@ -548,6 +548,11 @@ impl Session {
         self.send(id::MOB_EFFECT, &body);
     }
 
+    /// The `scale` attribute of an entity, 1 by default.
+    pub(super) fn scale_attribute(&self, java: i32) -> f32 {
+        self.combat.scaled.get(&java).copied().unwrap_or(1.0)
+    }
+
     /// The `scale` attribute of an entity: Bedrock's scale (players also get a box).
     pub(super) fn entity_scale(&mut self, java: i32, scale: f32) {
         let scale = scale.clamp(0.0625, 16.0);
@@ -569,7 +574,7 @@ impl Session {
                 .get(&java)
                 .is_some_and(|e| e.kind == Kind::Player)
         });
-        let mut m = bp::Metadata::default().float(meta::SCALE, scale);
+        let mut m = bp::Metadata::default().float(meta::SCALE, self.actor_scale(java));
         if player {
             m = m
                 .float(meta::WIDTH, 0.6 * scale)
@@ -587,7 +592,7 @@ impl Session {
         let Some(w) = &self.world else {
             return;
         };
-        let scale = self.combat.scaled.get(&w.java_id).copied().unwrap_or(1.0);
+        let scale = self.scale_attribute(w.java_id);
         let (width, height) = match w.me.pose {
             entity::POSE_SLEEPING | entity::POSE_DYING => (0.2, 0.2),
             entity::POSE_FALL_FLYING | entity::POSE_SWIMMING | entity::POSE_SPIN_ATTACK => {

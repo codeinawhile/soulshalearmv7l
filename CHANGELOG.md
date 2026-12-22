@@ -59,6 +59,12 @@ version shows its section.
   the oxidation, flower and chest work of copper golems, creakings that freeze, sway and fall
   apart, and the block in a sulfur cube. Celebrating pillagers, charging ghasts, dancing allays
   and piglins safe from zombification no longer turn into babies for them.
+- Bedrock: mobs have the right size, colour and pattern. Snow foxes are white, baby animals and
+  rabbits are small (also with stopped growth), and tropical fish, which were invisible, appear
+  in all their colours. Horses, llamas, axolotls, frogs, pandas, mooshrooms, goats, shulkers,
+  slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
+  wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
+  now really show.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
