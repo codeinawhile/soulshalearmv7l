@@ -507,7 +507,8 @@ pub const USAGE: &str = "usage:
                  [--b-rule <k=v>]... [--a-layer <dir>] [--b-layer <dir>] [--host <host>]
                  -- loadtest <args> | bench <scenario>... <args>
                  | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
-                   [--chunky-working <n,...>] [--b-layer <dir>] [--trace]
+                   [--chunky-working <n,...>] [--b-layer <dir>] [--generator <name>=<file.soul>]
+                   [--trace]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
       Before/after comparison of two server builds on the first free A/B machine
       (SOULSHALE_AB_HOST, SOULSHALE_NIGHTLY_HOST outside its reserved window,
@@ -554,7 +555,8 @@ pub const USAGE: &str = "usage:
       requests through the Open Bukkit Layer the server sets up itself, so the machine needs
       internet; its peak RSS includes the JVM); --chunky-working <n,...> adds Chunky runs with
       that many chunks in flight (Chunky's chunky.maxWorkingCount, default 64 here);
-      --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
+      --generator <name>=<file.soul> generates both sides' overworld with that native plugin's
+      generator plugin:<name>; --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
       Chunky runs instead of the released layer; --trace adds each run's memory over time
       (a sample a second: RSS, memory parts, loaded chunks, entities, chunk work, JVM heap).
       `micro` runs one micro bench binary (tools/microbench) of both revisions (release-fast,

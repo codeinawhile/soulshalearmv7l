@@ -1020,7 +1020,7 @@ impl TerrainGenerator {
             for job in batch {
                 self.upscale_biomes(&mut job.chunk, &job.neighbours);
                 if steps.any() {
-                    flat.build(&mut job.chunk);
+                    flat.place_layers(&mut job.chunk);
                 }
                 for step in [
                     TerrainStep::Noise,
@@ -1029,6 +1029,7 @@ impl TerrainGenerator {
                 ] {
                     hook(step, &mut job.chunk);
                 }
+                job.chunk.finish_terrain();
             }
             return;
         }
@@ -1243,10 +1244,11 @@ impl TerrainGenerator {
         if let Some((_, hook)) = hook.as_mut() {
             hook(TerrainStep::Surface, chunk);
         }
-        chunk.finish_terrain();
         if let Some((_, hook)) = hook.as_mut() {
             hook(TerrainStep::Carvers, chunk);
         }
+        // Vanilla takes the heightmaps once the whole terrain is built, carvers included.
+        chunk.finish_terrain();
         observe(TerrainStep::Carvers, chunk, dense);
         // The blocks stay dense until the chunk is full, if the pool has room.
         chunk.end_terrain(dense, &self.dense_pool);
