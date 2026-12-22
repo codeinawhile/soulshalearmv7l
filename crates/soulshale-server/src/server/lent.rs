@@ -302,6 +302,28 @@ impl LentWorlds<'_> {
         let others = crate::world::idle::IdleWorlds::of(std::iter::once(None).chain(worlds));
         Some((overworld, others))
     }
+
+    /// Runs `f` with the world of `entity` and the one `to` names, another one.
+    fn move_to_world(
+        &mut self,
+        entity: u128,
+        to: &soulshale_abi::Location,
+        f: impl FnOnce(&Global, &mut ServerWorld, &mut ServerWorld) -> Result<(), Status>,
+    ) -> Result<(), Status> {
+        let home = self.entity_world(entity).ok_or(status::NOT_FOUND)?;
+        if home == to.world.index {
+            return Err(status::INVALID_ARGUMENT);
+        }
+        let target = self.handle(to.world.index).ok_or(status::NOT_FOUND)?;
+        if target.generation != to.world.generation {
+            return Err(status::NOT_FOUND);
+        }
+        let global = Arc::clone(&self.global);
+        let (a, b, others) = self
+            .pair_and_idle(home as usize, target.index as usize)
+            .ok_or(status::NOT_FOUND)?;
+        crate::world::idle::with_registered(&others, || f(&global, a, b))
+    }
 }
 
 impl GlobalWorlds for LentWorlds<'_> {
@@ -345,19 +367,25 @@ impl GlobalWorlds for LentWorlds<'_> {
         player: u128,
         to: &soulshale_abi::Location,
     ) -> Result<(), Status> {
-        let home = self.entity_world(player).ok_or(status::NOT_FOUND)?;
-        if home == to.world.index {
-            return Err(status::INVALID_ARGUMENT);
-        }
-        let target = self.handle(to.world.index).ok_or(status::NOT_FOUND)?;
-        if target.generation != to.world.generation {
-            return Err(status::NOT_FOUND);
-        }
-        let global = Arc::clone(&self.global);
-        let (a, b, others) = self
-            .pair_and_idle(home as usize, target.index as usize)
-            .ok_or(status::NOT_FOUND)?;
-        crate::world::idle::with_registered(&others, || a.move_player_now(&global, player, b, to))
+        self.move_to_world(player, to, |global, a, b| {
+            a.move_player_now(global, player, b, to, 0)
+        })
+    }
+
+    fn move_entity_now(
+        &mut self,
+        entity: u128,
+        to: &soulshale_abi::Location,
+        flags: u32,
+    ) -> Result<(), Status> {
+        let relatives = soulshale_plugin_bridge::teleport_relatives(flags).map_err(|e| e.code)?;
+        self.move_to_world(entity, to, |global, a, b| {
+            if a.entities().player_by_uuid(entity).is_some() {
+                a.move_player_now(global, entity, b, to, relatives)
+            } else {
+                a.move_entity_now(global, entity, b, to, relatives)
+            }
+        })
     }
 
     fn save_players_now(&mut self) -> Result<(), Status> {

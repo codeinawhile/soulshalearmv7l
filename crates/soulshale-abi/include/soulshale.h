@@ -13551,7 +13551,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 22
+#define SOUL_ENTITIES_MINOR 23
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13565,8 +13565,8 @@ struct SoulEntities {
      */
     SoulStatus (*kind)(SoulContext *ctx, SoulUuid entity, SoulKey *out);
     /**
-     * Teleports the entity; players may go to another world, other entities only within
-     * theirs.
+     * Teleports the entity (`teleport_with` without flags); players may go to another
+     * world, other entities only within theirs (`move_now` takes them to another).
      */
     SoulStatus (*teleport)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to);
     /**
@@ -13806,6 +13806,19 @@ struct SoulEntities {
      * is watched a removal costs one load.
      */
     SoulStatus (*watch_removal)(SoulPluginId plugin, SoulUuid entity, SoulBool watch);
+    /**
+     * Since 1.23. Teleports the entity within its world: it gets off its vehicle, what
+     * rides it comes along, and its motion and theirs end except for what `flags`
+     * (`teleport_flag`) keep. As for `teleport`, only a player's teleport fires an event.
+     */
+    SoulStatus (*teleport_with)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
+    /**
+     * Since 1.23. Moves the entity (a player too) and what rides it to another loaded
+     * world before returning, with `flags` as for `teleport_with`. Where `players.move_now`
+     * may be called; `status::DENIED` when it cannot leave, which changes nothing. Its
+     * UUID stays, its network id changes.
+     */
+    SoulStatus (*move_now)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
 };
 
 /**
@@ -17907,6 +17920,18 @@ struct SoulTranslations {
 #define SOUL_ATTRIBUTE_OP_ADD_VALUE 0u
 #define SOUL_ATTRIBUTE_OP_ADD_MULTIPLIED_BASE 1u
 #define SOUL_ATTRIBUTE_OP_ADD_MULTIPLIED_TOTAL 2u
+
+/**
+ * What a teleport keeps (Vanilla's `Relative`, Bukkit's `TeleportFlag.Relative`), a sum
+ * of these. Since 1.23.
+ */
+#define SOUL_TELEPORT_FLAG_POSITION_X 1u
+#define SOUL_TELEPORT_FLAG_POSITION_Y 2u
+#define SOUL_TELEPORT_FLAG_POSITION_Z 4u
+#define SOUL_TELEPORT_FLAG_VELOCITY_X 32u
+#define SOUL_TELEPORT_FLAG_VELOCITY_Y 64u
+#define SOUL_TELEPORT_FLAG_VELOCITY_Z 128u
+#define SOUL_TELEPORT_FLAG_VELOCITY_ROTATION 256u
 
 /**
  * Limits of entity queries.
