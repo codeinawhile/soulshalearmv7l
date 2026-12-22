@@ -109,7 +109,7 @@ impl Session {
             self.add_java_player(e, &entity, name, pos);
             return;
         }
-        let Some(java_name) = kind.map(soulshale_data::entity::EntityTypeId::name) else {
+        let Some(java_name) = kind.map(|k| entity::shown_type(k.name(), self.version)) else {
             return;
         };
         if java_name == "minecraft:item" {
@@ -173,7 +173,10 @@ impl Session {
             return;
         };
         w.entities.insert(e.entity_id, entity.clone());
-        let v = e.movement.0;
+        if crate::looks::of(java_name).is_some() {
+            self.spawning = Some((Box::new(e.clone()), false));
+            return;
+        }
         let mut m = bp::Metadata::default().long(meta::FLAGS, base_flags(0, false));
         match java_name {
             "minecraft:falling_block" => {
@@ -208,23 +211,91 @@ impl Session {
             }
             _ => {}
         }
-        // Java sends no default variant; Bedrock's default differs for cats.
-        if let Some(p) = entity::Pet::of(java_name) {
-            m = m.int(meta::VARIANT, p.default_variant());
+        self.add_actor(e, &entity, &name, &m.float(meta::SCALE, 1.0));
+    }
+
+    /// Adds the mob that waits for the entity data following its `add_entity`: with the look
+    /// `data` gives it if that is its data, else as Java shows a mob without data.
+    pub(crate) fn finish_spawn(&mut self, data: Option<&pcb::SetEntityData>) {
+        let Some((e, _)) = self.spawning.take() else {
+            return;
+        };
+        let Some(w) = self
+            .world
+            .as_mut()
+            .and_then(|w| w.entities.get_mut(&e.entity_id))
+        else {
+            return;
+        };
+        let java_name = entity::shown_type(java_type_name(w.java_type), self.version);
+        if let Some(d) = data.filter(|d| d.entity_id == e.entity_id) {
+            let data = entity::read_data(&d.items.0, java_name);
+            w.flags = data.flags.unwrap_or(w.flags);
+            merge_mob(w, &data);
         }
+        let entity = w.clone();
+        let Some(name) = entity::bedrock_identifier(java_name, &self.shared.entity_types) else {
+            return;
+        };
+        let (fl, fl2, _) = self.data_flags(e.entity_id, &entity, None, [false; 3]);
+        let mut m = bp::Metadata::default().long(meta::FLAGS, fl);
+        if fl2 != 0 {
+            m = m.long(meta::FLAGS_TWO, fl2);
+        }
+        m = self.look_data(m, e.entity_id, &entity);
+        m = self.pet_data(m, &entity, java_name);
         if let Some(mob) = self.property_mob(java_name) {
             m = m.properties(mob, &entity.properties);
         }
+        self.add_actor(&e, &entity, &name, &m);
+    }
+
+    /// Adds the mob that still waits for entity data after a whole tick: none follows.
+    pub(crate) fn expire_spawn(&mut self) {
+        match &mut self.spawning {
+            Some((_, true)) => self.finish_spawn(None),
+            Some((_, waited)) => *waited = true,
+            None => {}
+        }
+    }
+
+    /// The size and look of a mob besides its flags.
+    fn look_data(&self, m: bp::Metadata, java: i32, e: &Entity) -> bp::Metadata {
+        let name = entity::shown_type(java_type_name(e.java_type), self.version);
+        match super::look_of(e, name) {
+            Some(l) => l.write(m, self.scale_attribute(java), |state| {
+                bedrock_block(self.version.palette.blocks(), state)
+            }),
+            None => m,
+        }
+    }
+
+    /// The scale of an entity: what Bedrock scales the mob with, times the `scale` attribute.
+    pub(in crate::session) fn actor_scale(&self, java: i32) -> f32 {
+        let own = self
+            .world
+            .as_ref()
+            .and_then(|w| w.entities.get(&java))
+            .and_then(|e| {
+                let name = entity::shown_type(java_type_name(e.java_type), self.version);
+                super::look_of(e, name)
+            })
+            .map_or(1.0, |l| l.scale);
+        own * self.scale_attribute(java)
+    }
+
+    fn add_actor(&mut self, e: &pcb::AddEntity, entity: &Entity, name: &str, m: &bp::Metadata) {
+        let v = e.movement.0;
         let body = bp::add_actor(
             self.version,
             uid(e.entity_id),
-            &name,
-            f3(pos),
+            name,
+            f3(entity.pos),
             f3([v.x, v.y, v.z]),
             entity.pitch,
             entity.yaw,
             entity.head_yaw,
-            &m.float(meta::SCALE, 1.0),
+            m,
         );
         self.send(id::ADD_ACTOR, &body);
     }
@@ -353,6 +424,9 @@ impl Session {
     ) -> (i64, i64, Option<f32>) {
         let mut fl = actor_flags(next, player, tnt);
         let mut fl2 = next.event_flags;
+        if !player && let Some(l) = super::look_of(next, java_type_name(next.java_type)) {
+            fl2 |= l.flags_two;
+        }
         if next.pose == entity::POSE_SLEEPING {
             fl2 |= 1i64.wrapping_shl(meta::FLAG2_SLEEPING);
         }
@@ -419,7 +493,7 @@ impl Session {
         let java_name = if e.kind == Kind::Player {
             "minecraft:player"
         } else {
-            java_type_name(e.java_type)
+            entity::shown_type(java_type_name(e.java_type), self.version)
         };
         let tnt = java_name == "minecraft:tnt";
         let mut data = entity::read_data(&d.items.0, java_name);
@@ -485,10 +559,10 @@ impl Session {
             next.using = u;
         }
         let bed_changed = next.bed != e.bed;
+        let look_changed = next.look != e.look || next.baby != e.baby;
         let changed = next.flags != e.flags
             || next.name != e.name
-            || next.baby != e.baby
-            || next.wool != e.wool
+            || look_changed
             || next.pose != e.pose
             || next.using != e.using
             || next.tame != e.tame
@@ -503,13 +577,7 @@ impl Session {
             }
         }
         self.update_properties(d.entity_id);
-        if !changed
-            && data.fuse.is_none()
-            && data.effect_color.is_none()
-            && data.villager.is_none()
-            && data.variant.is_none()
-            && data.frozen.is_none()
-        {
+        if !changed && data.fuse.is_none() && data.effect_color.is_none() && data.frozen.is_none() {
             return;
         }
         let (fl, fl2, frozen) =
@@ -544,8 +612,11 @@ impl Session {
             }
             return;
         }
-        let m = self.pet_data(m, &data, &next, java_name);
-        let m = other_data(m, &data, &next, java_name, player);
+        if look_changed {
+            m = self.look_data(m, d.entity_id, &next);
+        }
+        let m = self.pet_data(m, &next, java_name);
+        let m = other_data(m, &data, &next, player);
         self.send(id::SET_ACTOR_DATA, &bp::set_actor_data(runtime, &m));
     }
 
@@ -577,29 +648,12 @@ impl Session {
             .is_some_and(|s| s.item == soulshale_data::item::ids::SHIELD.0)
     }
 
-    /// The variant, owner and collar of a wolf, cat or parrot. Bedrock draws the collar of a
-    /// tame pet only with an owner: the own player, else an id of no actor.
-    fn pet_data(
-        &self,
-        mut m: bp::Metadata,
-        data: &entity::Data,
-        next: &Entity,
-        java_name: &str,
-    ) -> bp::Metadata {
-        use soulshale_protocol::components_nbt::RegistryNames;
+    /// The owner and collar of a wolf, cat or parrot. Bedrock draws the collar of a tame pet
+    /// only with an owner: the own player, else an id of no actor.
+    fn pet_data(&self, mut m: bp::Metadata, next: &Entity, java_name: &str) -> bp::Metadata {
         let Some(p) = entity::Pet::of(java_name) else {
             return m;
         };
-        if let Some(v) = data.variant {
-            let name = p.registry().and_then(|r| {
-                soulshale_protocol::item::InstalledRegistries
-                    .entry_name(r, usize::try_from(v).ok()?)
-            });
-            let bedrock = p
-                .bedrock_variant(name.as_deref().unwrap_or_default(), v)
-                .unwrap_or_else(|| p.default_variant());
-            m = m.int(meta::VARIANT, bedrock);
-        }
         let tame = next.tame & entity::pet::TAME != 0;
         let owner = match next.owner {
             _ if !tame => 0,
@@ -624,14 +678,14 @@ impl Session {
     }
 }
 
-/// Takes the data of single kinds of mobs from `data`: babies, sheep, pets and what entity
+/// Takes the data of single kinds of mobs from `data`: babies, pets and what looks and entity
 /// properties come from.
 fn merge_mob(next: &mut Entity, data: &entity::Data) {
     if let Some(b) = data.baby {
         next.baby = b;
     }
-    if let Some(w) = data.wool {
-        next.wool = w;
+    for (have, new) in next.look.iter_mut().zip(data.look) {
+        *have = new.or(*have);
     }
     for (have, new) in next.mob_data.iter_mut().zip(data.mob) {
         *have = new.or(*have);
@@ -647,21 +701,13 @@ fn merge_mob(next: &mut Entity, data: &entity::Data) {
     }
 }
 
-/// The rest of the entity data of another entity (variants, color, name, effects, fuse).
+/// The rest of the entity data of another entity (name, effects, fuse).
 fn other_data(
     mut m: bp::Metadata,
     data: &entity::Data,
     next: &Entity,
-    java_name: &str,
     player: bool,
 ) -> bp::Metadata {
-    let villager = data.villager.map(entity::villager_variants);
-    if let Some((profession, _)) = villager {
-        m = m.int(meta::VARIANT, profession);
-    }
-    if java_name == "minecraft:sheep" {
-        m = m.byte(meta::COLOR, next.wool & 0x0f);
-    }
     if !player && let Some(n) = &next.name {
         m = m.string(meta::NAME, n);
     }
@@ -670,9 +716,6 @@ fn other_data(
     }
     if let Some(c) = data.effect_color {
         m = m.int(meta::EFFECT_COLOR, c);
-    }
-    if let Some((_, region)) = villager {
-        m = m.int(meta::MARK_VARIANT, region);
     }
     if let Some(fuse) = data.fuse {
         m = m.int(meta::FUSE, fuse);

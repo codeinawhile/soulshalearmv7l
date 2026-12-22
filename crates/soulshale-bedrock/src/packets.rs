@@ -310,6 +310,8 @@ pub mod input {
 pub mod meta {
     pub const FLAGS: u32 = 0;
     pub const COLOR: u32 = 3;
+    /// The pattern colour of a tropical fish.
+    pub const COLOR_TWO: u32 = 82;
     pub const NAME: u32 = 4;
     /// The line under a player's name tag (the Java `below_name` objective).
     pub const SCORE: u32 = 84;
@@ -353,20 +355,46 @@ pub mod meta {
     pub const CONTAINER_STRENGTH_MODIFIER: u32 = 46;
     pub const STRENGTH: u32 = 75;
     pub const STRENGTH_MAX: u32 = 76;
+    pub const FLAG_POWERED: u32 = 9;
+    pub const FLAG_RESTING: u32 = 23;
     pub const FLAG_SITTING: u32 = 24;
+    pub const FLAG_ANGRY: u32 = 25;
+    pub const FLAG_INTERESTED: u32 = 26;
+    pub const FLAG_ELDER: u32 = 33;
+    pub const FLAG_MOVING: u32 = 34;
+    /// The base of an end crystal.
+    pub const FLAG_SHOW_BOTTOM: u32 = 38;
+    pub const FLAG_STANDING: u32 = 39;
+    pub const FLAG_CASTING: u32 = 42;
+    pub const FLAG_CHARGING: u32 = 43;
+    pub const FLAG_PREGNANT: u32 = 59;
     pub const FLAG_TAMED: u32 = 28;
     pub const FLAG_LEASHED: u32 = 30;
     pub const FLAG_CHESTED: u32 = 36;
     pub const FLAG_SHAKING: u32 = 40;
     pub const FLAG_DAMAGE_NEARBY_MOBS: u32 = 56;
-    pub const FLAG2_STUNNED: u32 = 82 - 64;
-    pub const FLAG2_ROARING: u32 = 83 - 64;
-    pub const FLAG2_EMERGING: u32 = 103 - 64;
-    pub const FLAG2_SNIFFING: u32 = 104 - 64;
-    pub const FLAG2_DIGGING: u32 = 105 - 64;
-    pub const FLAG2_SONIC_BOOM: u32 = 106 - 64;
+    pub const FLAG2_STUNNED: u32 = 83 - 64;
+    pub const FLAG2_ROARING: u32 = 84 - 64;
+    pub const FLAG2_CELEBRATING: u32 = 93 - 64;
+    pub const FLAG2_PLAYING_DEAD: u32 = 98 - 64;
+    pub const FLAG2_EMERGING: u32 = 104 - 64;
+    pub const FLAG2_SNIFFING: u32 = 105 - 64;
+    pub const FLAG2_DIGGING: u32 = 106 - 64;
+    pub const FLAG2_SONIC_BOOM: u32 = 107 - 64;
     pub const FLAG2_CRAWLING: u32 = 114 - 64;
+    /// 1 while a ghast shoots.
+    pub const CHARGE_AMOUNT: u32 = 22;
+    /// The block an enderman carries.
+    pub const CARRIED_BLOCK: u32 = 23;
+    pub const WITHER_INVULNERABLE_TICKS: u32 = 48;
+    /// 0 when the wither is armoured.
+    pub const WITHER_AERIAL_ATTACK: u32 = 52;
     pub const SEAT_OFFSET: u32 = 56;
+    pub const SHULKER_PEEK: u32 = 64;
+    pub const SHULKER_ATTACH_FACE: u32 = 65;
+    /// The level badge of a villager, from 0.
+    pub const TRADE_TIER: u32 = 101;
+    pub const GOAT_HORN_COUNT: u32 = 122;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
     pub const FREEZING_EFFECT_STRENGTH: u32 = 120;
 }
@@ -414,6 +442,13 @@ impl Metadata {
     pub fn int(mut self, key: u32, v: i32) -> Self {
         self.entry(key, 2);
         io::write_vari32(&mut self.data, v);
+        self
+    }
+
+    /// An `int16` entry.
+    pub fn short(mut self, key: u32, v: i16) -> Self {
+        self.entry(key, 1);
+        self.data.extend_from_slice(&v.to_le_bytes());
         self
     }
 

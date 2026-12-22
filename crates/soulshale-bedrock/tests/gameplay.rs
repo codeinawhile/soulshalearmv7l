@@ -464,10 +464,10 @@ async fn join(addr: std::net::SocketAddr, xuid: &str, name: &str) -> (Client, [f
     (c, eye)
 }
 
-const ROARING: i64 = 1 << (83 - 64);
-const EMERGING: i64 = 1 << (103 - 64);
-const SNIFFING: i64 = 1 << (104 - 64);
-const DIGGING: i64 = 1 << (105 - 64);
+const ROARING: i64 = 1 << (84 - 64);
+const EMERGING: i64 = 1 << (104 - 64);
+const SNIFFING: i64 = 1 << (105 - 64);
+const DIGGING: i64 = 1 << (106 - 64);
 
 /// The unsigned `VarInt` at the start of `body`.
 fn varint(body: &[u8]) -> u64 {
@@ -485,8 +485,19 @@ fn varint(body: &[u8]) -> u64 {
 /// animations itself: none of `sounds` may arrive meanwhile. It stands still and sends its input
 /// like a real client: the server shows entities to players that move.
 async fn watch<T>(
+    c: &mut (Client, [f32; 3]),
+    what: &str,
+    sounds: &[&str],
+    f: impl FnMut(&[u8]) -> Option<T>,
+) -> T {
+    watch_for(c, what, id::SET_ACTOR_DATA, sounds, f).await
+}
+
+/// [`watch`] for the packet `pid`.
+async fn watch_for<T>(
     (c, eye): &mut (Client, [f32; 3]),
     what: &str,
+    pid: u32,
     sounds: &[&str],
     mut f: impl FnMut(&[u8]) -> Option<T>,
 ) -> T {
@@ -523,7 +534,7 @@ async fn watch<T>(
                 assert!(!doubled, "{what}: {name} is heard twice");
             }
         }
-        if p == id::SET_ACTOR_DATA
+        if p == pid
             && let Some(found) = f(&body)
         {
             return found;
@@ -679,6 +690,95 @@ fn an_armadillo_rolls_up() {
         armadillo(&mut c, "rolls up again", ROLLED_UP).await;
         armadillo(&mut c, "unrolls", UNROLLING).await;
         armadillo(&mut c, "unrolled", UNROLLED).await;
+    });
+
+    handle.stop();
+    thread.join().unwrap();
+}
+
+/// The size, `VARIANT` and baby flag in the entity data of a packet.
+fn look(body: &[u8]) -> (Option<f32>, Option<u64>, bool) {
+    // The key, then the type twice.
+    let entry = |head: [u8; 3]| {
+        let at = body.windows(3).position(|w| w == head)?;
+        body.get(at + 3..)
+    };
+    let scale = entry([38, 3, 3]).and_then(|b| b.first_chunk::<4>());
+    let flags = entry([0, 7, 7]).map_or(0, varint) >> 1;
+    (
+        scale.map(|b| f32::from_le_bytes(*b)),
+        entry([2, 2, 2]).map(|b| varint(b) >> 1),
+        flags & (1 << 11) != 0,
+    )
+}
+
+/// Waits for the `add_entity` of a mob: its look and runtime id.
+async fn added(c: &mut (Client, [f32; 3]), mob: &str) -> ((Option<f32>, Option<u64>, bool), u64) {
+    watch_for(c, mob, id::ADD_ACTOR, &[], |body| {
+        let name = body.windows(mob.len()).position(|w| w == mob.as_bytes())?;
+        let unique = body.iter().position(|b| b & 0x80 == 0)? + 1;
+        // After the name: position, motion, rotations.
+        Some((look(&body[name + mob.len()..]), varint(&body[unique..])))
+    })
+    .await
+}
+
+/// Mobs arrive with their variant and size, also for players who join later, and follow changes.
+#[test]
+fn mobs_arrive_with_their_look() {
+    let dir = test_dir("looks", Version::oldest());
+    let mut builder = ServerBuilder::new(dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let bedrock_addr = server.bedrock_addr().expect("Bedrock frontend runs");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut c = join(bedrock_addr, "2535400000000009", "Watcher").await;
+        let mobs = [
+            ("fox", "Type:\"snow\"", (Some(1.0), Some(1), false)),
+            ("fox", "Type:\"red\"", (Some(1.0), Some(0), false)),
+            // Fed a golden dandelion: it does not grow.
+            ("cat", "Age:-1,AgeLocked:1b", (Some(0.4), Some(1), true)),
+            ("rabbit", "RabbitType:5", (Some(0.6), Some(5), false)),
+            (
+                "rabbit",
+                "RabbitType:0,Age:-24000",
+                (Some(0.4), Some(0), true),
+            ),
+        ];
+        for (mob, nbt, expected) in mobs {
+            handle.console(format!(
+                "execute at .Watcher run summon minecraft:{mob} ~3 ~ ~ {{NoAI:1b,{nbt}}}"
+            ));
+            let (shown, _) = added(&mut c, &format!("minecraft:{mob}")).await;
+            assert_eq!(shown, expected, "{mob} {nbt}");
+            if mob != "cat" {
+                handle.console(format!("kill @e[type=minecraft:{mob}]"));
+            }
+        }
+        let mut late = join(bedrock_addr, "2535400000000010", "Late").await;
+        let (shown, cat) = added(&mut late, "minecraft:cat").await;
+        assert_eq!(shown, (Some(0.4), Some(1), true), "seen late");
+        handle.console("data merge entity @e[type=minecraft:cat,limit=1] {Age:0}".into());
+        let grown = watch(&mut late, "grown", &[], |body| {
+            (varint(body) == cat && look(body).0.is_some()).then(|| look(body))
+        })
+        .await;
+        assert_eq!(grown, (Some(0.8), Some(1), false));
+        handle.console(
+            "execute as @e[type=minecraft:cat] run attribute @s minecraft:scale base set 2".into(),
+        );
+        let large = watch(&mut late, "scaled", &[], |body| {
+            (varint(body) == cat).then(|| look(body).0).flatten()
+        })
+        .await;
+        assert_eq!(large, 1.6);
     });
 
     handle.stop();
