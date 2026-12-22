@@ -34,13 +34,33 @@ impl Entities {
             crate::riding::leave_removed(self, level, id);
             return;
         }
-        self.record_removal(id, cause);
+        self.record_removal(level, id, cause);
         if self.vehicle_of(id).is_none() && self.passengers_of(id).is_empty() {
             return;
         }
         self.removing.push(id);
         crate::riding::leave_removed(self, level, id);
         self.removing.retain(|&r| r != id);
+    }
+
+    /// `setRemoved(UNLOADED_WITH_PLAYER)` of the vehicle `stack` saved with its player, what rides
+    /// an entity before it: each one's removal event, then the exit events of its passengers.
+    pub(crate) fn unload_with_player(&mut self, level: &crate::state::Level, stack: &[EntityId]) {
+        for &id in stack {
+            // A handler may have removed it.
+            if !self.store.contains(id) || self.store.detached(id) {
+                continue;
+            }
+            self.note_gone(id);
+            let cause = crate::gameplay_actions::remove_cause::PLAYER_QUIT;
+            crate::gameplay_actions::removed_from_world(self, Some(level), id, cause);
+            self.removing.push(id);
+            crate::riding::eject_from_removed(self, Some(level), id, false);
+        }
+        for &id in stack {
+            self.removing.retain(|&r| r != id);
+            self.take_out(id);
+        }
     }
 
     /// Discard a non-player immediately. The ticking mob's (or held entity's, [`Self::hold`])

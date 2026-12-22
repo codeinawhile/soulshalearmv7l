@@ -294,7 +294,7 @@ impl ServerWorld {
                 global,
                 &frame,
                 &dimension,
-                |_, ents, env, _| soulshale_game::riding::eject_passengers(ents, env, id),
+                |_, ents, env, _| soulshale_game::riding::eject_travellers(ents, env, id),
             );
         }
         let mut nbt = self.level.save_entity(id)?;
@@ -493,7 +493,7 @@ impl ServerWorld {
             kinds.portals.entry(id).or_default().cooldown = cooldown;
         }
         crate::blocks::merge_after_teleport(
-            &mut self.level.entities,
+            &mut self.level,
             id,
             crate::blocks::ItemSettings {
                 lifetime: i16::try_from(self.rules.items.despawn_ticks).unwrap_or(i16::MAX),
@@ -972,7 +972,7 @@ impl ServerWorld {
                     removed_here,
                 } => {
                     if !self.send_entity(ctx, entity, kind, entry) && removed_here {
-                        self.level.entities.despawn(entity);
+                        self.level.despawn(entity);
                     }
                 }
                 TravelRequest::PearlOwner { owner, arrival } => {

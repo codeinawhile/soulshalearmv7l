@@ -157,6 +157,8 @@ pub struct MobContext {
     /// Why entities of `discarded` go, where it is not `DISCARD` (`remove_cause`, as plugins
     /// see it).
     pub discard_causes: soulshale_base::hash::FxHashMap<EntityId, u32>,
+    /// The vehicles of `discarded` that go by `kill`: `entity_die` follows their removal.
+    pub killed: Vec<EntityId>,
     /// The boss bars of entities (the wither's), by entity; see
     /// [`boss::wither::sweep_boss_bars`].
     pub boss_bars: soulshale_base::hash::FxHashMap<EntityId, crate::boss_bar::BossBar>,
@@ -206,6 +208,7 @@ impl MobContext {
             has_players,
             discarded,
             discard_causes,
+            killed,
             boss_bars,
             dragon_fight,
             dragon_events,
@@ -229,6 +232,7 @@ impl MobContext {
         emptied(ids);
         *has_players = false;
         emptied(discarded);
+        emptied(killed);
         discard_causes.clear();
         discard_causes.shrink_to(KEPT_CAPACITY);
         boss_bars.clear();
