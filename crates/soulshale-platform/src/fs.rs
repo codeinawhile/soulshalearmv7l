@@ -22,6 +22,8 @@ pub trait Files {
     /// Makes `options` create a file only its owner may read and write, where the target has
     /// such permissions.
     fn owner_only(options: &mut OpenOptions);
+    /// Makes `options` open a symbolic link itself or fail, where the target has such a flag.
+    fn no_follow(options: &mut OpenOptions);
     /// Lets only the owner into the folder `path`, where the target has such permissions.
     fn restrict_dir(path: &Path) -> io::Result<()>;
     /// Whether every user of the machine may read the file of `metadata`.
@@ -63,6 +65,23 @@ pub fn write_all_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
 pub fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {
     <Current as Files>::owner_only(options);
     options
+}
+
+/// Opens the file `path` for reading unless it is a symbolic link (or no plain file): for a
+/// folder somebody else writes to.
+pub fn open_plain(path: &Path) -> io::Result<File> {
+    let refused = || io::Error::new(io::ErrorKind::InvalidInput, "it is a link or no plain file");
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(refused());
+    }
+    let mut options = OpenOptions::new();
+    <Current as Files>::no_follow(options.read(true));
+    let file = options.open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(refused())
+    }
 }
 
 /// Lets only the owner into the folder `path` (mode 700 on Unix).
