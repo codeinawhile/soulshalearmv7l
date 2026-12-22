@@ -371,6 +371,7 @@ pub(crate) fn plugin_named(
         writes: AtomicU64::new(0),
         gate: super::Counts::default(),
         keeps_awake: AtomicBool::new(false),
+        new_keys: std::sync::atomic::AtomicU32::new(0),
     });
     inner
         .plugins

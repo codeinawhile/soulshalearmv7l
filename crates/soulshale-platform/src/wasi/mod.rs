@@ -269,6 +269,9 @@ impl Files for Wasi {
     fn owner_only(_options: &mut OpenOptions) {}
 
     #[inline]
+    fn no_follow(_options: &mut OpenOptions) {}
+
+    #[inline]
     fn restrict_dir(_path: &Path) -> io::Result<()> {
         Ok(())
     }
