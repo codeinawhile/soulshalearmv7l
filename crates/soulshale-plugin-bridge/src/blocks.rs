@@ -11,6 +11,7 @@ use soulshale_abi::{
 };
 use soulshale_base::Direction;
 use soulshale_data::names;
+use soulshale_game::level::update;
 use soulshale_nbt::Tag;
 use soulshale_plugin_host::SetMode;
 use soulshale_plugin_host::api::{
@@ -36,7 +37,6 @@ pub(super) fn plugin_state(state: u32) -> Option<soulshale_data::block::BlockSta
 /// neighbours (no neighbour or shape updates, so no observers) nor the new block itself
 /// (no `onPlace`) react to it.
 pub(super) fn set_flags(mode: SetMode) -> u32 {
-    use soulshale_game::level::update;
     match mode {
         SetMode::Update => update::ALL,
         SetMode::NoPhysics => update::CLIENTS | update::KNOWN_SHAPE | update::SKIP_ON_PLACE,
@@ -52,14 +52,27 @@ fn state(state: BlockState) -> Result<soulshale_data::block::BlockState> {
 /// [`set_mode::SKIP_BLOCK_ENTITY_DROPS`] and [`set_mode::LOAD_EDGE_CHUNKS`] (which `set`
 /// handles); unknown modes and bits are invalid.
 pub(super) fn mode_flags(mode: u32) -> Result<u32> {
+    if mode & set_mode::VANILLA_FLAGS != 0 {
+        let (low, flags) = (mode & 0xffff, mode >> 16);
+        // The bits up to `UPDATE_SKIP_ON_PLACE` are Vanilla's.
+        let known = (update::SKIP_ON_PLACE << 1) - 1;
+        if low & !(set_mode::VANILLA_FLAGS | set_mode::LOAD_EDGE_CHUNKS) != 0 || flags & !known != 0
+        {
+            return Err(Error::invalid("unknown update flags"));
+        }
+        return Ok(flags);
+    }
     let skip = mode & set_mode::SKIP_BLOCK_ENTITY_DROPS != 0;
     let flags = match mode & !(set_mode::SKIP_BLOCK_ENTITY_DROPS | set_mode::LOAD_EDGE_CHUNKS) {
         set_mode::UPDATE => set_flags(SetMode::Update),
         set_mode::NO_PHYSICS => set_flags(SetMode::NoPhysics),
         _ => return Err(Error::invalid("unknown set mode")),
     };
-    let skip_flag = soulshale_game::level::update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
-    Ok(if skip { flags | skip_flag } else { flags })
+    Ok(if skip {
+        flags | update::SKIP_BLOCK_ENTITY_SIDEEFFECTS
+    } else {
+        flags
+    })
 }
 
 /// [`set_mode::LOAD_EDGE_CHUNKS`]: loads the chunks beside `pos` that a block physics
@@ -641,7 +654,8 @@ macro_rules! blocks_write {
                 let (state, flags) = (self::state(state)?, mode_flags(mode)?);
                 let pos = soulshale_base::BlockPos::new(pos.x, pos.y, pos.z);
                 let level = self.level_mut()?;
-                if mode & set_mode::LOAD_EDGE_CHUNKS != 0 && mode & set_mode::NO_PHYSICS == 0 {
+                let updates = flags & update::NEIGHBORS != 0 || flags & update::KNOWN_SHAPE == 0;
+                if mode & set_mode::LOAD_EDGE_CHUNKS != 0 && updates {
                     load_edge_chunks(level, pos);
                 }
                 if !level.is_loaded(pos) {
@@ -1140,7 +1154,25 @@ mod tests {
             0
         );
         assert!(dropped(soulshale_base::BlockPos::new(10, -59, 2), set_mode::UPDATE) > 0);
-        assert!(mode_flags(1 << 10).is_err());
+        // Vanilla's flags as they are, alone in the upper half of the mode.
+        let vanilla = |flags: u32| set_mode::VANILLA_FLAGS | flags << 16;
+        assert_eq!(mode_flags(vanilla(818)).ok(), Some(818));
+        assert_eq!(
+            mode_flags(vanilla(3) | set_mode::LOAD_EDGE_CHUNKS).ok(),
+            Some(update::ALL)
+        );
+        assert_eq!(
+            dropped(soulshale_base::BlockPos::new(2, -59, 6), vanilla(256 | 3)),
+            0
+        );
+        for bad in [
+            vanilla(1 << 10),
+            vanilla(3) | set_mode::NO_PHYSICS,
+            vanilla(3) | set_mode::SKIP_BLOCK_ENTITY_DROPS,
+            3 << 16,
+        ] {
+            assert!(mode_flags(bad).is_err(), "{bad:#x}");
+        }
         assert!(mode_flags(2 | set_mode::SKIP_BLOCK_ENTITY_DROPS).is_err());
     }
 
