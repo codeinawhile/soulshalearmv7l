@@ -76,6 +76,9 @@ version shows its section.
 
 ### Fixes
 
+- Plugins that read players of several worlds from their own threads, such as TAB, no longer get
+  such a read refused now and then. The server took a world that a plugin thread was done with for
+  one that thread still held up, and logged "a call … was refused (reason=cycle…)".
 - Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
   plants, leaves and other blocks a plugin writes while a chunk is generated count in the
   heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
