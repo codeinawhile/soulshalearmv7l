@@ -283,7 +283,7 @@ pub struct Server {
     /// Builds the worlds that load while the server runs.
     factory: crate::worlds::WorldFactory,
     /// The `session.lock` of each loaded extra world's folder.
-    extra_locks: soulshale_base::hash::FxHashMap<WorldId, File>,
+    extra_locks: soulshale_base::hash::FxHashMap<WorldId, WorldLock>,
     /// The extra worlds being prepared on their own threads, by dimension key
     /// ([`Server::open_world_in_background`]).
     preparing: soulshale_base::hash::FxHashMap<String, WorldId>,
@@ -301,7 +301,7 @@ pub struct Server {
     players_seen: crate::events::PlayersSeen,
     /// The embedder's changes to every configuration it loads ([`ServerBuilder::configure`]).
     configure: Option<fn(&mut Config)>,
-    _session_lock: File,
+    _session_lock: WorldLock,
 }
 
 impl fmt::Debug for Server {
@@ -1433,7 +1433,7 @@ use settings::{changed_rules, chat_settings, command_limits};
 
 #[path = "server/startup.rs"]
 mod startup;
-pub(crate) use startup::lock_world;
+pub(crate) use startup::{WorldLock, lock_world};
 
 pub(crate) fn recover_world(
     dir: &std::path::Path,
