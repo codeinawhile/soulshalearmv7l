@@ -108,6 +108,18 @@ impl Player {
 
     /// Ticks until a kept packet `pid` satisfies `f`; drops the packets up to it.
     async fn until<T>(&mut self, what: &str, pid: u32, f: impl Fn(&[u8]) -> Option<T>) -> T {
+        let (i, found) = self.find(what, pid, f).await;
+        self.seen.drain(..=i);
+        found
+    }
+
+    /// Ticks until a kept packet `pid` satisfies `f`; returns its index in `seen` too.
+    async fn find<T>(
+        &mut self,
+        what: &str,
+        pid: u32,
+        f: impl Fn(&[u8]) -> Option<T>,
+    ) -> (usize, T) {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             let found = self
@@ -116,8 +128,7 @@ impl Player {
                 .enumerate()
                 .filter(|(_, (p, _))| *p == pid)
                 .find_map(|(i, (_, b))| Some((i, f(b)?)));
-            if let Some((i, found)) = found {
-                self.seen.drain(..=i);
+            if let Some(found) = found {
                 return found;
             }
             assert!(Instant::now() < deadline, "timed out: {what}");
@@ -147,7 +158,8 @@ impl Player {
         .await
     }
 
-    /// Waits for the block actor data at `pos` holding `needle`.
+    /// Waits for the block actor data at `pos` holding `needle` and drops only that packet:
+    /// the data of several blocks comes in any order, also while this waits.
     async fn actor(&mut self, what: &str, pos: [i32; 3], needle: &[u8]) {
         let mut at = Vec::new();
         for v in pos {
@@ -159,10 +171,12 @@ impl Player {
             }
             at.push(v as u8);
         }
-        self.until(what, id::BLOCK_ACTOR_DATA, |b| {
-            (b.starts_with(&at) && b.windows(needle.len()).any(|w| w == needle)).then_some(())
-        })
-        .await;
+        let (i, ()) = self
+            .find(what, id::BLOCK_ACTOR_DATA, |b| {
+                (b.starts_with(&at) && b.windows(needle.len()).any(|w| w == needle)).then_some(())
+            })
+            .await;
+        self.seen.remove(i);
     }
 }
 
@@ -213,10 +227,7 @@ fn sprints_mines_and_sees_beds(version: &'static Version) {
         // A player who joins gets them with the chunk.
         let mut b = Player::join(addr, "2535400000000012", "Watcher", version).await;
         for (what, pos, needle) in &blocks {
-            // In any order.
-            let seen = b.seen.clone();
             b.actor(what, *pos, needle).await;
-            b.seen.splice(0..0, seen);
         }
         b.seen.clear();
         // The block entity changes later, in a chunk the client has.
