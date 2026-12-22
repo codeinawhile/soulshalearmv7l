@@ -505,7 +505,8 @@ fn prepare(
     Ok((prepared, services_keys))
 }
 
-/// Moves the world's dimension folders to the configured layout and plans its format.
+/// Moves the world's dimension folders to the configured layout, settles their UUIDs and plans
+/// the world's format.
 fn adopt_layout(
     env: StartEnv<'_>,
     dimensions: &crate::dimensions::Dimensions,
@@ -517,6 +518,7 @@ fn adopt_layout(
     for line in moved {
         log::warn!("storage.layout = {layout:?}: {line}");
     }
+    crate::worlds::world_uid::settle_default_world(layout, env.dir, level_name, dimensions)?;
     crate::world_format::plan(env.config, env.dir, level_name, dimensions)
 }
 

@@ -309,6 +309,10 @@ decl! {
             /// default world's overworld (Paper's `World.getWorldPath`). Empty before the world
             /// was first loaded.
             pub dimension_dir: Str,
+            /// Since 1.20, present when `size` covers it. The UUID plugins know the world by
+            /// (Bukkit's `World.getUID`): the one Paper keeps in its folder. It stays the same
+            /// over restarts. Nil before the world was first loaded.
+            pub uid: Uuid,
         }
         /// A world's weather as `level.dat` keeps it: times in ticks, 0 when not set (Vanilla
         /// then rolls a new one).
@@ -542,7 +546,7 @@ output_by_pointer!(
 
 interface! {
     /// The worlds.
-    pub interface Worlds = "soulshale.worlds" (1, 19), export soulshale_worlds {
+    pub interface Worlds = "soulshale.worlds" (1, 20), export soulshale_worlds {
         /// The worlds, loaded or not, in index order.
         fn list(plugin: PluginId) -> Each<WorldHandle> [global];
         /// What a world is (one element).
