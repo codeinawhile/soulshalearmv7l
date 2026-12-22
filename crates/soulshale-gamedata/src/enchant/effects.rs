@@ -925,7 +925,7 @@ impl Enchantment {
     }
 }
 
-/// The level of a `location_check` requirement.
+/// The level of the location predicates of requirements.
 pub trait LocationWorld {
     /// `LocationPredicate.matches(level, x, y, z)`.
     fn location_matches(
@@ -933,6 +933,14 @@ pub trait LocationWorld {
         predicate: &crate::advancements::predicate::LocationPredicate,
         at: soulshale_base::Vec3,
     ) -> bool;
+
+    /// `Entity.getOnPos(offset)` of an entity at `pos` with that `mainSupportingBlockPos`.
+    fn on_pos(
+        &self,
+        pos: soulshale_base::Vec3,
+        supporting: Option<soulshale_base::BlockPos>,
+        offset: f32,
+    ) -> soulshale_base::BlockPos;
 }
 
 /// The entities and damage of one enchantment evaluation (`Enchantment.damageContext`).
@@ -948,7 +956,7 @@ pub struct EnchantContext<'a> {
     /// `weather_check`: the level rains / thunders.
     pub raining: bool,
     pub thundering: bool,
-    /// `location_check`: the origin and the level it is in.
+    /// The origin (`location_check`, `distance`) and the level it is in.
     pub location: Option<(soulshale_base::Vec3, &'a dyn LocationWorld)>,
     /// `enchantment_active` of the location based effects.
     pub enchantment_active: Option<bool>,
@@ -1125,6 +1133,42 @@ mod value_tests {
         assert_eq!(parse(bad), Requirement::Unsupported);
         assert_eq!(reported.borrow().len(), 1, "{reported:?}");
         assert!(reported.borrow()[0].contains("`smokey`"), "{reported:?}");
+    }
+
+    /// The location parts of `entity_properties` read every field; a part that is not
+    /// supported is reported by name and turns the requirement off, also around an inversion.
+    #[test]
+    fn entity_properties_drop_nothing() {
+        let reported = std::cell::RefCell::new(Vec::new());
+        let parse = |predicate: Value| {
+            let v = serde_json::json!({"type": "minecraft:inverted", "term": {
+                "type": "minecraft:entity_properties", "entity": "this", "predicate": predicate}});
+            Requirement::parse(&v, &|what| reported.borrow_mut().push(what.to_owned()))
+        };
+        let location = serde_json::json!({"position": {"y": {"min": 0}},
+            "biomes": "#minecraft:is_ocean", "structures": "minecraft:monument",
+            "dimension": "minecraft:overworld", "smokey": false, "light": {"light": {"max": 7}},
+            "block": {"blocks": ["minecraft:stone"], "state": {"lit": "true"}},
+            "fluid": {"fluids": "minecraft:water"}, "can_see_sky": true});
+        let all = parse(
+            serde_json::json!({"location": location, "stepping_on": location,
+            "minecraft:movement_affected_by": location, "distance": {"absolute": {"max": 3}}}),
+        );
+        assert!(matches!(all, Requirement::Inverted(_)), "{all:?}");
+        assert!(reported.borrow().is_empty(), "{reported:?}");
+        let bad = parse(
+            serde_json::json!({"minecraft:team": "red", "location": location,
+            "stepping_on": {"light": 3, "can_see_sky": true}}),
+        );
+        assert_eq!(bad, Requirement::Unsupported);
+        let reported = reported.borrow();
+        assert_eq!(reported.len(), 2, "{reported:?}");
+        assert!(reported.iter().any(|r| r.contains("`minecraft:team`")));
+        assert!(
+            reported
+                .iter()
+                .any(|r| r.contains("`light`") && r.contains("`stepping_on`"))
+        );
     }
 
     #[test]

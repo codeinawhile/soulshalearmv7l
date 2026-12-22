@@ -155,6 +155,7 @@ fn base_inner(
     let flags = e.flags();
     let mut v = EntityView::new(e.kind().name(), e.pos());
     v.on_ground = flags.contains(EntityFlags::ON_GROUND);
+    v.supporting = ents.supporting(id);
     v.on_fire = flags.contains(EntityFlags::ON_FIRE);
     v.crouching = e.pose() == Pose::Crouching;
     v.sprinting = flags.contains(EntityFlags::SPRINTING);

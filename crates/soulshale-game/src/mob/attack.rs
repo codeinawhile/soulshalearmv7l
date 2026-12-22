@@ -53,17 +53,6 @@ pub fn combat_data(data: Option<&soulshale_gamedata::GameData>) -> &soulshale_ga
     data.unwrap_or_else(|| EMPTY.get_or_init(Default::default))
 }
 
-/// The wire id of a game mode (`GameType.getId`).
-pub(crate) fn game_mode_id(mode: soulshale_config::GameMode) -> i32 {
-    use soulshale_config::GameMode;
-    match mode {
-        GameMode::Survival => 0,
-        GameMode::Creative => 1,
-        GameMode::Adventure => 2,
-        GameMode::Spectator => 3,
-    }
-}
-
 /// The facts predicates test of a living entity.
 pub fn facts(
     data: Option<&soulshale_gamedata::GameData>,
@@ -109,13 +98,12 @@ pub fn facts(
                 )
             })
             .and_then(|m| u8::try_from(m.variant).ok()),
-        // Creative flight is the client's: only gliding counts.
-        flying: flags.contains(EntityFlags::FALL_FLYING),
+        flying: flags.contains(EntityFlags::FALL_FLYING)
+            || ents.player(id).is_some_and(|p| p.survival.flying),
         fall_distance: ents.player(id).map_or_else(
             || ents.mob(id).map_or(0.0, |m| m.fall_distance),
             |p| p.survival.fall_distance,
         ),
-        can_see_sky: false,
         fishing_hook: None,
         vehicle: ents
             .vehicle_of(id)
@@ -155,15 +143,19 @@ pub fn facts(
             || ents.mob(id).is_some_and(|m| m.fluids.in_water()),
             |p| p.survival.fluids.in_water(),
         ),
-        player: ents
-            .player(id)
-            .map(|p| (game_mode_id(p.game_mode), p.survival.food.food_level)),
+        player: ents.player(id).map(|p| {
+            (
+                crate::state::player::facts::game_mode_id(p.game_mode),
+                p.survival.food.food_level,
+            )
+        }),
         tick_count: ents.player(id).map_or_else(
             || ents.mob(id).map_or(0, |m| m.tick_count),
             |p| p.survival.tick_count,
         ),
         movement: Game::known_movement(ents, id),
-        movement_block: None,
+        pos: Some(e.pos()),
+        supporting: ents.supporting(id),
     })
 }
 
@@ -1136,9 +1128,7 @@ pub fn post_attack(
     // `runIterationOnEquipment` of the victim (`EquipmentSlot` order).
     for (slot, stack) in equipment(ents, victim) {
         let effects = {
-            let mut ecx =
-                damage_context(env.data, env.level, ents, env.types, tags, victim, source);
-            with_world(&mut ecx, level, ents, victim, source);
+            let ecx = damage_context(env.data, env.level, ents, env.types, tags, victim, source);
             enchants.post_attack_effects(
                 env.data,
                 &stack,
@@ -1175,8 +1165,7 @@ pub fn post_attack(
         return;
     };
     let effects = {
-        let mut ecx = damage_context(env.data, env.level, ents, env.types, tags, victim, source);
-        with_world(&mut ecx, level, ents, victim, source);
+        let ecx = damage_context(env.data, env.level, ents, env.types, tags, victim, source);
         enchants.post_attack_effects(
             env.data,
             weapon,
@@ -1210,31 +1199,6 @@ pub(crate) fn static_sound(sound: &str) -> &'static str {
         }
         names::sound_event::ENTITY_GENERIC_EXPLODE => names::sound_event::ENTITY_GENERIC_EXPLODE,
         _ => names::sound_event::ENTITY_WIND_CHARGE_WIND_BURST,
-    }
-}
-
-/// Whether the entities of an enchantment context see the sky.
-pub fn with_world(
-    ecx: &mut soulshale_gamedata::enchant::EnchantContext<'_>,
-    level: &Level,
-    ents: &Entities,
-    victim: EntityId,
-    source: &DamageSource,
-) {
-    let sky = |id: Option<EntityId>| {
-        id.and_then(|i| ents.store.get(i)).is_some_and(|e| {
-            let p = e.pos();
-            super::can_see_sky(level, soulshale_base::BlockPos::containing(p.x, p.y, p.z))
-        })
-    };
-    if let Some(f) = ecx.this.as_mut() {
-        f.can_see_sky = sky(Some(victim));
-    }
-    if let Some(f) = ecx.attacker.as_mut() {
-        f.can_see_sky = sky(source.cause);
-    }
-    if let Some(f) = ecx.direct_attacker.as_mut() {
-        f.can_see_sky = sky(source.direct);
     }
 }
 

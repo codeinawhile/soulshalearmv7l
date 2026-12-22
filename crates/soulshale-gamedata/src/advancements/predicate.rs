@@ -140,6 +140,8 @@ pub struct EntityView<'a> {
     pub kind: &'static str,
     pub pos: Vec3,
     pub on_ground: bool,
+    /// `mainSupportingBlockPos` of an entity on the ground.
+    pub supporting: Option<BlockPos>,
     pub on_fire: bool,
     pub crouching: bool,
     pub sprinting: bool,
@@ -235,6 +237,7 @@ impl<'a> EntityView<'a> {
             kind,
             pos,
             on_ground: false,
+            supporting: None,
             on_fire: false,
             crouching: false,
             sprinting: false,

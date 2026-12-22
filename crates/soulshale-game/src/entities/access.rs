@@ -297,6 +297,18 @@ impl Entities {
         self.kinds.primed_tnts.iter()
     }
 
+    /// `mainSupportingBlockPos` of a mob or player on the ground.
+    pub(crate) fn supporting(&self, id: EntityId) -> Option<soulshale_base::BlockPos> {
+        self.store.get(id).filter(|e| {
+            e.flags()
+                .contains(soulshale_world::entity::EntityFlags::ON_GROUND)
+        })?;
+        self.player(id).map_or_else(
+            || self.mob(id).and_then(|m| m.supporting),
+            |p| p.survival.supporting.pos,
+        )
+    }
+
     /// The vehicle `id` rides (`getVehicle`).
     #[inline]
     pub fn vehicle_of(&self, id: EntityId) -> Option<EntityId> {
