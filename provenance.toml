@@ -479,7 +479,7 @@ source = "pumpkin"
 anchor = "/// `ROUND_OFF`: coordinates are wrapped into one period of this size."
 reason = "vanilla-data"
 [[clone]]
-path = "crates/soulshale-worldgen/src/structure/state.rs"
+path = "crates/soulshale-worldgen/src/structure/rings.rs"
 source = "pumpkin"
 anchor = "angle += random.next_double() * std::f64::consts::PI * 2.0;"
 reason = "vanilla-port"
