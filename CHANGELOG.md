@@ -140,6 +140,9 @@ version shows its section.
   loaded the new world, at most 60 ticks, like on Paper. Before, the protection ended with the
   teleport, so a player a plugin sent into another world could be hurt while still loading. Without
   Java plugins it stays as in Vanilla.
+- Animals, minecarts, boats and items that enter a Nether portal stay in their world when no portal
+  can be built on the other side, for example because a protection plugin forbids it. They keep
+  their contents, passengers and leads. Until now they disappeared.
 - Plugins that read players of several worlds from their own threads, such as TAB, no longer get
   such a read refused now and then. The server took a world that a plugin thread was done with for
   one that thread still held up, and logged "a call … was refused (reason=cycle…)".

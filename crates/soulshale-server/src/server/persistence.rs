@@ -184,6 +184,7 @@ impl LentWorlds<'_> {
                 .iter()
                 .any(|(_, w, _)| *w == id)
             || self.world(id.index()).is_none_or(|w| w.occupied())
+            || self.worlds_here().iter().any(|w| w.may_send_back_to(id))
         {
             return Err(status::DENIED);
         }
