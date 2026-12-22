@@ -1,7 +1,6 @@
 //! Helpers for rewriting packet fields: copy what does not change, rewrite what does.
 
 use crate::Result;
-use crate::table::Remap;
 use soulshale_protocol::Error;
 use soulshale_protocol::codec::{Reader, write_varint};
 
@@ -47,14 +46,6 @@ pub(crate) fn nbt(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
     );
     let len = soulshale_nbt::read::skip_network(r.rest(), &mut budget)?;
     bytes(r, out, len)
-}
-
-/// Rewrites a registry id VarInt from the older to the newer version.
-pub(crate) fn id_to_new(r: &mut Reader<'_>, remap: &Remap) -> Result<i32> {
-    let id = r.varint()?;
-    remap
-        .newer(id)
-        .ok_or(Error::Invalid("registry id unknown to the newer version"))
 }
 
 /// A list length, bounded by the bytes left (every element takes at least `min` bytes).

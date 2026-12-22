@@ -17,6 +17,8 @@ use crate::entity_data::{self, Tables};
 use crate::generated::v26_3 as g;
 use crate::io;
 use crate::items::{self, Maps};
+use crate::looks;
+use crate::portable;
 use crate::table::{PacketTable, Remap};
 use crate::{Result, State};
 use g::new_configuration_clientbound as ncc;
@@ -30,8 +32,8 @@ use soulshale_protocol::components::Ref;
 
 /// Opens both halves of the step for one connection.
 ///
-/// `deep`: older steps follow, so item stacks lose the components whose codec changed in 26.4
-/// (the next step reads 26.3 values with the current codecs). `blocks`: the block state table
+/// `deep`: older steps follow, so the components whose codec changed in 26.4 keep it: the next
+/// step reads 26.3 values with the current codecs and reshapes them. `blocks`: the block state table
 /// with the server owner's stand-ins, if any apply to the client's version.
 pub(crate) fn open(
     deep: bool,
@@ -56,17 +58,12 @@ struct StaticMaps {
     deep: bool,
 }
 
-/// Newer ids of the components whose codec changed in 26.4.
+/// Newer ids of the components whose codec changed in 26.4 and of the item model.
 struct Changed {
     consumable: u16,
     equippable: u16,
     tooltip_display: u16,
-}
-
-impl Changed {
-    fn contains(&self, t: u16) -> bool {
-        t == self.consumable || t == self.equippable || t == self.tooltip_display
-    }
+    item_model: u16,
 }
 
 fn changed() -> &'static Changed {
@@ -75,6 +72,7 @@ fn changed() -> &'static Changed {
         consumable: new_component("minecraft:consumable"),
         equippable: new_component("minecraft:equippable"),
         tooltip_display: new_component("minecraft:tooltip_display"),
+        item_model: new_component("minecraft:item_model"),
     })
 }
 
@@ -84,13 +82,6 @@ impl Maps for StaticMaps {
     }
 
     fn component(&self, t: u16) -> Option<u16> {
-        // The step below reads 26.3 components with the current codecs: the ones whose codec
-        // changed in 26.4 stay with 26.3 clients (it keeps only the portable ones for older
-        // clients).
-        let c = changed();
-        if self.deep && c.contains(t) {
-            return None;
-        }
         g::DATA_COMPONENT_TYPE
             .older(i32::from(t))
             .and_then(|t| u16::try_from(t).ok())
@@ -98,33 +89,41 @@ impl Maps for StaticMaps {
 
     fn convert(&self, t: u16, value: &[u8], out: &mut Vec<u8>) -> Option<Result<()>> {
         let c = changed();
-        if t == c.consumable {
-            Some(items::remapped_value(t, value, self).and_then(|v| consumable(&v, out)))
-        } else if t == c.equippable {
-            Some(items::remapped_value(t, value, self).and_then(|v| equippable(&v, out)))
+        let empty = g::OLD_SOUND_EVENT_INTENTIONALLY_EMPTY;
+        if t == c.item_model {
+            Some(looks::item_model_to_old(value, g::PROTOCOL, out))
         } else if t == c.tooltip_display {
-            Some(items::remapped_value(t, value, self).and_then(|v| tooltip_display(&v, out)))
+            Some(looks::tooltip::to_old(value, out, self.deep, &|t| {
+                g::DATA_COMPONENT_TYPE.older(t)
+            }))
+        } else if self.deep {
+            None
+        } else if t == c.consumable {
+            Some(items::remapped_value(t, value, self).and_then(|v| consumable(&v, out, empty)))
+        } else if t == c.equippable {
+            Some(items::remapped_value(t, value, self).and_then(|v| equippable(&v, out, empty)))
         } else {
             None
         }
     }
 }
 
-/// `consumable`: the sound is optional in 26.4 and required in 26.3.
-fn consumable(value: &[u8], out: &mut Vec<u8>) -> Result<()> {
+/// `consumable`: the sound is optional in 26.4 and required in 26.3. `empty`: the older id of
+/// the `intentionally_empty` sound.
+pub(crate) fn consumable(value: &[u8], out: &mut Vec<u8>, empty: i32) -> Result<()> {
     let mut r = Reader::new(value);
     io::bytes(&mut r, out, 4)?;
     io::varint(&mut r, out)?;
-    required_sound(&mut r, out)?;
+    required_sound(&mut r, out, empty)?;
     out.extend_from_slice(r.take_rest());
     Ok(())
 }
 
 /// `equippable`: the equip and shearing sounds are optional in 26.4 and required in 26.3.
-fn equippable(value: &[u8], out: &mut Vec<u8>) -> Result<()> {
+pub(crate) fn equippable(value: &[u8], out: &mut Vec<u8>, empty: i32) -> Result<()> {
     let mut r = Reader::new(value);
     io::varint(&mut r, out)?;
-    required_sound(&mut r, out)?;
+    required_sound(&mut r, out, empty)?;
     for _ in 0..2 {
         if io::boolean(&mut r, out)? {
             io::string(&mut r, out)?;
@@ -134,26 +133,15 @@ fn equippable(value: &[u8], out: &mut Vec<u8>) -> Result<()> {
         holder_set(&mut r, out)?;
     }
     io::bytes(&mut r, out, 5)?;
-    required_sound(&mut r, out)?;
-    out.extend_from_slice(r.take_rest());
-    Ok(())
-}
-
-/// `tooltip_display`: 26.4 put the `split_lines` flag in front.
-fn tooltip_display(value: &[u8], out: &mut Vec<u8>) -> Result<()> {
-    let mut r = Reader::new(value);
-    r.u8()?;
+    required_sound(&mut r, out, empty)?;
     out.extend_from_slice(r.take_rest());
     Ok(())
 }
 
 /// An optional sound holder (26.4) as a required one (26.3): none is `intentionally_empty`.
-fn required_sound(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
+fn required_sound(r: &mut Reader<'_>, out: &mut Vec<u8>, empty: i32) -> Result<()> {
     if r.u8()? == 0 {
-        write_varint(
-            out,
-            g::OLD_SOUND_EVENT_INTENTIONALLY_EMPTY.saturating_add(1),
-        );
+        write_varint(out, empty.saturating_add(1));
         return Ok(());
     }
     if io::varint(r, out)? == 0 {
@@ -175,14 +163,6 @@ fn holder_set(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
         io::varint(r, out)?;
     }
     Ok(())
-}
-
-/// A component type of a 26.3 client in 26.4 numbering; `None` for the types whose codec
-/// changed in 26.4 (their 26.3 values would not decode as 26.4 values).
-fn component_to_new(t: i32) -> Option<i32> {
-    g::DATA_COMPONENT_TYPE
-        .newer(t)
-        .filter(|&n| u16::try_from(n).map_or(true, |n| !changed().contains(n)))
 }
 
 /// Index of a data component type of the newer version.
@@ -1187,7 +1167,7 @@ impl ServerboundStep for Serverbound {
             }
             State::Play if id == ops::SET_CREATIVE_MODE_SLOT => {
                 io::bytes(&mut r, out, 2)?;
-                items::untrusted_stack_to_new(&mut r, out, &g::ITEM, &component_to_new)?;
+                return Ok(portable::creative_stack(&g::TABLES, &mut r, out));
             }
             _ => out.extend_from_slice(r.take_rest()),
         }
