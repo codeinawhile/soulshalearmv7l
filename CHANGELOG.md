@@ -42,6 +42,9 @@ version shows its section.
   event, as on Paper. What the plugin changes in the player's inventory there is saved.
 - Plugins can read and write the persistent data of a player or an entity on their own threads. The
   server refused every key there, so HuskSync could not save a player who had such data.
+- Tab list plugins such as TAB show the names and prefixes they set to players who just joined, and
+  keep them up to date: a joining player gets the tab list after the plugins' join event, like on
+  Paper. Before, plugins often did not see the entries go out and left the plain names there.
 - An entity a plugin teleports keeps the yaw it was given (180 stays 180 instead of -180), and an
   item frame keeps the sign of a stored item rotation, like in Vanilla.
 - Plugins can offer a player resource packs while it connects: the client loads them before the

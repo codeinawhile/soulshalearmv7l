@@ -50,6 +50,7 @@ pub(crate) use menus::drop_menus_on_leave;
 pub(crate) use tick::{Leave, Leaving};
 
 mod joining;
+pub(crate) use joining::send_player_list;
 mod joint;
 mod tick;
 pub(crate) use tick::PlayerWalk;
