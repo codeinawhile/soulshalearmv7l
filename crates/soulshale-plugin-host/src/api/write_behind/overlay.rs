@@ -15,6 +15,7 @@ use super::keep::{CallArgs, Keep, KeptData, KeptStack, KeptValue};
 
 use super::WriteBehind;
 use crate::api::{self, Error, Result, Subject};
+use crate::context::CallCtx;
 
 /// A holder of item slots as a key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -263,23 +264,27 @@ pub fn seen_of_contents(
         .collect()
 }
 
-/// Runs `f` with the queued writes of the calling context's world when writes wait there and
-/// the world owns `subject`; `None` otherwise (no lookup while nothing waits).
+/// Runs `f` with the queued writes of the context's world when writes wait there and the world
+/// owns `subject`; `None` otherwise (no lookup while nothing waits).
 fn with_overlay<R>(
+    ctx: &CallCtx<'_, '_>,
+    subject: Subject,
+    f: impl FnOnce(&WriteBehind) -> Option<Result<R>>,
+) -> Option<Result<R>> {
+    let world = ctx.world.as_deref()?;
+    let behind = world.write_behind().filter(|b| b.is_pending())?;
+    world.owns(&subject).then(|| f(behind)).flatten()
+}
+
+/// [`with_overlay`] for the context `raw` names; `None` for no running callback's.
+fn with_overlay_of<R>(
     raw: abi::Ctx,
     subject: Subject,
     f: impl FnOnce(&WriteBehind) -> Option<Result<R>>,
 ) -> Option<Result<R>> {
-    let mut f = Some(f);
     let mut found = None;
     let _ = api::with_context(raw, |ctx| {
-        if let Some(world) = ctx.world.as_deref()
-            && let Some(behind) = world.write_behind().filter(|b| b.is_pending())
-            && world.owns(&subject)
-            && let Some(f) = f.take()
-        {
-            found = f(behind);
-        }
+        found = with_overlay(ctx, subject, f);
         Ok(())
     });
     found
@@ -287,36 +292,40 @@ fn with_overlay<R>(
 
 /// The answer of a read of one aspect from the queued writes.
 fn answer<R>(
-    raw: abi::Ctx,
+    ctx: &CallCtx<'_, '_>,
     subject: Subject,
-    aspect: &Aspect,
+    aspect: impl FnOnce() -> Aspect,
     answer: impl FnOnce(&Seen) -> Result<R>,
 ) -> Option<Result<R>> {
-    with_overlay(raw, subject, |behind| behind.seen(aspect, answer))
+    with_overlay(ctx, subject, |behind| behind.seen(&aspect(), answer))
 }
 
 /// `entities.get`: a queued property write first.
-pub(crate) fn entity_prop(raw: abi::Ctx, entity: Uuid, prop: u32) -> Option<Result<abi::Value>> {
-    let aspect = Aspect::Prop(entity.to_u128(), prop);
-    answer(raw, Subject::Entity(entity), &aspect, |seen| match seen {
+pub(crate) fn entity_prop(
+    ctx: &CallCtx<'_, '_>,
+    entity: Uuid,
+    prop: u32,
+) -> Option<Result<abi::Value>> {
+    let aspect = || Aspect::Prop(entity.to_u128(), prop);
+    answer(ctx, Subject::Entity(entity), aspect, |seen| match seen {
         Seen::Value(v) => Ok(abi::Value::lend(v)),
         _ => Err(Error::unsupported()),
     })
 }
 
 /// `entities.location`: a queued teleport or removal first.
-pub(crate) fn entity_location(raw: abi::Ctx, entity: Uuid) -> Option<Result<Location>> {
-    let aspect = Aspect::Location(entity.to_u128());
-    answer(raw, Subject::Entity(entity), &aspect, |seen| match seen {
+pub(crate) fn entity_location(ctx: &CallCtx<'_, '_>, entity: Uuid) -> Option<Result<Location>> {
+    let aspect = || Aspect::Location(entity.to_u128());
+    answer(ctx, Subject::Entity(entity), aspect, |seen| match seen {
         Seen::Location(l) => Ok(*l),
         _ => Err(Error::not_found("the entity was removed")),
     })
 }
 
 /// `entities.velocity`: a queued velocity first.
-pub(crate) fn entity_velocity(raw: abi::Ctx, entity: Uuid) -> Option<Result<Vec3>> {
-    let aspect = Aspect::Velocity(entity.to_u128());
-    answer(raw, Subject::Entity(entity), &aspect, |seen| match seen {
+pub(crate) fn entity_velocity(ctx: &CallCtx<'_, '_>, entity: Uuid) -> Option<Result<Vec3>> {
+    let aspect = || Aspect::Velocity(entity.to_u128());
+    answer(ctx, Subject::Entity(entity), aspect, |seen| match seen {
         Seen::Vec3(v) => Ok(*v),
         _ => Err(Error::unsupported()),
     })
@@ -329,26 +338,27 @@ pub(crate) fn data(
     aspect: &Aspect,
     out: &mut dyn FnMut(&abi::DataValue),
 ) -> Option<Result<()>> {
-    answer(raw, subject, aspect, |seen| match seen {
+    let answer = |seen: &Seen| match seen {
         Seen::Data(Some(v)) => {
             out(&abi::DataValue::lend(v));
             Ok(())
         }
         Seen::Data(None) => Ok(()),
         _ => Err(Error::unsupported()),
-    })
+    };
+    with_overlay_of(raw, subject, |behind| behind.seen(aspect, answer))
 }
 
 /// `blocks.get`: a queued block write first.
 pub(crate) fn block(
-    raw: abi::Ctx,
+    ctx: &CallCtx<'_, '_>,
     world: WorldHandle,
     pos: BlockPos,
 ) -> Option<Result<abi::BlockState>> {
     answer(
-        raw,
+        ctx,
         Subject::Block(world, pos),
-        &Aspect::block(pos),
+        || Aspect::block(pos),
         |seen| match seen {
             Seen::Block(state) => Ok(*state),
             _ => Err(Error::unsupported()),
@@ -357,9 +367,13 @@ pub(crate) fn block(
 }
 
 /// `inventories.slot`: a queued slot write first.
-pub(crate) fn slot(raw: abi::Ctx, holder: Uuid, name: &str) -> Option<Result<abi::ItemStack>> {
-    let aspect = Aspect::Slot(holder.to_u128(), name.to_owned());
-    answer(raw, Subject::Entity(holder), &aspect, |seen| match seen {
+pub(crate) fn slot(
+    ctx: &CallCtx<'_, '_>,
+    holder: Uuid,
+    name: &str,
+) -> Option<Result<abi::ItemStack>> {
+    let aspect = || Aspect::Slot(holder.to_u128(), name.to_owned());
+    answer(ctx, Subject::Entity(holder), aspect, |seen| match seen {
         Seen::Stack(s) => s.copy_for_reader(),
         _ => Err(Error::unsupported()),
     })
@@ -374,7 +388,7 @@ pub(crate) fn patch_slots(
     out: &mut [abi::ItemStack],
 ) -> Result<()> {
     let key = HolderKey::from(holder);
-    with_overlay(raw, Subject::from(holder), |behind| {
+    with_overlay_of(raw, Subject::from(holder), |behind| {
         for (i, slot) in (first..).zip(out.iter_mut()) {
             let aspect = Aspect::HolderSlot(key.clone(), i);
             let patched = behind.seen(&aspect, |seen| match seen {
@@ -398,7 +412,7 @@ pub(crate) fn patch_contents(
     out: &mut [abi::inventories::SlotContent],
 ) -> Result<()> {
     let key = HolderKey::from(holder);
-    with_overlay(raw, Subject::from(holder), |behind| {
+    with_overlay_of(raw, Subject::from(holder), |behind| {
         for (i, slot) in (first..).zip(out.iter_mut()) {
             let aspect = Aspect::HolderSlot(key.clone(), i);
             let patched = behind.seen(&aspect, |seen| match seen {

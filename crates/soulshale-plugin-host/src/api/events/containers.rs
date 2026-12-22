@@ -24,7 +24,7 @@
 //!   the hopper minecart (0 for a hopper), `other` the item entity, `item` its stack.
 //! - `HOPPER_SEARCH`: `pos` the hopper, `to.pos` the block searched (out), `flags` the
 //!   `hopper_search` bits (out).
-//! - `MENU_LOCK`: `entity` the player, `pos` the block, `flags` the `menu_lock` bits (out).
+//! - `MENU_LOCK`: `entity` the player, `pos` the block, `flags` 1 allowed, 2 notify (out).
 //! - `CRAFTER_CRAFT`: `pos`, `key` the recipe, `item` the result (`item_out`).
 //! - `INVENTORY_CREATIVE`: `entity` the player, `value` the slot, `item` the stack
 //!   (`item_out`).

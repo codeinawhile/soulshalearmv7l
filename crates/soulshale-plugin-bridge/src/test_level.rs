@@ -7,10 +7,11 @@ use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::ProtoChunk;
 use soulshale_chunk::light::ChunkLight;
 use soulshale_chunk::slots::{
-    FlatGenerator, LightEngine, Neighbours, NullCodec, NullStore, WorldInfo,
+    ChunkStore, FlatGenerator, LightEngine, Neighbours, NullStore, WorldInfo,
 };
 use soulshale_data::block::BlockState;
 use soulshale_game::level::{Level, LevelSettings};
+use soulshale_storage::{AnvilCodec, Compression};
 use soulshale_world::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor, InlineExecutor};
 use soulshale_world::entity::NetworkIds;
 
@@ -48,6 +49,11 @@ pub fn flat_level() -> Level {
 /// The chunks of a classic superflat world without light or storage, none loaded, whose
 /// jobs run on `executor`.
 pub fn flat_chunks(executor: Arc<dyn Executor>) -> Chunks {
+    flat_chunks_in(executor, Arc::new(NullStore))
+}
+
+/// [`flat_chunks`] with Anvil records in `store`.
+pub fn flat_chunks_in(executor: Arc<dyn Executor>, store: Arc<dyn ChunkStore>) -> Chunks {
     soulshale_chunk::facts::install_vanilla(&[], &[], 1);
     let info = WorldInfo {
         dimension: names::dimension::OVERWORLD.to_owned(),
@@ -61,8 +67,8 @@ pub fn flat_chunks(executor: Arc<dyn Executor>) -> Chunks {
         air: BlockState::AIR.0,
     };
     let slots = ChunkSlots {
-        store: Arc::new(NullStore),
-        codec: Arc::new(NullCodec),
+        store,
+        codec: Arc::new(AnvilCodec::new(&info, Compression::None)),
         generator: Arc::new(FlatGenerator::classic(&info)),
         light: Arc::new(NoLight),
         executor,
