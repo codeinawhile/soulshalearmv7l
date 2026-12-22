@@ -273,6 +273,7 @@ pub const EVENT_RECORDS: &[EventRecord] = &[
     record(event::BLOCK_COMMAND, "BlockCommandEvent"),
     record(event::UNKNOWN_COMMAND, "UnknownCommandEvent"),
     record(event::PLAYER_PRE_LOGIN, "LoginEvent"),
+    record(event::PLAYER_CONFIGURE, "PlayerConfigureEvent"),
     record(event::VOICE_CONNECTED, "VoiceEvent"),
     record(event::VOICE_DISCONNECTED, "VoiceEvent"),
     record(event::VOICE_SPEAK, "VoiceEvent"),

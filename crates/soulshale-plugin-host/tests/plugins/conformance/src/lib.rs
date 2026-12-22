@@ -737,6 +737,10 @@ extern "C" fn enable(ctx: Ctx) -> Status {
     #[cfg(target_family = "wasm")]
     let late = subscribe_late();
     record("late events.subscribe", late);
+    record(
+        "packs events.subscribe",
+        subscribe(soulshale_abi::events::event::PLAYER_CONFIGURE, offer_packs),
+    );
     refuse_registrations(ctx);
     status::OK
 }
@@ -1009,7 +1013,12 @@ fn record(name: &str, status: Status) {
 
 /// Subscribes [`late_chat`] to chat messages.
 fn subscribe_late() -> Status {
-    use soulshale_abi::events::{Events, SubscribeSpec, event};
+    subscribe(soulshale_abi::events::event::PLAYER_CHAT, late_chat)
+}
+
+/// Subscribes `run` to a kind while the plugin is enabled (events 1.14).
+fn subscribe(kind: u32, run: soulshale_abi::events::EventFn) -> Status {
+    use soulshale_abi::events::{Events, SubscribeSpec};
     let Some(&(_, plugin)) = ROOT.get() else {
         return status::ERROR;
     };
@@ -1018,10 +1027,10 @@ fn subscribe_late() -> Status {
     };
     let spec = SubscribeSpec {
         size: soulshale_abi::size_of::<SubscribeSpec>(),
-        kind: event::PLAYER_CHAT,
+        kind,
         priority: priority::NORMAL,
         flags: 0,
-        run: late_chat,
+        run,
         drop: None,
         user: std::ptr::null_mut(),
     };
@@ -1032,6 +1041,37 @@ fn subscribe_late() -> Status {
 
 extern "C" fn late_chat(_: *mut c_void, _: Ctx, _: *mut EventHeader) -> Status {
     record("late events.handler", status::OK);
+    status::OK
+}
+
+/// Offers a resource pack (events 1.44) to a client in configuration, and one without a URL,
+/// which the host refuses.
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "the host passes the whole record, aligned as its type"
+)]
+extern "C" fn offer_packs(_: *mut c_void, _: Ctx, event: *mut EventHeader) -> Status {
+    use soulshale_abi::events::PlayerConfigureEvent;
+    // SAFETY: the host passes the record of the kind; it and `packs_out` live for the call.
+    let Some((event, out)) = (unsafe {
+        let event: *mut PlayerConfigureEvent = event.cast();
+        event
+            .as_ref()
+            .and_then(|e| Some((e, e.packs_out.as_ref()?)))
+    }) else {
+        return status::INVALID_ARGUMENT;
+    };
+    let add = |url: &'static str| {
+        let hash = Str::new("0123456789ABCDEF0123456789abcdef01234567");
+        let prompt = Text {
+            text: Str::new("Please"),
+            format: text_format::PLAIN,
+        };
+        // SAFETY: the host's function with its own state; the texts live for the call.
+        unsafe { (out.add)(out.state, event.player, Str::new(url), hash, prompt, 1) }
+    };
+    record("packs add", add("https://example.com/pack.zip"));
+    record("packs refused", add(""));
     status::OK
 }
 

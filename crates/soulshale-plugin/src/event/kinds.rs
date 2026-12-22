@@ -324,6 +324,21 @@ impl EventKind for PlayerCustomClick {
     type Event<'a> = CustomClickEvent<'a>;
 }
 
+///  Since 1.44. A client is in its configuration: logged in, not in the world yet
+///  (`PlayerConfigureEvent`, Paper's
+///  `AsyncPlayerConnectionConfigureEvent`). Handlers offer resource packs it loads
+///  before it sees the world. Runs on a thread of its own, not on an owner: handlers
+///  may wait (a database, a lookup) up to 10 seconds in all, after which the player
+///  joins without their packs; they touch no world, and the player is not online.
+///  Not for Bedrock players, who cannot load Java packs.
+#[derive(Debug)]
+pub enum PlayerConfigure {}
+
+impl EventKind for PlayerConfigure {
+    const KIND: u32 = abi::events::event::PLAYER_CONFIGURE;
+    type Event<'a> = PlayerConfigureEvent<'a>;
+}
+
 ///  Since 1.7. A criterion of an advancement was revoked from a player
 ///  (`AdvancementCriterionEvent`).
 #[derive(Debug)]
