@@ -32,7 +32,7 @@ pub use yaml::*;
 
 use crate::{
     EnvOverrides, ExtraWorld, Profile, RuleSet, RuleValue, ServerProperties, ServerRules,
-    StorageLayout, WorldRules,
+    StorageLayout, WorldFormat, WorldRules,
 };
 
 /// `bukkit.yml`.
@@ -128,6 +128,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     if let Some(yml) = &paper_global {
         m.apply_all(&Scope::Global, PAPER_GLOBAL, "", yml, PAPER_GLOBAL_MAP);
         m.velocity(yml);
+        m.merged_bungeecord(yml, read(BUNGEEGUARD).as_ref());
     }
     if let Some(yml) = &spigot {
         m.bungeecord(yml, read(BUNGEEGUARD).as_ref());
@@ -140,6 +141,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
             yml,
             PAPER_WORLD_MAP,
         );
+        m.merged_world(&Scope::Global, PAPER_WORLD_DEFAULTS, yml);
         m.anti_xray(&Scope::Global, PAPER_WORLD_DEFAULTS, yml, None);
     }
 
@@ -152,7 +154,13 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     .into_iter()
     .map(|(d, n)| (d.to_owned(), n))
     .collect();
-    let extra = find_worlds(dir, level, bukkit.as_ref(), &mut m.log);
+    let extra = find_worlds(
+        dir,
+        level,
+        bukkit.as_ref(),
+        paper_global.as_ref(),
+        &mut m.log,
+    );
     worlds.extend(extra.iter().map(|w| {
         (
             soulshale_data::ident::qualify(&w.world.name.to_ascii_lowercase()).into_owned(),
@@ -177,22 +185,19 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
             && let Some(yml) = read(file)
         {
             m.apply_all(&scope, file, "", &yml, PAPER_WORLD_MAP);
+            m.merged_world(&scope, file, &yml);
             m.anti_xray(&scope, file, &yml, paper_defaults.as_ref());
             m.unused(file, &yml);
         }
-        let generator = bukkit
-            .as_ref()
-            .and_then(|b| b.at(&["worlds", name.as_str(), "generator"]))
-            .and_then(Yaml::text);
-        if let Some(generator) = generator
-            && !generator.is_empty()
+        if let Some((file, path, generator)) =
+            merged::world_generator(bukkit.as_ref(), paper_global.as_ref(), name)
         {
-            m.mark(BUKKIT_YML, &format!("worlds.{name}.generator"));
+            m.mark(file, &path);
             if dimension.starts_with("minecraft:")
                 && worlds[..3].iter().any(|(d, _)| d == dimension)
             {
                 let value = toml::Value::String(format!("bukkit:{generator}"));
-                let source = format!("{BUKKIT_YML} worlds.{name}.generator: {generator}");
+                let source = format!("{file} {path}: {generator}");
                 m.set(&scope, &["generation.generator"], &value, &source);
             }
         }
@@ -210,6 +215,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
 
     // The Nether and the End stay where they are, whatever the profile's layout (#712).
     let layout = keep_layout(&mut m, dir, level);
+    keep_anvil(&mut m, dir, level);
 
     let kind = if paper { "Paper" } else { "Spigot" };
     let mut text = crate::soulshale_toml(profile, &m.global_overrides(), &intro(kind));
@@ -251,6 +257,16 @@ fn keep_layout(m: &mut Migrator, dir: &Path, level: &str) -> bool {
         m.set(&Scope::Global, &["storage.layout"], &value, &source);
     }
     found_layout == Some(StorageLayout::Spigot)
+}
+
+/// Keeps new worlds in the format of the folder's other worlds: Paper and Spigot find no chunks in
+/// one of the own format and generate it anew, so the folder could not go back to them.
+fn keep_anvil(m: &mut Migrator, dir: &Path, level: &str) {
+    if !dir.join(level).join("soulshale/format").is_file() {
+        let value = WorldFormat::Anvil.to_toml();
+        let source = "the server's worlds: new ones stay readable for Paper and Spigot";
+        m.set(&Scope::Global, &["storage.world-format"], &value, source);
+    }
 }
 
 /// The log of a migration that produced a valid `soulshale.toml`.
@@ -382,6 +398,7 @@ fn find_worlds(
     dir: &Path,
     level: &str,
     bukkit: Option<&Yaml>,
+    paper: Option<&Yaml>,
     log: &mut Vec<String>,
 ) -> Vec<FoundWorld> {
     let default_names = [
@@ -397,11 +414,7 @@ fn find_worlds(
         .map(|t| Yaml::parse(&t));
     let mut found: Vec<FoundWorld> = Vec::new();
     let bukkit_generator = |name: &str| {
-        bukkit
-            .and_then(|b| b.at(&["worlds", name, "generator"]))
-            .and_then(Yaml::text)
-            .filter(|g| !g.is_empty())
-            .map(|g| format!("bukkit:{g}"))
+        merged::world_generator(bukkit, paper, name).map(|(_, _, g)| format!("bukkit:{g}"))
     };
     if let Some(mv) = &multiverse {
         for (name, entry) in multiverse_worlds(mv) {
@@ -1207,22 +1220,35 @@ impl Migrator {
     ) {
         self.used.entry(file.to_owned()).or_default();
         for mapping in table {
-            let Some(value) = yml.at(&mapping.path.split('.').collect::<Vec<_>>()) else {
-                continue;
-            };
-            let full = format!("{prefix}{}", mapping.path);
-            self.mark(file, &full);
-            let raw = value.describe();
-            match convert(value, mapping.conv) {
-                Ok(None) => {}
-                Ok(Some(converted)) => {
-                    let source = format!("{file} {full}: {raw}");
-                    self.set(scope, mapping.keys, &converted, &source);
-                }
-                Err(e) => self
-                    .problems
-                    .push(format!("{file}: {full} = {raw} is not migrated: {e}")),
+            self.apply(scope, file, prefix, yml, mapping.path, mapping);
+        }
+    }
+
+    /// Applies `mapping` to the value `yml` holds at `path`, if any.
+    fn apply(
+        &mut self,
+        scope: &Scope,
+        file: &str,
+        prefix: &str,
+        yml: &Yaml,
+        path: &str,
+        mapping: &Mapping,
+    ) {
+        let Some(value) = yml.at(&path.split('.').collect::<Vec<_>>()) else {
+            return;
+        };
+        let full = format!("{prefix}{path}");
+        self.mark(file, &full);
+        let raw = value.describe();
+        match convert(value, mapping.conv) {
+            Ok(None) => {}
+            Ok(Some(converted)) => {
+                let source = format!("{file} {full}: {raw}");
+                self.set(scope, mapping.keys, &converted, &source);
             }
+            Err(e) => self
+                .problems
+                .push(format!("{file}: {full} = {raw} is not migrated: {e}")),
         }
     }
 
@@ -1448,6 +1474,7 @@ impl Migrator {
     }
 }
 
+mod merged;
 mod proxy;
 #[cfg(test)]
 mod tests;
