@@ -360,7 +360,7 @@ pub fn skeleton_shoot(t: &mut Tick<'_, '_>, target: EntityId, power: f32) {
     // `igniteForSeconds(100)` of the wither skeleton's arrow.
     data.fire = if fire { 2000 } else { 0 };
     data.pierce_level = u8::try_from(pierce.clamp(0, 127)).unwrap_or(0);
-    *data.weapon = weapon.clone();
+    (*data.weapon).clone_from(&weapon);
     let mut new = NewEntity::new(kind, t.level.network_ids().next(), uuid, start);
     new.velocity = velocity;
     new.rot = rot;

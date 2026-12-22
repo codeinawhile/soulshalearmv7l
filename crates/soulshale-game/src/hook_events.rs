@@ -242,13 +242,19 @@ pub fn shoot_bow_of(
     let (Some((uuid, kind)), Some((shot, shot_kind))) = (of(shooter), of(projectile)) else {
         return Shot::Flies(projectile);
     };
-    let off = if let Some(p) = ents.player(shooter) {
-        p.inventory.offhand.item == weapon.item && p.inventory.selected_item().item != weapon.item
+    // The weapon as its holder has it now: a volley's earlier shots wore it.
+    let hands = if let Some(p) = ents.player(shooter) {
+        Some((p.inventory.selected_item(), &p.inventory.offhand))
     } else {
-        ents.mob(shooter).is_some_and(|m| {
-            m.equipment.get(EquipmentSlot::OffHand).item == weapon.item
-                && m.equipment.get(EquipmentSlot::MainHand).item != weapon.item
+        ents.mob(shooter).map(|m| {
+            let of = |slot| m.equipment.get(slot);
+            (of(EquipmentSlot::MainHand), of(EquipmentSlot::OffHand))
         })
+    };
+    let (weapon, off) = match hands {
+        Some((main, _)) if main.item == weapon.item => (main, false),
+        Some((_, off)) if off.item == weapon.item => (off, true),
+        _ => (weapon, false),
     };
     let mut ev = Event {
         entity: uuid,
