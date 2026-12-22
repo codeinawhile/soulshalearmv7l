@@ -46,6 +46,15 @@ version shows its section.
   pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
 - Items a player on an older Minecraft version moves in the creative inventory keep these
   looks, and containers they move this way keep the right items inside.
+- Bedrock: sprinting makes players faster and keeps the wider view, also with Speed,
+  after a sprint hit and while swimming.
+- A Speed or Slowness effect that starts or ends while a player sprints no longer takes away
+  the sprint speed (Java and Bedrock).
+- Bedrock: blocks show cracks while they are mined, by the player or by others, at the speed
+  they really break.
+- Bedrock: beds that are already in the world have their real colour. Food put on a campfire and
+  other changes to banners, heads, decorated pots, beacons and spawners show at once, also when
+  the block was there before the player came.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear

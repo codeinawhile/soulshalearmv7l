@@ -574,6 +574,8 @@ impl Session {
                 *ent = next.clone();
             } else if own {
                 w.me = next.clone();
+                let sprint = entity::shared::SPRINTING;
+                w.sprint_stopped |= e.flags & sprint != 0 && next.flags & sprint == 0;
             }
         }
         self.update_properties(d.entity_id);

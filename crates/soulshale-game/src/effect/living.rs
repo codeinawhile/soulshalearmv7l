@@ -629,19 +629,10 @@ pub fn sync_player_attributes(entity: &mut EntityMut<'_>, player: &mut PlayerDat
             }
         }
     }
-    // The equipment's modifiers go along: the client replaces an attribute's modifiers. The
-    // tracking sends them with the player's other dirty attributes.
-    let network_id = entity.as_ref().network_id().0;
-    let update = if s.equipment_modifiers.is_empty() {
-        attributes_update(network_id, &dirty, &s.effects, ids::PLAYER, None)
-    } else {
-        let mut fx = s.effects.clone();
-        for m in s.equipment_modifiers.iter() {
-            fx.modifiers.set(m.attribute, &m.id, m.amount, m.operation);
-        }
-        attributes_update(network_id, &dirty, &fx, ids::PLAYER, None)
-    };
-    s.attribute_updates.extend(update);
+    // Every modifier goes along (equipment, sprinting, creative ranges): the client replaces an
+    // attribute's modifiers. The tracking sends them with the player's other dirty attributes.
+    let update = player_attributes(entity.as_ref().network_id().0, player, &dirty);
+    player.survival.attribute_updates.extend(update);
 }
 
 /// `update_attributes` of the syncable attributes in `dirty` to everyone tracking the entity
