@@ -452,6 +452,14 @@ pub(crate) trait Spawn {
         extra: Vec<ExtraMob>,
         reason: SpawnReason,
     ) -> EntityId;
+    fn add_extra_mobs(
+        level: &mut Level,
+        id: EntityId,
+        pos: Vec3,
+        y_rot: f32,
+        extra: Vec<ExtraMob>,
+        reason: SpawnReason,
+    );
     #[allow(
         clippy::too_many_arguments,
         reason = "mirror the split borrows of world state in the gameplay function"

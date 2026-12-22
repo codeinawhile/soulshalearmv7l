@@ -48,6 +48,15 @@ pub trait LiveLevel {
     fn take_changes(&mut self, out: &mut Vec<(BlockPos, BlockState)>);
 }
 
+/// An entity added to a region whose writes are recorded ([`WorldGenRegion::take_entities`]).
+#[derive(Clone, Debug)]
+pub struct NewEntity {
+    /// Its saved data, without `UUID`.
+    pub nbt: Compound,
+    /// Whether a mob gets its `finalizeSpawn`.
+    pub finalize: bool,
+}
+
 /// The chunks beyond the region a features step may still read: Vanilla's step requires the
 /// chunks up to [`FAR_RADIUS`] away at `structure_starts` and reads their blocks as they are,
 /// e.g. a structure piece whose processors look at the whole piece (#607).
@@ -81,6 +90,8 @@ pub struct WorldGenRegion<'a> {
     structure_starts: ReferencedStarts,
     /// Every successful `setBlock` in call order (position, state, flags), when recorded.
     journal: Option<Vec<(BlockPos, BlockState, i32)>>,
+    /// The entities added while the writes are recorded, in call order.
+    entity_journal: Vec<NewEntity>,
     /// Live mode: the world the writes go to; the chunks mirror its blocks.
     live: Option<Box<dyn LiveLevel + 'a>>,
     /// Scratch list of the live world's changes.
@@ -130,6 +141,7 @@ impl<'a> WorldGenRegion<'a> {
             has_sky_light: true,
             structure_starts: ReferencedStarts::empty(),
             journal: None,
+            entity_journal: Vec::new(),
             live: None,
             live_changes: Vec::new(),
             far: None,
@@ -188,6 +200,11 @@ impl<'a> WorldGenRegion<'a> {
     /// The recorded writes in call order: position, state and update flags.
     pub fn take_writes(&mut self) -> Vec<(BlockPos, BlockState, i32)> {
         self.journal.take().unwrap_or_default()
+    }
+
+    /// The entities added while the writes were recorded, in call order.
+    pub fn take_entities(&mut self) -> Vec<NewEntity> {
+        std::mem::take(&mut self.entity_journal)
     }
 
     /// Live mode: features write into `live` (no write zone, no placeholders, no
@@ -593,8 +610,23 @@ impl<'a> WorldGenRegion<'a> {
     /// `addFreshEntity(entity)`: stores the entity (its saved NBT with `id` and `Pos`, see
     /// [`entity_tag`]) in the chunk holding its block position.
     pub fn add_fresh_entity(&mut self, entity: Compound) -> bool {
+        self.add_entity(entity, false)
+    }
+
+    /// [`Self::add_fresh_entity`] of a template's entity. `finalize`: Vanilla runs
+    /// `finalizeSpawn` on it if it is a mob; only recorded entities ([`Self::record_writes`])
+    /// carry that on, chunk generation does not run it.
+    pub fn add_entity(&mut self, entity: Compound, finalize: bool) -> bool {
         if let Some(writes) = &mut self.structure_writes {
             writes.entities.push(entity);
+            return true;
+        }
+        if self.journal.is_some() {
+            // Into the live world, wherever it is (a template's entity may be beyond its blocks).
+            self.entity_journal.push(NewEntity {
+                nbt: entity,
+                finalize,
+            });
             return true;
         }
         let [x, _, z] = entity_pos(&entity);
