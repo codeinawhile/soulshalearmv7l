@@ -160,8 +160,8 @@ struct Entity {
     baby: bool,
     /// A saddle in the `saddle` equipment slot.
     saddled: bool,
-    /// Sheep wool (colour and the sheared bit).
-    wool: u8,
+    /// What the look of a mob comes from.
+    look: crate::looks::JavaData,
     /// Rides another entity.
     riding: bool,
     /// A tamed mount whose inventory was opened, and whether it carries a chest.
@@ -435,6 +435,12 @@ pub(crate) struct Session {
     combat: combat::Combat,
     /// When the flags entity events set change next: the Java entity and its new flags.
     event_flags: Vec<(Instant, i32, i64)>,
+    /// A mob whose `add_entity` waits for the entity data that follows it, and whether a tick
+    /// went by.
+    spawning: Option<(
+        Box<soulshale_protocol::packets::play::clientbound::AddEntity>,
+        bool,
+    )>,
     /// When the gesture of an entity ends.
     gestures: Vec<(Instant, i32)>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
@@ -562,6 +568,7 @@ impl Session {
             swing_pending: false,
             combat: combat::Combat::new(attack_indicator),
             event_flags: Vec::new(),
+            spawning: None,
             gestures: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
@@ -788,6 +795,7 @@ impl Session {
         self.resync_inventory(now);
         self.flush_book(now);
         self.expire_event_flags(now);
+        self.expire_spawn();
         self.expire_gestures(now);
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
