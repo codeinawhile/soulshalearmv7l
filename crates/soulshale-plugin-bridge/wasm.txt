@@ -3,9 +3,9 @@
 # (`<sha256>  wasm-<version>-<target>.tar.gz`). Without them (no release pinned yet) or for a
 # target without a line, the log says how to build and install the layer by hand.
 # Written by scripts/release/pin-layer.sh wasm <version> (checks the release's attestation).
-version 0.1.0
-f5a0629f2f11c8ec88ff810359679bc485dfa433b457baf02eca9c3e157f1c93  wasm-0.1.0-aarch64-apple-darwin.tar.gz
-868b3914144fab3d566fdf283a45995962def2e871bd2bd1b5b3d18cd41b462e  wasm-0.1.0-aarch64-unknown-linux-gnu.tar.gz
-25f8e64057ab5205219ce9ff0257a15fcc14f3172d745c0984e114818e86743c  wasm-0.1.0-x86_64-apple-darwin.tar.gz
-def82475373d141dd9709ae21a323b94fb8fe9297688096677cc454bdce25466  wasm-0.1.0-x86_64-pc-windows-msvc.tar.gz
-d8fb2901b8304ec660c3bb407a6aadba37bb334c14e58d1ab55998b69e7d7ca8  wasm-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+version 0.1.1
+b03697443f0c4225a072213688b9fcd9fe211ae4c53a52b35281ba2a51828974  wasm-0.1.1-aarch64-apple-darwin.tar.gz
+f706ecf0a9382a22516b881d5e5d1cddd72b043e2d1bf32b3090a32a1db7c87e  wasm-0.1.1-aarch64-unknown-linux-gnu.tar.gz
+2677e35dc3a557f5da21c2e5f96366fe58a27a4f0524c832c119b39392b9b160  wasm-0.1.1-x86_64-apple-darwin.tar.gz
+95663a1a38e6db258c9d0b5ea579e01b483471fe47e0c93d6dc12a809251e013  wasm-0.1.1-x86_64-pc-windows-msvc.tar.gz
+c8b390e445008f0c5938bf14743f42756d8bf63542e643c4b36c11febcb5a138  wasm-0.1.1-x86_64-unknown-linux-gnu.tar.gz
