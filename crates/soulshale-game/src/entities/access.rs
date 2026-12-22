@@ -48,6 +48,16 @@ impl Riding {
     }
 }
 
+/// A player's data out of its level ([`Entities::take_player`]).
+#[derive(Debug)]
+pub struct TakenPlayer {
+    /// The data.
+    pub data: PlayerData,
+    id: EntityId,
+    row: u32,
+    moved: Option<EntityId>,
+}
+
 impl Entities {
     /// The kind data and side state of all entities.
     #[inline]
@@ -109,6 +119,41 @@ impl Entities {
     /// Puts the player store taken by [`Entities::lend_players`] back.
     pub fn restore_players(&mut self, players: Dense<PlayerData>) {
         self.kinds.players = players;
+    }
+
+    /// Takes the data of the player `id` out, to act with it while the other players stay in
+    /// the level; give it back with [`Entities::return_player`]. Players taken one inside the
+    /// other go back in the opposite order. `None` when its data is not here.
+    pub fn take_player(&mut self, id: EntityId) -> Option<TakenPlayer> {
+        let row = self.player_row(id)?;
+        let (data, moved) = self.kinds.players.swap_remove(row)?;
+        let last = u32::try_from(self.kinds.players.len()).unwrap_or(u32::MAX);
+        if let Some(other) = moved {
+            self.store.set_kind_row(other, row);
+            self.store.set_kind_row(id, last);
+        }
+        Some(TakenPlayer {
+            data,
+            id,
+            row,
+            moved,
+        })
+    }
+
+    /// Puts the data taken by [`Entities::take_player`] back, in the row order of before.
+    pub fn return_player(&mut self, taken: TakenPlayer) {
+        let TakenPlayer {
+            data,
+            id,
+            row,
+            moved,
+        } = taken;
+        self.kinds.players.restore_row(row, id, data);
+        if let Some(other) = moved {
+            let last = u32::try_from(self.kinds.players.len()).unwrap_or(u32::MAX);
+            self.store.set_kind_row(other, last.saturating_sub(1));
+            self.store.set_kind_row(id, row);
+        }
     }
 
     /// The leash knot data of an entity.

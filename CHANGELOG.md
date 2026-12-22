@@ -40,6 +40,9 @@ version shows its section.
 
 ### Fixes
 
+- Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
+  mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
+  with "not loaded or not found", for the mining player and for everyone else.
 - Players on older Minecraft versions see how custom items look: item models and tooltip
   styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
   textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated

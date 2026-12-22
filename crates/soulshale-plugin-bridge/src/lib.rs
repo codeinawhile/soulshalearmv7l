@@ -430,6 +430,11 @@ pub trait ReadWorld {
     fn lent_attributes(&self, _player: u128) -> Option<soulshale_game::hooks::LentAttributes<'_>> {
         None
     }
+    /// The inventory of `player` when the hook site lends it (the acting player's, out of the
+    /// level with it).
+    fn lent_inventory(&self, _player: u128) -> Option<&soulshale_game::inventory::PlayerInventory> {
+        None
+    }
     /// The global state when this world reaches it (not during a hook of its level).
     fn global(&self) -> Option<&dyn PluginFrame> {
         None
@@ -466,12 +471,10 @@ impl LevelWrite for PluginWorld<'_> {
 
 impl LevelWrite for LevelView<'_> {
     fn break_as_player(&mut self, player: u128, pos: BlockPos) -> Result<bool, i32> {
-        let play = self
-            .play
+        self.play
             .as_deref_mut()
-            .filter(|p| p.world().player.is_some_and(|(id, _)| id == player))
-            .ok_or(soulshale_abi::status::WRONG_OWNER)?;
-        Ok(play.break_block(pos))
+            .and_then(|play| play.break_block(player, pos))
+            .ok_or(soulshale_abi::status::WRONG_OWNER)
     }
 
     fn level_mut(&mut self) -> Result<&mut Level, i32> {

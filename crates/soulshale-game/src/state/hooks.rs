@@ -82,6 +82,8 @@ pub struct LentAttributes<'a, C: WorldTypes = World> {
     pub game_mode: soulshale_config::GameMode,
     /// Currently selected hotbar slot.
     pub selected: usize,
+    /// Whether its packets left it on the ground; `None`: as its entity has it.
+    pub on_ground: Option<bool>,
     /// Connection fields lent by the packet handler.
     pub connection: LentConnection,
     /// The acting player's live statistics while handling its packets.
@@ -186,8 +188,9 @@ pub trait LentPlay<C: WorldTypes = World> {
     fn discover(&mut self, key: &str, unlock: bool) -> Option<bool>;
     /// Visit the recipes known by the acting player.
     fn known_recipes(&self, out: &mut dyn FnMut(&str));
-    /// Break another loaded block once, without starting a dig or advancing time.
-    fn break_block(&mut self, pos: BlockPos) -> bool;
+    /// Break a loaded block once as `player`, without starting a dig or advancing time: the
+    /// acting player, or another one whose data is in the level. `None` when it is not there.
+    fn break_block(&mut self, player: u128, pos: BlockPos) -> Option<bool>;
 }
 
 /// What the handlers of an event may change through a [`LentLevel`].
