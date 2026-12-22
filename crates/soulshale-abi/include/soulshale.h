@@ -4464,6 +4464,18 @@ struct SoulBlockDropEvent {
      * Since 1.34. The block entity before a player removed it, as SNBT, or empty.
      */
     SoulStr block_entity;
+    /**
+     * Since 1.48. The item entity of each entry of `drops`, made but not yet in the
+     * world: a handler reads and changes them (their stacks too) with the entity
+     * functions, and one it removes does not drop. Entity queries leave them out. What
+     * is left joins the world after the event.
+     */
+    SoulItems_Uuid entities;
+    /**
+     * Since 1.48. One byte per entry of `entities`, 1 at the start: a handler sets an
+     * entry to 0 so that item does not drop.
+     */
+    SoulItemsMut_u8 add;
 };
 
 /**
@@ -12881,7 +12893,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 47
+#define SOUL_EVENTS_MINOR 48
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -17522,6 +17534,10 @@ struct SoulTranslations {
  */
 #define SOUL_MENU_FLAG_PLUGIN 1u
 #define SOUL_MENU_FLAG_CLIENT 2u
+#define SOUL_MENU_FLAG_REPLACED 4u
+#define SOUL_MENU_FLAG_WORLD_LEFT 8u
+#define SOUL_MENU_FLAG_PLAYER_LEFT 16u
+#define SOUL_MENU_FLAG_UNUSABLE 32u
 
 /**
  * Recipe books, Vanilla's `RecipeBookType` ids.

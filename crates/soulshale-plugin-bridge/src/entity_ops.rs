@@ -203,7 +203,7 @@ pub(super) fn all_entities(
         if let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
             && store.by_uuid(e.uuid()) == Some(id)
-            && entities.unadded != Some(id)
+            && !entities.unadded.contains(&id)
         {
             found(entity_info(e));
         }
@@ -229,7 +229,7 @@ pub(super) fn entities_in_box(
     let area = soulshale_base::Aabb::new(min[0], min[1], min[2], max[0], max[1], max[2]);
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
-            && entities.unadded != Some(id)
+            && !entities.unadded.contains(&id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -271,7 +271,7 @@ pub(super) fn entities_near(
     let mut found = Vec::new();
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
-            && entities.unadded != Some(id)
+            && !entities.unadded.contains(&id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -353,17 +353,27 @@ pub(super) fn merge_entity_nbt(
     if entities.player(id).is_some() {
         return merge_player_data(entities, id, nbt);
     }
+    merge_nbt_into(entities, id, &seeds, w_data.as_deref(), nbt)
+}
+
+/// [`merge_entity_nbt`] of the entity `id`, not a player.
+pub(super) fn merge_nbt_into(
+    entities: &mut soulshale_game::entities::Entities,
+    id: soulshale_world::entity::EntityId,
+    seeds: &soulshale_game::seeds::Seeds,
+    data: Option<&soulshale_gamedata::GameData>,
+    nbt: &Compound,
+) -> Result<()> {
     if empties_item(entities, id, nbt) {
         return Ok(());
     }
-    let old = soulshale_command_exec::entity_nbt(w_data.as_deref(), entities, id)
-        .ok_or(status::NOT_FOUND)?;
+    let old = soulshale_command_exec::entity_nbt(data, entities, id).ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
     soulshale_command_exec::merge_compound(&mut merged, nbt);
     if merged == old {
         return Ok(());
     }
-    soulshale_command_exec::apply_entity_nbt(&seeds, w_data.as_deref(), entities, id, &merged)
+    soulshale_command_exec::apply_entity_nbt(seeds, data, entities, id, &merged)
         .map_err(|_| status::INVALID_ARGUMENT)
 }
 

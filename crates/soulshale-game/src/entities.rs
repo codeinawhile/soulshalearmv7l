@@ -176,13 +176,13 @@ impl Entities {
         if self.has_hooks() {
             self.record_spawn(id, reason);
             let mut data = self.take_spawn_data(id);
-            let outer = self.unadded.replace(id);
+            self.unadded.push(id);
             let world = crate::hooks::HookWorld {
                 level,
                 ..crate::hooks::HookWorld::entities(self)
             };
             let keep = self.spawn_event(world, id, reason, parent, placer, &mut data);
-            self.unadded = outer;
+            self.unadded.pop();
             if !self.finish_spawn_event(id, data, keep) {
                 return false;
             }
@@ -341,13 +341,13 @@ impl Entities {
             ..crate::hooks::Event::new(crate::hooks::EventKind::ProjectileLaunch)
         };
         let mut data = self.take_spawn_data(id);
-        let outer = self.unadded.replace(id);
+        self.unadded.push(id);
         let world = crate::hooks::HookWorld {
             level,
             ..crate::hooks::HookWorld::entities(self)
         };
         hooks.event_spawn(world, &mut ev, &mut data);
-        self.unadded = outer;
+        self.unadded.pop();
         self.finish_spawn_event(id, data, !ev.cancelled)
     }
 
@@ -388,9 +388,9 @@ impl Entities {
         let Some((kind, uuid)) = self.store.get(new).map(|e| (e.kind(), e.uuid())) else {
             return true;
         };
-        let outer = self.unadded.replace(new);
+        self.unadded.push(new);
         let go = self.transforming(id, kind, uuid, reason);
-        self.unadded = outer;
+        self.unadded.pop();
         go
     }
 
@@ -437,6 +437,21 @@ impl Entities {
         y_rot: f32,
         data: ItemData,
     ) -> EntityId {
+        let id = self.make_item(network_id, uuid, pos, velocity, y_rot, data);
+        crate::gameplay_actions::added_to_world(self, id);
+        id
+    }
+
+    /// [`Entities::spawn_item`] before the item is announced as added to the world.
+    pub(crate) fn make_item(
+        &mut self,
+        network_id: NetworkId,
+        uuid: u128,
+        pos: Vec3,
+        velocity: Vec3,
+        y_rot: f32,
+        data: ItemData,
+    ) -> EntityId {
         let mut new = NewEntity::new(ids::ITEM, network_id, uuid, pos);
         new.velocity = velocity;
         new.rot = Rotation {
@@ -444,9 +459,7 @@ impl Entities {
             x_rot: 0.0,
             y_head_rot: y_rot,
         };
-        let id = self.spawn_with(new, |kinds, id| kinds.items.push(id, data));
-        crate::gameplay_actions::added_to_world(self, id);
-        id
+        self.spawn_with(new, |kinds, id| kinds.items.push(id, data))
     }
 
     /// Adds a falling block entity.

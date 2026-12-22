@@ -25,7 +25,7 @@ use soulshale_game::portal::{self, EntryPortal, PearlArrival};
 
 use soulshale_protocol::packets::play::clientbound::relative;
 use soulshale_world::chunks::{FULL_LEVEL, TicketId};
-use soulshale_world::entity::{EntityId, NetworkId};
+use soulshale_world::entity::{Dimensions, EntityId, NetworkId, Pose};
 
 use super::{ServerWorld, WorldId};
 use crate::dimensions::Environment;
@@ -107,6 +107,9 @@ pub(crate) struct Traveller {
     y_rot: f32,
     x_rot: f32,
     sprinting: bool,
+    /// Its pose and size, which stay until its next tick (`ServerPlayer.teleport` keeps the
+    /// player); none after a respawn, whose player is new, and for a sleeper, who woke.
+    pose: Option<(Pose, Dimensions)>,
     route: Route,
     /// The plugins chose where it respawns ([`landing`]): what it does not keep of its
     /// inventory is gone already, what it holds now stays.

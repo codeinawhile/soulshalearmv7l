@@ -1020,7 +1020,7 @@ fn cancelled_transform_leaves_one_mob_with_its_item() {
                 .store
                 .by_uuid(event.other)
                 .expect("the new mob is made");
-            assert_eq!(ents.unadded, Some(new));
+            assert_eq!(ents.unadded, [new]);
             let item = ents
                 .mob(new)
                 .expect("drowned")
@@ -1053,7 +1053,7 @@ fn cancelled_transform_leaves_one_mob_with_its_item() {
         new
     };
     assert_eq!(convert(&mut level), None);
-    assert_eq!(level.entities.unadded, None);
+    assert_eq!(level.entities.unadded, []);
     assert_eq!(level.entities.store.ids().count(), 1, "no new mob, no item");
     let old = level.entities.mob(id).expect("the zombie stays");
     assert!(!old.removed);
