@@ -671,7 +671,8 @@ fn offer_flower_can_use(t: &mut Tick<'_, '_>, target: &mut Option<EntityId>) -> 
             continue;
         };
         let d = pos.distance_to_sqr(p);
-        if d > 36.0 || !living::has_line_of_sight(t, id) {
+        let visible = (6.0 * crate::mob::brain::sensing::visibility_percent(t, id)).max(2.0);
+        if d > visible * visible || !living::has_line_of_sight(t, id) {
             continue;
         }
         if best.is_none_or(|(b, _)| d < b) {

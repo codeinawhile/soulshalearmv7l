@@ -49,16 +49,11 @@ pub fn run_projectile_spawned(
         let Some(pos) = ents.store.get(projectile).map(|e| e.pos()) else {
             continue;
         };
-        let block = soulshale_base::BlockPos::containing(pos.x, pos.y, pos.z);
-        let mut this = crate::mob::attack::facts(env.data, ents, projectile);
-        if let Some(f) = this.as_mut() {
-            f.can_see_sky = crate::mob::can_see_sky(level, block);
-        }
         let effects = {
             let ecx = soulshale_gamedata::enchant::EnchantContext {
                 types: env.types,
                 tags: combat,
-                this,
+                this: crate::mob::attack::facts(env.data, ents, projectile),
                 attacker: None,
                 direct_attacker: None,
                 attacking_player: None,

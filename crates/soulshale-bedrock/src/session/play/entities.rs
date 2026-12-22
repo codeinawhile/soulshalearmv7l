@@ -95,6 +95,7 @@ impl Session {
             head_yaw: angle_deg(e.y_head_rot),
             kind: Kind::Actor,
             java_type: u16::try_from(e.entity_type).unwrap_or(u16::MAX),
+            data: e.data,
             ..Entity::default()
         };
         let kind = u16::try_from(e.entity_type)
@@ -339,7 +340,7 @@ impl Session {
     }
 
     /// The actor flags (both words) of `next` and its frozen overlay strength.
-    fn data_flags(
+    pub(super) fn data_flags(
         &self,
         entity_id: i32,
         next: &Entity,
@@ -347,7 +348,7 @@ impl Session {
         [own, player, tnt]: [bool; 3],
     ) -> (i64, i64, Option<f32>) {
         let mut fl = actor_flags(next, player, tnt);
-        let mut fl2 = 0i64;
+        let mut fl2 = next.event_flags;
         if next.pose == entity::POSE_SLEEPING {
             fl2 |= 1i64.wrapping_shl(meta::FLAG2_SLEEPING);
         }
@@ -452,6 +453,9 @@ impl Session {
         merge_pet(&mut next, &data);
         if let Some(b) = data.sleeping_pos {
             next.bed = b;
+        }
+        if let Some(h) = data.hooked {
+            next.hooked = h;
         }
         if let Some(target) = data.attached {
             self.rocket_attached(d.entity_id, target);

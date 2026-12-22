@@ -1,7 +1,7 @@
 //! The enchantments of a hurt player's equipment: their damage protection and immunity
 //! (`EnchantmentHelper`), moved out of the parent module to keep it within the file size limit.
 
-use soulshale_world::entity::{EntityFlags, EntityMut};
+use soulshale_world::entity::EntityMut;
 
 use super::Env;
 use crate::state::PlayerData;
@@ -94,25 +94,10 @@ fn with_damage_context<R>(
     if equipment.is_empty() {
         return None;
     }
-    let flags = entity.as_ref().flags();
-    let this = soulshale_gamedata::predicate::EntityFacts {
-        kind: Some(entity.as_ref().kind()),
-        on_fire: player.survival.fire_ticks > 0,
-        baby: false,
-        sneaking: flags.contains(EntityFlags::CROUCHING),
-        sprinting: flags.contains(EntityFlags::SPRINTING),
-        swimming: flags.contains(EntityFlags::SWIMMING),
-        on_ground: flags.contains(EntityFlags::ON_GROUND),
-        smelts_loot: false,
-        sheep_color: None,
-        sheared: false,
-        villager_variant: None,
-        ..Default::default()
-    };
     let cx = soulshale_gamedata::enchant::EnchantContext {
         types: env.types,
         tags: data,
-        this: Some(this),
+        this: Some(crate::state::player::facts::player_facts(entity, player)),
         attacker: None,
         direct_attacker: None,
         attacking_player: None,

@@ -531,7 +531,8 @@ impl Parser<'_> {
                 let p = crate::predicate::DamageSourcePredicate::parse(
                     o.get("predicate").unwrap_or(&Value::Null),
                 );
-                if p.unsupported {
+                // Loot tests it without the level.
+                if !p.is_supported() || p.needs_level() {
                     self.unsupported("damage_source_properties predicate part (false)".into());
                 }
                 Cond::DamageSource(Box::new(p))
@@ -567,7 +568,7 @@ impl Parser<'_> {
                         | EntityTarget::AttackingPlayer
                 );
                 let full = crate::advancements::predicate::EntityPredicate::parse(p).ok();
-                if (predicate.unsupported || !light)
+                if (predicate.unsupported || predicate.needs_level() || !light)
                     && let Some(full) = full
                 {
                     return Ok(Cond::EntityFull(target, Box::new(full)));

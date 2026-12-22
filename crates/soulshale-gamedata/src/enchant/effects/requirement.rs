@@ -68,17 +68,28 @@ impl Requirement {
                     .get("entity")
                     .and_then(Value::as_str)
                     .and_then(Target::parse);
-                match target {
-                    Some(t) => Requirement::Entity(
-                        t,
-                        EntityPredicate::parse(o.get("predicate").unwrap_or(&Value::Null)),
-                    ),
-                    None => Requirement::Unsupported,
+                let Some(target) = target else {
+                    let entity = o.get("entity").unwrap_or(&Value::Null);
+                    report(&format!("the entity {entity} of entity_properties"));
+                    return Requirement::Unsupported;
+                };
+                let v = o.get("predicate").unwrap_or(&Value::Null);
+                let p = EntityPredicate::parse(v);
+                if p.unsupported {
+                    let parts = EntityPredicate::unsupported_parts(v);
+                    return Self::unsupported(kind, v, &parts, report);
                 }
+                Requirement::Entity(target, p)
             }
-            "damage_source_properties" => Requirement::DamageSource(Box::new(
-                DamageSourcePredicate::parse(o.get("predicate").unwrap_or(&Value::Null)),
-            )),
+            "damage_source_properties" => {
+                let v = o.get("predicate").unwrap_or(&Value::Null);
+                let p = DamageSourcePredicate::parse(v);
+                if !p.is_supported() {
+                    let parts = DamageSourcePredicate::unsupported_parts(v);
+                    return Self::unsupported(kind, v, &parts, report);
+                }
+                Requirement::DamageSource(Box::new(p))
+            }
             "all_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AllOf),
             "any_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AnyOf),
             // The inversion of a term that is not understood does not hold either.
@@ -151,21 +162,21 @@ impl Requirement {
         match LocationPredicate::parse(p) {
             Ok(p) if p.is_supported() => Requirement::LocationCheck(Some(Box::new(p)), offset),
             _ => {
-                let fields = p.as_object().into_iter().flatten().filter(|(k, v)| {
-                    let field = std::iter::once(((*k).clone(), (*v).clone())).collect();
-                    !LocationPredicate::parse(&Value::Object(field)).is_ok_and(|p| p.is_supported())
-                });
-                let mut named = false;
-                for (k, v) in fields {
-                    named = true;
-                    report(&format!("`{k}` of location_check ({v})"));
-                }
-                if !named {
-                    report(&format!("the predicate of location_check ({p})"));
-                }
-                Requirement::Unsupported
+                let fields = LocationPredicate::unsupported_fields(p);
+                Self::unsupported("location_check", p, &fields, report)
             }
         }
+    }
+
+    /// Reports the unsupported `parts` of the predicate `v` of a condition, or the whole.
+    fn unsupported(kind: &str, v: &Value, parts: &[String], report: Report<'_>) -> Requirement {
+        for part in parts {
+            report(&format!("{part} of {kind}"));
+        }
+        if parts.is_empty() {
+            report(&format!("the predicate of {kind} ({v})"));
+        }
+        Requirement::Unsupported
     }
 
     fn parse_match_block(o: &serde_json::Map<String, Value>) -> Requirement {
@@ -233,12 +244,12 @@ impl Requirement {
                     Target::DirectAttacker => cx.direct_attacker.as_ref(),
                     Target::AttackingPlayer => cx.attacking_player.as_ref(),
                 };
-                p.test(game_data, e, cx.tags)
+                p.test(e, cx.tags, cx.location)
             }
             Requirement::DamageSource(p) => cx
                 .source
                 .as_ref()
-                .is_some_and(|s| p.test(game_data, s, cx.types, cx.tags)),
+                .is_some_and(|s| p.test(s, cx.types, cx.tags, cx.location)),
             Requirement::AllOf(l) => l.iter().all(|r| r.test(game_data, cx, level, random)),
             Requirement::AnyOf(l) => l.iter().any(|r| r.test(game_data, cx, level, random)),
             Requirement::Inverted(r) => !r.test(game_data, cx, level, random),

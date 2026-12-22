@@ -88,6 +88,8 @@ pub struct Data {
     pub baby: Option<bool>,
     /// Fuse of primed TNT (index 8, an int on TNT).
     pub fuse: Option<i32>,
+    /// `FishingHook.DATA_HOOKED_ENTITY` (index 8): the hooked entity's id + 1 (0: none).
+    pub hooked: Option<i32>,
     /// `LivingEntity.DATA_EFFECT_PARTICLES` (index 10) as one RGB colour (0: none).
     pub effect_color: Option<i32>,
     /// `Sheep.DATA_WOOL_ID` (index 18; 17 is `AgeableMob.AGE_LOCKED`): colour and the sheared bit.
@@ -323,6 +325,7 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
     use soulshale_protocol::codec::Decode;
     let is_item = kind == "minecraft:item";
     let is_tnt = kind == "minecraft:tnt";
+    let is_hook = kind == "minecraft:fishing_bobber";
     let is_sheep = kind == "minecraft:sheep";
     let is_frame = kind == "minecraft:item_frame" || kind == "minecraft:glow_item_frame";
     let is_text = kind == "minecraft:text_display";
@@ -358,6 +361,9 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 }
                 if index == 8 && is_tnt {
                     d.fuse = Some(v);
+                }
+                if index == 8 && is_hook {
+                    d.hooked = Some(v);
                 }
                 if index == 10 && is_frame {
                     d.frame_rotation = Some(v);

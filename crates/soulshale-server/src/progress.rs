@@ -177,6 +177,7 @@ fn player_view<'a>(
     let [feet, legs, chest, head] = &inv.armor;
     let mut v = EntityView::new(names::entity_type::PLAYER, e.pos());
     v.on_ground = flags.contains(EntityFlags::ON_GROUND);
+    v.supporting = survival.supporting.pos.filter(|_| v.on_ground);
     v.on_fire = flags.contains(EntityFlags::ON_FIRE);
     v.crouching = e.pose() == Pose::Crouching;
     v.sprinting = flags.contains(EntityFlags::SPRINTING);

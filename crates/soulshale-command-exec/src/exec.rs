@@ -406,12 +406,14 @@ fn apply_teleport(
             );
             if !flags.contains(EntityFlags::FALL_FLYING) {
                 v.y = 0.0;
-                entity.set_flags(EntityFlags::ON_GROUND, true);
             }
             entity.set_velocity(v);
         }
         if let Some(mob) = entities.mob_mut(id) {
             mob.nav.stop();
+        }
+        if !flags.contains(EntityFlags::FALL_FLYING) {
+            soulshale_game::mob::set_on_ground(level, id);
         }
         soulshale_game::riding::send_teleport_transition(
             level,
@@ -449,8 +451,10 @@ fn apply_teleport(
         if !body.fall_flying {
             let v = body.velocity;
             entity.set_velocity(Vec3::new(v.x, 0.0, v.z));
-            entity.set_flags(EntityFlags::ON_GROUND, true);
         }
+    }
+    if !body.fall_flying {
+        soulshale_game::mob::set_on_ground(level, id);
     }
     true
 }

@@ -3,7 +3,7 @@
 use super::{
     Bounds, DistancePredicate, EntityPart, EntityView, IdSet, ItemPredicate, LocationPredicate,
     MobEffectsPredicate, PlayerFacts, Res, SubPredicate, World, lenient_nbt, normalized_component,
-    object, string,
+    object, on_pos, string,
 };
 use crate::stats::{Stat, StatType};
 use serde_json::{Map, Value};
@@ -523,8 +523,7 @@ impl EntityPredicate {
                 if !e.on_ground {
                     return false;
                 }
-                let below =
-                    soulshale_base::block_pos_of(Vec3::new(e.pos.x, e.pos.y - 0.2, e.pos.z));
+                let below = on_pos(world, e.pos, e.supporting, 1.0e-5);
                 let center = Vec3::new(
                     f64::from(below.x) + 0.5,
                     f64::from(below.y) + 0.5,
@@ -614,9 +613,8 @@ impl EntityPredicate {
             }
             EntityPart::PeriodicTick(n) => e.tick_count.checked_rem(*n) == Some(0),
             EntityPart::MovementAffectedBy(l) => {
-                // `getBlockPosBelowThatAffectsMyMovement`: 0.500001 below the feet.
-                let below =
-                    soulshale_base::block_pos_of(Vec3::new(e.pos.x, e.pos.y - 0.500_001, e.pos.z));
+                // `getBlockPosBelowThatAffectsMyMovement`.
+                let below = on_pos(world, e.pos, e.supporting, 0.500_001);
                 l.matches(
                     data,
                     world,
