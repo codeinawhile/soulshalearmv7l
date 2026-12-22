@@ -1235,6 +1235,9 @@ mod travel;
 #[path = "extra_worlds_tests/player_ping.rs"]
 mod player_ping;
 
+#[path = "extra_worlds_tests/plugin_reads.rs"]
+mod plugin_reads;
+
 #[path = "extra_worlds_tests/join_placement.rs"]
 mod join_placement;
 

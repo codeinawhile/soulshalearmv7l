@@ -16,6 +16,11 @@ version shows its section.
   player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
   (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's
   answer with a time limit and disconnects players who decline a required pack.
+- Plugins read the server's Minecraft version and software (`server::version`), the message of the
+  day as it is now, also after another plugin changed it (`server::motd`), and a player's display
+  name and player list name (`Player::display_name`, `Player::list_name`), from any thread. The
+  Rust SDK also sets the display name (`Player::set_display_name`). Plugin ABI `soulshale.server`
+  1.11, `soulshale.players` 1.24.
 - Native and WebAssembly plugins can schedule tasks on any entity: a task on a mob, display or
   item runs in the world the entity is in, also after a portal, and ends when the entity is gone.
   Before, only players worked and every other entity was "not found".

@@ -72,6 +72,21 @@ decl! {
             /// The milliseconds per tick at the asked percentile.
             pub percentile: f64,
         }
+        /// Since 1.11. What `version` reports.
+        pub struct ServerVersion {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The Java protocol version of `game`, as `network.protocol_version`.
+            pub protocol: i32,
+            /// The name of the Minecraft version the server runs, e.g. `26.4.1` (Paper's
+            /// `getMinecraftVersion`); a client's own is in
+            /// [`ClientInfo`](super::players::ClientInfo).
+            pub game: Str,
+            /// The name of the server software, e.g. `Soulshale`.
+            pub software: Str,
+            /// The version of the server software alone, e.g. `0.1.0-beta.36`.
+            pub software_version: Str,
+        }
         /// An entry of an access list (`access_set`).
         pub struct AccessEntry {
             /// Size of this record in bytes.
@@ -93,7 +108,7 @@ output_by_pointer!(TickWindowStats);
 
 interface! {
     /// The server as a whole.
-    pub interface Server = "soulshale.server" (1, 10), export soulshale_server {
+    pub interface Server = "soulshale.server" (1, 11), export soulshale_server {
         /// Tick statistics and player counts.
         fn stats(plugin: PluginId) -> ServerStats [global];
         /// Replaces the server list's message of the day.
@@ -190,6 +205,14 @@ interface! {
         /// most 6000, the 5 minutes `tps` and `mspt` show) with the milliseconds per tick at
         /// `percentile` (0 to 1). [`status::INVALID_ARGUMENT`] for a percentile outside 0 to 1.
         fn tick_window(plugin: PluginId, ticks: u32, percentile: f64) -> TickWindowStats [global];
+        /// Since 1.11. The Minecraft version and the software the server runs (one element);
+        /// constant while the server runs.
+        fn version(plugin: PluginId) -> Each<ServerVersion> [global];
+        /// Since 1.11. The server list's message of the day as it is now, as a JSON text
+        /// component: what a plugin last set with [`Server::set_motd`], at once for every
+        /// plugin (the server list follows with the next tick), else the configured one. What a
+        /// `SERVER_LIST_PING` handler changes for a single request is not part of it.
+        fn motd(plugin: PluginId) -> Str [global];
     }
 }
 
