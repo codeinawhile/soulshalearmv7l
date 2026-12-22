@@ -14182,8 +14182,8 @@ struct SoulWorlds {
      */
     SoulStatus (*set_time)(SoulPluginId plugin, SoulWorldHandle world, int64_t time);
     /**
-     * The weather. The weather is the server's (Vanilla keeps one for all dimensions), so
-     * every world reports the same.
+     * The weather: the world's own, or that of the main world while all worlds share it
+     * (`worlds.separate-values`).
      */
     SoulStatus (*weather)(SoulPluginId plugin, SoulWorldHandle world, SoulWeatherInfo *out);
     /**
