@@ -9,7 +9,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{Game, MinecartActions, RidingActions};
+use crate::actions::{Game, MinecartActions};
 use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
@@ -833,7 +833,6 @@ fn kill(
     if !ents.store.contains(id) || ents.store.detached(id) {
         return;
     }
-    Game::eject_passengers_of_removed(ents, env, id);
     cx.discard_causes
         .insert(id, crate::gameplay_actions::remove_cause::DEATH);
     // `kill(level, source)` keeps the source as the last damage source and posts `ENTITY_DIE`

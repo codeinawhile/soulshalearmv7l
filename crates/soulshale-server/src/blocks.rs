@@ -12,6 +12,7 @@ use soulshale_data::entity::ids as entity_ids;
 use soulshale_data::registry::qualify;
 use soulshale_datapack::LoadedPacks;
 use soulshale_game::entities::Entities;
+use soulshale_game::gameplay_actions::remove_cause;
 use soulshale_game::item::{ItemStack, ToolTable};
 use soulshale_game::item_entity;
 use soulshale_game::level::Level;
@@ -746,7 +747,7 @@ pub fn tick_item(
                 data.pickup_delay -= 1;
             }
             if item_entity::age_tick(data, lifetime) {
-                despawn_item(entities, id);
+                despawn_item(entities, level, id);
             }
             return burn;
         }
@@ -761,7 +762,7 @@ pub fn tick_item(
         return burn;
     };
     if ticked.discard {
-        entities.despawn(id);
+        entities.despawn_in(Some(level), id, remove_cause::DISCARD);
         return item_entity::Burn::default();
     }
     let (store, kinds) = entities.split_kinds();
@@ -791,7 +792,7 @@ pub fn tick_item(
         return burn;
     }
     if burn.is_none() {
-        merge_and_age(entities, id, merge, settings, scratch);
+        merge_and_age(entities, level, id, merge, settings, scratch);
     } else {
         scratch.tail = Some((id, rate));
     }
@@ -800,7 +801,12 @@ pub fn tick_item(
 
 /// The end of [`tick_item`] for an item whose tick had effects, after
 /// [`item_entity::burn_effects`]: the merge with its neighbours, then `age++` and the lifetime.
-pub fn finish_item(entities: &mut Entities, settings: ItemSettings, scratch: &mut ItemScratch) {
+pub fn finish_item(
+    entities: &mut Entities,
+    level: &Level,
+    settings: ItemSettings,
+    scratch: &mut ItemScratch,
+) {
     let Some((id, rate)) = scratch.tail.take() else {
         return;
     };
@@ -809,13 +815,14 @@ pub fn finish_item(entities: &mut Entities, settings: ItemSettings, scratch: &mu
     };
     let merge = data.tick_count.is_multiple_of(rate) && data.is_mergable(settings.lifetime);
     scratch.gone.clear();
-    merge_and_age(entities, id, merge, settings, scratch);
+    merge_and_age(entities, level, id, merge, settings, scratch);
 }
 
 /// `ItemEntity.tick` after the move: `mergeWithNeighbours` when `merge`, then `age++` and the
 /// lifetime.
 fn merge_and_age(
     entities: &mut Entities,
+    level: &Level,
     id: EntityId,
     merge: bool,
     settings: ItemSettings,
@@ -833,7 +840,7 @@ fn merge_and_age(
         );
     }
     for &gone in &scratch.gone {
-        entities.despawn_for(gone, soulshale_game::gameplay_actions::remove_cause::MERGE);
+        entities.despawn_in(Some(level), gone, remove_cause::MERGE);
     }
     // `age++` after the merge, then the lifetime.
     if !scratch.gone.contains(&id)
@@ -841,7 +848,7 @@ fn merge_and_age(
             .item_mut(id)
             .is_some_and(|d| item_entity::age_tick(d, lifetime))
     {
-        despawn_item(entities, id);
+        despawn_item(entities, level, id);
     }
 }
 
@@ -909,9 +916,9 @@ fn inside_copy(entities: &Entities, level: &Level, id: EntityId) -> Option<item_
 }
 
 /// An item reached its lifetime: Bukkit's `ItemDespawnEvent`, cancelled its age starts again.
-fn despawn_item(entities: &mut Entities, id: EntityId) {
+fn despawn_item(entities: &mut Entities, level: &Level, id: EntityId) {
     if soulshale_game::gameplay_events::item_despawn(entities, id) {
-        entities.despawn_for(id, soulshale_game::gameplay_actions::remove_cause::DESPAWN);
+        entities.despawn_in(Some(level), id, remove_cause::DESPAWN);
     } else if let Some(d) = entities.item_mut(id) {
         d.age = 0;
     }
@@ -933,7 +940,8 @@ fn idle(data: &item_entity::ItemData, input: &item_entity::TickInput) -> bool {
 
 /// `ItemEntity.teleport`: an item that arrived merges with its neighbours at once (when it
 /// can be merged).
-pub(crate) fn merge_after_teleport(entities: &mut Entities, id: EntityId, settings: ItemSettings) {
+pub(crate) fn merge_after_teleport(level: &mut Level, id: EntityId, settings: ItemSettings) {
+    let entities = &mut level.entities;
     if !entities
         .item(id)
         .is_some_and(|d| d.is_mergable(settings.lifetime))
@@ -951,7 +959,7 @@ pub(crate) fn merge_after_teleport(entities: &mut Entities, id: EntityId, settin
         &mut gone,
     );
     for g in gone {
-        entities.despawn_for(g, soulshale_game::gameplay_actions::remove_cause::MERGE);
+        level.despawn_for(g, remove_cause::MERGE);
     }
 }
 

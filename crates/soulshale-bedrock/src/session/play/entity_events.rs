@@ -126,13 +126,14 @@ impl Session {
         {
             return;
         }
-        if !self
+        let Some(java_name) = self
             .world
             .as_ref()
-            .is_some_and(|w| w.entities.contains_key(&e.entity_id))
-        {
+            .and_then(|w| w.entities.get(&e.entity_id))
+            .map(|x| java_type_name(x.java_type))
+        else {
             return;
-        }
+        };
         // 7: the saddle slot (Bedrock shows it as a flag).
         if let Some((_, saddle)) = e.slots.iter().rev().find(|(slot, _)| *slot == 7) {
             let saddled = !saddle.is_empty();
@@ -162,9 +163,15 @@ impl Session {
         };
         let empty = ItemStack::EMPTY;
         let get = |i: usize| eq.get(i).unwrap_or(&empty);
+        // Bedrock's sulfur cube holds the block it swallowed.
+        let hand = if java_name == "minecraft:sulfur_cube" {
+            6
+        } else {
+            0
+        };
         self.send(
             id::MOB_EQUIPMENT,
-            &bp::mob_equipment(runtime, &one(get(0)), 0, 0),
+            &bp::mob_equipment(runtime, &one(get(hand)), 0, 0),
         );
         self.send(
             id::MOB_EQUIPMENT,
@@ -178,6 +185,7 @@ impl Session {
             id::MOB_ARMOUR_EQUIPMENT,
             &bp::mob_armour_equipment(runtime, &armour),
         );
+        self.update_properties(e.entity_id);
     }
 
     pub(crate) fn java_motion(&mut self, m: &pcb::SetEntityMotion) {
@@ -265,8 +273,8 @@ impl Session {
             30 | 47..=52 | 65 | 68 => self.entity_sound(java, "random.break"),
             16 => self.entity_sound(java, "mob.zombie.remedy"),
             32 => self.entity_sound(java, "mob.armor_stand.hit"),
-            64 => self.entity_sound(java, "mob.armadillo.peek"),
-            66 => self.entity_sound(java, "mob.creaking.sway"),
+            // An armadillo peeks out, a creaking sways when hit.
+            64 | 66 => self.show_gesture(java),
             31 => self.hook_pull(java),
             35 => self.totem(java, runtime, own),
             // A dolphin shows the way, a villager sweats in a raid, a mob drowns.

@@ -28,6 +28,7 @@ pub(crate) mod live;
 pub(crate) use crate::locate;
 pub(crate) mod mob_env;
 mod neighbors;
+mod root_vehicle;
 pub(crate) use crate::particles;
 pub(crate) use crate::place_area as place;
 pub(crate) use crate::state::level::redstone_memo;
