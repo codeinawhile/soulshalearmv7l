@@ -10930,6 +10930,17 @@ struct SoulDensityInstance {
      * this field have none.
      */
     uint32_t flags;
+    /**
+     * Since 1.14. Identifies the settings its values depend on (0 set by the host: not
+     * told). With a key on every density function of a world the host keeps what it
+     * searches with them (the stronghold positions) for the next start, which otherwise
+     * searches again. The key must change with everything besides the plugin's library
+     * and version, the host's version, the density function type and the `GenWorld`
+     * that changes a value: a hash of the configuration in effect, of other files read.
+     * Any number but 0 when there is nothing of that kind. Records that end before this
+     * field have none.
+     */
+    uint64_t key;
 };
 
 /**
@@ -15428,7 +15439,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 13
+#define SOUL_SLOTS_MINOR 14
 struct SoulSlots {
     uint32_t size;
     uint16_t major;

@@ -815,11 +815,13 @@ pub fn exploration_map(
     let (found, _) = crate::locate::search_with_event(
         hooks,
         crate::hooks::HookWorld::NONE,
-        &terrain,
+        generation,
         search,
         level,
         refs,
-    )?;
+    )
+    .ok()
+    .flatten()?;
     let mut map = create(
         maps,
         found.x,

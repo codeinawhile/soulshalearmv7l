@@ -467,12 +467,14 @@ fn main() {
         Compute::new(Arc::new(ComputePool::new(a.threads).expect("pool")))
     };
     let executor: Arc<dyn Executor> = Arc::new(PoolExecutor(compute));
-    let generator: Arc<dyn ChunkGenerator> = Arc::new(TimedGenerator(
-        Arc::new(VanillaChunkGenerator::new(terrain, info.clone())),
-        Arc::clone(&timings),
-    ));
+    let built_in = VanillaChunkGenerator::new(terrain, info.clone());
+    let shared = built_in.shared();
+    let generator: Arc<dyn ChunkGenerator> =
+        Arc::new(TimedGenerator(Arc::new(built_in), Arc::clone(&timings)));
     let prepare = Instant::now();
     generator.prepare();
+    // The ring searches stay out of the measurement.
+    shared.finish_search();
     eprintln!("generator prepare {:?}", prepare.elapsed());
     let light: Arc<dyn LightEngine> = Arc::new(TimedLight(
         Arc::new(soulshale_light::BfsLightEngine::new(&info)),

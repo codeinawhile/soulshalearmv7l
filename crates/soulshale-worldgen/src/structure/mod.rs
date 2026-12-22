@@ -100,6 +100,7 @@ pub mod piece;
 pub mod pieces;
 pub mod placement;
 pub mod pool;
+pub mod rings;
 pub mod scattered;
 pub mod start;
 pub mod state;
