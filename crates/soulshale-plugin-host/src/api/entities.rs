@@ -203,9 +203,6 @@ fn with_uuid(
     nbt: String,
     new: impl FnOnce() -> super::Result<Uuid>,
 ) -> super::Result<(Uuid, String)> {
-    if nbt.len() > soulshale_abi::limits::MAX_SNBT as usize {
-        return Err(super::Error::invalid("the SNBT is too long"));
-    }
     let data = if nbt.trim().is_empty() {
         soulshale_nbt::Compound::new()
     } else {

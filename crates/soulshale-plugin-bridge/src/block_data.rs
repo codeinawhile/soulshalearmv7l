@@ -182,7 +182,7 @@ pub(super) fn update_state(
         Compound::new()
     } else {
         let mut input = bytes;
-        let mut budget = soulshale_nbt::Budget::network();
+        let mut budget = soulshale_nbt::Budget::input(bytes.len());
         let fields = soulshale_nbt::read::read_named(&mut input, &mut budget)
             .map_err(|_| Error::invalid("invalid block entity NBT"))?;
         if !input.is_empty() {

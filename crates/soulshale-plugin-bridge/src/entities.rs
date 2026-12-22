@@ -11,7 +11,7 @@ use soulshale_abi::entities::{
     entity_limits, prop,
 };
 use soulshale_abi::{
-    Aabb, DataValue, Key, Location, Str, Uuid, Value, Vec3, WorldHandle, data_limits, key, limits,
+    Aabb, DataValue, Key, Location, Str, Uuid, Value, Vec3, WorldHandle, data_limits, key,
     value_tag,
 };
 use soulshale_data::entity::ENTITY_TYPES;
@@ -86,13 +86,7 @@ fn opt_name(kind: Key) -> Result<Option<&'static str>> {
 
 /// Parses SNBT of a plugin as a compound (empty text: an empty compound).
 pub(super) fn parse_snbt(text: &str) -> Result<Compound> {
-    if text.len() > limits::MAX_SNBT as usize {
-        return Err(Error::invalid("the SNBT is too long"));
-    }
-    if text.trim().is_empty() {
-        return Ok(Compound::new());
-    }
-    soulshale_nbt::snbt::parse_compound(text).map_err(|e| Error::invalid(format!("bad SNBT: {e}")))
+    super::items::snbt_compound(text)
 }
 
 /// Whether a property is one of the player-only ones `player_props` handles.
