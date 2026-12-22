@@ -840,6 +840,7 @@ fn summon_one(
         let network_ids = Arc::clone(env.level.network_ids_arc());
         let entities = &mut env.level.entities;
         let id = soulshale_game::mob::new_knot(entities, &network_ids, block, uuid);
+        entities.set_tags(id, tags(nbt));
         return spawned(env, id, reason, nbt);
     }
     if kind != ids::ITEM
@@ -927,20 +928,24 @@ fn load_decor(
         loaded.rot,
         loaded.data,
     );
-    let tags: Vec<String> = match nbt.get("Tags") {
+    if let Some(mut e) = level.entities.store.get_mut(id) {
+        e.set_velocity(loaded.velocity);
+    }
+    level.entities.set_tags(id, tags(nbt));
+    soulshale_game::mob::load_base(&mut level.entities, id, &full, true);
+    Ok(id)
+}
+
+/// The command tags of an entity's NBT.
+fn tags(nbt: &soulshale_nbt::Compound) -> Vec<String> {
+    match nbt.get("Tags") {
         Some(Tag::List(l)) => {
             l.0.iter()
                 .filter_map(|t| t.as_str().map(str::to_owned))
                 .collect()
         }
         _ => Vec::new(),
-    };
-    if let Some(mut e) = level.entities.store.get_mut(id) {
-        e.set_velocity(loaded.velocity);
     }
-    level.entities.set_tags(id, tags);
-    soulshale_game::mob::load_base(&mut level.entities, id, &full, true);
-    Ok(id)
 }
 
 /// [`summon_one`] of the other kinds with data of their own.

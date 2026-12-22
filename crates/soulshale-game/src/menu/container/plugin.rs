@@ -278,19 +278,45 @@ fn open_plugin_menu(
     .flatten()
 }
 
+/// What a block's menu does before a player sees it, for the [`open_bound`] of the same
+/// `session` (not 0) that follows: its lock and a crafter's first results, with their events.
+/// Whether the block may open; `None` when it or the player is gone.
+pub fn prepare_bound(
+    level: &mut Level,
+    player: EntityId,
+    name: &str,
+    pos: BlockPos,
+    session: u64,
+) -> Option<bool> {
+    let mut request = bound_request(level, Some(player), name, Component::text(""), pos)?;
+    // The locked message names the block, not the plugin's title.
+    if let Some(own) = level
+        .loaded_block(pos)
+        .and_then(|state| crate::block::container::menu_provider(level, state, pos))
+    {
+        request.title = own.title;
+    }
+    with_player(level, player, |inv, level, who, _, _, sink| {
+        super::prepare_with(inv, level, &request, who, session, sink)
+    })
+}
+
 /// Bind a plugin view to live slots. Resolve the block again after the plugin's open event:
-/// the container may have gone away or a chest may have acquired a second half.
+/// the container may have gone away or a chest may have acquired a second half. What
+/// [`prepare_bound`] did for the `session` is not done again.
 pub fn open_bound(
     level: &mut Level,
     player: EntityId,
     name: &str,
     title: Component,
     pos: BlockPos,
+    session: u64,
 ) -> Option<i32> {
     let request = bound_request(level, Some(player), name, title, pos)?;
     let ender = name == names::block::ENDER_CHEST;
     let kind = request.menu;
     with_player(level, player, |inv, level, who, _, drops, sink| {
+        inv.prepared.take_if(|p| p.session != session);
         open_with(inv, level, request, who, drops, sink, ender.then(Vec::new));
         let menu = inv.container.as_ref()?;
         (menu.kind == kind && menu.pos == pos).then_some(menu.state.container_id)
@@ -633,6 +659,7 @@ pub fn open_player_storage(
             names::block::ENDER_CHEST,
             title,
             BlockPos::default(),
+            0,
         );
     }
     let storage = Storage::Player(owner, ender);

@@ -117,18 +117,22 @@ impl Level {
         self.game_event(event, center(pos), context);
     }
 
-    /// `Entity.kill` of an entity that is not living: removed, then `gameEvent(ENTITY_DIE)`.
+    /// `Entity.kill` of an entity that is not living: removed, a container with its contents
+    /// dropped, then `gameEvent(ENTITY_DIE)`.
     pub fn remove_killed(&mut self, id: EntityId) {
         let Some(at) = self.entities.store.get(id).map(|e| e.pos()) else {
             return;
         };
-        self.despawn(id);
+        self.entities.spill_contents(id);
+        self.post_dismounts();
+        self.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
         self.game_event(events().entity_die, at, GameEventContext::of(Some(id)));
     }
 
     /// Posts the `entity_dismount` events and plays the sounds of passengers that got off while
     /// only the entities were at hand: they or their vehicle were removed
     /// ([`crate::riding::leave_removed`]); so the `entity_die` of a killed vehicle, after them.
+    /// Drops the contents of the container entities plugins removed meanwhile.
     pub fn post_dismounts(&mut self) {
         if self.entities.left_behind.is_empty() {
             return;
@@ -148,6 +152,9 @@ impl Level {
                         Some(radius) => self.game_event_within(radius, event, at, context),
                         None => self.game_event(event, at, context),
                     }
+                }
+                LeftBehind::Contents { at, items, loot } => {
+                    crate::block::chest_loot::drop_removed(self, at, items, loot);
                 }
                 LeftBehind::Sound { sound, at } => {
                     let source = crate::output::SOUND_NEUTRAL;

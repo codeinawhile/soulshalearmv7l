@@ -837,16 +837,31 @@ fn destroy_minecart(
 /// (`getItem` → `unpackChestVehicleLootTable(null)`) and drops the contents; with entity
 /// drops the vehicle's item follows.
 pub fn destroy_with_loot(level: &mut Level, d: LootVehicleDrop) {
-    let mut items = vec![ItemStack::EMPTY; d.slots];
-    crate::block::chest_loot::fill(level, &d.table, d.seed, d.pos, 0.0, None, &mut items);
-    let base = BlockPos::containing(d.pos.x, d.pos.y, d.pos.z);
-    for stack in items {
-        crate::block::container::drop_item_stack(level, base, stack);
-    }
+    let items = vec![ItemStack::EMPTY; d.slots];
+    crate::block::chest_loot::drop_removed(level, d.pos, items, Some((d.table, d.seed)));
     if d.entity_drops
         && let Some(stack) = d.drop
     {
         crate::block::drops::spawn_item_moving(level, d.pos, stack, None, 10, None);
+    }
+}
+
+impl Entities {
+    /// `remove(KILLED)` or `remove(DISCARDED)` of a container entity, before it goes: takes
+    /// its contents out of it; [`Level::post_dismounts`] drops them.
+    pub(crate) fn spill_contents(&mut self, id: EntityId) {
+        let Some(at) = self.store.get(id).map(|e| e.pos()) else {
+            return;
+        };
+        let loot = self.container_loot_mut(id).and_then(Option::take);
+        let Some(slots) = self.container_items_mut(id) else {
+            return;
+        };
+        let items: Vec<_> = slots.iter_mut().map(std::mem::take).collect();
+        if loot.is_some() || items.iter().any(|s| !s.is_empty()) {
+            self.left_behind
+                .push(crate::state::entities::LeftBehind::Contents { at, items, loot });
+        }
     }
 }
 

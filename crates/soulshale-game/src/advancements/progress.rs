@@ -475,7 +475,12 @@ impl PlayerAdvancements {
             return;
         }
         self.seen_inventory.resize(SLOTS, ItemStack::EMPTY);
-        self.see_menu(inventory);
+        let opened = self.see_menu(inventory);
+        let silent = opened
+            && inventory
+                .container
+                .as_deref()
+                .is_some_and(broadcasts_when_built);
         let listens = self.listens(TriggerKind::INVENTORY_CHANGED);
         let hidden = if hides_inventory(inventory) {
             MAIN_SLOTS
@@ -483,7 +488,15 @@ impl PlayerAdvancements {
             0
         };
         let compared = self.seen_inventory.iter_mut().zip(slots(inventory));
-        for (seen, now) in compared.skip(hidden) {
+        for (index, (seen, now)) in compared.enumerate().skip(hidden) {
+            // A menu that opens shows its listener every filled slot of the inventory anew.
+            if opened && index < MAIN_SLOTS && (listens || silent) {
+                *seen = if silent {
+                    now.clone()
+                } else {
+                    ItemStack::EMPTY
+                };
+            }
             if !crate::item::matches(seen, now) {
                 *seen = now.clone();
                 if listens {

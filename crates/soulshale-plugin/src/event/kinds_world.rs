@@ -974,6 +974,18 @@ impl EventKind for TradeResultUpdate {
     type Event<'a> = ResultPrepareEvent<'a>;
 }
 
+///  Since 1.43. A player is about to open the menu of a block that can be locked,
+///  or a plugin opens it for them
+///  (`MenuLockEvent`): once for each half of a
+///  chest, the second only when the first may open.
+#[derive(Debug)]
+pub enum MenuLock {}
+
+impl EventKind for MenuLock {
+    const KIND: u32 = abi::events::event::MENU_LOCK;
+    type Event<'a> = MenuLockEvent<'a>;
+}
+
 ///  A chunk was loaded (`ChunkEvent`).
 #[derive(Debug)]
 pub enum ChunkLoad {}

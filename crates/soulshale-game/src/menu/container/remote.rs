@@ -142,6 +142,7 @@ pub fn open(
             identities: super::opened_on(target, storage),
             spectator: who.spectator,
         };
+        inv.prepared = None;
         super::open_with(inv, target, request, who, drops, sink, None);
         let Some(menu) = inv.container.as_deref_mut() else {
             binding.release(target);

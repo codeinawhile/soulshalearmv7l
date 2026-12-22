@@ -1,7 +1,7 @@
 //! Typed live menu targets. Validate both halves before opening, and match the actual
 //! session on close, even after the protocol window id has wrapped.
 use soulshale_abi::menu_targets::{MenuTarget, menu_owner};
-use soulshale_abi::{BlockPos, Uuid, WorldHandle, status};
+use soulshale_abi::{BlockPos, ItemStack, Uuid, WorldHandle, status};
 use soulshale_game::menu::{self, Storage};
 use soulshale_plugin_host::api::{
     Error, MenuTargetsRead, MenuTargetsWrite, Owned, Result, Subject,
@@ -19,14 +19,46 @@ fn identity(w: &impl ReadWorld, pos: BlockPos) -> Result<u32> {
         .ok_or_else(|| Error::not_found("missing block entity"))
 }
 
+fn unlocks(
+    w: &impl ReadWorld,
+    pos: BlockPos,
+    item: &soulshale_game::item::ItemStack,
+) -> Result<bool> {
+    let level = w.level()?;
+    let pos = at(pos);
+    if level.loaded_block(pos).is_none() {
+        return Err(Error::code(status::NOT_LOADED));
+    }
+    Ok(soulshale_game::block::unlocks(level, pos, item))
+}
+
+/// The block a target names still holds the block entity it was captured with.
+fn block_there(level: &soulshale_game::level::Level, target: &MenuTarget) -> bool {
+    let (pos, other) = (at(target.pos), at(target.other));
+    level.block_entity_identity(pos) == Some(target.first)
+        && (target.kind != menu_owner::DOUBLE
+            || level.block_entity_identity(other) == Some(target.second)
+                && level.loaded_block(pos).is_some_and(|s| {
+                    soulshale_game::block::double_chest_partner(level, s, pos) == Some(other)
+                }))
+}
+
 impl MenuTargetsRead for PluginWorld<'_> {
     fn identity(&self, _world: WorldHandle, pos: BlockPos) -> Result<u32> {
         identity(self, pos)
+    }
+
+    fn unlocks(&self, _world: WorldHandle, pos: BlockPos, item: ItemStack) -> Result<bool> {
+        unlocks(self, pos, &self.1.plugin().item_stacks.get(item)?)
     }
 }
 impl MenuTargetsRead for LevelView<'_> {
     fn identity(&self, _world: WorldHandle, pos: BlockPos) -> Result<u32> {
         identity(self, pos)
+    }
+
+    fn unlocks(&self, _world: WorldHandle, pos: BlockPos, item: ItemStack) -> Result<bool> {
+        unlocks(self, pos, &self.stacks.get(item)?)
     }
 }
 impl MenuTargetsWrite for LevelView<'_> {}
@@ -98,15 +130,7 @@ impl MenuTargetsWrite for PluginWorld<'_> {
             }
             menu_owner::BLOCK | menu_owner::DOUBLE | menu_owner::STATION => {
                 let other = at(target.other);
-                if target.kind != menu_owner::STATION
-                    && level.block_entity_identity(pos) != Some(target.first)
-                    || target.kind == menu_owner::DOUBLE
-                        && (level.block_entity_identity(other) != Some(target.second)
-                            || !level.loaded_block(pos).is_some_and(|s| {
-                                soulshale_game::block::double_chest_partner(level, s, pos)
-                                    == Some(other)
-                            }))
-                {
+                if target.kind != menu_owner::STATION && !block_there(level, target) {
                     return Err(Error::not_found("menu owner replaced"));
                 }
                 let storage = match target.kind {
@@ -114,7 +138,7 @@ impl MenuTargetsWrite for PluginWorld<'_> {
                     menu_owner::DOUBLE => Storage::Double(pos, other),
                     _ => Storage::Block(pos),
                 };
-                menu::open_bound(level, viewer, name, title, pos)
+                menu::open_bound(level, viewer, name, title, pos, target.session)
                     .ok_or_else(|| Error::not_found("missing menu provider"))?;
                 storage
             }
@@ -136,6 +160,28 @@ impl MenuTargetsWrite for PluginWorld<'_> {
         menu.session = target.session;
         menu.reachable = target.reachable != 0;
         u32::try_from(menu.state.container_id).map_err(|_| Error::invalid("invalid menu id"))
+    }
+
+    fn prepare_target(&mut self, player: Uuid, target: &MenuTarget, name: &str) -> Result<bool> {
+        if target.size < soulshale_abi::size_of::<MenuTarget>() || target.session == 0 {
+            return Err(Error::invalid("invalid menu target"));
+        }
+        if !self.owns(&Subject::World(target.world)) {
+            return Err(Error::code(status::WRONG_OWNER));
+        }
+        if !matches!(target.kind, menu_owner::BLOCK | menu_owner::DOUBLE) {
+            return Ok(true);
+        }
+        let level = self.0.level_mut();
+        let viewer = level
+            .entities
+            .player_by_uuid(player.to_u128())
+            .ok_or_else(|| Error::not_found("missing viewer"))?;
+        if !block_there(level, target) {
+            return Err(Error::not_found("menu owner replaced"));
+        }
+        menu::prepare_bound(level, viewer, name, at(target.pos), target.session)
+            .ok_or_else(|| Error::not_found("missing menu provider"))
     }
 
     fn close_target(&mut self, player: Uuid, session: u64) -> Result<bool> {
