@@ -20,6 +20,10 @@ A later start reads the written `soulshale.toml` as usual; delete it to run the 
 | `config/paper-global.yml` | `proxies.velocity` (the secret, when forwarding is enabled), `misc.max-joins-per-tick`, `watchdog.*`, `chunk-system.*-threads`, the `unsupported-settings` exploits (headless pistons, permanent block break, piston duplication, unsafe end portal teleportation). |
 | `config/paper-world-defaults.yml` and a world's `paper-world.yml` | `anticheat.anti-xray`, `chunks.auto-save-interval`, `chunks.delay-chunk-unloads-by`, `collisions.max-entity-collisions`, `entities.behavior.inactive-mob-goal-selector-throttle-rate`, `entities.spawning` (despawn ranges, spawn limits, ticks per spawn), `environment.max-block-ticks` / `max-fluid-ticks`, `misc.redstone-implementation` (`VANILLA`, `ALTERNATE_CURRENT`), `unsupported-settings.fix-invulnerable-end-crystal-exploit`. |
 
+Newer Paper builds of 26.4 move the settings of `bukkit.yml` and `spigot.yml` into `config/` and the
+worlds' `paper-world.yml` and delete the two files; the settings of the table are taken from there
+too.
+
 A value is written only where it differs from the profile (for a world: from the server's
 values), with a comment naming the file, the key and the value it came from. Per-world values
 go into `[worlds."<dimension>"]`: `minecraft:overworld`, `minecraft:the_nether` and
@@ -37,6 +41,10 @@ an option Soulshale does not have).
   keeps them in `<level>/dimensions/minecraft/`, Spigot in `<level>_nether/` and
   `<level>_the_end/`, for which `storage.layout = "spigot"` is written so nothing is moved (see
   [folder layouts](worlds.md#folder-layouts)).
+- **The format stays Anvil**, also for worlds created later: `storage.world-format = "anvil"` is
+  written, because Paper and Spigot cannot read Soulshale's own format (they would generate such a
+  world anew). With `"soulshale"` new worlds are faster; before the folder goes back, set
+  `"anvil"` and `storage.convert-world = true` and start Soulshale once, which converts them.
 - **Extra worlds** are registered as `[extra-worlds."<name>"]` with their environment and
   generator:
   - with Multiverse-Core, the worlds of `plugins/Multiverse-Core/worlds.yml` (version 4 and 5)
@@ -54,6 +62,13 @@ an option Soulshale does not have).
 - **Worlds older than 1.20** (Spigot and Paper 1.12 to 1.19) are upgraded at the first start
   (`storage.upgrade-old-worlds`, on by default); the original is kept as a backup. See
   [worlds of older Minecraft versions](worlds.md#worlds-of-older-minecraft-versions).
+
+## Back to Paper
+
+Stop Soulshale, put the Paper jar back and start it: worlds, players and plugin data are used where
+they are, with everything that changed on Soulshale. Only a world in the own format has to be
+converted first (see above). Settings changed in `soulshale.toml` stay behind: Paper's own files are
+as they were. `soulshale.toml` and the other new files can stay in the folder; Paper ignores them.
 
 ## Plugins
 
