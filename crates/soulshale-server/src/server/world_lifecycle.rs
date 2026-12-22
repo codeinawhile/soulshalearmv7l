@@ -3,6 +3,12 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
+/// Where a player stands at a saved spawn (the middle of its block), and its yaw.
+fn middle_of_spawn(spawn: &soulshale_storage::level_dat::Spawn) -> (soulshale_base::Vec3, f32) {
+    let [x, y, z] = spawn.pos.map(f64::from);
+    (soulshale_base::Vec3::new(x + 0.5, y, z + 0.5), spawn.yaw)
+}
+
 impl Server {
     /// Opens the extra worlds of `[extra-worlds]` (at the start).
     pub(super) fn open_extra_worlds(&mut self) {
@@ -405,16 +411,7 @@ impl Server {
         let plugin_generator = crate::generator_choice::is_plugin(&generator);
         let spawn = saved_spawn
             .as_ref()
-            .map_or((soulshale_base::Vec3::ZERO, 0.0), |s| {
-                (
-                    soulshale_base::Vec3::new(
-                        f64::from(s.pos[0]) + 0.5,
-                        f64::from(s.pos[1]),
-                        f64::from(s.pos[2]) + 0.5,
-                    ),
-                    s.yaw,
-                )
-            });
+            .map_or((soulshale_base::Vec3::ZERO, 0.0), middle_of_spawn);
         let levels = self
             .global
             .world
