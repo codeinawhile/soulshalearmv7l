@@ -365,6 +365,7 @@ impl Session {
             .map(|(&id, _)| id)
             .collect();
         w.entities.clear();
+        w.skins.retain(|u, _| w.listed.contains(u));
         w.lecterns.clear();
         w.passengers.clear();
         w.vehicle = None;

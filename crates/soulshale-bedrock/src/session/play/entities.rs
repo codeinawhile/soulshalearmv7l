@@ -52,7 +52,8 @@ impl Session {
     /// The mannequin part of [`Self::add_entity`]: a player model, a nameless list entry for
     /// the skin, then the player.
     fn add_mannequin(&mut self, e: &pcb::AddEntity, entity: &Entity, pos: [f64; 3]) {
-        let skin = std::sync::Arc::clone(&self.shared.plain);
+        // `ClientMannequin.DEFAULT_SKIN`: the default skin of the nil UUID.
+        let skin = self.skin_of(e.uuid.0, Some(crate::skin::Texture::default_of(0)));
         let entry = bp::ListEntry {
             uuid: e.uuid.0,
             entity_id: uid(e.entity_id),
@@ -152,6 +153,7 @@ impl Session {
             "minecraft:mannequin" => {
                 // A player model: a nameless list entry for the skin, then the player.
                 entity.kind = Kind::Player;
+                entity.uuid = e.uuid.0;
                 w.entities.insert(e.entity_id, entity.clone());
                 self.add_mannequin(e, &entity, pos);
                 return;
@@ -319,6 +321,9 @@ impl Session {
                 }
                 let air = bedrock_block(self.version.palette.blocks(), 0);
                 self.send(id::UPDATE_BLOCK, &bp::update_block(frame.block, air, 0));
+            }
+            if let Some(player) = removed.as_ref().filter(|r| r.kind == Kind::Player) {
+                self.forget_skin(player.uuid);
             }
             let known = removed.is_some_and(|r| {
                 !matches!(

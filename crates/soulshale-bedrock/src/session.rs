@@ -18,6 +18,7 @@ mod piston;
 mod play;
 mod predict;
 mod scoreboard;
+mod skins;
 mod trade;
 mod utility;
 mod vehicle;
@@ -49,8 +50,6 @@ mod connect;
 mod inbound;
 mod java;
 
-/// Java skins loaded at the same time.
-pub(crate) const SKIN_FETCHES: usize = 4;
 /// Eye height of a standing player; Bedrock positions players at their eyes.
 const EYE: f64 = 1.62;
 /// Bytes queued for a client before its login is done (the server sends only a few small
@@ -72,12 +71,7 @@ pub(crate) struct Shared {
     pub status: Arc<Status>,
     pub guid: i64,
     pub entity_types: FxHashSet<String>,
-    /// Java skins by texture URL.
-    pub java_skins: Mutex<FxHashMap<String, crate::skin::JavaSkin>>,
-    /// Java skin loads running at the same time ([`SKIN_FETCHES`]).
-    pub skin_fetches: tokio::sync::Semaphore,
-    /// Java skin loads waiting or running.
-    pub skin_queue: std::sync::atomic::AtomicUsize,
+    pub java_skins: Arc<crate::skin_cache::SkinCache>,
     pub forms: Arc<crate::forms::FormRegistry>,
     /// The server tags of the last session that set them (shared while equal).
     pub tags: Mutex<std::sync::Weak<crate::items::Tags>>,
@@ -96,8 +90,8 @@ pub(crate) struct Shared {
 pub(crate) enum Event {
     /// A form to show (id, JSON).
     Form(u32, String),
-    /// A loaded Java skin of a listed player.
-    Skin(u128, Arc<Skin>),
+    /// A Java skin the session waits for (`None`: it cannot be loaded).
+    Skin(crate::skin::Texture, Option<Arc<Skin>>),
 }
 
 impl std::fmt::Debug for Shared {
@@ -227,6 +221,8 @@ struct World {
     entities: FxHashMap<i32, Entity>,
     names: FxHashMap<u128, String>,
     listed: FxHashSet<u128>,
+    /// The Java skins of listed players, NPCs and mannequins (loaded or loading).
+    skins: FxHashMap<u128, crate::skin::Texture>,
     batch_ack_due: bool,
     sneaking: bool,
     sprinting: bool,
@@ -925,6 +921,7 @@ impl Session {
                 .filter(|&u| u != self.uuid)
                 .collect();
             w.listed.retain(|&u| u == self.uuid);
+            w.skins.retain(|&u, _| u == self.uuid);
             w.names.clear();
             self.send(id::PLAYER_LIST, &bp::player_list_remove(&listed));
             self.reset_world(layout, l.spawn.game_mode, true);
@@ -948,6 +945,7 @@ impl Session {
             entities: FxHashMap::default(),
             names: FxHashMap::default(),
             listed: FxHashSet::default(),
+            skins: FxHashMap::default(),
             batch_ack_due: false,
             sneaking: false,
             sprinting: false,
@@ -1070,7 +1068,6 @@ impl Session {
             self.version,
         );
         let runtime = rid(w.entity_id);
-        let own = uid(w.entity_id);
         self.send(id::JIGSAW_STRUCTURE_DATA, &bp::jigsaw_structure_data());
         self.send(id::VOXEL_SHAPES, &bp::voxel_shapes());
         self.send(id::START_GAME, &body);
@@ -1093,17 +1090,8 @@ impl Session {
         self.send(id::CHUNK_RADIUS_UPDATED, &bp::chunk_radius_updated(radius));
         self.send_abilities();
         self.publish_chunks();
-        // The player's own entry, so its skin shows in third person and the player list.
         let skin = Arc::clone(&self.skin);
-        let entry = bp::ListEntry {
-            uuid: self.uuid,
-            entity_id: own,
-            name: &self.name,
-            xuid: &self.xuid,
-            skin: &skin,
-        };
-        let body = bp::player_list_add(&[entry], self.version);
-        self.send(id::PLAYER_LIST, &body);
+        self.list_own(&skin);
         if let Some(w) = &mut self.world {
             w.listed.insert(self.uuid);
         }
@@ -1219,60 +1207,6 @@ impl Session {
             }
             Err(e) => log::debug!("Cannot translate chunk {x} {z} for {}: {e}", self.name),
         }
-    }
-
-    fn player_info(&mut self, u: &pcb::PlayerInfoUpdate) {
-        use pcb::info_action::ADD_PLAYER;
-        if u.actions & ADD_PLAYER == 0 {
-            return;
-        }
-        let skins = self
-            .shared
-            .skins
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default();
-        let mut owned: Vec<(u128, String, Arc<Skin>)> = Vec::new();
-        for e in &u.entries {
-            let Some(profile) = &e.profile else {
-                continue;
-            };
-            let uuid = e.id.0;
-            if let Some(w) = &mut self.world {
-                w.names.insert(uuid, profile.name.clone());
-                if uuid == self.uuid || !w.listed.insert(uuid) {
-                    continue;
-                }
-            }
-            let skin = skins
-                .get(&uuid)
-                .cloned()
-                .unwrap_or_else(|| Arc::clone(&self.shared.plain));
-            owned.push((uuid, profile.name.clone(), skin));
-        }
-        if owned.is_empty() {
-            return;
-        }
-        for e in &u.entries {
-            if let Some(profile) = &e.profile
-                && !skins.contains_key(&e.id.0)
-                && e.id.0 != self.uuid
-            {
-                self.fetch_java_skin(e.id.0, &profile.properties);
-            }
-        }
-        let entries: Vec<bp::ListEntry<'_>> = owned
-            .iter()
-            .map(|(uuid, name, skin)| bp::ListEntry {
-                uuid: *uuid,
-                entity_id: 0,
-                name,
-                xuid: "",
-                skin,
-            })
-            .collect();
-        let body = bp::player_list_add(&entries, self.version);
-        self.send(id::PLAYER_LIST, &body);
     }
 
     fn move_entity(

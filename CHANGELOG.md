@@ -59,6 +59,9 @@ version shows its section.
   tendrils, primed TNT minecarts, guardian beams, spear charge hits, ocelots that start to
   trust, dolphins that show the way and mobs that drown. A fishing rod pulls a hooked Bedrock
   player, and a ravager's roar pushes them away.
+- Bedrock: Java players without a skin of their own show the default skin Java players see,
+  instead of a plain figure. Skins that plugins set reach Bedrock players reliably: at the join,
+  for NPCs that leave the player list, and for the Bedrock player's own figure.
 - Bedrock: wardens emerge from the ground, sniff, roar and dig back in, as Java players see it.
 - Bedrock: armadillos roll up, peek out and unroll, as Java players see it. Bedrock players also
   see bees with nectar, the warm and cold cows, pigs, chickens and eggs, coral zombie nautiluses,
