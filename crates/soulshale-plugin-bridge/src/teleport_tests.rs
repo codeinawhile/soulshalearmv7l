@@ -26,7 +26,9 @@ fn spawn(level: &mut Level, uuid: u128, kind: &str) -> EntityId {
 
 fn teleport(level: &mut Level, id: EntityId, yaw: f32, flags: u32) {
     let relatives = teleport_relatives(flags).expect("flags");
-    assert!(exec::teleport_entity(level, id, TO, yaw, 0.0, relatives));
+    assert!(exec::teleport_entity(
+        level, id, TO, yaw, 0.0, relatives, false
+    ));
 }
 
 fn state(level: &Level, id: EntityId) -> (Vec3, Vec3) {
@@ -104,7 +106,14 @@ fn passengers_come_along_and_riders_get_off() {
     }
 
     let away = Vec3::new(5.5, -40.0, 5.5);
-    assert!(exec::teleport_entity(&mut level, pig, away, 0.0, 0.0, 0));
+    // `teleport_flag::VEHICLE`: a seated player's `connection.teleport` leaves it on its seat.
+    assert!(exec::teleport_entity(
+        &mut level, pig, away, 0.0, 0.0, 0, true
+    ));
+    assert_eq!(level.entities.vehicle_of(pig), Some(cart));
+    assert!(exec::teleport_entity(
+        &mut level, pig, away, 0.0, 0.0, 0, false
+    ));
     assert_eq!(level.entities.vehicle_of(pig), None);
     assert_eq!(level.entities.vehicle_of(chicken), Some(pig));
     assert_eq!(state(&level, pig).0, away);

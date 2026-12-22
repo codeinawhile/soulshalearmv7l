@@ -955,6 +955,9 @@ decl! {
             VELOCITY_Z = 128,
             /// The motion that stays turns with the rotation.
             VELOCITY_ROTATION = 256,
+            /// Since 1.24, only for `teleport_with`. A rider stays on its vehicle, which puts it
+            /// back in its seat when it ticks (Vanilla's `ServerGamePacketListenerImpl.teleport`).
+            VEHICLE = 512,
         }
         /// Limits of entity queries.
         pub mod entity_limits: u32 {
@@ -1058,7 +1061,7 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "soulshale.entities" (1, 23), export soulshale_entities {
+    pub interface Entities = "soulshale.entities" (1, 24), export soulshale_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.
@@ -1203,9 +1206,10 @@ interface! {
         /// reads it then. From any thread; a player's removal is never watched. While no entity
         /// is watched a removal costs one load.
         fn watch_removal(plugin: PluginId, entity: Uuid, watch: Bool) [host];
-        /// Since 1.23. Teleports the entity within its world: it gets off its vehicle, what
-        /// rides it comes along, and its motion and theirs end except for what `flags`
-        /// ([`teleport_flag`]) keep. As for `teleport`, only a player's teleport fires an event.
+        /// Since 1.23. Teleports the entity within its world: it gets off its vehicle (unless
+        /// `flags` keep it), what rides it comes along, and its motion and theirs end except for
+        /// what `flags` ([`teleport_flag`]) keep. As for `teleport`, only a player's teleport
+        /// fires an event.
         fn teleport_with(ctx: Ctx, entity: Uuid, to: In<Location>, flags: u32) [write(entity)];
         /// Since 1.23. Moves the entity (a player too) and what rides it to another loaded
         /// world before returning, with `flags` as for `teleport_with`. Where `players.move_now`
