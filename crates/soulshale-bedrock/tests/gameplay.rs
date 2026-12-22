@@ -410,17 +410,22 @@ fn an_iron_golem_offers_a_flower() {
         )
         .await
         .unwrap();
-        // A golem offers its flower about every 800 seconds: many golems and fast ticks. They
-        // stand side by side around two villagers, so they do not push each other.
+        // A golem offers its flower about every 800 seconds: many golems and fast ticks, in pens
+        // that keep them close to a villager. They must be able to walk: one without speed never
+        // ends its first stroll, which comes before the flower.
         handle.console("time set day".into());
         for x in [8, 20] {
+            handle.console(format!(
+                "execute at .Watcher run fill ~{} ~-1 ~-6 ~{} ~3 ~6 minecraft:barrier outline",
+                x - 6,
+                x + 6,
+            ));
             handle.console(format!(
                 "execute at .Watcher run summon minecraft:villager ~{x} ~ ~ {{NoAI:1b}}"
             ));
             for i in (0..49).filter(|i| *i != 24) {
                 handle.console(format!(
-                    "execute at .Watcher run summon minecraft:iron_golem ~{:.1} ~ ~{:.1} \
-                     {{attributes:[{{id:\"minecraft:movement_speed\",base:0}}]}}",
+                    "execute at .Watcher run summon minecraft:iron_golem ~{:.1} ~ ~{:.1}",
                     f64::from(x) + f64::from(i % 7 - 3) * 1.4,
                     f64::from(i / 7 - 3) * 1.4,
                 ));
