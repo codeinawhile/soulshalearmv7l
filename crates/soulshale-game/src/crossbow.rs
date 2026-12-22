@@ -142,7 +142,7 @@ pub fn use_tick(flags: &mut UseFlags, used: i32, duration: i32) -> UseTick {
 }
 
 /// The intangible marker (`intangible_projectile`, a unit as an empty compound tag).
-fn set_intangible(stack: &mut ItemStack) {
+pub(crate) fn set_intangible(stack: &mut ItemStack) {
     stack.set_component(ids::INTANGIBLE_PROJECTILE, vec![10, 0].into_boxed_slice());
 }
 
@@ -475,7 +475,7 @@ pub fn shoot(
                 to_vec3(dir),
                 (power, uncertainty, Vec3::ZERO),
                 Some(shooter.id),
-                Some(weapon),
+                Some((weapon, power)),
                 projectile,
                 shooter.player,
                 pickup,

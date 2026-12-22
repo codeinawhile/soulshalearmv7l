@@ -167,9 +167,9 @@ pub fn shoot(
 /// `BowItem.releaseUsing` / `ProjectileWeaponItem.shoot` of one arrow: spawns it at `start`
 /// flying along `dir` with `power` and `uncertainty`, fired from `weapon` (Flame sets it on
 /// fire; Power and Punch apply at the hit), with the shooter's `movement` added after the
-/// spread (`shootFromRotation`). Dispensers and other shooters use it too. An
-/// `owner` shooting a `weapon` asks Bukkit's `EntityShootBowEvent` first: `None` when a plugin
-/// cancelled the shot.
+/// spread (`shootFromRotation`). Dispensers and other shooters use it too. An `owner` shooting
+/// a `weapon` asks Bukkit's `EntityShootBowEvent` first, with the force that comes with the
+/// weapon (a bow's draw, not the arrow's speed): `None` when a plugin cancelled the shot.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn shoot_arrow(
     seeds: &crate::seeds::Seeds,
@@ -181,11 +181,12 @@ pub fn shoot_arrow(
     dir: Vec3,
     (power, uncertainty, movement): (f32, f32, Vec3),
     owner: Option<EntityId>,
-    weapon: Option<&crate::item::ItemStack>,
+    weapon: Option<(&crate::item::ItemStack, f32)>,
     ammo: &crate::item::ItemStack,
     crit: bool,
     pickup: u8,
 ) -> Option<EntityId> {
+    let (weapon, force) = weapon.map_or((None, 0.0), |(w, force)| (Some(w), force));
     // The arrow's own random (its constructor), then `shoot` draws the spread from it.
     let mut own = LegacyRandom::new(crate::seeds::new_entity_seed(seeds));
     let uuid = crate::seeds::new_uuid(seeds);
@@ -207,7 +208,7 @@ pub fn shoot_arrow(
         }
     }
     if let (Some(owner), Some(weapon)) = (owner, weapon)
-        && !crate::hook_events::shoot_bow_of(ents, owner, weapon, ammo, (uuid, kind.name()), power)
+        && !crate::hook_events::shoot_bow_of(ents, owner, weapon, ammo, (uuid, kind.name()), force)
     {
         return None;
     }
@@ -224,7 +225,7 @@ pub fn shoot_arrow(
     Some(id)
 }
 
-/// `AbstractSkeleton.performRangedAttack`.
+/// `AbstractSkeleton.performRangedAttack` with the bow's draw `power`.
 pub fn skeleton_shoot(t: &mut Tick<'_, '_>, target: EntityId, power: f32) {
     let Some(o) = t.other(target) else {
         return;
@@ -331,7 +332,7 @@ pub fn skeleton_shoot(t: &mut Tick<'_, '_>, target: EntityId, power: f32) {
         }
     }
     if let Some(w) = &weapon
-        && !crate::hook_events::shoot_bow_of(t.ents, id, w, &ammo, (uuid, kind.name()), 1.6)
+        && !crate::hook_events::shoot_bow_of(t.ents, id, w, &ammo, (uuid, kind.name()), power)
     {
         return;
     }
