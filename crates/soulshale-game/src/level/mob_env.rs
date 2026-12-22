@@ -174,15 +174,21 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
 }
 
 impl Level {
-    /// [`MobContext::despawn_removed`](crate::mob::MobContext::despawn_removed) of this level.
+    /// [`MobContext::despawn_removed`](crate::mob::MobContext::despawn_removed) of this level,
+    /// and what plugins' removals left for the level since.
     pub fn despawn_removed(&mut self, cx: &mut crate::state::context::MobContext) {
-        if !cx.discarded.is_empty() {
+        if cx.discarded.is_empty() {
+            self.post_dismounts();
+        } else {
             self.with_lent_entities(|level, ents| cx.despawn_removed(Some(level), ents));
         }
     }
 
     /// [`Entities::remove_by_plugin`](crate::state::Entities::remove_by_plugin) of this level.
+    /// A container's contents drop first, as `remove(DISCARDED)` does.
     pub fn remove_by_plugin(&mut self, id: soulshale_world::entity::EntityId) -> bool {
+        self.entities.spill_contents(id);
+        self.post_dismounts();
         self.with_lent_entities(|level, ents| ents.remove_by_plugin_in(Some(level), id))
     }
 

@@ -81,6 +81,7 @@ impl Entities {
             return false;
         }
         let cause = crate::gameplay_actions::remove_cause::PLUGIN;
+        self.spill_contents(id);
         if self.ticking_mob != Some(id) {
             self.despawn_in(level, id, cause);
             return true;

@@ -20,6 +20,13 @@ pub(crate) enum LeftBehind {
     },
     /// The vehicle's sound.
     Sound { sound: u16, at: Vec3 },
+    /// The contents of a container entity that was removed, with its loot table and seed when
+    /// they were never rolled.
+    Contents {
+        at: Vec3,
+        items: Vec<crate::item::ItemStack>,
+        loot: Option<(String, i64)>,
+    },
 }
 
 /// A leash knot (`LeashFenceKnotEntity`).
