@@ -23,9 +23,6 @@ use super::{
     parse_state, state_text,
 };
 
-/// The longest SNBT text a plugin passes.
-const MAX_SNBT: usize = 1 << 21;
-
 /// A block state id from a plugin, if it is one.
 pub(super) fn plugin_state(state: u32) -> Option<soulshale_data::block::BlockState> {
     let state = soulshale_data::block::BlockState(u16::try_from(state).ok()?);
@@ -131,13 +128,7 @@ fn not_loaded() -> Error {
 
 /// A plugin's SNBT compound (empty text: an empty compound).
 fn snbt(text: &str) -> Result<soulshale_nbt::Compound> {
-    if text.len() > MAX_SNBT {
-        return Err(Error::new(status::LIMIT, "the SNBT text is too long"));
-    }
-    if text.trim().is_empty() {
-        return Ok(soulshale_nbt::Compound::new());
-    }
-    soulshale_nbt::snbt::parse_compound(text).map_err(|e| Error::invalid(format!("SNBT: {e}")))
+    super::items::snbt_compound(text)
 }
 
 impl BlocksGlobal for Services {

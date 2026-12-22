@@ -58,6 +58,12 @@ impl Budget {
         Self::new(scaled.max(FILE_QUOTA), MAX_DEPTH)
     }
 
+    /// The budget of `len` bytes that never came from a client (a plugin's data, a value the
+    /// server holds): Vanilla's depth limit and a quota no input of that length can exceed.
+    pub fn input(len: usize) -> Self {
+        Self::new(Self::record(len).quota, MAX_DEPTH)
+    }
+
     /// Estimated bytes charged so far.
     pub const fn usage(&self) -> u64 {
         self.usage

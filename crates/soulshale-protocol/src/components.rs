@@ -22,15 +22,15 @@ use crate::types::MAX_STRING;
 use crate::work::{At, Work};
 use soulshale_data::names;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, Registry};
-use soulshale_nbt::{Budget, Compound, Tag};
+use soulshale_nbt::{Compound, Tag};
 
 /// Number of data component types.
 pub const TYPE_COUNT: usize = DATA_COMPONENT_TYPE.entries.len();
 
 /// Most levels of component values nested in component values (item stacks in containers and
 /// bundles, exact component predicates). Vanilla has no limit; nested bundles legitimately go
-/// a few levels deep.
-pub const MAX_NESTING: u32 = 16;
+/// up to 17 levels deep in a shulker box (a bundle in a bundle weighs a sixteenth).
+pub const MAX_NESTING: u32 = 32;
 
 /// Limit for lists whose Vanilla stream codec has none (`ByteBufCodecs.list()`).
 pub const MAX_LIST: usize = 1024;
@@ -41,10 +41,6 @@ pub const MAX_HIDDEN_EFFECTS: usize = 32;
 
 /// Values of `max_stack_size` (`ExtraCodecs.intRange(1, 99)`).
 pub const STACK_SIZES: std::ops::RangeInclusive<i32> = 1..=99;
-
-/// NBT quota of one tag (`NbtAccounter.defaultQuota`, 2 MiB) and Vanilla's depth limit.
-const NBT_QUOTA: u64 = soulshale_nbt::read::NETWORK_QUOTA;
-const NBT_DEPTH: u32 = soulshale_nbt::read::MAX_DEPTH;
 
 /// NBT type id of a compound.
 const TAG_COMPOUND: u8 = 10;
@@ -650,7 +646,7 @@ impl<'a> Validator<'a, '_> {
         if rest.first() != Some(&TAG_COMPOUND) {
             return Err(Error::Invalid("expected compound tag"));
         }
-        let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+        let mut budget = self.at.work.nbt(self.len);
         let len = soulshale_nbt::read::skip_network(rest, &mut budget)?;
         self.r.skip(len)
     }
@@ -659,7 +655,7 @@ impl<'a> Validator<'a, '_> {
     fn tag(&mut self) -> Result<Tag> {
         let mut input = self.r.rest();
         let before = input.len();
-        let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+        let mut budget = self.at.work.nbt(self.len);
         let tag = soulshale_nbt::read::read_network(&mut input, &mut budget)?;
         self.r.skip(before.saturating_sub(input.len()))?;
         tag.ok_or(Error::Invalid("expected non-empty tag"))
@@ -673,7 +669,7 @@ impl<'a> Validator<'a, '_> {
                 .map(drop)
                 .map_err(|_| Error::Invalid("text component"));
         }
-        let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+        let mut budget = self.at.work.nbt(self.len);
         let len = soulshale_nbt::read::skip_network(self.r.rest(), &mut budget)?;
         self.r.skip(len)
     }

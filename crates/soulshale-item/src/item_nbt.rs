@@ -205,7 +205,7 @@ pub fn stack_from_nbt(c: &Compound) -> ItemStack {
         write_varint(&mut bytes, i32::from(id));
         bytes.extend(legacy.iter().map(|b| b.to_ne_bytes()[0]));
         let mut r = Reader::new(&bytes);
-        if let Ok(old) = ItemStack::decode_untrusted(&mut r, &InstalledRegistries)
+        if let Ok(old) = ItemStack::decode_stored(&mut r, &InstalledRegistries)
             && let Some(old) = old.patch
         {
             let patch = stack.patch_mut();

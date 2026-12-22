@@ -521,7 +521,7 @@ decl! {
         }
         /// Limits of persistent data.
         pub mod data_limits: u32 {
-            /// The longest value in bytes.
+            /// The longest value in bytes that every 1.x host takes. Newer hosts have no limit.
             MAX_VALUE = 1 << 16,
             /// The most keys of one holder.
             MAX_KEYS = 256,
@@ -532,7 +532,8 @@ decl! {
         pub mod limits: u32 {
             /// How many plugin calls may be nested on one thread; a deeper call is dropped.
             MAX_CALL_DEPTH = 8,
-            /// The longest SNBT text the host parses.
+            /// The longest SNBT text that every 1.x host takes. Newer hosts have no limit: what
+            /// they hand out they take back.
             MAX_SNBT = 1 << 21,
         }
     }

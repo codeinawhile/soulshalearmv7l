@@ -94,6 +94,8 @@ version shows its section.
 - A listener reaches every world also when a plugin's own call into another world caused its event,
   such as an entity removed there or a chunk loaded. Its calls into the remaining worlds failed
   until now, also after a `/kill` that hit entities of another world and during a save.
+- Plugins write large items back as they read them: the server takes item, entity and block entity
+  data and persistent values of any length.
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 

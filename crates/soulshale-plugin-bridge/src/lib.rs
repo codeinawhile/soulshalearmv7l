@@ -75,6 +75,8 @@ mod http_bridge;
 mod hurt_props;
 mod inventories;
 mod items;
+#[cfg(test)]
+mod large_items_tests;
 mod last_tick;
 mod layer_setup;
 mod loot;

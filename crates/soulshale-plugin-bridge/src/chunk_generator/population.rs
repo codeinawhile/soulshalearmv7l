@@ -160,7 +160,7 @@ pub(super) fn prepare_tiles(
                 continue;
             }
             let mut input = &*old.nbt;
-            let mut budget = soulshale_nbt::Budget::network();
+            let mut budget = soulshale_nbt::Budget::record(old.nbt.len());
             let Tag::Compound(mut data) =
                 soulshale_nbt::read::read_network(&mut input, &mut budget).ok()??
             else {
