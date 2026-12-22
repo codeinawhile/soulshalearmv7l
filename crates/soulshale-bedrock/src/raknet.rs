@@ -303,6 +303,15 @@ pub struct Received {
     pub disconnected: bool,
 }
 
+/// What a reliable index says about its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Accepted {
+    New,
+    Duplicate,
+    /// Outside the window: the peer has to send it again later.
+    TooFar,
+}
+
 /// The reliability layer of one peer.
 #[derive(Debug)]
 pub struct RakConn {
@@ -470,8 +479,14 @@ impl RakConn {
         }
         let seq = read_u24(&mut r)?;
         self.track_datagram(seq);
+        let mut kept = true;
         while r.remaining() > 0 {
-            self.read_frame(&mut r, &mut out, now)?;
+            kept &= self.read_frame(&mut r, &mut out, now)?;
+        }
+        // An acknowledged datagram never comes again: one with a frame there is no room for yet
+        // stays unconfirmed. The frames of it that were taken are duplicates the next time.
+        if kept && self.acks.len() < 8192 {
+            self.acks.push(seq);
         }
         Ok(out)
     }
@@ -529,9 +544,6 @@ impl RakConn {
     }
 
     fn track_datagram(&mut self, seq: u32) {
-        if self.acks.len() < 8192 {
-            self.acks.push(seq);
-        }
         match self.highest_datagram {
             None => self.highest_datagram = Some(seq),
             Some(high) => {
@@ -552,20 +564,22 @@ impl RakConn {
         }
     }
 
+    /// Handles one frame; `false` if the peer has to send it again later.
     fn read_frame(
         &mut self,
         r: &mut Reader<'_>,
         out: &mut Received,
         now: Instant,
-    ) -> std::result::Result<(), RakError> {
+    ) -> std::result::Result<bool, RakError> {
         let flags = r.u8()?;
         let reliability = flags.wrapping_shr(5);
         let bits = u16::from_be_bytes(r.array()?);
         let len = usize::from(bits).div_ceil(8);
-        let mut fresh = true;
-        if is_reliable(reliability) {
-            fresh = self.accept_reliable(read_u24(r)?);
-        }
+        let reliable_index = if is_reliable(reliability) {
+            Some(read_u24(r)?)
+        } else {
+            None
+        };
         let sequence_index = if is_sequenced(reliability) {
             read_u24(r)?
         } else {
@@ -591,8 +605,15 @@ impl RakConn {
             None
         };
         let body = r.take(len)?;
-        if !fresh {
-            return Ok(());
+        if let Some(index) = reliable_index {
+            if is_ordered(reliability) && !self.has_room(channel, order_index) {
+                return Ok(false);
+            }
+            match self.accept_reliable(index) {
+                Accepted::New => {}
+                Accepted::Duplicate => return Ok(true),
+                Accepted::TooFar => return Ok(false),
+            }
         }
         let (body, reliability, sequence_index, order_index, channel) = match split {
             None => (
@@ -611,7 +632,7 @@ impl RakConn {
                     (reliability, sequence_index, order_index, channel),
                 )?
                 else {
-                    return Ok(());
+                    return Ok(true);
                 };
                 done
             }
@@ -624,25 +645,43 @@ impl RakConn {
             channel,
             out,
             now,
-        )
+        )?;
+        Ok(true)
     }
 
-    /// Records a reliable index; `false` for a duplicate.
-    fn accept_reliable(&mut self, index: u32) -> bool {
+    /// Whether an ordered message can be taken now: it is the next one or an old one, or it can
+    /// wait for those before it.
+    fn has_room(&self, channel: u8, order_index: u32) -> bool {
+        let expected = self.order_expected.get(usize::from(channel));
+        let ahead = diff24(order_index, expected.copied().unwrap_or(0));
+        let max = self.limits.max_out_of_order;
+        ahead == 0
+            || ahead >= U24 / 2
+            || (usize::try_from(ahead).is_ok_and(|a| a <= max) && self.out_of_order.len() < max)
+    }
+
+    /// Records a reliable index.
+    fn accept_reliable(&mut self, index: u32) -> Accepted {
         let ahead = diff24(index, self.reliable_base);
-        // Old, or outside the window (a peer never sends that far ahead): dropped, so a
-        // spoofed frame cannot close the connection.
-        if ahead >= U24 / 2 || ahead >= self.limits.reliable_window {
-            return false;
+        if ahead >= U24 / 2 {
+            return Accepted::Duplicate;
+        }
+        // Dropped, so a spoofed frame cannot close the connection.
+        if ahead >= self.limits.reliable_window {
+            return Accepted::TooFar;
         }
         if ahead == 0 {
             self.reliable_base = next24(self.reliable_base);
             while self.reliable_seen.remove(&self.reliable_base) {
                 self.reliable_base = next24(self.reliable_base);
             }
-            return true;
+            return Accepted::New;
         }
-        self.reliable_seen.insert(index)
+        if self.reliable_seen.insert(index) {
+            Accepted::New
+        } else {
+            Accepted::Duplicate
+        }
     }
 
     #[allow(
@@ -748,11 +787,10 @@ impl RakConn {
             return Ok(());
         }
         if ahead > 0 {
-            let too_far =
-                usize::try_from(ahead).unwrap_or(usize::MAX) > self.limits.max_out_of_order;
-            if too_far || self.out_of_order.len() >= self.limits.max_out_of_order {
-                // Dropped: a peer resends what was not acknowledged.
-                return Ok(());
+            if !self.has_room(channel, order_index) {
+                // The parts of a split message were confirmed already: without it the channel
+                // would wait forever.
+                return Err(RakError::Limit("messages out of order"));
             }
             self.buffered = self.buffered.saturating_add(body.len());
             if self.buffered > self.limits.max_buffered {

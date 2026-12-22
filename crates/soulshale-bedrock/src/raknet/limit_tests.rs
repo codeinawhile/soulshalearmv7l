@@ -215,3 +215,36 @@ fn bad_links_keep_the_connection() {
         Duration::from_millis(500)..Duration::from_millis(6500),
     );
 }
+
+/// Messages too far ahead of a lost one come again: nothing is confirmed and then dropped.
+#[test]
+fn messages_without_room_are_sent_again() {
+    let (mut server, start) = conn();
+    let (mut client, _) = conn();
+    server.logged_in();
+    // Each message fills a datagram, and the client holds 128 out of order before its login.
+    for i in 0..400u32 {
+        let mut message = vec![0; 1200];
+        message[..4].copy_from_slice(&i.to_be_bytes());
+        server.send_game(&message);
+    }
+    let mut got = Vec::new();
+    let mut now = start;
+    for round in 0..200 {
+        for (i, d) in flush(&mut server, now).into_iter().enumerate() {
+            // The first datagram is lost once.
+            if (round, i) != (0, 0) {
+                got.extend(client.receive(&d, now).unwrap().game);
+            }
+        }
+        for d in flush(&mut client, now) {
+            server.receive(&d, now).unwrap();
+        }
+        now += Duration::from_millis(50);
+    }
+    let order: Vec<u32> = got
+        .iter()
+        .map(|m| u32::from_be_bytes(m[..4].try_into().unwrap()))
+        .collect();
+    assert_eq!(order, (0..400).collect::<Vec<_>>());
+}
