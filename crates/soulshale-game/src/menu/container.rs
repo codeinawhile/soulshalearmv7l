@@ -31,6 +31,8 @@ use crate::state::advancements::trigger::Event;
 
 pub mod data;
 mod detached;
+mod leave;
+pub use leave::{close_leaving, close_on_leave};
 mod kind;
 pub mod plugin;
 pub mod remote;
@@ -1327,28 +1329,6 @@ fn give_back(inv: &mut PlayerInventory, stack: ItemStack, who: Opener, drops: &m
         });
     } else {
         inv.place_back(stack, who.infinite, drops);
-    }
-}
-
-/// `Player.remove` of a player that left: the open menu closes and the inventory menu's
-/// carried stack and crafting grid drop (before the player is saved).
-pub fn close_on_leave(
-    inv: &mut PlayerInventory,
-    level: &mut Level,
-    spectator: bool,
-    drops: &mut Vec<Drop>,
-) {
-    let who = Opener {
-        spectator,
-        infinite: false,
-        disconnected: true,
-    };
-    close(inv, level, who, drops, None);
-    let carried = std::mem::take(&mut inv.menu.carried);
-    give_back(inv, carried, who, drops);
-    for i in 0..inv.craft.len() {
-        let stack = inv.craft.get_mut(i).map(std::mem::take).unwrap_or_default();
-        give_back(inv, stack, who, drops);
     }
 }
 

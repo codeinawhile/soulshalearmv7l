@@ -5,7 +5,7 @@ use crate::blocks::WorldLevel;
 use crate::global::Global;
 use crate::player_list::Uuid;
 use game_mode::game_mode_id;
-use menus::drop_menus_on_leave;
+use menus::{close_menu_of_leaving, drop_menus_on_leave};
 use orbs::touch_orb;
 use pearls::PEARLS_TAG;
 use soulshale_base::hash::FxHashSet;
@@ -385,6 +385,7 @@ impl WorldPlayers {
         id: EntityId,
         how: Leave,
     ) -> Option<Leaving> {
+        close_menu_of_leaving(level, id);
         // `ServerPlayer.disconnect`: its passengers get off, and it gets out of bed, before the
         // player is saved.
         level.disconnect_riders(id);
@@ -452,8 +453,7 @@ impl WorldPlayers {
             reconfigure,
             ..
         } = leaving;
-        // Paper closes the open menu after `PlayerQuitEvent`: what a handler put in it still
-        // goes the quit way.
+        // A menu a handler of `PlayerQuitEvent` opened, and the carried stack.
         drop_menus_on_leave(level, id);
         self.save_player(level, Some(global), id);
         level.remove_root_vehicle(id);
