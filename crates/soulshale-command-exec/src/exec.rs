@@ -188,10 +188,11 @@ pub fn game_mode(
                 true,
             );
         } else {
+            // `GameModeCommand.logGamemodeChange`: the rule of the source's world.
             let feedback = global
                 .world
-                .level
-                .rules()
+                .values(source.world)
+                .rules
                 .bool(soulshale_game::survival::Rule::SEND_COMMAND_FEEDBACK);
             if feedback && let Some((sink, _)) = global.roster.players.connection(Uuid(target.uuid))
             {

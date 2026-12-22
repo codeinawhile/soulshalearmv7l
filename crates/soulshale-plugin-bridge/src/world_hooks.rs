@@ -25,7 +25,7 @@ pub struct WorldHooks {
     spawn: SpawnReader,
     /// The world's own spawn, shared with its level.
     own_spawn: soulshale_game::level::OwnSpawn,
-    weather: Arc<std::sync::Mutex<soulshale_game::survival::WeatherData>>,
+    values: Arc<soulshale_game::level::WorldValues>,
     /// The world's slot: the world owns it through its hooks.
     slot: Arc<world_slots::WorldSlot>,
     tags: soulshale_command_exec::systems::SharedTags,
@@ -75,7 +75,7 @@ impl WorldHooks {
             stacks: Arc::clone(&plugin.item_stacks),
             spawn: state.level.spawn_reader().clone(),
             own_spawn: soulshale_game::level::OwnSpawn::default(),
-            weather: Arc::clone(state.level.weather_cell()),
+            values: Arc::clone(state.values(world)),
             slot: plugin.worlds.open(
                 world,
                 state.dimensions.name(world).unwrap_or("?"),
@@ -94,7 +94,7 @@ impl WorldHooks {
             stacks: &self.stacks,
             spawn: &self.spawn,
             own_spawn: Some(&self.own_spawn),
-            weather: &self.weather,
+            values: &self.values,
             slot: world_slots::SlotRef::Borrowed(&self.slot),
             tags: &self.tags,
         }

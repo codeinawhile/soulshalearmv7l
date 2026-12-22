@@ -5,6 +5,21 @@ version shows its section.
 
 ## Unreleased
 
+### Worlds
+
+- Each world can have its own game rules, weather, time and difficulty, like on Paper. The new
+  option `separate-values` under `[worlds]` in `soulshale.toml` decides: with `"auto"` (default)
+  all worlds share them as in Vanilla, and as soon as there are Java plugins in `plugins/` each
+  world has its own. `true` or `false` always win. `separate-time = false` keeps the time shared.
+  - **Servers with Java plugins switch with this update.** Each world starts with the values the
+    server used until now, so nothing changes at first.
+  - After that `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change only the
+    world they run in. In the console that is the main world. For another world write
+    `execute in minecraft:the_nether run gamerule keep_inventory true`.
+  - The world a player dies in decides whether the inventory is kept.
+  - A server that comes from Paper with Java plugins keeps the values of each world.
+  - More in [Worlds](docs/worlds.md#game-rules-weather-time-and-difficulty).
+
 ### Plugins
 
 - Plugins read the plain address a player connected to again: Minecraft 26.4 clients append what
@@ -140,6 +155,7 @@ version shows its section.
 
 ### Gameplay
 
+<<<<<<< HEAD
 - Pushed and moving mobs, players and vehicles keep Vanilla's vertical motion exactly.
 - Thrown items falling onto powder snow land on it as in Vanilla, and items land and touch
   blocks before they merge or age out.
@@ -160,6 +176,53 @@ version shows its section.
 - Bedrock players see the attack cooldown in the action bar (`bedrock.attack-indicator` picks the
   action bar, a title or nothing), and Bedrock recipes accept planks, coal, wool and similar
   alternatives, also from the creative inventory.
+=======
+- With extra worlds the weather no longer changes faster than it should.
+- A server folder that goes back to Paper keeps its game time, and one that comes from Paper keeps
+  the difficulty it had there. Vanilla finds the world's seed and generator again when a folder that
+  was used on Paper goes to Vanilla.
+- Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
+  forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
+  relay, moving a server out) works for them.
+- A restart that keeps players no longer loses them when one of them joined with a very long
+  address.
+- Mobs of structures in newly generated chunks start like in Vanilla: cats and other animals get
+  their variants, piglins, drowned and illagers their equipment and enchantments, and all of them
+  their attributes, the same for the same seed. Existing chunks do not change.
+- A chunk that was saved before its generation finished keeps all its mobs when it is completed
+  later.
+- Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
+  Nether's own spawn.
+- The search for strongholds no longer holds up the server: chunks wait only for a stronghold
+  right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
+  and stopping the server ends the search and keeps what it found so far.
+- Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
+  counted as having loaded it without ever getting it.
+- Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes
+  them, instead of losing the items.
+- Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
+  and damage immunity that depend on the attacker or the arrow now work. Breach and other
+  enchantments that weaken armour also count for mobs, bows, tridents and attacks between
+  players, and post attack enchantments on a bow work.
+- Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
+  loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
+  source, and the warning about `entities/magma_cube` at the start is gone. With `mob_drops` off no
+  froglight drops, and plugins find it in the drops of the death event.
+- Data pack enchantments can check everything about an entity that Vanilla can: effects,
+  equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
+  players have done. Requirements can also name a predicate of the data pack by its id.
+- A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
+  being set back.
+- Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
+  mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
+  with "not loaded or not found", for the mining player and for everyone else.
+- Players on older Minecraft versions see how custom items look: item models and tooltip
+  styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
+  textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
+  pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
+- Items a player on an older Minecraft version moves in the creative inventory keep these
+  looks, and containers they move this way keep the right items inside.
+>>>>>>> 2b29804d0 (Give each world its own game rules, weather, clocks and difficulty)
 - Bedrock: sprinting makes players faster and keeps the wider view, also with Speed,
   after a sprint hit and while swimming.
 - Bedrock: blocks show cracks while they are mined, by the player or by others, at the speed

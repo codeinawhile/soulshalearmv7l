@@ -207,17 +207,19 @@ impl WorldPlayers {
             info.uuid,
             &player.client,
         );
-        let rules = global.world.level.rules().clone();
+        let rules = &global.world.values(info.world).rules;
         player::send_login(
             info.sink.as_ref(),
             &self.level,
             network_id,
             player,
             global.roster.chat.enforce_secure,
-            &rules,
+            rules,
         );
-        info.sink
-            .send(&crate::survival::change_difficulty(&global.world.level));
+        info.sink.send(&crate::survival::change_difficulty(
+            &global.world,
+            info.world,
+        ));
         player::send_abilities(info.sink.as_ref(), &player.survival);
     }
 
@@ -317,7 +319,7 @@ impl WorldPlayers {
             info.sink.as_ref(),
             &self.level,
             info.state,
-            &crate::survival::full_time_sync(&global.world.level),
+            &crate::survival::full_time_sync(&global.world, info.world),
             info.weather,
         );
         crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
@@ -388,7 +390,7 @@ impl WorldPlayers {
         self.waiting = false;
         let (movement_check, elytra_movement_check) = {
             use soulshale_game::survival::Rule;
-            let game_rules = global.world.level.rules();
+            let game_rules = &level.values.rules;
             (
                 game_rules.bool(Rule::PLAYER_MOVEMENT_CHECK),
                 game_rules.bool(Rule::ELYTRA_MOVEMENT_CHECK),

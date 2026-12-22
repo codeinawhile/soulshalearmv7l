@@ -12,7 +12,10 @@ impl ServerWorld {
     pub(crate) fn save(&mut self, flush: bool, skip_chunks: bool, full: bool) {
         log::debug!("Saving {} (flush: {flush})", self.dimension);
         self.players.save_all(&self.level);
-        if !skip_chunks {
+        if skip_chunks {
+            // Like the main world's, with `/save-off` too.
+            self.save_values();
+        } else {
             self.fire_save();
             let journal = self.frame.global.world.level.writer().journal().is_some();
             self.save_world_with(flush, full || flush || !journal);
@@ -31,11 +34,45 @@ impl ServerWorld {
         }
     }
 
+    /// Saves the world's own game rules, weather, clocks and difficulty; the main world's are
+    /// saved with the server's ([`crate::level::LevelState::save`]).
+    fn save_values(&self) {
+        let world = &self.frame.global.world;
+        if self.id == super::WorldId(0) {
+            return;
+        }
+        world
+            .level
+            .save_values(self.own_values.as_ref(), &self.data);
+        // `/setworldspawn` gives a world of the default world a spawn of its own as well then.
+        if self.own_values.is_some()
+            && self.extra_spawn.is_none()
+            && let Some(at) = self.level.own_spawn.get()
+        {
+            let spawn = soulshale_storage::level_dat::Spawn {
+                dimension: self.dimension.clone(),
+                pos: at.pos.map(soulshale_base::math::floor),
+                yaw: at.yaw,
+                pitch: at.pitch,
+            };
+            crate::plugins::block_spawn::store_own_spawn(&self.data, world.extra_data, &spawn);
+        }
+    }
+
+    /// Takes the values of its own the world was opened with ([`Self::save_values`]).
+    pub(crate) fn set_own_values(
+        &mut self,
+        own: Option<soulshale_server_state::world_values::OwnValues>,
+    ) {
+        self.own_values = own;
+    }
+
     pub(crate) fn save_world(&mut self, flush: bool) {
         self.save_world_with(flush, true);
     }
 
     fn save_world_with(&mut self, flush: bool, full: bool) {
+        self.save_values();
         if let Some(border) = self.level.border.take_dirty() {
             self.data.write(crate::border::SAVED_DATA, border.to_nbt());
         }
@@ -56,6 +93,7 @@ impl ServerWorld {
                 &self.dimension,
                 &self.data,
                 &self.frame.global.world.level,
+                &self.level.values,
             );
         }
         self.data.save();

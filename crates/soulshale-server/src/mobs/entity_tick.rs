@@ -3,8 +3,8 @@
 
 use soulshale_game::entities::Entities;
 use soulshale_game::level::Level;
+use soulshale_game::level::WorldValues;
 use soulshale_game::mob;
-use soulshale_game::survival::GameRules;
 
 use super::WorldMobs;
 use crate::global::Global;
@@ -19,7 +19,7 @@ impl WorldMobs {
         survival: &mut WorldSurvival,
         global: &Global,
         dimension: &str,
-        rules: &GameRules,
+        values: &WorldValues,
         hooks: &crate::plugins::Hooks<'_>,
     ) {
         let state = &global.world.level;
@@ -39,7 +39,7 @@ impl WorldMobs {
                     &level.seeds,
                     &mut random,
                     state,
-                    rules,
+                    values,
                     &blocks,
                     &raining,
                     dimension,
@@ -100,7 +100,7 @@ pub(super) fn tick_leashes(
     survival: &mut WorldSurvival,
     global: &Global,
     dimension: &str,
-    rules: &GameRules,
+    values: &WorldValues,
     hooks: &crate::plugins::Hooks<'_>,
 ) {
     let state = &global.world.level;
@@ -116,7 +116,7 @@ pub(super) fn tick_leashes(
             &level.seeds,
             &mut random,
             state,
-            rules,
+            values,
             &blocks,
             &raining,
             dimension,

@@ -8,7 +8,7 @@ fn console_commands_run_after_the_worlds_ticked() {
     server.step_once();
     server.handle().console("weather rain 100".to_owned());
     server.step_once();
-    let rain_time = |server: &Server| server.global.world.level.weather().rain_time;
+    let rain_time = |server: &Server| server.global.world.level.values().weather().rain_time;
     assert_eq!(
         rain_time(&server),
         100,

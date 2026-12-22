@@ -1216,6 +1216,9 @@ fn load_test_can_read_each_tick_before_the_next_one() {
 #[path = "extra_worlds_tests/console.rs"]
 mod console;
 
+#[path = "extra_worlds_tests/own_values.rs"]
+mod own_values;
+
 #[path = "extra_worlds_tests/tracking.rs"]
 mod tracking;
 

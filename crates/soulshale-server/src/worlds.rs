@@ -10,9 +10,9 @@
 //! CraftBukkit) stays there: `<name>/level.dat`, `<name>/data/` and chunks in
 //! `<name>/dimensions/minecraft/<name>/` ([`world_folder`]). Chunks are in the world format they
 //! were found in (new ones in `storage.world-format`). Its dimension key is
-//! `minecraft:<name in lower case>` and its dimension type that of its [`Environment`]. Time,
-//! weather, game rules, difficulty and the player data are those of the server, as in Vanilla
-//! for all dimensions.
+//! `minecraft:<name in lower case>` and its dimension type that of its [`Environment`]. The
+//! player data is the server's, as in Vanilla for all dimensions; so are the time, weather, game
+//! rules and difficulty unless each world has its own (`worlds.separate-values`).
 
 use soulshale_data::names;
 use soulshale_data::names::dimension::OVERWORLD;
@@ -25,6 +25,7 @@ use soulshale_chunk::slots::{
 use soulshale_config::{Config, WorldRules};
 use soulshale_datapack::LoadedPacks;
 use soulshale_game::level::Level;
+use soulshale_server_state::world_values::OwnValues;
 use soulshale_storage::saved_data::SavedDataStore;
 use soulshale_storage::upgrade::Upgrades;
 use soulshale_storage::writer::FileWriter;
@@ -472,12 +473,17 @@ impl WorldFactory {
         if let Some(parity) = &self.parity_seeds {
             level.seeds.share_parity(Arc::clone(parity));
         }
+        let own_values = open_values(global, id, &data);
+        level.values = Arc::clone(global.world.values(id));
         self.restore_level(&mut level, global, config, &data, dimension, seed);
         let lent_levels = self.attach_level(&mut level, global, frame, id);
         let survival = crate::survival::WorldSurvival::new(
             dimension,
-            global.world.dimensions.can_have_weather(id),
-            &global.world.level,
+            (
+                global.world.dimensions.can_have_weather(id),
+                own_values.is_some() || global.world.dimensions.folder(id).is_none(),
+            ),
+            &level.values,
             bounds,
             global
                 .world
@@ -488,16 +494,7 @@ impl WorldFactory {
             climate,
         );
         let saved_tickets = crate::chunk_tickets::load(&data, &mut level);
-        match data.read(soulshale_game::level::STRUCTURE_REFS_SAVED_DATA) {
-            Ok(Some(tag)) => {
-                level.set_structure_refs(soulshale_game::level::StructureReferences::load(&tag));
-            }
-            Ok(None) => {}
-            Err(e) => log::error!(
-                "Cannot read {}: {e}",
-                soulshale_game::level::STRUCTURE_REFS_SAVED_DATA
-            ),
-        }
+        restore_structure_refs(&mut level, &data);
         let mobs = self.world_mobs(place, dimension, &rules, (&mut level, global));
         let mut world = ServerWorld::new(
             id,
@@ -522,6 +519,7 @@ impl WorldFactory {
                     .map(soulshale_server_state::level::spawn_place),
             );
         }
+        world.set_own_values(own_values);
         world.set_lent_levels(lent_levels);
         world.set_memory_limit(self.memory_limit, &self.memory_plan);
         let (view, simulation) = world.rule_distances();
@@ -658,6 +656,37 @@ impl WorldFactory {
         }
         lent_levels
     }
+}
+
+/// Gives `level` the structure references saved in `data`.
+fn restore_structure_refs(level: &mut Level, data: &SavedDataStore) {
+    let id = soulshale_game::level::STRUCTURE_REFS_SAVED_DATA;
+    match data.read(id) {
+        Ok(Some(tag)) => {
+            level.set_structure_refs(soulshale_game::level::StructureReferences::load(&tag));
+        }
+        Ok(None) => {}
+        Err(e) => log::error!("Cannot read {id}: {e}"),
+    }
+}
+
+/// Opens the game rules, weather, clocks and difficulty world `id` has of its own, if each
+/// world has its own (`worlds.separate-values`). The main world's are the server's.
+fn open_values(global: &Global, id: WorldId, data: &SavedDataStore) -> Option<OwnValues> {
+    let level = &global.world.level;
+    if id == WorldId(0) {
+        return None;
+    }
+    // The world folder of a world in a folder of its own: other servers keep its values there.
+    let root = data
+        .dir()
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "dimensions"))
+        .and_then(Path::parent)
+        .filter(|root| *root != level.data.dir());
+    let mut own = level.open_values(data, root)?;
+    own.values = global.world.dimensions.set_own_values(id, own.values);
+    Some(own)
 }
 
 /// An extra world found in its folder.
@@ -830,11 +859,12 @@ pub(crate) fn read_level_data(
 /// and difficulty, not hardcore, initialized.
 pub(crate) fn level_overrides_defaults(
     level: &crate::level::LevelState,
+    values: &soulshale_game::level::WorldValues,
 ) -> soulshale_nbt::Compound {
     let difficulty = soulshale_nbt::Compound::new()
         .with(
             "difficulty",
-            crate::level::difficulty_name(level.difficulty()),
+            crate::level::difficulty_name(values.difficulty()),
         )
         .with("hardcore", false)
         .with("locked", level.difficulty_locked());
@@ -858,6 +888,7 @@ impl ExtraSpawn {
         dimension: &str,
         data: &SavedDataStore,
         level: &crate::level::LevelState,
+        values: &soulshale_game::level::WorldValues,
     ) {
         let spawn = soulshale_storage::level_dat::Spawn {
             dimension: dimension.to_owned(),
@@ -866,7 +897,10 @@ impl ExtraSpawn {
             pitch: at.pitch,
         };
         let folder = self.folder.path.clone();
-        let defaults = self.folder.direct.then(|| level_overrides_defaults(level));
+        let defaults = self
+            .folder
+            .direct
+            .then(|| level_overrides_defaults(level, values));
         // Both files belong to this world's save barrier. A failed write keeps it loaded.
         data.writes.submit(
             level.writer(),

@@ -101,7 +101,7 @@ fn parse_tnt_limit(value: &Value) -> Result<Option<u32>> {
     Ok((n > 0).then_some(n))
 }
 
-/// Sets the server's rain or thunder flag (`prop` is [`world_prop::RAINING`] or
+/// Sets the world's rain or thunder flag (`prop` is [`world_prop::RAINING`] or
 /// [`world_prop::THUNDERING`]) as Paper's `setStorm` and `setThundering`: the flag's duration and
 /// the clear weather's start at 0, the other flag stays.
 pub(super) fn set_weather_flag(
@@ -130,7 +130,7 @@ pub(super) fn set(w: &mut PluginWorld<'_>, prop: u32, value: &Value) -> Result<(
         return set_difficulty(w, value);
     }
     if matches!(prop, world_prop::RAINING | world_prop::THUNDERING) {
-        return set_weather_flag(&mut w.1.parts().world.level.weather(), prop, value);
+        return set_weather_flag(&mut w.0.level().values.weather(), prop, value);
     }
     if prop == world_prop::MAX_TNT_PER_TICK {
         let limit = parse_tnt_limit(value)?;
@@ -165,15 +165,14 @@ fn set_difficulty(w: &mut PluginWorld<'_>, value: &Value) -> Result<()> {
     #[allow(clippy::cast_possible_truncation, reason = "checked to be 0 to 3")]
     let difficulty = soulshale_game::survival::Difficulty::from_id(id as i32);
     let global = w.1;
-    let previous = global.parts().world.level.difficulty();
+    let values = std::sync::Arc::clone(&w.0.level().values);
+    let previous = values.difficulty();
     if previous == difficulty {
         return Ok(());
     }
-    global.parts().world.level.set_difficulty(difficulty);
-    global.parts().roster.players.broadcast(
-        &soulshale_command_exec::world_sync::change_difficulty(&global.parts().world.level),
-        None,
-    );
+    let parts = global.parts();
+    parts.world.level.set_difficulty(&values, difficulty);
+    soulshale_command_exec::world_sync::broadcast_difficulty(&parts, w.0.id());
     if global
         .plugin()
         .plugins
