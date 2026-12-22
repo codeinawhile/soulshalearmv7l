@@ -656,7 +656,8 @@ rules! {
         /// Clients of older Minecraft versions (`soulshale-multiversion`): their packets are
         /// translated to the server's version and back, like with ViaVersion. The blocks
         /// their version lacks show as similar ones; `multiversion-blocks.toml` next to this
-        /// file changes that choice for single blocks.
+        /// file changes that choice for single blocks, and `multiversion-resource-packs.toml`
+        /// sends single versions their own resource pack.
         multiversion: MultiversionRules = "multiversion" {
             /// Older versions whose clients may join: `"all"` (every version this build
             /// translates, currently 1.20 to 26.4), `"none"`, or a comma-separated list of

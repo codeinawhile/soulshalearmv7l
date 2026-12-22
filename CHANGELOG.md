@@ -5,6 +5,12 @@ version shows its section.
 
 ## Unreleased
 
+### Clients
+
+- Send each Minecraft version its own resource pack, or none: add the versions to
+  `multiversion-resource-packs.toml` next to `soulshale.toml`. All other players keep getting the
+  pack from `server.properties`. It also works behind the Soulshale proxy once both are updated.
+
 ### Plugins
 
 - Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register

@@ -945,7 +945,7 @@ fn reload(
     let source = source.clone();
     handle.run_global(move |server: &mut Server| {
         let mut lines = reload_lines(&server.reload_config_report());
-        let warnings = server.reload_stand_ins().unwrap_or_default();
+        let warnings = server.reload_multiversion();
         lines.extend(
             warnings
                 .into_iter()

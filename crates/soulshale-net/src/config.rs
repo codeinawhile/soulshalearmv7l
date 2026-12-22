@@ -154,6 +154,8 @@ pub struct NetConfig {
     pub log_ips: bool,
     /// The resource pack sent in configuration. Default none.
     pub resource_pack: Option<ResourcePackInfo>,
+    /// The packs of single client versions, sent instead of `resource_pack`. Default none.
+    pub resource_packs: crate::ResourcePacks,
     /// Links sent in configuration (`bug-report-link`). Default none.
     pub server_links: Vec<soulshale_protocol::packets::common::ServerLink>,
     /// Plugin channels the server receives, announced with `minecraft:register` in
@@ -280,6 +282,7 @@ impl Default for NetConfig {
             rate_limit: 0,
             log_ips: true,
             resource_pack: None,
+            resource_packs: crate::ResourcePacks::default(),
             server_links: Vec::new(),
             channels: Vec::new(),
             code_of_conduct: std::collections::BTreeMap::new(),

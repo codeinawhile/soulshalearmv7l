@@ -63,6 +63,38 @@ pub(crate) fn resource_pack(p: &ServerProperties) -> Option<ResourcePackInfo> {
     })
 }
 
+/// Reads the resource packs of single client versions (`multiversion-resource-packs.toml` next
+/// to `soulshale.toml`; without it everyone gets the one of `server.properties`) into `packs`,
+/// for the players who join from now on. Returns the warnings about its entries, also logged.
+pub(crate) fn load_resource_packs(
+    dir: &Path,
+    p: &ServerProperties,
+    packs: &soulshale_net::ResourcePacks,
+) -> Vec<String> {
+    let path = dir.join(soulshale_net::RESOURCE_PACKS_FILE);
+    let warnings = match soulshale_platform::fs::read_to_string(&path) {
+        Ok(text) => {
+            let prompt = parse_prompt(&p.resource_pack_prompt);
+            packs.load(&text, p.require_resource_pack, prompt.as_ref())
+        }
+        Err(e) => {
+            packs.clear();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "{} cannot be read, every player gets the normal resource pack: {e}",
+                    path.display()
+                )]
+            }
+        }
+    };
+    for w in &warnings {
+        log::warn!("{w}");
+    }
+    warnings
+}
+
 /// `parseResourcePackPrompt`: a JSON text component, `None` when empty or invalid.
 fn parse_prompt(prompt: &str) -> Option<Component> {
     if prompt.is_empty() {

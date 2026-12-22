@@ -24,6 +24,7 @@ mod player;
 pub mod profiles;
 pub mod query;
 pub mod rcon;
+mod resource_packs;
 mod sent_log;
 pub mod services;
 mod status;
@@ -53,6 +54,7 @@ pub use limits::{
 };
 pub use outbound::{Outbound, TickGate};
 pub use player::{ClientDetails, Injector, Joined, Latency, LoginCheck};
+pub use resource_packs::{CLIENT_VERSION_CHANNEL, FILE as RESOURCE_PACKS_FILE, ResourcePacks};
 pub use soulshale_protocol::{Inbound, SharedPacket};
 pub use status::{StatusCache, StatusInfo};
 
