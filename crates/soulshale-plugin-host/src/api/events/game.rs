@@ -877,11 +877,11 @@ fn world(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) 
                 }
             );
         }
-        k::WORLD_LOAD | k::WORLD_UNLOAD => {
-            let kind = if e.kind == k::WORLD_LOAD {
-                event::WORLD_LOAD
-            } else {
-                event::WORLD_UNLOAD
+        k::WORLD_INIT | k::WORLD_LOAD | k::WORLD_UNLOAD => {
+            let kind = match e.kind {
+                k::WORLD_INIT => event::WORLD_INIT,
+                k::WORLD_LOAD => event::WORLD_LOAD,
+                _ => event::WORLD_UNLOAD,
             };
             record!(
                 h,

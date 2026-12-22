@@ -9,6 +9,8 @@ use crate::global::Global;
 /// saved tickets load (`prepareLevels`).
 pub(super) struct WorldPrep {
     pub(super) folder: crate::worlds::WorldFolder,
+    /// The spawn its `level.dat` holds; a plugin may have set another since.
+    pub(super) saved_spawn: Option<soulshale_game::hooks::Place>,
     pub(super) spawn: Option<NewSpawn>,
 }
 
@@ -44,6 +46,7 @@ impl WorldPrep {
     /// ([`soulshale_handover::Refused::Generator`]).
     pub(super) fn run(self, global: &Global, world: &mut ServerWorld) -> Result<(), StartError> {
         let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
+        let mut saved = self.saved_spawn;
         if let Some(new) = self.spawn {
             let (pos, yaw) = match new.fixed {
                 Some(([x, y, z], yaw)) => (soulshale_base::BlockPos::containing(x, y, z), yaw),
@@ -84,8 +87,9 @@ impl WorldPrep {
             data.add_brand("soulshale", true);
             data.write(&self.folder.path)
                 .map_err(|e| StartError::io(&self.folder.path, &e))?;
+            saved = world.level().own_spawn.get();
         }
-        world.extra_spawn = world.level().own_spawn.get().map(|submitted| {
+        world.extra_spawn = saved.map(|submitted| {
             Box::new(crate::worlds::ExtraSpawn {
                 folder: self.folder,
                 submitted,

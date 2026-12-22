@@ -153,6 +153,7 @@ impl Server {
         if let Some(new) = prep.spawn.as_mut() {
             new.fixed = spec.spawn;
         }
+        self.announce_built(&mut world);
         if !background || !prep.has_work(&world) {
             let prepared = prep.run(&self.global, &mut world).map(|()| world);
             return self.finish_open(id, &key, lock, prepared);
@@ -275,6 +276,32 @@ impl Server {
             .to_owned();
         crate::startup::log_loaded_world(&name, key);
         Ok(id)
+    }
+
+    /// Tells plugins that an extra world is built, before its first chunk
+    /// ([`soulshale_abi::events::event::WORLD_INIT`]). No thread has the world yet: this one
+    /// holds it for the handlers' calls.
+    fn announce_built(&self, world: &mut ServerWorld) {
+        let id = world.id();
+        let dims = &self.global.world.dimensions;
+        let (Some(key), Some(name)) = (dims.name(id), dims.folder(id)) else {
+            return;
+        };
+        let mut ev = soulshale_game::hooks::Event {
+            key: key.to_owned(),
+            text: name.to_owned(),
+            ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldInit)
+        };
+        crate::plugins::holding(&self.global, world, || {
+            crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        });
+        // The distances go through the world's queue, which it has once it is attached.
+        if let Some((view, simulation)) = dims.distances(id)
+            && (view, simulation) != world.rule_distances()
+        {
+            world.set_rule_view_distance(view);
+            world.set_rule_simulation_distance(simulation);
+        }
     }
 
     /// Tells plugins that an extra world was loaded ([`soulshale_abi::events::event::WORLD_LOAD`]).
@@ -449,6 +476,7 @@ impl Server {
         }
         let prep = WorldPrep {
             folder: place,
+            saved_spawn: level_spawn,
             spawn: saved_spawn.is_none().then(|| NewSpawn {
                 flat_height: world_gen.flat_spawn_height_of(key),
                 plugin_generator,

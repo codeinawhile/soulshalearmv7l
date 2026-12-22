@@ -25,6 +25,10 @@ version shows its section.
   Before, only players worked and every other entity was "not found".
 - Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
   instead of the error "not found" (rebuild the plugin with the new SDK).
+- Plugins can set up an extra world before its first chunk: spawn limits and flags, distances and
+  the border (`event::WorldInit`, plugin ABI `soulshale.events` 1.46). Bukkit plugins can set
+  everything in `WorldInitEvent` as on Paper, also for worlds with their own generator; before,
+  calls like `World.setSpawnLimit` failed there.
 - Bundles the Open Bukkit Layer 0.1.46.
 - Plugins can choose where a player respawns, also in another world, before anybody sees the
   player and before the client gets the place: after a death and out of the End
@@ -65,6 +69,8 @@ version shows its section.
 
 ### Fixes
 
+- `Player.loadData` of Bukkit plugins no longer teleports the player to the saved position; it
+  behaves like on Paper.
 - Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
   Nether's own spawn.
 - The search for strongholds no longer holds up the server: chunks wait only for a stronghold

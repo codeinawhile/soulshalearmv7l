@@ -726,6 +726,13 @@ decl! {
             /// nothing is found. A handler may change what is searched or give the result. Runs
             /// on the world's owner, read-only.
             STRUCTURES_LOCATE = 0x717,
+            /// Since 1.46. An extra world is built and has no chunk yet
+            /// ([`WorldLoadEvent`](crate::events::WorldLoadEvent)): before a new one's spawn is
+            /// searched and the chunks of its saved tickets load. The handlers run with the
+            /// world, for the settings that must hold from its first chunk on (spawn limits and
+            /// flags, distances, border). A new world's spawn set here is replaced by the
+            /// searched one. `WORLD_LOAD` follows once it is loaded.
+            WORLD_INIT = 0x71A,
             /// Since 1.7. A raid is about to start ([`RaidEvent`](crate::events::RaidEvent)); cancellable.
             RAID_TRIGGER = 0x801,
             /// Since 1.7. A raid's wave spawned ([`RaidEvent`](crate::events::RaidEvent)).

@@ -556,6 +556,8 @@ event_kinds! {
     /// nothing is found. A handler may change what is searched or give the result. Runs
     /// on the world's owner, read-only.
     StructuresLocate = 0x717,
+    /// Since 1.46. An extra world is built and has no chunk yet.
+    WorldInit = 0x71A,
     /// Since 1.7. A raid is about to start; cancellable.
     RaidTrigger = 0x801,
     /// Since 1.7. A raid's wave spawned.
