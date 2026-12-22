@@ -258,7 +258,9 @@ fn extra_worlds_load_move_players_and_unload() {
     assert_eq!(dims.extra_environment(arena), Some(Environment::Nether));
     let (env, flags, seed, folder, dimension_dir) = info(&services, arena);
     assert_eq!(env, environment::NETHER);
-    assert_eq!(flags, world_flag::LOADED | world_flag::EXTRA);
+    // The void generator is a flat one without layers.
+    let flat_extra = world_flag::LOADED | world_flag::EXTRA | world_flag::FLAT;
+    assert_eq!((flags, info(&services, lobby).1), (flat_extra, flat_extra));
     // Paper's World.getWorldFolder and getWorldPath: the dimension folder (Multiverse deletes
     // it), also the default world's overworld.
     assert_eq!(

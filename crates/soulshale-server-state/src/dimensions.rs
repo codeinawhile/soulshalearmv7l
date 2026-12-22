@@ -43,6 +43,8 @@ struct Dimension {
     dir: OnceLock<PathBuf>,
     /// The UUID plugins know its world by, 0 before it was first built.
     uid: Mutex<u128>,
+    /// Whether its built-in generator is the flat one, once it was built.
+    flat: AtomicBool,
     loaded: AtomicBool,
     /// How often the world was unloaded (plugins' world handles).
     generation: AtomicU32,
@@ -218,6 +220,7 @@ impl Dimensions {
             folder: folder.map(str::to_owned),
             dir: OnceLock::new(),
             uid: Mutex::new(0),
+            flat: AtomicBool::new(false),
             loaded: AtomicBool::new(folder.is_none()),
             generation: AtomicU32::new(0),
             view_distance: AtomicU8::new(0),
@@ -410,6 +413,20 @@ impl Dimensions {
     pub fn set_uid(&self, world: WorldId, uid: u128) {
         if let Some(d) = self.get(world) {
             *d.uid.lock().unwrap_or_else(PoisonError::into_inner) = uid;
+        }
+    }
+
+    /// Whether the built-in generator of a world is the flat one (Bukkit's `World.getWorldType`);
+    /// `false` before it was first built.
+    pub fn is_flat(&self, world: WorldId) -> bool {
+        self.get(world)
+            .is_some_and(|d| d.flat.load(Ordering::Relaxed))
+    }
+
+    /// Records whether the built-in generator of a world is the flat one when it is built.
+    pub fn set_flat(&self, world: WorldId, flat: bool) {
+        if let Some(d) = self.get(world) {
+            d.flat.store(flat, Ordering::Relaxed);
         }
     }
 
