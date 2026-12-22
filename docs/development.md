@@ -197,8 +197,8 @@ see [Build profiles](#build-profiles)):
 calibrates its iterations per sample and prints min, median and max time per iteration
 (`MICROBENCH_MEASURE_MS`, default 3000, sets the measuring time). `cargo test --bench '*'`
 runs every routine once; CI and the train check do that for every bench, the quick check for
-the benches whose file a change touches (`scripts/bench-smoke.sh`), so they keep compiling and
-working.
+the benches whose file a change touches (`scripts/bench-smoke.sh`; what its time limit cuts off is
+left to CI), so they keep compiling and working.
 Under `cargo xtask callgrind -p <crate> --bench <name> -- <filter>`, `--set
 MICROBENCH_SMOKE_ITERS=N --set MICROBENCH_SMOKE_ITERS=2N` gives the instructions of N iterations
 without the setup. The `tick`, `worldgen` benches need the Vanilla data pack
