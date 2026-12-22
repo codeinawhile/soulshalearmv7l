@@ -40,6 +40,7 @@ pub(crate) mod randompos;
 pub(crate) mod spawn;
 pub(crate) mod structures;
 pub(crate) mod supporting;
+pub use supporting::set_on_ground;
 pub(crate) mod tame;
 pub(crate) mod teleport;
 pub(crate) mod variants;

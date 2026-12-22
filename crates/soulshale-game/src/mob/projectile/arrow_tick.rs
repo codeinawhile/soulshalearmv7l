@@ -675,7 +675,7 @@ fn hit_entity(
     let pow = velocity.length_sqr().sqrt();
     let owner = h.a.owner.filter(|o| ents.store.contains(*o)).unwrap_or(id);
     let (arrow_damage, knockback) = match &*h.a.weapon {
-        Some(w) => weapon_hit_values(ents, env, w, kind, owner, target, h.a.base_damage),
+        Some(w) => weapon_hit_values(ents, env, w, (kind, pos), owner, target, h.a.base_damage),
         None => (h.a.base_damage, h.a.knockback),
     };
     let mut damage = ceil((pow * arrow_damage).clamp(0.0, 2.147_483_647e9));

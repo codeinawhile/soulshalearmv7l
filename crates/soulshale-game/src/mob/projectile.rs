@@ -934,7 +934,7 @@ fn weapon_hit_values(
     ents: &crate::state::Entities,
     env: &mut crate::state::context::Env<'_>,
     weapon: &crate::item::ItemStack,
-    kind: soulshale_data::entity::EntityTypeId,
+    (kind, pos): (soulshale_data::entity::EntityTypeId, Vec3),
     owner: EntityId,
     target: EntityId,
     base_damage: f64,
@@ -946,6 +946,7 @@ fn weapon_hit_values(
     ) = (&combat.enchants, combat);
     let arrow = soulshale_gamedata::predicate::EntityFacts {
         kind: Some(kind),
+        pos: Some(pos),
         ..soulshale_gamedata::predicate::EntityFacts::default()
     };
     let cx = soulshale_gamedata::enchant::EnchantContext {

@@ -5,12 +5,18 @@ use crate::state::Level;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
-use soulshale_gamedata::advancements::predicate::{IdSet, LocationPredicate, LockWorld, World};
+use soulshale_gamedata::advancements::predicate::{
+    IdSet, LocationPredicate, LockWorld, World, on_pos,
+};
 use soulshale_gamedata::enchant::LocationWorld;
 
 impl LocationWorld for Level {
     fn location_matches(&self, predicate: &LocationPredicate, at: Vec3) -> bool {
         predicate.matches(self.game_data(), &PredicateWorld(self), at)
+    }
+
+    fn on_pos(&self, pos: Vec3, supporting: Option<BlockPos>, offset: f32) -> BlockPos {
+        on_pos(&PredicateWorld(self), pos, supporting, offset)
     }
 }
 

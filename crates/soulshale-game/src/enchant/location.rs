@@ -17,7 +17,7 @@ use soulshale_base::random::{LegacyRandom, RandomSource};
 use soulshale_base::{Aabb, BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
-use soulshale_world::entity::{EntityFlags, EntityMut};
+use soulshale_world::entity::EntityMut;
 
 use super::{EnchantContext, Enchantment, Enchantments, EntityEffect, LocationWorld};
 use crate::effect::Operation;
@@ -236,15 +236,6 @@ fn equipment_changes(game_data: Option<&soulshale_gamedata::GameData>, l: &mut d
     changed
 }
 
-/// The movement block of `getBlockPosBelowThatAffectsMyMovement` (0.500001 below the feet).
-fn below_movement(pos: Vec3) -> BlockPos {
-    BlockPos::new(
-        soulshale_base::math::floor(pos.x),
-        soulshale_base::math::floor(pos.y - 0.500_001),
-        soulshale_base::math::floor(pos.z),
-    )
-}
-
 fn block_pos(pos: Vec3) -> BlockPos {
     BlockPos::new(
         soulshale_base::math::floor(pos.x),
@@ -272,31 +263,10 @@ impl Living for PlayerLiving<'_, '_, '_> {
     }
 
     fn facts(&self) -> Option<EntityFacts> {
-        let e = self.entity.as_ref();
-        let flags = e.flags();
-        let s = &self.player.survival;
-        Some(EntityFacts {
-            kind: Some(e.kind()),
-            on_fire: s.fire_ticks > 0,
-            sneaking: flags.contains(EntityFlags::CROUCHING),
-            sprinting: flags.contains(EntityFlags::SPRINTING),
-            swimming: flags.contains(EntityFlags::SWIMMING),
-            on_ground: flags.contains(EntityFlags::ON_GROUND),
-            flying: s.flying || flags.contains(EntityFlags::FALL_FLYING),
-            fall_flying: flags.contains(EntityFlags::FALL_FLYING),
-            fall_distance: s.fall_distance,
-            in_water: s.fluids.in_water(),
-            // The type of the vehicle is not known here: riding at all is.
-            vehicle: flags.contains(EntityFlags::PASSENGER).then(|| e.kind()),
-            player: Some((
-                crate::mob::attack::game_mode_id(self.player.game_mode),
-                s.food.food_level,
-            )),
-            tick_count: s.tick_count,
-            movement: self.player.connection.movement.known_movement,
-            movement_block: self.env.blocks.block_state(below_movement(e.pos())),
-            ..Default::default()
-        })
+        Some(crate::state::player::facts::player_facts(
+            self.entity,
+            self.player,
+        ))
     }
 
     fn pos(&self) -> Vec3 {
@@ -626,10 +596,7 @@ impl Living for MobLiving<'_, '_, '_> {
     }
 
     fn facts(&self) -> Option<EntityFacts> {
-        let mut f = crate::mob::attack::facts(self.t.level.game_data(), self.t.ents, self.t.id)?;
-        let below = below_movement(self.pos());
-        f.movement_block = Some(self.t.level.block(below));
-        Some(f)
+        crate::mob::attack::facts(self.t.level.game_data(), self.t.ents, self.t.id)
     }
 
     fn pos(&self) -> Vec3 {
