@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
 use soulshale_base::BlockPos;
+use soulshale_config::MovementRules;
 use soulshale_data::block::BlockState;
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::serverbound::{
@@ -191,6 +192,52 @@ fn ahead(world: &World, packets: &[ServerboundPlay]) -> MovesAhead {
     let mut out = MovesAhead::default();
     movement.collide_ahead(packets, &body, ctx(&rules, world), &mut out);
     out
+}
+
+/// A move into a wall asks the plugins in Paper's order (wrong, then clipped into the wall) with
+/// the player's look, and goes where they let it; a creative player's is only clipped.
+#[test]
+fn plugins_let_a_failed_move_through() {
+    use MoveCheck::{Clipped, Wrongly};
+
+    let world = World::default();
+    world.wall.set(true);
+    let rules = rules();
+    let go = |creative: bool, allow: &[MoveCheck]| {
+        let asked = Mutex::new(Vec::new());
+        let ask = |failed: FailedMove| {
+            assert_eq!(failed.from, (Vec3::new(0.5, 64.0, 0.5), 0.0, 0.0));
+            assert_eq!(failed.to, (Vec3::new(2.5, 64.0, 0.5), 90.0, 10.0));
+            asked.lock().unwrap().push(failed.check);
+            (allow.contains(&failed.check), true)
+        };
+        let (mut movement, mut body) = start();
+        let request = MoveRequest {
+            pos: Some(Vec3::new(2.5, 64.0, 0.5)),
+            rot: Some((90.0, 10.0)),
+            on_ground: false,
+            horizontal_collision: false,
+        };
+        let ctx = MoveContext {
+            no_wrong_move_check: creative,
+            fail_move: Some(&ask),
+            ..ctx(&rules, &world)
+        };
+        movement
+            .handle_move(request, &mut body, ctx, &Sink::default())
+            .unwrap();
+        let through = body.pos.x > 2.0;
+        assert_eq!(through, !movement.awaiting_teleport());
+        (asked.into_inner().unwrap(), through)
+    };
+    assert_eq!(go(true, &[]), (vec![Clipped], false));
+    assert_eq!(go(true, &[Clipped]), (vec![Clipped], true));
+    assert_eq!(go(false, &[]), (vec![Wrongly, Clipped], false));
+    assert_eq!(go(false, &[Wrongly]), (vec![Wrongly, Clipped], false));
+    assert_eq!(
+        go(false, &[Wrongly, Clipped]),
+        (vec![Wrongly, Clipped], true)
+    );
 }
 
 /// The moves handled with their collisions worked out ahead give the same bodies, moves

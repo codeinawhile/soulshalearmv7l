@@ -63,8 +63,10 @@
 //! `say !names` the names in other entities' data and the open container; `say !tablist` the
 //! player list in the client's order; `say !voice svc`,
 //! `!voice plasmo` and `!voice report` connect and read the bot's voice listeners, kind `voice`,
-//! see [`voice`]); the server's resource packs are answered like a client's and printed with kind
-//! `pack` (`bot::pack`: the pack's URL may name the answers).
+//! see [`voice`]; `say !axiom` makes the bot a client with the Axiom mod, `!fly` and `!unfly`
+//! start and stop flying, `!noclip <dx> <dy> <dz> [blocks per tick]` moves it through blocks, kind
+//! `axiom`, see [`axiom`]); the server's resource packs are answered like a client's and printed
+//! with kind `pack` (`bot::pack`: the pack's URL may name the answers).
 //! Every second one JSON line with the
 //! metrics of that second goes to stdout (see [`Metrics::report`]). Driven by
 //! `cargo xtask loadtest`.
@@ -77,6 +79,7 @@
     reason = "a load-test client: positions and statistics need no exact conversions"
 )]
 
+mod axiom;
 mod bot;
 mod control;
 mod near;

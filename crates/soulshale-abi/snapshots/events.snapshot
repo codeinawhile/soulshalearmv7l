@@ -1,4 +1,4 @@
-abi 1.46
+abi 1.47
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -238,6 +238,7 @@ const event::WORLD_PREGEN_FINISH: u32 = 1812
 const event::CHUNKS_SAVED: u32 = 1813
 const event::STRUCTURE_GENERATE: u32 = 1814
 const event::STRUCTURES_LOCATE: u32 = 1815
+const event::WORLD_INIT: u32 = 1818
 const event::RAID_TRIGGER: u32 = 2049
 const event::RAID_SPAWN_WAVE: u32 = 2050
 const event::RAID_FINISH: u32 = 2051
@@ -494,6 +495,10 @@ const unleash_reason::PLAYER_UNLEASH: u32 = 1
 const unleash_reason::DISTANCE: u32 = 2
 const unleash_reason::LEASHED_GONE: u32 = 3
 const unleash_reason::UNKNOWN: u32 = 4
+const fail_move_flag::ALLOWED: u32 = 1
+const fail_move_flag::WARN: u32 = 2
+const fail_move_flag::CLIPPED: u32 = 4
+const fail_move_flag::UNLOADED_CHUNK: u32 = 8
 const knockback_cause::DAMAGE: u32 = 0
 const knockback_cause::ENTITY_ATTACK: u32 = 1
 const knockback_cause::EXPLOSION: u32 = 2

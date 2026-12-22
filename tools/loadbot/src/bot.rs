@@ -383,6 +383,7 @@ impl Bot {
             teleported,
             transferred: self.transfer.is_some(),
             voice: crate::voice::Voice::default(),
+            axiom: crate::axiom::Axiom::default(),
             pattern: pattern::Pattern::new(yaw, movement, &mut self.rng),
         };
         let mut bot = BotRefs {

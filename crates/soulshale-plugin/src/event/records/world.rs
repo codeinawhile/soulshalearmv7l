@@ -260,9 +260,9 @@ impl<'a> PortalCreateEvent<'a> {
     }
 }
 
-///  `WORLD_LOAD` and `WORLD_UNLOAD`.
+///  `WORLD_INIT`, `WORLD_LOAD` and `WORLD_UNLOAD`.
 ///
-/// The record of [`WorldLoad`](super::super::WorldLoad), [`WorldUnload`](super::super::WorldUnload).
+/// The record of [`WorldLoad`](super::super::WorldLoad), [`WorldUnload`](super::super::WorldUnload), [`WorldInit`](super::super::WorldInit).
 #[derive(Debug)]
 pub struct WorldLoadEvent<'a> {
     raw: &'a mut abi::events::WorldLoadEvent,

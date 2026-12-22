@@ -1217,6 +1217,20 @@ impl EventKind for StructuresLocate {
     type Event<'a> = StructuresLocateEvent<'a>;
 }
 
+///  Since 1.47. An extra world is built and has no chunk yet
+///  (`WorldLoadEvent`): before a new one's spawn is
+///  searched and the chunks of its saved tickets load. The handlers run with the
+///  world, for the settings that must hold from its first chunk on (spawn limits and
+///  flags, distances, border). A new world's spawn set here is replaced by the
+///  searched one. `WORLD_LOAD` follows once it is loaded.
+#[derive(Debug)]
+pub enum WorldInit {}
+
+impl EventKind for WorldInit {
+    const KIND: u32 = abi::events::event::WORLD_INIT;
+    type Event<'a> = WorldLoadEvent<'a>;
+}
+
 ///  Since 1.7. A raid is about to start (`RaidEvent`); cancellable.
 #[derive(Debug)]
 pub enum RaidTrigger {}
