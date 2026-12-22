@@ -950,7 +950,7 @@ fn a_removed_passenger_is_heard_getting_off() {
         }
         let heard = level.entities.left_behind.iter().find_map(|l| match l {
             LeftBehind::Sound { sound, .. } => Some(*sound),
-            LeftBehind::Event { .. } => None,
+            _ => None,
         });
         let expected = expected.map(crate::decoration::hanging::sound_id);
         assert_eq!(heard, expected, "{kind}");
@@ -1072,4 +1072,35 @@ fn cancelled_transform_leaves_one_mob_with_its_item() {
         2,
         "the zombie until it is removed, no item"
     );
+}
+
+/// A container entity that `/kill` or a plugin removes leaves its contents behind once.
+#[test]
+fn a_removed_container_drops_its_contents_once() {
+    for kind in ["chest_minecart", "hopper_minecart", "oak_chest_boat"] {
+        for plugin in [true, false] {
+            let mut level = flat_level();
+            let id = load(
+                &mut level,
+                &format!(
+                    r#"{{id:"minecraft:{kind}",Pos:[4.5d,-55.0d,4.5d],UUID:[I;0,0,0,1],Items:[{{Slot:0b,id:"minecraft:stone",count:5}}]}}"#
+                ),
+            );
+            if plugin {
+                assert!(level.remove_by_plugin(id));
+                assert!(!level.remove_by_plugin(id));
+            } else {
+                level.remove_killed(id);
+                level.remove_killed(id);
+            }
+            let dropped: i32 = (level.entities.all_items())
+                .map(|(_, item)| item.stack.count)
+                .sum();
+            assert_eq!(
+                (dropped, level.entities.store.contains(id)),
+                (5, false),
+                "{kind}"
+            );
+        }
+    }
 }

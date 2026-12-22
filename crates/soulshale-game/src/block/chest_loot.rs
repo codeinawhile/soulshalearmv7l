@@ -403,3 +403,20 @@ fn with_context(
     }
     level.restore_random(random);
 }
+
+/// `ContainerEntity.chestVehicleDestroyed` of a container entity removed at `at`: every stack
+/// of `items` drops, of `loot` rolled into them if it was not yet.
+pub(crate) fn drop_removed(
+    level: &mut Level,
+    at: Vec3,
+    mut items: Vec<ItemStack>,
+    loot: Option<(String, i64)>,
+) {
+    if let Some((table, seed)) = loot {
+        fill(level, &table, seed, at, 0.0, None, &mut items);
+    }
+    let base = BlockPos::containing(at.x, at.y, at.z);
+    for stack in items {
+        crate::block::container::drop_item_stack(level, base, stack);
+    }
+}

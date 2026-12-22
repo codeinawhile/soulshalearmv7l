@@ -334,6 +334,8 @@ fn ball_hit(
     if let Some(d) = t.data() {
         d.removed = true;
     }
+    t.cx.discard_causes
+        .insert(t.id, crate::gameplay_actions::remove_cause::HIT);
 }
 
 /// `getDamage`: a snowball hurts blazes by 3 and nothing else; an ice ball hurts by its speed
