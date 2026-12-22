@@ -298,4 +298,8 @@ impl ExternalDensity for PluginSampler {
             out,
         );
     }
+
+    fn failed(&self) -> bool {
+        self.0.failed()
+    }
 }

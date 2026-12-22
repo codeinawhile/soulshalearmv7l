@@ -147,6 +147,7 @@ fn vanilla_density(packs: &LoadedPacks, vanilla: &TerrainGenerator, id: &str) ->
         max: function.range().max().min(1e6),
         axes: function.domain_axes(),
         wraps: false,
+        key: None,
         source: Arc::new(Vanilla {
             program,
             function: compiled,
@@ -171,6 +172,7 @@ fn pass_through(id: &str) -> PluginDensity {
         max: 0.0,
         axes: 0,
         wraps: true,
+        key: None,
         source: Arc::new(PassThrough),
     }
 }

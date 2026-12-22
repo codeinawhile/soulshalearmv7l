@@ -52,6 +52,8 @@ version shows its section.
 - World generators see the structure pieces of a chunk already in the terrain steps, so caves
   and riverbeds they shape there can keep clear of villages, trial chambers and ancient cities
   (plugin ABI 1.13).
+- World generators can name the settings their density functions depend on: the server then keeps
+  the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 - World generators can make the server's caves and ravines carvers start more or less often,
   everywhere or per region (plugin ABI 1.13).
 - Plugins can answer HTTP requests on the game port, as Paper plugins do that serve their
@@ -65,6 +67,9 @@ version shows its section.
 
 - Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
   Nether's own spawn.
+- The search for strongholds no longer holds up the server: chunks wait only for a stronghold
+  right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
+  and stopping the server ends the search and keeps what it found so far.
 - Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
   counted as having loaded it without ever getting it.
 - Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes

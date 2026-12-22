@@ -89,6 +89,10 @@ impl ChunkGenerator for Populating {
         self.inner.prepare();
     }
 
+    fn stop(&self) {
+        self.inner.stop();
+    }
+
     fn release_memory(&self) {
         self.inner.release_memory();
     }
