@@ -121,7 +121,7 @@ impl Level {
         let Some(at) = self.entities.store.get(id).map(|e| e.pos()) else {
             return;
         };
-        self.entities.despawn(id);
+        self.despawn(id);
         self.game_event(events().entity_die, at, GameEventContext::of(Some(id)));
     }
 
