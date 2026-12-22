@@ -53,7 +53,7 @@ pub use join::{
     send_level_info, send_login, send_spawn_position, set_game_mode, spawn_info, team_display_name,
 };
 pub use language::install_language;
-pub use mining::destroy_progress;
+pub use mining::{destroy_progress, progress_with};
 pub use movement::{MovesAhead, rotate_delta, teleport_event, teleport_within_world};
 pub use play::{
     Actor, DigState, PlayContext, Swing, block_pos_of, direction_wrapped, interaction_ranges,
@@ -533,6 +533,7 @@ pub fn lent_attributes<'a>(
         survival,
         game_mode,
         selected: inventory.selected,
+        on_ground: None,
         connection: crate::hooks::LentConnection::new(connection, survival.flying),
         stats: None,
     }

@@ -46,6 +46,7 @@ mod io;
 mod items;
 mod lan;
 mod login;
+mod looks;
 mod names;
 mod nbt;
 mod nethernet;

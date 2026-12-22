@@ -504,16 +504,78 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         Some(changed > 0)
     }
 
-    fn break_block(&mut self, pos: BlockPos) -> bool {
-        self.destroy_block(pos, None)
+    fn break_block(&mut self, player: u128, pos: BlockPos) -> Option<bool> {
+        if player == self.ctx.actor.uuid {
+            return Some(self.destroy_block(pos, None));
+        }
+        self.destroy_as(player, pos)
     }
 }
 
+/// How often breaks of one block nest in each other's events: a listener that breaks its own
+/// block again without a guard ends here (on Paper with a stack overflow).
+const NESTED_BREAKS: usize = 8;
+
 impl PlayLoan<'_, '_> {
+    /// Breaks the block as another player, whose data leaves the level for it as the acting
+    /// player's does for its packets.
+    fn destroy_as(&mut self, player: u128, pos: BlockPos) -> Option<bool> {
+        let ctx = &mut *self.ctx;
+        let me = ctx.actor.entity?;
+        let entities = &mut ctx.level.level_mut()?.entities;
+        let id = entities.player_by_uuid(player)?;
+        let mut taken = entities.take_player(id)?;
+        let data = &mut taken.data;
+        let actor = entities.store.get(id).map(|entity| {
+            crate::player::player_actor(
+                Some(ctx.data),
+                &entity,
+                data.game_mode,
+                &data.survival,
+                &data.inventory,
+                0,
+            )
+        });
+        let broken = actor.map(|actor| {
+            ctx.level.act_as(id);
+            let connection =
+                crate::hooks::LentConnection::new(&data.connection, data.survival.flying);
+            let mut other = PlayContext {
+                level: &mut *ctx.level,
+                inventory: &mut data.inventory,
+                survival: Some(&mut data.survival),
+                recipe_book: Some(&mut data.recipe_book),
+                actor,
+                data: ctx.data,
+                spawn_protected: ctx.spawn_protected,
+                drops: &mut Vec::new(),
+                swings: &mut Vec::new(),
+                hooks: ctx.hooks,
+                stats: Some(std::cell::RefCell::new(&mut data.stats)),
+                advancements: Some(&mut data.advancements),
+                connection: Some(connection),
+            };
+            let mut loan = PlayLoan {
+                ctx: &mut other,
+                active: std::mem::take(&mut self.active),
+                motion: None,
+            };
+            let broken = loan.destroy_block(pos, None);
+            self.active = loan.active;
+            ctx.level.act_as(me);
+            ctx.level.actor_moved(ctx.actor.pos);
+            broken
+        });
+        if let Some(level) = ctx.level.level_mut() {
+            level.entities.return_player(taken);
+        }
+        broken
+    }
+
     fn destroy_block(&mut self, pos: BlockPos, sink: Option<&dyn PacketSink>) -> bool {
         use crate::hooks::{Event, EventKind};
         let ctx = &mut *self.ctx;
-        if self.active.contains(&pos)
+        if self.active.iter().filter(|p| **p == pos).count() >= NESTED_BREAKS
             || !ctx.level.is_loaded(pos)
             || block_action_restricted(ctx, pos)
         {

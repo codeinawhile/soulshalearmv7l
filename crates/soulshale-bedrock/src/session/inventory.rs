@@ -251,6 +251,11 @@ impl Inventory {
     }
 
     /// Sets a slot; a changed stack gets a new stack id. Returns whether it changed.
+    /// Whether the open menu is shown as a form.
+    pub(super) fn menu_form_open(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.form)
+    }
+
     pub(super) fn put(&mut self, t: Target, stack: ItemStack) -> bool {
         let stack = if stack.is_empty() {
             ItemStack::EMPTY
@@ -1017,6 +1022,7 @@ impl Session {
         if let Ok(i) = usize::try_from(c.slot)
             && self.inv.put(Target::Menu(i), c.item)
         {
+            self.crossbow_loaded(i);
             self.send_slot(i);
         }
     }
@@ -1047,6 +1053,7 @@ impl Session {
         if let Some(menu) = menu_of_inventory(slot)
             && self.inv.put(Target::Menu(menu), item)
         {
+            self.crossbow_loaded(menu);
             self.send_slot(menu);
         }
     }
@@ -1059,6 +1066,7 @@ impl Session {
                 self.reset_attack_strength();
             }
             self.inv.selected = s;
+            self.main_hand_changed();
             self.send(id::PLAYER_HOTBAR, &bp::player_hotbar(u32::from(s)));
         }
     }
@@ -1068,6 +1076,7 @@ impl Session {
         if slot < 9 && slot != self.inv.selected {
             self.reset_attack_strength();
             self.inv.selected = slot;
+            self.main_hand_changed();
             self.java_send(&psb::SetCarriedItem {
                 slot: i16::from(slot),
             });

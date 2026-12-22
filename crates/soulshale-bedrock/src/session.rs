@@ -160,8 +160,8 @@ struct Entity {
     baby: bool,
     /// A saddle in the `saddle` equipment slot.
     saddled: bool,
-    /// Sheep wool (colour and the sheared bit).
-    wool: u8,
+    /// What the look of a mob comes from.
+    look: crate::looks::JavaData,
     /// Rides another entity.
     riding: bool,
     /// A tamed mount whose inventory was opened, and whether it carries a chest.
@@ -229,7 +229,11 @@ struct World {
     listed: FxHashSet<u128>,
     batch_ack_due: bool,
     sneaking: bool,
+    /// The client sprints (its last start or stop).
     sprinting: bool,
+    /// The server ended the sprint (a sprint hit): one that goes on starts again with the next
+    /// input, as the Java client does with the key held.
+    sprint_stopped: bool,
     flying: bool,
     abilities: u8,
     walk_speed: f32,
@@ -290,9 +294,6 @@ fn layout_for(dimension: &str, dim_type: &str) -> Layout {
 fn rid(java: i32) -> u64 {
     u64::from(u32::from_ne_bytes(java.to_ne_bytes())).saturating_add(1)
 }
-
-/// Most block states kept for block entity updates.
-const RECENT_BLOCKS: usize = 256;
 
 fn uid(java: i32) -> i64 {
     i64::try_from(rid(java)).unwrap_or(i64::MAX)
@@ -405,8 +406,6 @@ pub(crate) struct Session {
     recipes: crate::recipes::Recipes,
     scoreboard: scoreboard::Scoreboard,
     teams: scoreboard::Teams,
-    /// Recent Java states of blocks whose block actor needs their block entity's NBT.
-    recent_blocks: FxHashMap<[i32; 3], u32>,
     /// The sign side the server let the client edit.
     editing_sign: Option<([i32; 3], bool)>,
     /// The Java dialog shown as a form.
@@ -435,6 +434,12 @@ pub(crate) struct Session {
     combat: combat::Combat,
     /// When the flags entity events set change next: the Java entity and its new flags.
     event_flags: Vec<(Instant, i32, i64)>,
+    /// A mob whose `add_entity` waits for the entity data that follows it, and whether a tick
+    /// went by.
+    spawning: Option<(
+        Box<soulshale_protocol::packets::play::clientbound::AddEntity>,
+        bool,
+    )>,
     /// When the gesture of an entity ends.
     gestures: Vec<(Instant, i32)>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
@@ -545,7 +550,6 @@ impl Session {
             recipes: crate::recipes::Recipes::default(),
             scoreboard: scoreboard::Scoreboard::default(),
             teams: scoreboard::Teams::default(),
-            recent_blocks: FxHashMap::default(),
             editing_sign: None,
             dialog: None,
             dialogs: Vec::new(),
@@ -562,6 +566,7 @@ impl Session {
             swing_pending: false,
             combat: combat::Combat::new(attack_indicator),
             event_flags: Vec::new(),
+            spawning: None,
             gestures: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
@@ -788,6 +793,7 @@ impl Session {
         self.resync_inventory(now);
         self.flush_book(now);
         self.expire_event_flags(now);
+        self.expire_spawn();
         self.expire_gestures(now);
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
@@ -843,12 +849,6 @@ impl Session {
             &bp::update_block(pos, u32::from(e & !crate::data::WATERLOGGED), 0),
         );
         self.send(id::UPDATE_BLOCK, &bp::update_block(pos, water, 1));
-        if crate::blockentity::needs_nbt(java_state) {
-            if self.recent_blocks.len() >= RECENT_BLOCKS {
-                self.recent_blocks.clear();
-            }
-            self.recent_blocks.insert(pos, java_state);
-        }
         if self.piston_animating(pos) {
             return;
         }
@@ -939,6 +939,7 @@ impl Session {
             batch_ack_due: false,
             sneaking: false,
             sprinting: false,
+            sprint_stopped: false,
             flying: false,
             abilities: 0,
             walk_speed: 0.1,

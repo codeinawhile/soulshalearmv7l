@@ -78,6 +78,12 @@ impl Session {
                 return;
             }
         };
+        if self.spawning.is_some() {
+            self.finish_spawn(match &packet {
+                ClientboundPlay::SetEntityData(d) => Some(d),
+                _ => None,
+            });
+        }
         match packet {
             ClientboundPlay::Login(l) => self.java_join(&l),
             ClientboundPlay::PlayerPosition(p) => self.teleport(&p),
