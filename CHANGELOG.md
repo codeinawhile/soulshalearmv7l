@@ -104,15 +104,17 @@ version shows its section.
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 - WebAssembly plugins ask for approval for everything that is not plainly part of the game: each
   function of the plugin API now needs it until it was looked at and found harmless. New
-  capabilities: running commands as another sender (`commands.run`), permission nodes that are
-  not their own (`commands.permissions`), the command storage (`commands.storage`), messages to a
-  proxy (`network.proxy`), ban lists and the whitelist (`server.lists`), the player limit and
-  maintenance (`server.settings`), backups and pregeneration (`server.jobs`), being the economy,
-  groups or protection of other plugins (`services.provide`), removing chunks (`trim.manage`) and
-  players' addresses, cookies and saved data (`players.addresses`, `players.cookies`,
-  `players.offline`, `players.storage`). Installed plugins keep running and lose no data. Those
-  that use `run`, `grant`, `register_permission` or one of the others need your approval once: the
-  console names the plugin, the capability and the command, `/wasm grant <plugin> <capability>`.
+  capabilities: running commands as another sender and writing commands into command blocks, signs
+  and other data (`commands.run`), seeing or refusing the commands others type (`commands.watch`),
+  permission nodes that are not their own (`commands.permissions`), the command storage
+  (`commands.storage`), messages to a proxy (`network.proxy`), ban lists and the whitelist
+  (`server.lists`), the player limit and maintenance (`server.settings`), backups and pregeneration
+  (`server.jobs`), being the economy, groups or protection of other plugins (`services.provide`),
+  removing chunks (`trim.manage`) and players' addresses, cookies and saved data
+  (`players.addresses`, `players.cookies`, `players.offline`, `players.storage`). Installed plugins
+  keep running and lose no data. Those that use `run`, `grant`, `register_permission`, the command
+  events or one of the others need your approval once: the console names the plugin, the capability
+  and the command, `/wasm grant <plugin> <capability>`.
 - What a WebAssembly plugin may use is limited in more places: waiting and time in the server
   count towards its deadlines, tables count towards its memory, and the server keeps only so many
   item stacks, tasks, commands and loaded chunks for it. It does not read secret settings.
