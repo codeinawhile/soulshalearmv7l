@@ -217,7 +217,9 @@ version shows its section.
 - Anti-cheat plugins that run next to a packet plugin no longer see the packets of a client in
   a burst after a slow tick, so they no longer flag normal movement for it.
 - Sit plugins seat players at the right height on snow and other thin blocks, and on other
-  players.
+  players when you click them.
+- Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin
+  removes them. Until now the items were lost.
 - Players get off a vehicle or seat that a plugin or `/kill` removes at the place Vanilla
   chooses, instead of staying at the height of the seat.
 - Menus that a plugin opens or closes directly in a click event (a click in the air, on a block
