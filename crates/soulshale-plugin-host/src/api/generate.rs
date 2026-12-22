@@ -531,19 +531,19 @@ macro_rules! shim {
         $crate::api::generate::shim!(@write_or_queue ChunksWrite ($s) $first load ($world, $x, $z) $types)
     }};
     (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident get ($entity:ident,$prop:ident) $ret:tt $types:tt) => {
-        $crate::api::generate::shim!(@overlaid $first $out (entity_prop($first, $entity, $prop)) EntitiesRead ($s) get ($entity, $prop) $ret)
+        $crate::api::generate::shim!(@overlaid $first $out (entity_prop $entity, $prop) EntitiesRead ($s) get ($entity, $prop) $ret)
     };
     (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident location ($entity:ident) $ret:tt $types:tt) => {
-        $crate::api::generate::shim!(@overlaid $first $out (entity_location($first, $entity)) EntitiesRead ($s) location ($entity) $ret)
+        $crate::api::generate::shim!(@overlaid $first $out (entity_location $entity) EntitiesRead ($s) location ($entity) $ret)
     };
     (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident velocity ($entity:ident) $ret:tt $types:tt) => {
-        $crate::api::generate::shim!(@overlaid $first $out (entity_velocity($first, $entity)) EntitiesRead ($s) velocity ($entity) $ret)
+        $crate::api::generate::shim!(@overlaid $first $out (entity_velocity $entity) EntitiesRead ($s) velocity ($entity) $ret)
     };
     (@owner [$g:ident BlocksRead $w:ident $h:ident] [read ($sw:ident, $sp:ident)] $first:ident $out:ident get ($world:ident,$pos:ident) $ret:tt $types:tt) => {
-        $crate::api::generate::shim!(@overlaid $first $out (block($first, $world, $pos)) BlocksRead ($sw, $sp) get ($world, $pos) $ret)
+        $crate::api::generate::shim!(@overlaid $first $out (block $world, $pos) BlocksRead ($sw, $sp) get ($world, $pos) $ret)
     };
     (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slot ($holder:ident,$slot:ident) $ret:tt $types:tt) => {
-        $crate::api::generate::shim!(@overlaid $first $out (slot($first, $holder, $slot)) InventoriesRead ($s) slot ($holder, $slot) $ret)
+        $crate::api::generate::shim!(@overlaid $first $out (slot $holder, $slot) InventoriesRead ($s) slot ($holder, $slot) $ret)
     };
     (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident data ($entity:ident,$key:ident) $ret:tt $types:tt) => {{
         let aspect = $crate::api::write_behind::Aspect::Data($entity.to_u128(), $key.to_owned());
@@ -582,13 +582,20 @@ macro_rules! shim {
     // The reads of an inventory, which a view lending only that inventory answers too.
     (@read InventoriesRead) => { $crate::api::read_inventory };
     (@read $r:ident) => { $crate::api::read };
-    (@overlaid $first:ident $out:ident ($($seen:tt)*) $r:ident ($($s:ident),+) $f:ident $args:tt $ret:tt) => {
-        match $crate::api::write_behind::overlay::$($seen)* {
-            Some(result) => result.and_then(|value| $crate::api::generate::Deliver::deliver(value, $out)),
-            None => $crate::api::generate::shim!(@read $r)($first, $crate::api::Subject::from(($($s),+)), |world| {
-                $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
-            }),
-        }
+    // [`shim!`]'s `@read` with the context taken.
+    (@read_in InventoriesRead) => { $crate::api::read_inventory_in };
+    (@read_in $r:ident) => { $crate::api::read_in };
+    // The queued writes and the world answer inside one use of the context: taking it is the
+    // larger part of a small read.
+    (@overlaid $first:ident $out:ident ($seen:ident $($arg:ident),+) $r:ident ($($s:ident),+) $f:ident $args:tt $ret:tt) => {
+        $crate::api::with_context($first, |ctx| {
+            match $crate::api::write_behind::overlay::$seen(ctx, $($arg),+) {
+                Some(result) => result.and_then(|value| $crate::api::generate::Deliver::deliver(value, $out)),
+                None => $crate::api::generate::shim!(@read_in $r)(ctx, &$crate::api::Subject::from(($($s),+)), |world| {
+                    $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
+                }),
+            }
+        })
     };
     // Writes whose answer the Bukkit layer does not read (their Bukkit methods are void):
     // queued, they answer `true` (the call is taken).
