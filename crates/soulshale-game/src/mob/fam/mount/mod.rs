@@ -117,7 +117,7 @@ fn finalize_ageable(
 
 /// The game time of a spawn (0 without a level).
 fn spawn_time(ctx: &SpawnContext<'_>) -> i64 {
-    ctx.game_time
+    ctx.game_time()
 }
 
 /// `Animal`'s pathfinding malus: burning blocks are avoided.

@@ -102,10 +102,10 @@ pub struct SpawnContext<'a> {
     pub level: Option<&'a Level>,
     /// Where a structure of a new chunk places the mob: there is no level then.
     pub site: Option<&'a soulshale_worldgen::feature::mobs::MobSite<'a>>,
-    /// The level's dimension, where it is known.
-    pub dimension: Option<&'a str>,
-    /// The level's game time.
-    pub game_time: i64,
+    /// The dimension of a new chunk; read it with [`SpawnContext::dimension`].
+    pub site_dimension: Option<&'a str>,
+    /// The game time at a new chunk; read it with [`SpawnContext::game_time`].
+    pub site_game_time: i64,
     /// The environment of the world (sky darkness, weather).
     pub env: Environment,
     /// Mobs to spawn with this one.
@@ -131,8 +131,8 @@ impl<'a> SpawnContext<'a> {
             pos: BlockPos::new(0, 64, 0),
             level: None,
             site: None,
-            dimension: None,
-            game_time: 0,
+            site_dimension: None,
+            site_game_time: 0,
             env: Environment::default(),
             extra: Vec::new(),
             ride: None,
@@ -149,10 +149,20 @@ impl<'a> SpawnContext<'a> {
             effective_difficulty: instance.effective,
             pos,
             level: Some(level),
-            dimension: Some(&level.chunks.info().dimension),
-            game_time: level.game_time(),
             ..SpawnContext::simple(instance.base, reason)
         }
+    }
+
+    /// The dimension the mob spawns in, where it is known.
+    pub fn dimension(&self) -> Option<&'a str> {
+        self.level
+            .map(|l| &*l.chunks.info().dimension)
+            .or(self.site_dimension)
+    }
+
+    /// The game time the mob spawns at.
+    pub fn game_time(&self) -> i64 {
+        self.level.map_or(self.site_game_time, Level::game_time)
     }
 
     /// `biome.is(tag)`; `false` without a biome.

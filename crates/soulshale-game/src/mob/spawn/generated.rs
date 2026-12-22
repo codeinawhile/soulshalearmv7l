@@ -79,8 +79,8 @@ impl GeneratedMobs {
             biome,
             pos: site.pos(),
             site: Some(site),
-            dimension: Some(&self.dimension),
-            game_time: self.game_time.load(Ordering::Relaxed),
+            site_dimension: Some(&self.dimension),
+            site_game_time: self.game_time.load(Ordering::Relaxed),
             ..SpawnContext::simple(difficulty.base, SpawnReason::Structure)
         }
     }

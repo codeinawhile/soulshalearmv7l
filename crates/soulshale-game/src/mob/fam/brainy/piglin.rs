@@ -153,7 +153,10 @@ pub fn finalize_spawn(
 ) {
     if m.kind == Kind::PiglinBrute {
         // `PiglinBruteAi.initMemories`: home is the spawn position.
-        let dimension = ctx.dimension.unwrap_or(names::dimension::THE_NETHER).into();
+        let dimension = ctx
+            .dimension()
+            .unwrap_or(names::dimension::THE_NETHER)
+            .into();
         if let Some(b) = m.brain.as_deref_mut() {
             b.set(
                 M::Home,
