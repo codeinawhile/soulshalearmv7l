@@ -2,14 +2,13 @@
 
 use super::{
     AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldPlayers, actor_of, arrival,
-    body_of, chunk_of, game_mode, works_ahead,
+    body_of, chunk_of, works_ahead,
 };
 use crate::blocks::WorldLevel;
 use crate::compute::Compute;
 use crate::global::Global;
 use crate::player_list::Uuid;
-use arrival::{load_motion, load_post_effects, load_tags};
-use game_mode::game_mode_by_id;
+use arrival::{load_motion, load_post_effects, load_previous_game_mode, load_tags};
 use soulshale_base::hash::FxHashSet;
 use soulshale_base::{BlockPos, ChunkPos, Vec3};
 use soulshale_config::{GameMode, WorldRules};
@@ -1166,11 +1165,7 @@ fn load_saved_extras(
     Option<soulshale_nbt::Compound>,
     Vec3,
 ) {
-    let previous_game_mode = saved
-        .and_then(|d| d.get("previousPlayerGameType"))
-        .and_then(Tag::as_i64)
-        .and_then(|v| i32::try_from(v).ok())
-        .and_then(game_mode_by_id);
+    let previous_game_mode = saved.and_then(load_previous_game_mode);
     let tags = saved.map(load_tags).unwrap_or_default();
     let persistent = saved.and_then(|d| match d.get(PERSISTENT_DATA) {
         Some(Tag::Compound(c)) => Some(c.clone()),

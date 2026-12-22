@@ -45,6 +45,10 @@ version shows its section.
 - Plugins can choose where a player respawns, also in another world, before anybody sees the
   player and before the client gets the place: after a death and out of the End
   (`PLAYER_RESPAWN_LOCATION`, plugin ABI events 1.45).
+- Plugins can set up an extra world before its first chunk: spawn limits and flags, distances and
+  the border (`event::WorldInit`, plugin ABI `soulshale.events` 1.47). Bukkit plugins can set
+  everything in `WorldInitEvent` as on Paper, also for worlds with their own generator; before,
+  calls like `World.setSpawnLimit` failed there.
 - Plugins hear of more: the armour a joining player wears, the lock
   of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
   what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
@@ -77,6 +81,8 @@ version shows its section.
   later.
 - Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
   Nether's own spawn.
+- `Player.loadData` of Bukkit plugins no longer teleports the player to the saved position; it
+  behaves like on Paper.
 - The search for strongholds no longer holds up the server: chunks wait only for a stronghold
   right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
   and stopping the server ends the search and keeps what it found so far.

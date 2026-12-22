@@ -76,8 +76,8 @@ const SoulPluginInfo *soulshale_plugin_abi(void) {
 }
 "#;
 
-/// Builds the plugin into the server folder `dir`; false without a C compiler.
-fn install(dir: &Path) -> bool {
+/// Builds the C plugin `code` into the server folder `dir`; false without a C compiler.
+pub(super) fn install(dir: &Path, code: &str) -> bool {
     use soulshale_plugin_host::loader;
     let package = dir.join("plugins/respawns");
     fs::create_dir_all(&package).unwrap();
@@ -87,7 +87,7 @@ fn install(dir: &Path) -> bool {
     )
     .unwrap();
     let source = dir.join("respawns.c");
-    fs::write(&source, PLUGIN).unwrap();
+    fs::write(&source, code).unwrap();
     soulshale_platform::process::Command::new("cc")
         .args(["-shared", "-fPIC", "-I"])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../soulshale-abi/include"))
@@ -140,7 +140,7 @@ fn a_plugin_decides_where_a_player_respawns() {
     ] {
         let dir = std::env::temp_dir().join(format!("soulshale-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        if !install(&dir) {
+        if !install(&dir, PLUGIN) {
             return;
         }
         let mut server = start_in(&dir, toml);

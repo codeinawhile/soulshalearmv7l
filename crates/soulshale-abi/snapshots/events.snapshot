@@ -238,6 +238,7 @@ const event::WORLD_PREGEN_FINISH: u32 = 1812
 const event::CHUNKS_SAVED: u32 = 1813
 const event::STRUCTURE_GENERATE: u32 = 1814
 const event::STRUCTURES_LOCATE: u32 = 1815
+const event::WORLD_INIT: u32 = 1818
 const event::RAID_TRIGGER: u32 = 2049
 const event::RAID_SPAWN_WAVE: u32 = 2050
 const event::RAID_FINISH: u32 = 2051

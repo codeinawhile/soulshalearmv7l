@@ -93,39 +93,15 @@ impl ServerWorld {
     }
 
     /// Paper's `Player.loadData` on an online player of this world: its saved data over the
-    /// live state ([`WorldPlayers::reload_player`]). A saved position other than the live one
-    /// moves the player there in this world as the server corrects a client that is
-    /// elsewhere (a teleport of cause `UNKNOWN`, with its event). `false` for a player that is
-    /// not in this world.
+    /// live state ([`WorldPlayers::reload_player`]). `false` for a player that is not in this
+    /// world.
     ///
     /// [`WorldPlayers::reload_player`]: crate::players::WorldPlayers::reload_player
-    pub(crate) fn reload_player(
-        &mut self,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        uuid: u128,
-    ) -> std::io::Result<bool> {
+    pub(crate) fn reload_player(&mut self, global: &Global, uuid: u128) -> std::io::Result<bool> {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {
             return Ok(false);
         };
-        let Some((pos, y_rot, x_rot)) = self.players.reload_player(&mut self.level, global, id)?
-        else {
-            return Ok(true);
-        };
-        if let Some(target) = crate::commands::local_target(&self.level.entities, self.id, id) {
-            let cause = soulshale_abi::events::teleport_cause::UNKNOWN;
-            let _ = crate::commands::exec::teleport_local(
-                &mut self.level,
-                &global.parts(),
-                &**frame,
-                &target,
-                pos,
-                0,
-                y_rot,
-                x_rot,
-                cause,
-            );
-        }
+        self.players.reload_player(&mut self.level, global, id)?;
         Ok(true)
     }
 
