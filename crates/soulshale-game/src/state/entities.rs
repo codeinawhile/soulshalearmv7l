@@ -17,7 +17,7 @@ pub(crate) enum LeftBehind {
         radius: Option<i32>,
     },
     /// The vehicle's sound.
-    Sound { sound: &'static str, at: Vec3 },
+    Sound { sound: u16, at: Vec3 },
 }
 
 /// A leash knot (`LeashFenceKnotEntity`).

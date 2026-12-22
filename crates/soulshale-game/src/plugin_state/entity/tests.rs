@@ -841,24 +841,25 @@ fn a_cancelled_exit_still_posts_the_dismount() {
 #[test]
 fn a_quitting_player_takes_its_whole_vehicle_stack() {
     const PLAYER: u128 = 0xABCD;
-    let hat = (4, PLAYER);
-    let on_boat = (PLAYER, 1);
-    let cases: [(OnExit, bool, &[(u128, u128)]); 4] = [
-        (OnExit::Allow, false, &[hat, on_boat, (3, 2), (2, 1)]),
+    const HAT: (u128, u128) = (4, PLAYER);
+    const ON_BOAT: (u128, u128) = (PLAYER, 1);
+    type Case = (OnExit, bool, &'static [(u128, u128)]);
+    let cases: [Case; 4] = [
+        (OnExit::Allow, false, &[HAT, ON_BOAT, (3, 2), (2, 1)]),
         (
             OnExit::Cancel,
             false,
-            &[hat, on_boat, (3, 2), on_boat, (2, 1), hat],
+            &[HAT, ON_BOAT, (3, 2), ON_BOAT, (2, 1), HAT],
         ),
         (
             OnExit::RemoveVehicle,
             false,
-            &[hat, on_boat, (2, 1), (3, 2), hat],
+            &[HAT, ON_BOAT, (2, 1), (3, 2), HAT],
         ),
         (
             OnExit::RemoveVehicle,
             true,
-            &[hat, (PLAYER, 3), (3, 2), (2, 1), hat],
+            &[HAT, (PLAYER, 3), (3, 2), (2, 1), HAT],
         ),
     ];
     for (on, on_top, expected) in cases {
@@ -951,6 +952,7 @@ fn a_removed_passenger_is_heard_getting_off() {
             LeftBehind::Sound { sound, .. } => Some(*sound),
             LeftBehind::Dismount { .. } => None,
         });
+        let expected = expected.map(crate::decoration::hanging::sound_id);
         assert_eq!(heard, expected, "{kind}");
         level.post_dismounts();
         assert!(level.entities.left_behind.is_empty());

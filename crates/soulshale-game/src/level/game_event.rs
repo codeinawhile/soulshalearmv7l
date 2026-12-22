@@ -141,7 +141,6 @@ impl Level {
                     }
                 }
                 LeftBehind::Sound { sound, at } => {
-                    let sound = crate::decoration::hanging::sound_id(sound);
                     let source = crate::output::SOUND_NEUTRAL;
                     self.play_sound(None, at.x, at.y, at.z, sound, source, 1.0, 1.0);
                 }

@@ -27,10 +27,10 @@ pub(super) fn dismount_to(
     passenger: EntityId,
     target: Vec3,
 ) {
+    use soulshale_protocol::packets::play::clientbound::relative;
     let Some(e) = ents.store.get(passenger) else {
         return;
     };
-    use soulshale_protocol::packets::play::clientbound::relative;
     let from = e.pos();
     let mut rot = e.rot();
     let mut target = target;

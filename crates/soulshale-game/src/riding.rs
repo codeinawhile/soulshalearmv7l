@@ -756,8 +756,10 @@ fn detach(ents: &mut Entities, passenger: EntityId, vehicle: EntityId, removed: 
     let sound = crate::mob::fam::mount::ghast::passenger_left(ents, vehicle)
         .or_else(|| crate::decoration::cushion::get_up_sound(ents, vehicle).filter(|_| !removed));
     if let (Some(sound), Some(v)) = (sound, ents.store.get(vehicle)) {
-        let sound = LeftBehind::Sound { sound, at: v.pos() };
-        ents.left_behind.push(sound);
+        ents.left_behind.push(LeftBehind::Sound {
+            sound: crate::decoration::hanging::sound_id(sound),
+            at: v.pos(),
+        });
     }
 }
 
