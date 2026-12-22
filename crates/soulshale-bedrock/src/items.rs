@@ -1402,13 +1402,26 @@ pub fn tracking_handle(dim: i32, pos: [i32; 3]) -> i32 {
     i32::try_from(h.finish() & 0x3fff_ffff).unwrap_or(0) | 1
 }
 
-/// An `ItemInstance` as read from the client (user data skipped).
+/// Whether the stack is a loaded crossbow (`charged_projectiles`).
+pub fn is_charged(stack: &ItemStack) -> bool {
+    stack
+        .component(ids::CHARGED_PROJECTILES)
+        .is_some_and(|raw| {
+            soulshale_protocol::codec::Reader::new(raw)
+                .varint()
+                .is_ok_and(|n| n > 0)
+        })
+}
+
+/// An `ItemInstance` as read from the client (of the user data only [`Instance::charged`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Instance {
     pub id: i16,
     pub count: u16,
     pub meta: u32,
     pub net_id: i32,
+    /// A loaded crossbow (`chargedItem` in the user data).
+    pub charged: bool,
 }
 
 /// Reads an `ItemInstance`.
@@ -1430,12 +1443,14 @@ pub fn read_instance(r: &mut Reader<'_>) -> Result<Instance> {
     let meta = r.varu32()?;
     let net_id = if r.bool()? { r.vari32()? } else { 0 };
     let _block = r.varu32()?;
-    r.bytes("item user data", 1 << 16)?;
+    let user = r.bytes("item user data", 1 << 16)?;
+    let tag = b"chargedItem";
     Ok(Instance {
         id,
         count,
         meta,
         net_id,
+        charged: user.windows(tag.len()).any(|w| w == tag),
     })
 }
 

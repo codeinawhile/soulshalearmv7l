@@ -28,6 +28,9 @@ const ROCKET_BOOST_TICKS: i32 = 1_000_000;
 /// Client ticks a Java action bar text stays (`Gui.overlayMessageTime`).
 const ACTION_BAR_TICKS: u64 = 60;
 
+/// Client ticks within which a use marked as a repeat belongs to the use before it.
+const REPEAT_TICKS: u64 = 10;
+
 /// A main-hand use on a block whose off-hand use waits for the server's answer.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct OffhandUse {
@@ -61,6 +64,10 @@ pub(super) struct Combat {
     title_times: [i32; 3],
     times_ours: bool,
     pub(super) offhand: Option<OffhandUse>,
+    /// The hand whose item the own player keeps using (draws, eats, blocks) on the server.
+    using: Option<Hand>,
+    /// The client tick of the last use in the air.
+    air_use: Option<u64>,
     /// A stab was sent in this tick.
     stabbed: bool,
     /// The own `jump_strength` and the server's Jump Boost (amplifier, duration).
@@ -112,6 +119,8 @@ impl Default for Combat {
             title_times: TITLE_TIMES,
             times_ours: false,
             offhand: None,
+            using: None,
+            air_use: None,
             stabbed: false,
             jump_strength: JUMP_STRENGTH,
             jump_boost: None,
@@ -149,6 +158,29 @@ fn passive(item: u16) -> bool {
         && info.equip_slot == 255
         // `TridentItem.use` starts charging.
         && item != soulshale_data::item::ids::TRIDENT.0
+}
+
+/// Whether the Java player uses the item until the button is released (nothing else ends it).
+fn needs_release(item: u16) -> bool {
+    use soulshale_data::item::ids;
+    let info = ItemId(item).info();
+    info.blocks_attacks.is_some()
+        || info.kinetic_weapon.is_some()
+        || [
+            ids::BOW,
+            ids::CROSSBOW,
+            ids::TRIDENT,
+            ids::SPYGLASS,
+            ids::BRUSH,
+            ids::ENDER_EYE,
+        ]
+        .contains(&ItemId(item))
+}
+
+/// Whether Bedrock uses the item with a click and never sends its release: ender eyes, and
+/// shields (raised by sneaking).
+fn click_only(item: u16) -> bool {
+    ItemId(item).info().blocks_attacks.is_some() || item == soulshale_data::item::ids::ENDER_EYE.0
 }
 
 /// Whether a block reacts to a use without an item (the 26.3 blocks overriding
@@ -392,18 +424,122 @@ impl Session {
             });
     }
 
-    /// A use of the item in the air: the off hand follows a passive main hand.
-    pub(super) fn offhand_after_use(&mut self, yaw: f32, pitch: f32) {
-        if self.held(45) == 0 || !passive(self.main_hand_item()) {
-            return;
-        }
+    fn send_use(&mut self, hand: Hand) {
+        let (yaw, pitch) = self.world.as_ref().map_or((0.0, 0.0), |w| (w.yaw, w.pitch));
         let sequence = self.next_sequence();
         self.java_send(&psb::UseItem {
-            hand: Hand::OffHand,
+            hand,
             sequence,
             y_rot: yaw,
             x_rot: pitch,
         });
+    }
+
+    /// A use of the item in the air; the off hand follows a passive main hand. Bedrock repeats
+    /// it while the button is held (`repeat`); `held` is the item the client holds.
+    pub(super) fn use_in_air(&mut self, repeat: bool, held: &crate::items::Instance) {
+        let last = self.combat.air_use.replace(self.combat.ticks);
+        let repeat =
+            repeat && last.is_some_and(|t| self.combat.ticks.saturating_sub(t) <= REPEAT_TICKS);
+        // The Java client uses nothing behind a screen: the click that opened a plugin's menu
+        // would open it again.
+        if self.inv.menu_form_open() {
+            return;
+        }
+        let item = self.main_hand_item();
+        let blocking = self.world.as_ref().and_then(|w| w.blocking);
+        if blocking.is_none() && self.combat.using.is_some() {
+            return;
+        }
+        if blocking.is_some() {
+            if click_only(item) {
+                return;
+            }
+            // Drawing or eating lowers the shield raised by sneaking.
+            if needs_release(item) || ItemId(item).info().consumable.is_some() {
+                if let Some(w) = &mut self.world {
+                    w.blocking = None;
+                }
+                self.release_use();
+            }
+        }
+        // The click still belongs to loading the crossbow: a use would fire it.
+        if self.main_hand_charged() {
+            let outdated = held.id != 0 && !held.charged;
+            if outdated {
+                self.send_slot(36 + usize::from(self.inv.selected));
+            }
+            if outdated || repeat {
+                return;
+            }
+        }
+        if click_only(item) {
+            if !repeat {
+                self.send_use(Hand::MainHand);
+                self.release_use();
+            }
+            return;
+        }
+        self.send_use(Hand::MainHand);
+        let off = self.held(45);
+        if off == 0 || !passive(item) {
+            return;
+        }
+        if !needs_release(off) {
+            self.send_use(Hand::OffHand);
+        } else if !repeat && blocking.is_none() {
+            // The client does not know it uses this item and never releases it.
+            self.send_use(Hand::OffHand);
+            self.release_use();
+        }
+    }
+
+    /// The used item is released.
+    pub(super) fn release_use(&mut self) {
+        self.combat.using = None;
+        self.dig(DigAction::ReleaseUseItem, [0; 3], 0);
+    }
+
+    /// The own player's living entity flags: whether and with which hand it uses an item.
+    pub(super) fn own_use(&mut self, flags: u8) {
+        self.combat.using = (flags & 1 != 0).then_some(if flags & 2 != 0 {
+            Hand::OffHand
+        } else {
+            Hand::MainHand
+        });
+    }
+
+    /// Another hotbar slot is selected: the server ends the use of the main hand.
+    pub(super) fn main_hand_changed(&mut self) {
+        if self.combat.using == Some(Hand::MainHand) {
+            self.combat.using = None;
+        }
+    }
+
+    fn main_hand_charged(&self) -> bool {
+        self.inv
+            .slots
+            .get(36 + usize::from(self.inv.selected))
+            .is_some_and(|s| crate::items::is_charged(&s.stack))
+    }
+
+    /// Slot `menu` changed: a crossbow loaded in the hand ends its use on Bedrock, which fires
+    /// it with a new click (the Java client keeps it in use until the release).
+    pub(super) fn crossbow_loaded(&mut self, menu: usize) {
+        if self.combat.using != Some(Hand::MainHand)
+            || menu != 36 + usize::from(self.inv.selected)
+            || !self.main_hand_charged()
+        {
+            return;
+        }
+        let Some(own) = self.world.as_ref().map(|w| rid(w.entity_id)) else {
+            return;
+        };
+        self.send(
+            id::ACTOR_EVENT,
+            &bp::actor_event(own, bp::actor_event::FINISHED_CHARGING_ITEM, 0),
+        );
+        self.release_use();
     }
 
     /// A block update: the state of the block a pending off-hand use was on.

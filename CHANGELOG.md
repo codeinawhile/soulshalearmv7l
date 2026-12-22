@@ -74,6 +74,11 @@ version shows its section.
   slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
   wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
   now really show.
+- Bedrock: holding the button is one use, as for Java players: a crossbow loads once and fires
+  with the next click instead of while it loads, a plugin's menu no longer opens again and again,
+  and a shield or an ender eye used with a click no longer stays in use.
+- Bedrock: a menu a plugin opens for a click on a block or an entity without a container (the
+  ground, a shop's villager) shows as a form. Before, nothing appeared.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
