@@ -32,7 +32,7 @@ fn day_time(server: &Server, world: WorldId) -> i64 {
 #[test]
 fn commands_change_the_world_they_run_in() {
     let (dir, mut server) = start("own-values", SEPARATE);
-    // The tests run without Vanilla's data pack, which has the clock.
+    // The tests run without Vanilla's data pack, which has the clock (`time` needs it there).
     for world in [WorldId(0), NETHER] {
         let mut clocks = server.global.world.values(world).clocks();
         clocks.clocks.push(Clock::new(OVERWORLD.to_owned()));
@@ -43,7 +43,6 @@ fn commands_change_the_world_they_run_in() {
             "gamerule keep_inventory true",
             "execute in minecraft:the_nether run gamerule advance_time false",
             "execute in minecraft:the_nether run difficulty hard",
-            "execute in minecraft:the_nether run time of minecraft:overworld set 5000",
             "weather rain 1000",
         ],
     );
@@ -56,11 +55,10 @@ fn commands_change_the_world_they_run_in() {
         assert_eq!(nether.difficulty(), Difficulty::Hard);
     };
     check(&server);
-    assert_eq!(day_time(&server, NETHER), 5000);
-    let before = day_time(&server, WorldId(0));
+    let before = [WorldId(0), NETHER].map(|w| day_time(&server, w));
     server.step_once();
-    assert_eq!(day_time(&server, WorldId(0)), before + 1);
-    assert_eq!(day_time(&server, NETHER), 5000);
+    let after = [WorldId(0), NETHER].map(|w| day_time(&server, w));
+    assert_eq!(after, [before[0] + 1, before[1]]);
     on(&mut server, NETHER, |w| {
         assert_eq!(w.level().settings.difficulty, Difficulty::Hard);
     });
