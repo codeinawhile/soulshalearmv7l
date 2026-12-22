@@ -40,6 +40,12 @@ version shows its section.
 
 ### Fixes
 
+- Players on older Minecraft versions see how custom items look: item models and tooltip
+  styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
+  textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
+  pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
+- Items a player on an older Minecraft version moves in the creative inventory keep these
+  looks, and containers they move this way keep the right items inside.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear
@@ -53,6 +59,12 @@ version shows its section.
   the oxidation, flower and chest work of copper golems, creakings that freeze, sway and fall
   apart, and the block in a sulfur cube. Celebrating pillagers, charging ghasts, dancing allays
   and piglins safe from zombification no longer turn into babies for them.
+- Bedrock: mobs have the right size, colour and pattern. Snow foxes are white, baby animals and
+  rabbits are small (also with stopped growth), and tropical fish, which were invisible, appear
+  in all their colours. Horses, llamas, axolotls, frogs, pandas, mooshrooms, goats, shulkers,
+  slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
+  wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
+  now really show.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this

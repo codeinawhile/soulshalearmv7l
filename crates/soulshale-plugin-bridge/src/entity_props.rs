@@ -303,7 +303,14 @@ fn set_object_field(entities: &mut Entities, id: EntityId, prop: u32, value: f64
         match prop {
             p::FIRE_TICKS => i.fire_ticks = fire?,
             p::FALL_DISTANCE => i.fall_distance = value,
-            _ => i.tick_count = ticks?.unsigned_abs(),
+            _ => {
+                let ticks = ticks?;
+                i.tick_count = ticks.unsigned_abs();
+                // `CraftItem.setTicksLived`: also the age it despawns at.
+                if i.age != soulshale_game::item_entity::UNLIMITED_LIFETIME {
+                    i.age = i16::try_from(ticks).unwrap_or(i16::MAX);
+                }
+            }
         }
     } else if let Some(m) = entities.minecart_mut(id) {
         match prop {

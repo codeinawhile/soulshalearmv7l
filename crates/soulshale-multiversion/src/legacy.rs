@@ -362,6 +362,7 @@ fn text_from_json(json: &str) -> Tag {
 
 /// `HideFlags` bits of item tags before 1.20.5.
 const HIDE_ENCHANTMENTS: i32 = 1;
+const HIDE_MODIFIERS: i32 = 2;
 const HIDE_UNBREAKABLE: i32 = 4;
 const HIDE_ADDITIONAL: i32 = 32;
 const HIDE_DYE: i32 = 64;
@@ -713,7 +714,18 @@ fn component_to_nbt(
             tag.insert("pages", List(pages));
             tag.insert("resolved", i8::try_from(r.u8()?).unwrap_or(1));
         }
-        _ => return Err(Error::Invalid("data component")),
+        // An empty list that hides the item's own modifiers ([`crate::looks::tooltip`]).
+        "attribute_modifiers" => {
+            if r.varint()? != 0 {
+                return Err(Error::Invalid("attribute modifiers"));
+            }
+            show(r, nbt, HIDE_MODIFIERS)?;
+        }
+        "hide_additional_tooltip" => nbt.hide |= HIDE_ADDITIONAL,
+        // The other looks have no counterpart here: read and left out.
+        _ => {
+            items.component(name, r, &mut Vec::new())?;
+        }
     }
     Ok(())
 }
@@ -800,6 +812,13 @@ fn nbt_to_patch(items: &Items<'_>, tag: &Compound, out: &mut Vec<u8>) -> Result<
             write_varint(&mut b, v);
             add(component, b);
         }
+    }
+    if shown(HIDE_MODIFIERS) == 0 {
+        add("minecraft:attribute_modifiers", vec![0, 0]);
+    }
+    // The flag also hides stored enchantments, which have their own below.
+    if shown(HIDE_ADDITIONAL) == 0 && tag.get("StoredEnchantments").is_none() {
+        add("minecraft:hide_additional_tooltip", Vec::new());
     }
     if int("Unbreakable").is_some_and(|v| v != 0) {
         add("minecraft:unbreakable", vec![shown(HIDE_UNBREAKABLE)]);

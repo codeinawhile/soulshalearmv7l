@@ -188,8 +188,16 @@ impl Level {
 
     /// [`Entities::despawn`](crate::state::Entities::despawn) of this level.
     pub fn despawn(&mut self, id: soulshale_world::entity::EntityId) {
-        let cause = crate::gameplay_actions::remove_cause::DISCARD;
-        self.with_lent_entities(|level, ents| ents.despawn_in(Some(level), id, cause));
+        self.despawn_for(id, crate::gameplay_actions::remove_cause::DISCARD);
+    }
+
+    /// [`Entities::despawn_for`](crate::state::Entities::despawn_for) of this level.
+    pub fn despawn_for(&mut self, id: soulshale_world::entity::EntityId, cause: u32) {
+        if self.entities.riding_is_empty() {
+            self.entities.despawn_for(id, cause);
+        } else {
+            self.with_lent_entities(|level, ents| ents.despawn_in(Some(level), id, cause));
+        }
     }
 
     /// [`crate::riding::leave_removed`] of an entity of this level that leaves it.
@@ -202,7 +210,7 @@ impl Level {
     }
 
     /// Runs `f` on the entities lent out next to the level, then posts the dismounts it left.
-    pub(super) fn with_lent_entities<R>(
+    pub(crate) fn with_lent_entities<R>(
         &mut self,
         f: impl FnOnce(&Level, &mut crate::state::Entities) -> R,
     ) -> R {
