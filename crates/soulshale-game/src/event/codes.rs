@@ -491,7 +491,7 @@ codes! {
         /// Since 1.16. Paper's `PlayerFailMoveEvent`: the move of the player `entity` from
         /// `from` to `to` failed a check, `cause` 0 moved too quickly, 1 moved wrongly;
         /// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable); since
-        /// 1.45 the other bits of [`fail_move_flag`](super::fail_move_flag) say more about cause 1.
+        /// 1.47 the other bits of [`fail_move_flag`](super::fail_move_flag) say more about cause 1.
         FAIL_MOVE = 48,
         /// Since 1.22. Paper's `EndermanAttackPlayerEvent` (`ENDERMAN_ATTACK_PLAYER`): the
         /// enderman `entity` checks whether the player `other` stares at it

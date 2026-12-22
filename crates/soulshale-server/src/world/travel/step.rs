@@ -1,19 +1,21 @@
 //! The hand-over step of a change of world (`docs/architecture/travel.md`). The world a player
 //! is in keeps its [`Departure`] until the target world has loaded the chunks of the route;
 //! then one step with both worlds at hand finds the landing (the source held, so the plugins'
-//! calls reach the player there), fires the teleport event against the source, takes the
+//! calls reach the player there), asks the plugins where a respawn goes (which may point the
+//! departure to another world), fires the teleport event against the source, takes the
 //! player out and places it in the target. Nothing of the player is copied before the step,
 //! and an aborted step (no landing, a cancelled event) leaves it untouched.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use soulshale_abi::events::event;
 use soulshale_base::{ChunkPos, Vec3};
 use soulshale_config::GameMode;
 use soulshale_world::chunks::{FULL_LEVEL, TicketId};
 use soulshale_world::entity::EntityId;
 
-use super::landing::Landing;
+use super::landing::{Landing, respawn_dimension};
 use super::{Route, arrival_area, placement};
 use crate::global::Global;
 use crate::player_list::Uuid;
@@ -67,6 +69,12 @@ pub(crate) struct Departure {
     vehicle: bool,
     /// The motion is dropped (`TeleportCommand.performTeleport`, plugin teleports).
     still: bool,
+    /// The bed or anchor in another world is gone: `target` is the world of the default spawn.
+    missing: bool,
+    /// The plugins were asked where the player respawns ([`ServerWorld::respawn_place`]).
+    asked: bool,
+    /// Where they send it, once `target` is the world of it.
+    chosen: Option<Landing>,
     _pending: Pending,
 }
 
@@ -172,6 +180,9 @@ impl ServerWorld {
             route,
             vehicle: false,
             still: false,
+            missing: false,
+            asked: false,
+            chosen: None,
             _pending: Pending::new(&self.frame.global.departures),
         }
     }
@@ -281,8 +292,19 @@ impl ServerWorld {
         } else {
             Some(departure)
         };
-        if let Some(departure) = waiting {
-            self.add_departure(departure);
+        match waiting {
+            // The respawn goes to another world: its step runs with that one.
+            Some(departure) if departure.target != target => self.depart_now(ctx, departure),
+            Some(departure) => self.add_departure(departure),
+            None => {}
+        }
+    }
+
+    /// The world `departure` goes to is not there any more: a respawn is asked for again
+    /// (the player would wait on its death screen for good), else the player stays.
+    pub(crate) fn target_gone(&mut self, departure: &Departure) {
+        if let Route::Respawn { by_plugin, .. } = departure.route {
+            self.players.request_respawn(departure.id, by_plugin);
         }
     }
 
@@ -294,8 +316,10 @@ impl ServerWorld {
         };
         let survival = &player.survival;
         match route {
-            Route::Respawn { keep_all: true } => survival.portal.won_game,
-            Route::Respawn { keep_all: false } => survival.is_dead_or_dying(),
+            Route::Respawn { keep_all: true, .. } => survival.portal.won_game,
+            Route::Respawn {
+                keep_all: false, ..
+            } => survival.is_dead_or_dying(),
             Route::Command { .. } => true,
             _ => {
                 !survival.is_dead_or_dying()
@@ -416,7 +440,9 @@ impl ServerWorld {
 }
 
 /// The hand-over step of `departure` with its worlds at hand: `Some` while it waits for the
-/// target's chunks, `None` once it is done, aborted (the player stays untouched) or stale.
+/// target's chunks or goes on to another world ([`Departure::target`] changed: a plugin sent
+/// the respawn there, or the bed or anchor in this one is gone), `None` once it is done, aborted
+/// (the player stays untouched) or stale.
 pub(crate) fn step(
     global: &Global,
     mut pair: Pair<'_>,
@@ -424,6 +450,7 @@ pub(crate) fn step(
 ) -> Option<Departure> {
     // The target's world was unloaded since the request (another may use its slot now).
     if global.world.dimensions.generation(departure.target) != departure.generation {
+        pair.source().target_gone(&departure);
         return None;
     }
     if departure.vehicle {
@@ -435,7 +462,10 @@ pub(crate) fn step(
         .level
         .entities
         .player_by_uuid(departure.uuid)
-        .filter(|&id| id == departure.id && source.may_leave(id, &departure.route))?;
+        // Once asked, a respawn happens whatever the handlers made of the player.
+        .filter(|&id| {
+            id == departure.id && (departure.asked || source.may_leave(id, &departure.route))
+        })?;
     let leaver = source.leaver(id)?;
     if !pair
         .target()
@@ -444,13 +474,46 @@ pub(crate) fn step(
         return Some(departure);
     }
     let target = pair.target().id;
-    let mut landing = pair.in_target(global, |t| t.landing(global, &departure.route, &leaver))?;
+    let mut landing = if let Some(landing) = departure.chosen.take() {
+        landing
+    } else {
+        let ask = departure.route.respawn_reason().is_some()
+            && global.plugin.plugins.wants(event::PLAYER_RESPAWN_LOCATION);
+        let mut landing = pair.in_target(global, |t| {
+            t.landing(global, &departure.route, &leaver, !ask)
+        })?;
+        // `TeleportTransition.missingRespawnBlock` is in `findRespawnDimension`.
+        let fallback = respawn_dimension(global).0;
+        if landing.missing && fallback != target {
+            departure.missing = true;
+            departure.target = fallback;
+            departure.generation = global.world.dimensions.generation(fallback);
+            return Some(departure);
+        }
+        landing.missing |= departure.missing;
+        departure.asked = ask;
+        if ask {
+            ask_respawn(global, &mut pair, &mut departure, &leaver, landing)?
+        } else {
+            landing
+        }
+    };
+    if departure.target != target {
+        departure.chosen = Some(landing);
+        return Some(departure);
+    }
     let moved = pair.in_source(global, |s| {
         s.portal_teleport(&departure.route, &leaver, target, &mut landing)
     })?;
-    let Departure { route, still, .. } = departure;
+    let Departure {
+        route,
+        still,
+        asked,
+        ..
+    } = departure;
     pair.link(global);
     let mut traveller = pair.in_source(global, |s| s.take_player(id, route))?;
+    traveller.asked = asked;
     traveller.data.survival.portal.departing = false;
     // A plugin's teleport may keep the motion (`landing.relatives`).
     if moved || still && landing.relatives & super::KEEP_MOTION == 0 {
@@ -468,6 +531,49 @@ pub(crate) fn step(
         t.place(global, &frame, traveller, landing);
     });
     None
+}
+
+/// Asks the plugins where the player respawns and points `departure` to the world they chose;
+/// the landing there. An anchor that gives the place uses its charge only when nobody moved the
+/// player (Paper's `consumeAnchorCharge`). `None` when the player is not here any more.
+fn ask_respawn(
+    global: &Global,
+    pair: &mut Pair<'_>,
+    departure: &mut Departure,
+    leaver: &Leaver,
+    landing: Landing,
+) -> Option<Landing> {
+    let place = pair
+        .target()
+        .respawn_place(&departure.route, leaver, &landing);
+    let chosen = pair.in_source(global, |s| {
+        s.ask_respawn_place(global, departure.id, &departure.route, &place)
+    })?;
+    if let Some((world, pos, [y_rot, x_rot])) = chosen {
+        departure.target = world;
+        departure.generation = global.world.dimensions.generation(world);
+        return Some(Landing {
+            pos,
+            y_rot,
+            x_rot,
+            ..landing
+        });
+    }
+    if place.anchor
+        && matches!(
+            departure.route,
+            Route::Respawn {
+                keep_all: false,
+                ..
+            }
+        )
+        && let Some(config) = &leaver.respawn
+    {
+        pair.in_target(global, |t| {
+            soulshale_game::survival::use_anchor_charge(&mut t.level, config);
+        });
+    }
+    Some(landing)
 }
 
 /// The step of a vehicle whose passengers include players: its landing, then the vehicle, its

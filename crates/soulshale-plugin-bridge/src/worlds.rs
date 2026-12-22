@@ -259,6 +259,7 @@ impl WorldsGlobal for Services {
             height,
             dimension_type: Str::new(kind),
             dimension_dir: Str::new(&dimension_dir),
+            uid: Uuid::from_u128(dims.uid(id)),
         });
         Ok(())
     }
@@ -983,7 +984,7 @@ impl WorldsWrite for LevelView<'_> {
         forced: bool,
     ) -> Result<Location> {
         // Validation can load chunks, but is not a block write by the plugin.
-        if let Some(level) = self.play.as_deref_mut().and_then(|play| play.level_mut()) {
+        if let Some(level) = self.play_mut().and_then(|play| play.level_mut()) {
             return super::world_props::respawn_position(level, world, at, forced);
         }
         let level = self.level().map_err(Error::code)?;

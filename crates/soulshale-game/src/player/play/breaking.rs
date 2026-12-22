@@ -400,13 +400,34 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         self.ctx.survival.as_deref_mut()
     }
 
-    fn entities_and_survival(
+    fn add_effect(&mut self, new: crate::effect::EffectInstance) -> Option<bool> {
+        let ctx = &mut *self.ctx;
+        let (hooks, id) = (ctx.hooks, ctx.actor.entity?);
+        let level = ctx.level.level_mut()?;
+        if crate::player::acting::wanted(level, hooks)
+            && ctx.survival.is_some()
+            && ctx.connection.is_some()
+        {
+            return ctx.lend_level(|level| {
+                let level = level.level_mut()?;
+                Some(crate::player::acting::add_effect(level, id, new))
+            });
+        }
+        let survival = ctx.survival.as_deref_mut()?;
+        Some(crate::effect::add_lent(&level.entities, id, survival, new))
+    }
+
+    fn with_survival(
         &mut self,
-    ) -> Option<(&crate::state::Entities, &mut crate::survival::Survival)> {
-        Some((
-            &self.ctx.level.level()?.entities,
-            self.ctx.survival.as_deref_mut()?,
-        ))
+        f: &mut dyn FnMut(&crate::state::Entities, &mut crate::survival::Survival),
+    ) -> bool {
+        let (Some(level), Some(survival)) =
+            (self.ctx.level.level(), self.ctx.survival.as_deref_mut())
+        else {
+            return false;
+        };
+        f(&level.entities, survival);
+        true
     }
 
     fn teleport(&mut self, to: crate::hooks::Place) -> bool {
@@ -467,6 +488,42 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
             soulshale_world::entity::EntityFlags::ON_GROUND,
             body.on_ground,
         );
+        true
+    }
+
+    /// Only for the events of a packet's own handler, which hands the mode on to the player.
+    fn sets_game_mode(&self) -> bool {
+        let ctx = &*self.ctx;
+        self.motion.is_some()
+            && ctx.entity_in_level().is_some()
+            && ctx.survival.is_some()
+            && ctx.connection.is_some()
+    }
+
+    fn set_game_mode(
+        &mut self,
+        mode: soulshale_config::GameMode,
+        sink: &dyn PacketSink,
+        broadcast: &mut dyn FnMut(),
+    ) -> bool {
+        if !self.sets_game_mode() {
+            return false;
+        }
+        let ctx = &mut *self.ctx;
+        let near_ground = mode != soulshale_config::GameMode::Spectator
+            && ctx
+                .entity_in_level()
+                .is_some_and(|(level, id)| crate::player::in_range_of_ground(level, id));
+        let (Some(survival), Some(connection)) =
+            (ctx.survival.as_deref_mut(), ctx.connection.as_mut())
+        else {
+            return false;
+        };
+        survival.flying = connection.flying;
+        crate::player::change_game_mode(survival, sink, mode, near_ground, broadcast);
+        connection.flying = survival.flying;
+        ctx.actor.game_mode = mode;
+        ctx.actor.abilities = survival.abilities;
         true
     }
 
@@ -560,6 +617,7 @@ impl PlayLoan<'_, '_> {
                 stats: Some(std::cell::RefCell::new(&mut data.stats)),
                 advancements: Some(&mut data.advancements),
                 connection: Some(connection),
+                moved: Vec::new(),
             };
             let mut loan = PlayLoan {
                 ctx: &mut other,
@@ -690,18 +748,15 @@ fn remove_block(
             crate::block::beehive::creative_drop(&mut drops, level, pos, state);
         }
     }
-    ctx.level.game_event(
-        events_ids().block_destroy,
-        pos,
-        ctx.actor.entity,
-        Some(state),
-    );
+    let player = ctx.actor.entity;
     let replacement = state.fluid_state().block_state();
-    let changed = if let Some(level) = ctx.level.level_mut() {
-        level.remove_for_player(pos, replacement, &mut drops)
-    } else {
-        ctx.level.set_block(pos, replacement, update::ALL)
-    };
+    let changed = ctx.lend_level(|level| {
+        level.game_event(events_ids().block_destroy, pos, player, Some(state));
+        match level.level_mut() {
+            Some(level) => level.remove_for_player(pos, replacement, &mut drops),
+            None => level.set_block(pos, replacement, update::ALL),
+        }
+    });
     if !changed {
         return false;
     }

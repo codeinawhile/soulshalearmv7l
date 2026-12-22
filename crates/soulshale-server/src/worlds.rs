@@ -46,6 +46,7 @@ use crate::world_setup::WorldGen;
 
 mod hidden_folders;
 mod old_plugin_folders;
+pub(crate) mod world_uid;
 
 pub(crate) use hidden_folders::uncover_own_folder_worlds;
 pub(crate) use old_plugin_folders::adopt_old_plugin_world;
@@ -270,7 +271,10 @@ fn level_settings(
         Some(Environment::TheEnd) => names::dimension::THE_END,
         None => dimension,
     };
-    crate::world_setup::level_settings(packs, info, (kind, stem), rules, &config.properties)
+    soulshale_game::level::LevelSettings {
+        uid: global.world.dimensions.uid(world),
+        ..crate::world_setup::level_settings(packs, info, (kind, stem), rules, &config.properties)
+    }
 }
 
 /// Where a world's files are and what it was generated with.
@@ -422,7 +426,7 @@ impl WorldFactory {
             &global.plugin.plugins,
             self.generator.as_ref(),
             &info,
-            place.name,
+            (place.name, global.world.dimensions.uid(id)),
             &place.generator,
             place.keep_without_generator,
         )

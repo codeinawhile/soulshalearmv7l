@@ -181,6 +181,7 @@ fn with_hooks(
         stats: None,
         advancements: None,
         connection: None,
+        moved: Vec::new(),
     };
     f(&mut ctx);
     inventory

@@ -696,6 +696,9 @@ fn save_all_reports_level_dat_failure_and_recovery() {
 #[path = "extra_worlds_tests/world_save.rs"]
 mod world_save;
 
+#[path = "extra_worlds_tests/world_uids.rs"]
+mod world_uids;
+
 #[path = "extra_worlds_tests/kills.rs"]
 mod kills;
 
@@ -1174,6 +1177,9 @@ mod console;
 
 #[path = "extra_worlds_tests/tracking.rs"]
 mod tracking;
+
+#[path = "extra_worlds_tests/respawn.rs"]
+mod respawn;
 
 #[path = "extra_worlds_tests/travel.rs"]
 mod travel;

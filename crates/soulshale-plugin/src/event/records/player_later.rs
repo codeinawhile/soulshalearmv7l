@@ -237,6 +237,79 @@ impl<'a> BlockCommandEvent<'a> {
     }
 }
 
+///  `PLAYER_RESPAWN_LOCATION`. Since 1.45. The handlers run with the world the player is
+///  still in; items they give the player stay with it, the rest of what a respawn resets
+///  (health, food, effects, experience) does not.
+///
+/// The record of [`PlayerRespawnLocation`](super::super::PlayerRespawnLocation).
+#[derive(Debug)]
+pub struct RespawnLocationEvent<'a> {
+    raw: &'a mut abi::events::RespawnLocationEvent,
+}
+
+impl<'a> Event<'a> for RespawnLocationEvent<'a> {
+    type Raw = abi::events::RespawnLocationEvent;
+
+    fn wrap(raw: &'a mut abi::events::RespawnLocationEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> RespawnLocationEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::RespawnLocationEvent {
+        self.raw
+    }
+
+    ///  The player.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  One of `respawn_reason`.
+    pub fn reason(&self) -> u32 {
+        self.raw.reason
+    }
+
+    ///  Whether its bed gives the place.
+    pub fn bed(&self) -> bool {
+        self.raw.bed != 0
+    }
+
+    ///  Whether its respawn anchor gives the place. The anchor loses a charge after a
+    ///  death unless a handler changes `location`.
+    pub fn anchor(&self) -> bool {
+        self.raw.anchor != 0
+    }
+
+    ///  Whether its bed or anchor is gone or blocked: the world spawn stands in, the
+    ///  player is told and loses its respawn point, also when a handler changes
+    ///  `location`.
+    pub fn missing(&self) -> bool {
+        self.raw.missing != 0
+    }
+
+    ///  Where the player respawns; changeable, also to another world. A place that is not
+    ///  finite, outside the world's limits or in a world that is not loaded is ignored:
+    ///  the player respawns where it would have without the change.
+    pub fn location(&self) -> abi::Location {
+        self.raw.location
+    }
+
+    /// Changes `location`.
+    pub fn set_location(&mut self, value: abi::Location) {
+        self.raw.location = value;
+    }
+}
+
 ///  `TAB_COMPLETE`. Since 1.30.
 ///
 /// The record of [`TabComplete`](super::super::TabComplete).

@@ -70,6 +70,7 @@ typedef struct SoulFishEvent SoulFishEvent;
 typedef struct SoulPlayerBlockEvent SoulPlayerBlockEvent;
 typedef struct SoulPlayerDeathEvent SoulPlayerDeathEvent;
 typedef struct SoulPlayerWorldEvent SoulPlayerWorldEvent;
+typedef struct SoulRespawnLocationEvent SoulRespawnLocationEvent;
 typedef struct SoulGameModeEvent SoulGameModeEvent;
 typedef struct SoulAdvancementEvent SoulAdvancementEvent;
 typedef struct SoulPluginMessageEvent SoulPluginMessageEvent;
@@ -2029,6 +2030,12 @@ struct SoulLoginEvent {
      * the protocol allows is ignored.
      */
     const SoulTextOut *profile_out;
+    /**
+     * Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL:
+     * clients since 26.4 append what the player typed when it leads elsewhere
+     * (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getHostname`).
+     */
+    SoulStr handshake_host;
 };
 
 /**
@@ -2712,6 +2719,47 @@ struct SoulPlayerWorldEvent {
      * Where it is now.
      */
     SoulLocation to;
+};
+
+/**
+ * `PLAYER_RESPAWN_LOCATION`. Since 1.45. The handlers run with the world the player is
+ * still in; items they give the player stay with it, the rest of what a respawn resets
+ * (health, food, effects, experience) does not.
+ */
+struct SoulRespawnLocationEvent {
+    /**
+     * Header (not cancellable).
+     */
+    SoulEventHeader header;
+    /**
+     * The player.
+     */
+    SoulUuid player;
+    /**
+     * One of `respawn_reason`.
+     */
+    uint32_t reason;
+    /**
+     * Whether its bed gives the place.
+     */
+    SoulBool bed;
+    /**
+     * Whether its respawn anchor gives the place. The anchor loses a charge after a
+     * death unless a handler changes `location`.
+     */
+    SoulBool anchor;
+    /**
+     * Whether its bed or anchor is gone or blocked: the world spawn stands in, the
+     * player is told and loses its respawn point, also when a handler changes
+     * `location`.
+     */
+    SoulBool missing;
+    /**
+     * Where the player respawns; changeable, also to another world. A place that is not
+     * finite, outside the world's limits or in a world that is not loaded is ignored:
+     * the player respawns where it would have without the change.
+     */
+    SoulLocation location;
 };
 
 /**
@@ -7433,7 +7481,7 @@ struct SoulServerListPingEvent {
      */
     SoulStr address;
     /**
-     * The host name and port the client connected to.
+     * The host name and port the client connected to (e.g. `mc.example.org:25565`).
      */
     SoulStr hostname;
     /**
@@ -7488,6 +7536,11 @@ struct SoulServerListPingEvent {
      * The protocol version the client compares with its own; changeable.
      */
     int32_t protocol;
+    /**
+     * Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL
+     * (`LoginEvent::handshake_host`).
+     */
+    SoulStr handshake_host;
 };
 
 /**
@@ -8022,11 +8075,18 @@ struct SoulClientInfo {
      */
     SoulStr address;
     /**
-     * Since 1.8. The host and port the client connected to as its handshake named
-     * them (`host:port`, Paper's `getVirtualHost`), empty when unknown; present when
-     * `size` covers it.
+     * Since 1.8. The host and port the client connected to, from its handshake
+     * (`host:port`, e.g. `mc.example.org:25565`; the target of an `SRV` record), empty
+     * when unknown; present when `size` covers it.
      */
     SoulStr virtual_host;
+    /**
+     * Since 1.23. `virtual_host` with the host exactly as the client sent it, up to a
+     * NUL: clients since 26.4 append what the player typed when it leads elsewhere
+     * (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getVirtualHost`);
+     * present when `size` covers it.
+     */
+    SoulStr handshake_host;
 };
 
 /**
@@ -9205,6 +9265,12 @@ struct SoulWorldInfo {
      * was first loaded.
      */
     SoulStr dimension_dir;
+    /**
+     * Since 1.20, present when `size` covers it. The UUID plugins know the world by
+     * (Bukkit's `World.getUID`): the one Paper keeps in its folder. It stays the same
+     * over restarts. Nil before the world was first loaded.
+     */
+    SoulUuid uid;
 };
 
 /**
@@ -10698,6 +10764,11 @@ struct SoulGenWorld {
      * The world's biome keys by numeric biome id (registry order).
      */
     SoulItems_Str biomes;
+    /**
+     * Since 1.15, present when `size` covers it. The UUID of the world
+     * (`WorldInfo::uid`); nil where `name` is empty.
+     */
+    SoulUuid uid;
 };
 
 /**
@@ -12778,7 +12849,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 45
+#define SOUL_EVENTS_MINOR 47
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -12952,7 +13023,7 @@ struct SoulCommands {
 /* Tier: core. */
 #define SOUL_PLAYERS_NAME "soulshale.players"
 #define SOUL_PLAYERS_MAJOR 1
-#define SOUL_PLAYERS_MINOR 22
+#define SOUL_PLAYERS_MINOR 23
 struct SoulPlayers {
     uint32_t size;
     uint16_t major;
@@ -14065,7 +14136,7 @@ struct SoulAi {
 /* Tier: core. */
 #define SOUL_WORLDS_NAME "soulshale.worlds"
 #define SOUL_WORLDS_MAJOR 1
-#define SOUL_WORLDS_MINOR 19
+#define SOUL_WORLDS_MINOR 20
 struct SoulWorlds {
     uint32_t size;
     uint16_t major;
@@ -15525,7 +15596,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 14
+#define SOUL_SLOTS_MINOR 15
 struct SoulSlots {
     uint32_t size;
     uint16_t major;
@@ -16720,6 +16791,7 @@ struct SoulTranslations {
 #define SOUL_EVENT_PLAYER_TRACK_ENTITY 323u
 #define SOUL_EVENT_PLAYER_UNTRACK_ENTITY 324u
 #define SOUL_EVENT_BLOCK_COMMAND 325u
+#define SOUL_EVENT_PLAYER_RESPAWN_LOCATION 326u
 #define SOUL_EVENT_PLAYER_FOOD_LEVEL_CHANGE 291u
 #define SOUL_EVENT_PLAYER_BUCKET 292u
 #define SOUL_EVENT_PLAYER_LOCALE_CHANGE 293u
@@ -17007,6 +17079,13 @@ struct SoulTranslations {
 #define SOUL_TELEPORT_CAUSE_END_PORTAL 9u
 
 /**
+ * Why a player respawns (`RespawnLocationEvent::reason`). Since 1.45.
+ */
+#define SOUL_RESPAWN_REASON_DEATH 0u
+#define SOUL_RESPAWN_REASON_END_PORTAL 1u
+#define SOUL_RESPAWN_REASON_PLUGIN 2u
+
+/**
  * Resource pack statuses (`ResourcePackEvent::status`), Vanilla's action ids.
  */
 #define SOUL_RESOURCE_PACK_STATUS_SUCCESSFULLY_LOADED 0u
@@ -17274,7 +17353,7 @@ struct SoulTranslations {
 #define SOUL_UNLEASH_REASON_UNKNOWN 4u
 
 /**
- * Since 1.45. Flags of a failed move (`gameplay_action::FAIL_MOVE`).
+ * Since 1.47. Flags of a failed move (`gameplay_action::FAIL_MOVE`).
  */
 #define SOUL_FAIL_MOVE_FLAG_ALLOWED 1u
 #define SOUL_FAIL_MOVE_FLAG_WARN 2u

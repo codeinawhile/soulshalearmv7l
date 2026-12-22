@@ -1111,3 +1111,96 @@ fn an_opened_menu_reports_the_filled_slots() {
     inv.container = None;
     assert_eq!(check(&inv), [(37, true)]);
 }
+
+/// A click's handler reads the clicking player's living data and changes it, its game mode and
+/// its place at once; all of it is back with the player afterwards and the clicked stack exists
+/// once.
+#[test]
+fn click_handler_reads_and_changes_the_clicking_player() {
+    use soulshale_config::GameMode;
+    struct Changes;
+    impl GameHooks for Changes {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::InventoryClick
+        }
+
+        fn event_lent(&self, _: HookWorld<'_>, _: &mut Event, _: u128, lent: &mut dyn LentMenu) {
+            let play = lent.play_mut().expect("the clicking player's data");
+            let health = |play: &dyn crate::hooks::LentPlay| {
+                let world = play.world();
+                world.attributes.map(|a| (a.survival.health, a.game_mode))
+            };
+            assert_eq!(health(play), Some((15.0, GameMode::Survival)));
+            play.survival_mut().expect("survival data").health = 7.0;
+            assert!(play.set_game_mode(GameMode::Creative, &super::tests::NullSink, &mut || {}));
+            assert_eq!(health(play), Some((7.0, GameMode::Creative)));
+            assert!(play.teleport(crate::hooks::Place {
+                world: None,
+                pos: [0.5, 0.0, 2.5],
+                yaw: 90.0,
+                pitch: 0.0,
+            }));
+        }
+    }
+    let data = install_data();
+    let (mut level, inv) = open_chest(&[("diamond", 10)]);
+    let hooks = std::sync::Arc::new(Changes);
+    level.set_hooks(hooks.clone());
+    let id =
+        crate::block::spawner_tests::add_player(&mut level, Vec3::default(), GameMode::Survival);
+    let row = level.entities.player_row(id).expect("row");
+    let mut players = level.entities.lend_players();
+    let player = players.get_mut(row).expect("player");
+    player.inventory = inv;
+    player.survival.health = 15.0;
+    let mut drops = Vec::new();
+    player.acting(&mut level, id, |p, level| {
+        super::container::with_view(
+            &mut p.inventory,
+            level,
+            Vec3::default(),
+            None,
+            None,
+            |view| {
+                view.acting = true;
+                assert!(view.click_events(
+                    Some(&data),
+                    &*hooks,
+                    0xABCD,
+                    0,
+                    0,
+                    ContainerInput::Pickup
+                ));
+                let ctx = ClickContext { infinite: false };
+                super::container::click(
+                    Some(&data),
+                    view,
+                    0,
+                    0,
+                    ContainerInput::Pickup,
+                    ctx,
+                    &mut drops,
+                );
+            },
+        );
+    });
+    assert!(level.entities.acting.is_none());
+    assert_eq!(player.survival.health.to_bits(), 7.0_f32.to_bits());
+    assert_eq!(
+        (player.game_mode, player.previous_game_mode),
+        (GameMode::Creative, Some(GameMode::Survival))
+    );
+    let at = level.entities.store.get(id).expect("entity").pos();
+    assert_eq!((at.x, at.z), (0.5, 2.5));
+    assert!(player.connection.movement.awaiting_teleport());
+    assert_eq!(
+        player
+            .inventory
+            .container
+            .as_ref()
+            .map(|m| m.state.carried.count),
+        Some(10)
+    );
+    assert!(items_mut(&mut level, CHEST).is_some_and(|s| s[0].is_empty()));
+    assert_eq!(drops.len(), 0);
+}

@@ -41,6 +41,8 @@ struct Dimension {
     folder: Option<String>,
     /// The folder of its chunks (`region/`, `entities/`, `poi/`, `data/`), once it was built.
     dir: OnceLock<PathBuf>,
+    /// The UUID plugins know its world by, 0 before it was first built.
+    uid: Mutex<u128>,
     loaded: AtomicBool,
     /// How often the world was unloaded (plugins' world handles).
     generation: AtomicU32,
@@ -215,6 +217,7 @@ impl Dimensions {
             seed: AtomicI64::new(seed),
             folder: folder.map(str::to_owned),
             dir: OnceLock::new(),
+            uid: Mutex::new(0),
             loaded: AtomicBool::new(folder.is_none()),
             generation: AtomicU32::new(0),
             view_distance: AtomicU8::new(0),
@@ -394,6 +397,19 @@ impl Dimensions {
     pub fn set_dir(&self, world: WorldId, dir: &Path) {
         if let Some(d) = self.get(world) {
             let _ = d.dir.set(dir.to_owned());
+        }
+    }
+
+    /// The UUID plugins know a world by (Bukkit's `World.getUID`); 0 before it was first built.
+    pub fn uid(&self, world: WorldId) -> u128 {
+        self.get(world)
+            .map_or(0, |d| *d.uid.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Records the UUID of a world when it is built.
+    pub fn set_uid(&self, world: WorldId, uid: u128) {
+        if let Some(d) = self.get(world) {
+            *d.uid.lock().unwrap_or_else(PoisonError::into_inner) = uid;
         }
     }
 

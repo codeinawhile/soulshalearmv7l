@@ -162,6 +162,7 @@ impl crate::hooks::LentConnection {
             input: connection.vehicle.input,
             flying,
             teleport: connection.movement.pending_teleport().map(|(id, _)| id),
+            next_teleport: connection.movement.last_teleport(),
             loaded: connection.movement.has_client_loaded(),
             view_distance: connection.paper.view_distance,
             simulation_distance: connection.paper.simulation_distance,
@@ -748,12 +749,22 @@ impl Connection {
                 // Bukkit's `PlayerInteractEvent` `LEFT_CLICK_AIR`: cancelled, nobody sees the
                 // swing.
                 let swing = !play.hooks.wants(crate::hooks::EventKind::PlayerInteract)
-                    || play.interact_event(
+                    || play.interact_in_packet(
                         crate::hooks::codes::interact::LEFT_CLICK_AIR,
                         Hand::MainHand,
                         None,
+                        Some(super::play::PacketMotion {
+                            movement: &mut self.movement,
+                            body: &mut state.body,
+                            sink: self.sink.as_ref(),
+                        }),
                     );
-                if swing && Self::arm_swing_event(play) {
+                let motion = super::play::PacketMotion {
+                    movement: &mut self.movement,
+                    body: &mut state.body,
+                    sink: self.sink.as_ref(),
+                };
+                if swing && Self::arm_swing_event(play, motion) {
                     // `handlePunch`: the main hand's `attack_animation`.
                     play.swings
                         .push((Hand::MainHand, crate::player::play::Swing::Attack));
@@ -858,11 +869,17 @@ impl Connection {
                 inventory::select_bundle_item(p.slot_id, p.selected_item_index, play);
             }
             ServerboundPlay::ContainerButtonClick(p) => {
-                self.container_button(p.container_id, p.button_id, play);
+                play.acting(|play| self.container_button(p.container_id, p.button_id, play));
             }
-            ServerboundPlay::RenameItem(p) => self.rename_item(&p.name, play),
-            ServerboundPlay::SelectTrade(p) => self.select_trade(p.item, play),
-            ServerboundPlay::SetBeacon(p) => self.set_beacon(p.primary, p.secondary, play)?,
+            ServerboundPlay::RenameItem(p) => {
+                play.acting(|play| self.rename_item(&p.name, play));
+            }
+            ServerboundPlay::SelectTrade(p) => {
+                play.acting(|play| self.select_trade(p.item, play));
+            }
+            ServerboundPlay::SetBeacon(p) => {
+                play.acting(|play| self.set_beacon(p.primary, p.secondary, play))?;
+            }
             ServerboundPlay::ContainerSlotStateChanged(p) => {
                 self.container_slot_state(p.slot_id, p.container_id, p.new_state, play);
             }
@@ -1221,14 +1238,20 @@ fn close_container(play: &mut PlayContext<'_>) {
             infinite,
             disconnected: false,
         };
-        if let Some(level) = play.level.level_mut() {
-            crate::menu::container::close(play.inventory, level, who, play.drops, None);
-        }
+        play.acting(|play| {
+            if let Some(level) = play.level.level_mut() {
+                crate::menu::container::close(play.inventory, level, who, play.drops, None);
+            }
+        });
     } else {
         // Bukkit's `InventoryCloseEvent` of the player's own inventory.
-        if let Some(level) = play.level.level_mut()
-            && let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryClose)
-        {
+        play.acting(|play| {
+            let Some(level) = play.level.level_mut() else {
+                return;
+            };
+            let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryClose) else {
+                return;
+            };
             let uuid = play.actor.uuid;
             let mut ev = crate::hooks::Event {
                 entity: uuid,
@@ -1236,13 +1259,14 @@ fn close_container(play: &mut PlayContext<'_>) {
                 flags: crate::hooks::codes::menu_flag::CLIENT,
                 ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryClose)
             };
-            let world = crate::hooks::HookWorld {
-                player: Some((uuid, &*play.inventory)),
-                attributes: None,
-                ..crate::hooks::HookWorld::of(level)
+            let mut menu = crate::player::acting::OwnMenu {
+                inventory: &mut *play.inventory,
+                level,
             };
-            hooks.event(world, &mut ev);
-        }
+            hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, uuid, &mut menu);
+        });
+        // Read live: a handler may have changed the game mode.
+        let infinite = play.actor.game_mode == soulshale_config::GameMode::Creative;
         play.inventory.close(infinite, play.drops);
     }
     play.slot_changes();

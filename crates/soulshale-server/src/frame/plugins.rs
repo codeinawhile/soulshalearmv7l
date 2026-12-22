@@ -116,12 +116,14 @@ impl PluginFrame for Frame {
             log::warn!("Cannot load the world {}: {e}", spec.name);
             status::INVALID_ARGUMENT
         })?;
-        let saved = crate::worlds::world_folder(dir, level_name, &spec.name, &key)
-            .and_then(|folder| crate::worlds::saved_world(&folder.path, &key, spec.environment))
-            .map_err(|e| {
-                log::warn!("Cannot load the world {}: {e}", spec.name);
-                status::INVALID_ARGUMENT
-            })?;
+        let refused = |e| {
+            log::warn!("Cannot load the world {}: {e}", spec.name);
+            status::INVALID_ARGUMENT
+        };
+        let folder =
+            crate::worlds::world_folder(dir, level_name, &spec.name, &key).map_err(refused)?;
+        let saved =
+            crate::worlds::saved_world(&folder.path, &key, spec.environment).map_err(refused)?;
         let kind = match &saved {
             Some(saved) => saved.kind.clone(),
             None if !create => return Err(status::NOT_FOUND),
@@ -149,6 +151,17 @@ impl PluginFrame for Frame {
                 status::INVALID_ARGUMENT
             })?;
         let handle = self.handle.get().ok_or(status::WRONG_PHASE)?;
+        // Plugins ask for it before the world is built.
+        let files = saved.as_ref().map_or(key.as_str(), |s| s.files.as_str());
+        let uid = crate::worlds::world_uid::of_extra_world(
+            &dir.join(level_name),
+            &key,
+            &folder,
+            &folder.dimension_dir(files),
+            saved.is_none(),
+        )
+        .map_err(refused)?;
+        global.world.dimensions.set_uid(world, uid);
         handle.run_global(move |server| {
             if let Err(e) = server.open_world_in_background(&spec, create) {
                 log::error!("Cannot load the world {}: {e}", spec.name);
@@ -404,7 +417,7 @@ impl PluginPorts for ServerWorld {
             return false;
         };
         if data.survival.is_dead_or_dying() {
-            self.players.request_respawn(id);
+            self.players.request_respawn(id, true);
         }
         true
     }

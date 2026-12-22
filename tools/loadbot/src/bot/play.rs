@@ -166,6 +166,7 @@ pub(super) async fn handle_action(
                 &data,
             )?;
         }
+        Action::Pack(pack) => conn.pack(bot.config.log_chat.then_some(bot.name), pack, true)?,
         Action::Screen(id, title) => {
             st.screen = id;
             crate::control::log_text(bot.name, "st.screen", &title, None);
@@ -187,7 +188,8 @@ pub(super) async fn handle_action(
             // players: the world comes anew.
             conn.queue(&soulshale_protocol::packets::play::serverbound::ConfigurationAcknowledged)?;
             conn.flush().await?;
-            conn.configure(None).await?;
+            conn.configure(bot.config.log_chat.then_some(bot.name), None)
+                .await?;
             eprintln!("reconfigured {}", bot.name);
             *pos = None;
             st.teleported = false;

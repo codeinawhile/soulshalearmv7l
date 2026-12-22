@@ -734,6 +734,7 @@ impl WorldPlayers {
                 &player.connection,
                 state.flying,
             )),
+            moved: Vec::new(),
         };
         let handled = if t.resume {
             player
@@ -746,6 +747,9 @@ impl WorldPlayers {
         };
         actor = play.actor;
         handle_drops(&mut play, &player.connection);
+        if actor.game_mode != player.game_mode {
+            player.game_mode_changed(actor.game_mode);
+        }
         (handled, actor, hands)
     }
 
@@ -803,7 +807,7 @@ impl WorldPlayers {
             player.client = client;
         }
         if state.respawn {
-            self.respawns.push(id);
+            self.respawns.push((id, false));
         }
         if !player.connection.chat.requests.is_empty() {
             self.chatting.push(id);

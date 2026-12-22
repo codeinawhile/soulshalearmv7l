@@ -45,6 +45,26 @@ impl crate::hooks::LentMenu for ContainerView<'_> {
     fn level_mut(&mut self) -> Option<&mut crate::state::Level> {
         Some(self.level)
     }
+
+    fn play(&self) -> Option<&dyn crate::hooks::LentPlay> {
+        self.level.entities.acting.is_some().then_some(self)
+    }
+
+    fn play_mut(&mut self) -> Option<&mut dyn crate::hooks::LentPlay> {
+        self.level.entities.acting.is_some().then_some(self)
+    }
+}
+
+impl crate::hooks::acting::ActingMenu for ContainerView<'_> {
+    const MENU_OUT: bool = true;
+
+    fn world(&self) -> (&crate::state::Level, &PlayerInventory) {
+        (self.level, self.inv)
+    }
+
+    fn world_mut(&mut self) -> (&mut crate::state::Level, &mut PlayerInventory) {
+        (self.level, self.inv)
+    }
 }
 
 impl MenuSlots for ContainerView<'_> {

@@ -75,7 +75,7 @@ pub use entity_views::EntityView;
 pub use events::{
     ChatLine, ChatRenderer, ConfiguringPlayer, DamageReductions, EventWorlds, GameEvent,
     InteractTarget, LoginOutcome, NewText, OfferedPack, PingStatus, PlaceFacts, PlayerDeath,
-    TextDecision, check_resource_pack,
+    RespawnPlace, TextDecision, check_resource_pack,
 };
 pub use generator::{
     GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,

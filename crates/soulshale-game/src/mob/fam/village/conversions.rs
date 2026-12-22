@@ -83,7 +83,6 @@ pub fn zombify(t: &mut Tick<'_, '_>) -> Option<EntityId> {
             ctx.env = env;
             ctx.pos = pos;
             ctx.level = Some(level);
-            ctx.game_time = level.game_time();
             crate::mob::fam::undead::zombies::finalize_converted(
                 t.level.game_data(),
                 z,
