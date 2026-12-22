@@ -47,6 +47,8 @@ version shows its section.
 - Plugins can read and write the biome of every block of a section, replace the data of block
   entities and entities instead of merging into it, and set blocks with Vanilla's own update flags
   (plugin ABI `soulshale.chunks` 1.5, `soulshale.blocks` 1.15, `soulshale.entities` 1.25).
+- Plugins that place thousands of chests or other block entities in one tick no longer hold the
+  server up when the changes go to the players, and they read a chunk's light much faster.
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 

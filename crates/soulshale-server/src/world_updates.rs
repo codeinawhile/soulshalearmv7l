@@ -11,7 +11,7 @@
 use soulshale_data::names;
 use std::sync::Arc;
 
-use soulshale_base::hash::FxHashMap;
+use soulshale_base::hash::{FxHashMap, FxHashSet};
 use soulshale_base::{BlockPos, ChunkPos, SectionPos};
 use soulshale_data::block::BlockState;
 use soulshale_game::entities::Entities;
@@ -97,7 +97,7 @@ impl WorldUpdates {
         output.block_entity_updates.retain(|&pos| {
             later
                 .get(&pos.section())
-                .is_none_or(|c| !c.positions().contains(&pos))
+                .is_none_or(|c| !c.contains(pos))
         });
         let entities = &level.entities;
         let targets = EventTargets::new(entities, global, frame, world);
@@ -254,7 +254,7 @@ impl WorldUpdates {
                 .unwrap_or_else(|| level.block(pos))
         };
         // The block entities sent with their blocks.
-        let mut inline = Vec::new();
+        let mut inline = FxHashSet::default();
         // By section: a chunk's sections from the bottom up.
         sections.sort_unstable_by_key(|(s, _)| (s.x, s.z, s.y));
         for (section, positions) in sections {
@@ -274,7 +274,7 @@ impl WorldUpdates {
                     && let Some(packet) = block_entity_data(level, pos)
                 {
                     blocks.push(packet);
-                    inline.push(pos);
+                    inline.insert(pos);
                 }
             }
         }
