@@ -152,7 +152,7 @@ impl Player {
         let mut at = Vec::new();
         for v in pos {
             // Zigzag VarInt.
-            let mut v = ((v << 1) ^ (v >> 31)) as u32;
+            let mut v = ((v << 1) ^ (v >> 31)).cast_unsigned();
             while v >= 0x80 {
                 at.push((v & 0x7f) as u8 | 0x80);
                 v >>= 7;
