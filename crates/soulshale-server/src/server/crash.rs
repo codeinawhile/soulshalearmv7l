@@ -169,7 +169,7 @@ pub(super) fn emergency_save(
         }
         let name = |id: WorldId| global.world.dimensions.name(id).unwrap_or("?").to_owned();
         let unsaved: Vec<String> = pending.into_iter().map(name).collect();
-        global.systems.game.save(&global.world.level.data);
+        global.systems.game.save(&global.world.level);
         global.world.level.save();
         global.world.level.writer().flush();
         let writer = global.world.level.writer();

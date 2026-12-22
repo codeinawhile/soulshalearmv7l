@@ -100,7 +100,7 @@ impl WorldUpdates {
                 .is_none_or(|c| !c.positions().contains(&pos))
         });
         let entities = &level.entities;
-        let targets = EventTargets::new(entities, global, frame, world);
+        let targets = EventTargets::new(entities, &level.values, (global, frame), world);
         let mut done = Sent::default();
         // Vanilla sends events when they happen: those before `broadcastChangedChunks` (the
         // players' packets, scheduled and random ticks) before the chunk holders broadcast the
@@ -210,7 +210,7 @@ impl WorldUpdates {
             ..LevelOutput::default()
         };
         out.before_chunks = 0;
-        let targets = EventTargets::new(&level.entities, global, frame, world);
+        let targets = EventTargets::new(&level.entities, &level.values, (global, frame), world);
         let mut sent = Sent::default();
         // Block events of the connection tick run with the next tick's.
         output.order.retain(|&k| k != EventKind::Block);
@@ -706,14 +706,15 @@ struct EventTargets<'a> {
 impl<'a> EventTargets<'a> {
     fn new(
         entities: &'a Entities,
-        global: &'a crate::global::Global,
-        frame: &'a std::sync::Arc<crate::frame::Frame>,
+        values: &soulshale_game::level::WorldValues,
+        (global, frame): (
+            &'a crate::global::Global,
+            &'a std::sync::Arc<crate::frame::Frame>,
+        ),
         world: crate::world::WorldId,
     ) -> Self {
-        let global_sounds = global
-            .world
-            .level
-            .rules()
+        let global_sounds = values
+            .rules
             .bool(soulshale_game::survival::Rule::GLOBAL_SOUND_EVENTS);
         EventTargets {
             entities,

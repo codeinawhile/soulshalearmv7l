@@ -109,8 +109,9 @@ impl WorldPlayers {
         }
         self.kick_floating(level, global, frame, world, floating);
         let entities = &mut level.entities;
+        let tap = &global.plugin.packet_tap;
         self.waypoints
-            .tick(entities, global, compute, &global.plugin.packet_tap, tick);
+            .tick(entities, (global, world), compute, tap, tick);
         // `PlayerList.tick`: latencies for the tab list. The first world sends them for all.
         if tick.is_multiple_of(LATENCY_UPDATE_TICKS)
             && self.level.dimension.as_str() == names::dimension::OVERWORLD

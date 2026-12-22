@@ -93,8 +93,9 @@ pub fn with_context<R>(
         let w = level.weather();
         (w.rain(), w.thunder())
     });
+    let values = level.values.clone();
     let environment = |attribute: u16, origin: Option<Vec3>| {
-        let clocks = global.world.level.clocks();
+        let clocks = values.clocks();
         let clock_ticks = |clock: usize| clocks.total_ticks(clock);
         data.environment.float_value(
             attribute,

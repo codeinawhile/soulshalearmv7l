@@ -731,12 +731,20 @@ impl Server {
 
     /// `tickChildren`'s clocks and the game time sync every second (by default).
     fn tick_clocks(&mut self) {
-        let level = &self.global.world.level;
+        let world = &self.global.world;
+        let level = &world.level;
         if self.global.ticking.tick_rate().runs_normally() {
-            let advance = level
-                .rules()
-                .bool(soulshale_game::survival::Rule::ADVANCE_TIME);
-            level.clocks().tick(advance);
+            let main = level.values();
+            main.clocks().tick(main.advance_time());
+            // The worlds with clocks of their own.
+            for own in world
+                .dimensions
+                .worlds()
+                .filter_map(|w| world.dimensions.own_values(w))
+                .filter(|own| !own.same_clocks(main))
+            {
+                own.clocks().tick(own.advance_time());
+            }
         }
         let interval = u64::from(self.config.server.survival.time_sync_interval.max(1));
         let sync = if self.tick_count.is_multiple_of(interval) {

@@ -117,6 +117,9 @@ pub type WorldTask = Box<dyn FnOnce(&mut ServerWorld) + Send + 'static>;
 /// players' connections, entity tracking and what is sent to clients.
 pub struct ServerWorld {
     id: WorldId,
+    /// Its game rules, weather, clocks and difficulty when each world has its own, for the
+    /// save (the level has the values).
+    own_values: Option<soulshale_server_state::world_values::OwnValues>,
     dimension: String,
     rules: Arc<WorldRules>,
     ticks: u64,
@@ -364,6 +367,7 @@ impl ServerWorld {
         let rule_view_distance = u8::try_from(level.chunks.settings().view_distance).unwrap_or(10);
         ServerWorld {
             id,
+            own_values: None,
             dimension,
             rules,
             ticks: 0,
@@ -532,7 +536,7 @@ impl ServerWorld {
     /// `ServerChunkCache.move` outside a client move (a player the server placed itself): the
     /// player's chunk view and its tickets follow its position at once, so the chunk work
     /// before the next tick already loads around it.
-    pub fn move_player(&mut self, global: &Global, id: EntityId) {
+    pub fn move_player(&mut self, id: EntityId) {
         let Some(pos) = self.level.entities.store.get(id).map(|e| e.pos()) else {
             return;
         };
@@ -558,7 +562,7 @@ impl ServerWorld {
                 player.connection.sink.as_ref(),
             );
         }
-        let spectators_generate_chunks = tickets::spectators_generate_chunks(global);
+        let spectators_generate_chunks = tickets::spectators_generate_chunks(&self.level);
         let Some(player) = self.level.entities.player(id) else {
             return;
         };

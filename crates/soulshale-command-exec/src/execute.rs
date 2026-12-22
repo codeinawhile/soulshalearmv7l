@@ -739,7 +739,7 @@ fn summon_one(
         return Err(CommandError::new("commands.summon.invalidPosition", vec![]));
     }
     let path = id.strip_prefix("minecraft:").unwrap_or(id);
-    if env.global.world.level.difficulty() == soulshale_game::survival::Difficulty::Peaceful
+    if env.level.values.difficulty() == soulshale_game::survival::Difficulty::Peaceful
         && !soulshale_game::mob::allowed_in_peaceful(path)
     {
         return Err(CommandError::new("commands.summon.failed.peaceful", vec![]));
@@ -782,7 +782,7 @@ fn summon_one(
     {
         // Mobs with behaviour: `finalizeSpawn` with the command reason.
         let table = env.global.systems.game.mob_spawns.get().map(Arc::as_ref);
-        let difficulty = env.global.world.level.difficulty();
+        let difficulty = env.level.values.difficulty();
         let given_uuid = nbt.get_uuid("UUID").is_some();
         // `EntityType.loadEntityRecursive` before `addFreshEntity`: the spawn event and the
         // pairing see the given data.

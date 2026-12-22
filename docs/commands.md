@@ -59,6 +59,17 @@ Secrets (`proxy.velocity-secret`, `proxy.bungeeguard-tokens` and other keys mark
 shown as `<redacted>` in every answer, also in the console, and only the console can change
 them (not players and not RCON).
 
+## Vanilla commands and worlds
+
+When each world has its own game rules, weather, time and difficulty (automatic with Java plugins,
+see [`worlds.separate-values`](worlds.md#game-rules-weather-time-and-difficulty)), `/gamerule`,
+`/weather`, `/time`, `/difficulty` and `/setworldspawn` change the world they run in. In the console
+that is the main world only. To reach another world, put `execute in` before the command:
+
+```
+execute in minecraft:the_nether run gamerule keep_inventory true
+```
+
 ## Commands of first-party plugins
 
 The plugins that ship next to the server (not part of it) bring their own commands:

@@ -831,10 +831,15 @@ impl CommandSource {
         }
     }
 
+    /// The game rules of the world the command runs in.
+    fn rules<'g>(&self, global: &Parts<'g>) -> &'g soulshale_game::survival::GameRules {
+        &global.world.values(self.world).rules
+    }
+
     /// `CommandSource.acceptsSuccess`: players by `send_command_feedback`, command blocks
     /// that track their output by it too.
     fn accepts_success(&self, global: &Parts<'_>) -> bool {
-        let feedback = || global.world.level.rules().bool(Rule::SEND_COMMAND_FEEDBACK);
+        let feedback = || self.rules(global).bool(Rule::SEND_COMMAND_FEEDBACK);
         match &self.kind {
             SourceKind::Player { .. } => feedback(),
             SourceKind::Console | SourceKind::Rcon(_) => true,
@@ -850,7 +855,7 @@ impl CommandSource {
             SourceKind::Player { .. } => true,
             SourceKind::Server => false,
             SourceKind::CommandBlock(out) => {
-                out.track && global.world.level.rules().bool(Rule::COMMAND_BLOCK_OUTPUT)
+                out.track && self.rules(global).bool(Rule::COMMAND_BLOCK_OUTPUT)
             }
         }
     }
@@ -875,7 +880,7 @@ impl CommandSource {
                 .color(Color::Named(NamedColor::Gray))
                 .italic(true);
         let (feedback, log_admin) = {
-            let rules = global.world.level.rules();
+            let rules = self.rules(global);
             (
                 rules.bool(Rule::SEND_COMMAND_FEEDBACK),
                 rules.bool(Rule::LOG_ADMIN_COMMANDS),

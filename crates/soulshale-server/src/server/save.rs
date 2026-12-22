@@ -92,7 +92,7 @@ impl Server {
     /// its ticks. `then` receives the result after the chunk commits and small file writes.
     pub(crate) fn save_everything(&mut self, flush: bool, force: bool, then: Option<AfterSave>) {
         let skip_chunks = !force && !self.global.world.level.auto_save.load(Ordering::Relaxed);
-        self.global.systems.game.save(&self.global.world.level.data);
+        self.global.systems.game.save(&self.global.world.level);
         self.global.world.level.save();
         let loaded = self.loaded_worlds();
         let done = Arc::new(SaveDone {

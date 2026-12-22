@@ -201,7 +201,7 @@ impl ServerWorld {
                 ..
             }
         ) {
-            let keep = global.world.level.rules().bool(Rule::KEEP_INVENTORY);
+            let keep = self.level.values.rules.bool(Rule::KEEP_INVENTORY);
             player.clear_unkept_inventory(keep);
         }
         let plugins = global.plugin.plugins.clone();

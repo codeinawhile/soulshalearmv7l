@@ -59,6 +59,12 @@ an option Soulshale does not have).
   `bukkit.yml`. A world of Paper 26 is opened in place, in `<level>/dimensions/minecraft/<name>/`,
   with its spawn from Paper's `data/paper/level_overrides.dat`.
 
+- **Game rules, weather, time and difficulty** of each world stay as they were on Paper when the
+  server has Java plugins. Without Java plugins all worlds use those of the main world, as in
+  Vanilla; the log says so when another world has other values, and
+  `worlds.separate-values = true` keeps them apart. Paper's `time.affects-all-worlds` becomes
+  `worlds.separate-time`. See
+  [game rules, weather, time and difficulty](worlds.md#game-rules-weather-time-and-difficulty).
 - **Worlds older than 1.20** (Spigot and Paper 1.12 to 1.19) are upgraded at the first start
   (`storage.upgrade-old-worlds`, on by default); the original is kept as a backup. See
   [worlds of older Minecraft versions](worlds.md#worlds-of-older-minecraft-versions).
@@ -94,7 +100,9 @@ created again is a new world with a new UUID.
 ## Back to Paper
 
 Stop Soulshale, put the Paper jar back and start it: worlds, players and plugin data are used where
-they are, with everything that changed on Soulshale. Only a world in the own format has to be
+they are, with everything that changed on Soulshale. Game rules, weather, time and difficulty go
+back as well: each world's own, or, when the worlds shared them, those of the main world for the main
+world, while the other worlds have the ones Paper gave them. Only a world in the own format has to be
 converted first (see above). Settings changed in `soulshale.toml` stay behind: Paper's own files are
 as they were. `soulshale.toml` and the other new files can stay in the folder; Paper ignores them.
 

@@ -207,11 +207,10 @@ impl LoadRates {
 }
 
 /// The `spectatorsGenerateChunks` rule (`ChunkMap.skipPlayer`).
-pub(super) fn spectators_generate_chunks(global: &crate::global::Global) -> bool {
-    global
-        .world
-        .level
-        .rules()
+pub(super) fn spectators_generate_chunks(level: &soulshale_game::level::Level) -> bool {
+    level
+        .values
+        .rules
         .bool(soulshale_game::survival::Rule::SPECTATORS_GENERATE_CHUNKS)
 }
 
@@ -221,11 +220,11 @@ impl super::ServerWorld {
     /// entered another chunk has its tickets there before the next tick, and the chunks that
     /// start ticking with them run their due ticks in it (#774). Throttled tickets follow in
     /// [`super::ServerWorld::update_player_tickets`].
-    pub(super) fn move_tickets_after_packets(&mut self, global: &crate::global::Global) {
+    pub(super) fn move_tickets_after_packets(&mut self) {
         if self.load_rates.rate.is_some() {
             return;
         }
-        let spectators_generate_chunks = spectators_generate_chunks(global);
+        let spectators_generate_chunks = spectators_generate_chunks(&self.level);
         let mut moved = false;
         for (id, player) in self.level.entities.all_players() {
             let center = player.chunk_view.center;

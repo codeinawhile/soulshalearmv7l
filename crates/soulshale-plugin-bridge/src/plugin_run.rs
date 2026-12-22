@@ -206,7 +206,7 @@ fn run_as(
         world: id,
         others: soulshale_command_exec::OtherLevels::none(),
     };
-    let mut engine = soulshale_command_exec::functions::new_engine(&global.parts());
+    let mut engine = soulshale_command_exec::functions::new_engine(&global.parts(), source.world);
     let line = engine::Line {
         parsed: Arc::new(parsed),
         signed: None,

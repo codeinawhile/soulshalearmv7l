@@ -342,6 +342,18 @@ pub fn set_world_spawn(
         yaw,
         pitch,
     );
+    // Paper: also the world's own spawn (`World.getSpawnLocation`); its save keeps it.
+    if global.world.level.separate_values() && source.world != WorldId(0) {
+        let spawn = soulshale_game::hooks::Place {
+            pos: [pos.x, pos.y, pos.z].map(f64::from),
+            yaw,
+            pitch,
+            world: None,
+        };
+        env.frame.run_in_world(source.world, move |w| {
+            w.level().own_spawn.set(Some(spawn));
+        });
+    }
     source.send_success(
         global,
         Component::translatable_args(
@@ -427,7 +439,7 @@ fn difficulty_name(difficulty: Difficulty) -> Component {
 
 /// `difficulty` without an argument: the difficulty and its id.
 pub fn difficulty_query(source: &CommandSource, global: &Parts<'_>) -> i32 {
-    let difficulty = global.world.level.difficulty();
+    let difficulty = global.world.values(source.world).difficulty();
     source.send_success(
         global,
         Component::translatable(
@@ -446,18 +458,16 @@ pub fn difficulty_set(
     id: u8,
 ) -> Result<i32, CommandError> {
     let difficulty = Difficulty::from_id(i32::from(id));
-    if global.world.level.difficulty() == difficulty {
+    let values = global.world.values(source.world);
+    if values.difficulty() == difficulty {
         return Err(CommandError::new(
             "commands.difficulty.failure",
             vec![ErrArg::Component(Box::new(difficulty_name(difficulty)))],
         ));
     }
-    let previous = global.world.level.difficulty();
-    global.world.level.set_difficulty(difficulty);
-    global.roster.players.broadcast(
-        &crate::world_sync::change_difficulty(&global.world.level),
-        None,
-    );
+    let previous = values.difficulty();
+    global.world.level.set_difficulty(values, difficulty);
+    crate::world_sync::broadcast_difficulty(global, source.world);
     // `DIFFICULTY_CHANGE` (Paper's `WorldDifficultyChangeEvent`) of the source's world, by a
     // command.
     if source

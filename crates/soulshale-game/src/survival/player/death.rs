@@ -116,7 +116,9 @@ pub(super) fn die_drops(
         message: death.message.clone().unwrap_or_else(Component::empty),
     });
     let broadcast = death.message;
-    if death.keep_inventory != env.rules.bool(Rule::KEEP_INVENTORY) {
+    // With rules per world the respawn may be in a world with another value: the world of the
+    // death decides, once, so nothing is lost or kept twice.
+    if env.rules.of_one_world() || death.keep_inventory != env.rules.bool(Rule::KEEP_INVENTORY) {
         player.survival.keep_inventory_override = Some(death.keep_inventory);
     }
     crate::survival::shoulder::remove_entities(entity, player, env);

@@ -3,9 +3,10 @@
 
 use soulshale_abi::worlds::{ClockInfo, PoiHit, poi_occupancy, query_limits};
 use soulshale_abi::{BlockPos as AbiPos, Key, Value, status};
-use soulshale_game::level::Level;
+use soulshale_game::level::{Level, WorldValues};
 use soulshale_game::poi::Occupancy;
 use soulshale_plugin_host::api::{Error, Result, keys};
+use soulshale_server_state::WorldId;
 
 use super::PluginWorld;
 use super::entity_gaps::{boolean, flag};
@@ -65,21 +66,18 @@ pub(super) fn poi(
     Ok(())
 }
 
-fn clock_index(global: &dyn PluginFrame, clock: Key) -> Result<usize> {
+fn clock_index(values: &WorldValues, clock: Key) -> Result<usize> {
     let id = keys::require(clock)?;
-    global
-        .parts()
-        .world
-        .level
+    values
         .clocks()
         .index(id)
         .ok_or_else(|| Error::not_found("no such world clock"))
 }
 
 /// A world clock (`WorldClockManager`).
-pub(super) fn clock(global: &dyn PluginFrame, clock: Key) -> Result<ClockInfo> {
-    let index = clock_index(global, clock)?;
-    let clocks = global.parts().world.level.clocks();
+pub(super) fn clock(values: &WorldValues, clock: Key) -> Result<ClockInfo> {
+    let index = clock_index(values, clock)?;
+    let clocks = values.clocks();
     let c = clocks
         .clocks
         .get(index)
@@ -92,25 +90,32 @@ pub(super) fn clock(global: &dyn PluginFrame, clock: Key) -> Result<ClockInfo> {
     })
 }
 
-/// Sets a world clock as `/time set`, `/time rate` and `/time pause` do, and sends it to the
-/// players.
-pub(super) fn set_clock(global: &dyn PluginFrame, clock: Key, info: &ClockInfo) -> Result<()> {
+/// Sets a clock of `world` as `/time set`, `/time rate` and `/time pause` do, and sends it to
+/// the players.
+pub(super) fn set_clock(
+    global: &dyn PluginFrame,
+    world: WorldId,
+    clock: Key,
+    info: &ClockInfo,
+) -> Result<()> {
     if (info.size as usize) < std::mem::size_of::<ClockInfo>() {
         return Err(Error::invalid("the clock record is too small"));
     }
     if !info.rate.is_finite() || info.rate <= 0.0 {
         return Err(Error::invalid("the rate must be above 0"));
     }
-    let index = clock_index(global, clock)?;
+    let parts = global.parts();
+    let values = parts.world.values(world);
+    let index = clock_index(values, clock)?;
     {
-        let mut clocks = global.parts().world.level.clocks();
+        let mut clocks = values.clocks();
         clocks.set_total_ticks(index, info.total_ticks);
         if let Some(c) = clocks.clocks.get_mut(index) {
             c.rate = info.rate;
             c.paused = info.paused != 0;
         }
     }
-    soulshale_command_exec::clock_changed(&global.parts(), index);
+    soulshale_command_exec::clock_changed(&parts, world, index);
     Ok(())
 }
 
