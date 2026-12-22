@@ -7,6 +7,75 @@ use soulshale_abi as abi;
 
 use crate::event::Event;
 
+///  Since 1.44. `PLAYER_CONFIGURE`.
+///
+/// The record of [`PlayerConfigure`](super::super::PlayerConfigure).
+#[derive(Debug)]
+pub struct PlayerConfigureEvent<'a> {
+    raw: &'a mut abi::events::PlayerConfigureEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for PlayerConfigureEvent<'a> {
+    type Raw = abi::events::PlayerConfigureEvent;
+
+    fn wrap(raw: &'a mut abi::events::PlayerConfigureEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> PlayerConfigureEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::PlayerConfigureEvent {
+        self.raw
+    }
+
+    ///  The player who joins.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  Its name.
+    pub fn name(&self) -> &'a str {
+        self.lent.str(self.raw.name)
+    }
+
+    ///  Its IP address.
+    pub fn address(&self) -> &'a str {
+        self.lent.str(self.raw.address)
+    }
+
+    ///  The address and port the client connected to, from its handshake
+    ///  (e.g. `mc.example.org:25565`); empty when unknown.
+    pub fn hostname(&self) -> &'a str {
+        self.lent.str(self.raw.hostname)
+    }
+
+    ///  The client's language as it sent it (e.g. `en_us`); empty when it has not yet.
+    pub fn locale(&self) -> &'a str {
+        self.lent.str(self.raw.locale)
+    }
+
+    ///  The client's protocol version (its own for an older client, also behind a
+    ///  Soulshale proxy; other proxies show theirs).
+    pub fn protocol(&self) -> i32 {
+        self.raw.protocol
+    }
+
+    ///  The number of its connection (`soulshale.network`).
+    pub fn connection(&self) -> u64 {
+        self.raw.connection
+    }
+}
+
 ///  `PLAYER_ADVANCEMENT_CRITERION`. Since 1.3.
 ///
 /// The record of [`PlayerAdvancementCriterionRevoke`](super::super::PlayerAdvancementCriterionRevoke), [`PlayerAdvancementCriterion`](super::super::PlayerAdvancementCriterion).

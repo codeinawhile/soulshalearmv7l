@@ -20,7 +20,8 @@ mod translations;
 mod trim;
 
 use soulshale_plugin_host::{
-    EventWorlds, NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
+    ConfiguringPlayer, EventWorlds, NewText, NoWorlds, OfferedPack, PacketInterest, PacketProtocol,
+    PluginHost, Protocol, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -256,6 +257,27 @@ fn examples_and_conformance_load_through_the_abi() {
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
     host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", &[1]);
+
+    // The resource pack it offers a client in configuration (events 1.44).
+    let packs = host.player_configure(&ConfiguringPlayer {
+        player: 7,
+        name: "Alex",
+        address: "127.0.0.1",
+        hostname: "localhost:25565",
+        locale: "en_us",
+        protocol: 770,
+        connection: 1,
+    });
+    assert_eq!(
+        packs,
+        [OfferedPack {
+            id: 7,
+            url: "https://example.com/pack.zip".into(),
+            hash: "0123456789abcdef0123456789abcdef01234567".into(),
+            required: true,
+            prompt: Some(NewText::Plain("Please".into())),
+        }]
+    );
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {
