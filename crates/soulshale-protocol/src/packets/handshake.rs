@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn plain_host_drops_what_clients_and_proxies_append() {
-        let forwarded = "\0203.0.113.7\00123456789abcdef0123456789abcdef\0[{\"name\":\"a?b\"}]";
+        let forwarded = "\x00203.0.113.7\x000123456789abcdef0123456789abcdef\0[{\"name\":\"a?b\"}]";
         for (sent, plain) in [
             ("play.example.org", "play.example.org"),
             ("localhost?_o=127.0.0.1%3A25598", "localhost"),
