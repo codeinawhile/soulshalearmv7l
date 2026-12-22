@@ -27,6 +27,7 @@ use crate::rules::Rule;
 use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
+use crate::state::damage::tag;
 use crate::survival::{Effect, play_sound};
 mod bind_leads;
 mod shear_leads;
@@ -269,6 +270,11 @@ fn owner_hurt_info(t: &Tick<'_, '_>, by_owner: bool) -> Option<(EntityId, i32)> 
     let owner = owner_of(t.ents, t.mob_ref())?;
     let p = t.ents.player(owner)?;
     let entry = if by_owner {
+        // `getLastDamageSource(100)`: hurt lately, by nothing in `#no_wolf_retaliation`.
+        let (kind, at) = p.survival.last_damage?;
+        if t.game_time() - at > 100 || t.env.types.is(kind, tag::NO_WOLF_RETALIATION) {
+            return None;
+        }
         p.survival
             .last_hurt_by_mob
             .and_then(|(by, at)| Some((by?, at)))

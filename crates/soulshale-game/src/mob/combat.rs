@@ -109,7 +109,8 @@ fn damage_event(
         crate::hooks::DamageReductions::default()
     };
     let (uuid, name) = (e.uuid(), e.kind().name());
-    let (cause, direct) = (uuid_of(source.cause), uuid_of(source.direct));
+    let cause = uuid_of(source.cause);
+    let direct = uuid_of(source.event_damager.or(source.direct));
     hooks.entity_damage(
         world,
         uuid,
@@ -248,7 +249,10 @@ pub fn hurt(
     let hit = super::attack::PlayerHit::of(ents, env, target, &source);
     let attackers = if player::wants_attackers(env.hooks) {
         let uuid_of = |id: Option<EntityId>| id.and_then(|i| ents.store.get(i)).map(|e| e.uuid());
-        (uuid_of(source.cause), uuid_of(source.direct))
+        (
+            uuid_of(source.cause),
+            uuid_of(source.event_damager.or(source.direct)),
+        )
     } else {
         (None, None)
     };
@@ -301,6 +305,15 @@ pub(super) fn player_source(
     source: DamageSource,
 ) -> Option<DamageSource> {
     let mut source = with_blocking_facts(ents, source);
+    // `scalesWithDifficulty`: caused by a living entity other than a player.
+    source.cause_is_mob |= source.cause.is_some_and(|c| ents.mob(c).is_some());
+    // `getSourcePosition`: without its own the direct entity's.
+    if source.position.is_none() {
+        source.position = source
+            .direct
+            .and_then(|d| ents.store.get(d))
+            .map(|e| e.pos());
+    }
     // `resolvePlayerResponsibleForDamage`: the causing player, or a tame wolf's owner.
     source.responsible_player = source.cause.and_then(|c| {
         if ents.player(c).is_some() {
@@ -1148,11 +1161,18 @@ pub fn base_mob_attack(
         .equipment
         .get(crate::item::EquipmentSlot::MainHand)
         .clone();
-    // `weapon.getDamageSource(this)`: the weapon's `damage_type`, else `mob_attack`.
+    let smash = super::attack::can_smash_attack(t.ents, t.id, &weapon);
+    let fall_distance = t.mob_ref().fall_distance;
+    // `weapon.getDamageSource(this)`: the weapon's `damage_type`, else `getItemDamageSource`
+    // (a mace's smash attack), else `mob_attack`.
     let kind = crate::item::damage_type(&weapon)
         .as_deref()
         .and_then(|n| t.env.types.kind(n))
-        .unwrap_or(t.env.types.mob_attack);
+        .unwrap_or(if smash {
+            t.env.types.mace_smash
+        } else {
+            t.env.types.mob_attack
+        });
     let source = entity_source(t.ents, kind, t.id, t.id);
     let combat = super::attack::combat_data(data);
     let tags: &dyn EntityTags = combat;
@@ -1167,6 +1187,9 @@ pub fn base_mob_attack(
             .enchants
             .modify_damage(data, &weapon, &ecx, t.env.random, damage)
     };
+    // `getAttackDamageBonus` of a mace.
+    let damage = damage
+        + super::attack::mace_bonus(t.ents, t.env, t.id, target, &weapon, &source, fall_distance);
     let hurt_ok = hurt(t.level, t.ents, t.env, t.cx, target, source, damage);
     if hurt_ok {
         // `getKnockback`: the attribute through the weapon's enchantments, halved.
@@ -1193,7 +1216,11 @@ pub fn base_mob_attack(
             let v = t.velocity();
             t.set_velocity(v.multiply(0.6, 1.0, 0.6));
         }
-        // `weaponItem.hurtEnemy` wears nothing: only `Player.attack` runs `postHurtEnemy`.
+        // `weaponItem.hurtEnemy`: a mace's smash. It wears nothing: only `Player.attack` runs
+        // `postHurtEnemy`.
+        if smash && living {
+            super::attack::mace_hurt_enemy(t.ents, t.env, t.cx, t.id, target, fall_distance);
+        }
         // `EnchantmentHelper.doPostAttackEffects`: the target's equipment (Thorns), then the
         // weapon (Fire Aspect).
         let weapon = (!weapon.is_empty()).then_some(&weapon);
