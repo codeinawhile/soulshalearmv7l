@@ -243,10 +243,7 @@ pub(super) fn die(
         let loot = death_loot(level, ents, env, cx, target, &source, killed_by_player);
         drops.extend(loot);
     }
-    let carried = ents
-        .mob(target)
-        .map(|m| carried::add_drops(level.game_data(), m, drops_loot, &mut drops))
-        .unwrap_or_default();
+    let carried = carried::add_drops(level, ents, target, drops_loot, &mut drops);
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
         if !consumed && killed_by_player && !baby && env.rules.bool(Rule::MOB_DROPS) {

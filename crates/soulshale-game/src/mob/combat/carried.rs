@@ -6,10 +6,10 @@ use soulshale_data::names;
 use soulshale_world::entity::EntityId;
 
 use super::super::fam::{brainy, companion, mount};
-use super::super::{Kind, MobData, equipment};
+use super::super::{Kind, equipment};
 use crate::item::{EquipmentSlot, ItemStack};
-use crate::state::Entities;
 use crate::state::context::Env;
+use crate::state::{Entities, Level};
 
 /// What [`add_drops`] put into the drops: [`clear`] takes it out of the mob.
 #[derive(Clone, Copy, Default)]
@@ -22,11 +22,16 @@ pub(super) struct Dropped {
 /// of allays and horses: copies of what the mob carries join `drops`. The caller must
 /// [`clear`] the mob before anything but the drops event can read it.
 pub(super) fn add_drops(
-    data: Option<&soulshale_gamedata::GameData>,
-    m: &MobData,
+    level: &Level,
+    ents: &Entities,
+    target: EntityId,
     loot: bool,
     drops: &mut Vec<ItemStack>,
 ) -> Dropped {
+    let data = level.game_data();
+    let Some(m) = ents.mob(target) else {
+        return Dropped::default();
+    };
     let before = drops.len();
     let mut dropped = Dropped {
         contents: true,
