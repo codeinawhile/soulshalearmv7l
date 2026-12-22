@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::lend::{self, Core, Help};
+use crate::lend::{self, Core, Help, Request};
 use crate::sync::{
     Arc, AtomicBool, AtomicU32, Duration, Instant, Mutex, Ordering, Sleep, lock, now,
 };
@@ -52,8 +52,10 @@ struct Waiting {
 pub(crate) enum Target {
     /// A world: next in the chain is the thread holding it.
     World(Arc<Core>),
-    /// The thread its world is lent to.
+    /// The thread that runs its call.
     Thread(Arc<Doorbell>),
+    /// The caller its world is lent to.
+    Lent(Arc<Request>),
 }
 
 impl Doorbell {
@@ -456,6 +458,7 @@ impl Target {
         match self {
             Target::World(core) => format!(" {}", core.name),
             Target::Thread(bell) => format!(" from '{}'", bell.thread),
+            Target::Lent(request) => format!(" from '{}'", request.caller.thread),
         }
     }
 }
@@ -484,6 +487,7 @@ fn chain(start: &Arc<Doorbell>) -> (String, bool) {
         out.push_str(&target.named());
         at = match target {
             Target::Thread(bell) => bell,
+            Target::Lent(request) => Arc::clone(&request.caller),
             Target::World(core) => {
                 let Some(holder) = core.holder() else {
                     out.push_str(" (its owner has not reached a safe point yet)");
@@ -502,7 +506,8 @@ fn chain(start: &Arc<Doorbell>) -> (String, bool) {
 /// of one of these threads for a world `start` cannot lend now waits for `start`'s own wait,
 /// so it would close a cycle. Unless the chain passes a lock wait that hands its call to the
 /// lock's holder, or a thread that runs such a call, before it reaches that thread: the help
-/// ends that cycle (`lend`, help).
+/// ends that cycle (`lend`, help). A world lent to a caller that is between its calls ends the
+/// chain: the lender takes it back without that caller.
 pub(crate) fn waited_for(start: &Arc<Doorbell>) -> Chain {
     let mut chain = Chain::default();
     let mut at = Arc::clone(start);
@@ -528,6 +533,8 @@ pub(crate) fn waited_for(start: &Arc<Doorbell>) -> Chain {
         }
         let next = match target {
             Some(Target::Thread(bell)) => bell,
+            Some(Target::Lent(request)) if request.between_calls() => break,
+            Some(Target::Lent(request)) => Arc::clone(&request.caller),
             Some(Target::World(core)) => match core.holder() {
                 Some(holder) => holder,
                 None => break,
@@ -585,6 +592,7 @@ pub(crate) fn reaches(from: &Arc<Doorbell>, rank: u64) -> bool {
         let target = lock(&at.waiting).as_ref().and_then(|w| w.target.clone());
         at = match target {
             Some(Target::Thread(bell)) => bell,
+            Some(Target::Lent(request)) => Arc::clone(&request.caller),
             Some(Target::World(core)) => match core.holder_or_owner() {
                 Some(next) => next,
                 None => return false,

@@ -257,6 +257,51 @@ fn a_ring_of_owners_with_views_of_a_step_never_stalls() {
     }
 }
 
+/// A thread that is between calls on one world asks for a second one whose owner waits for the
+/// first: no cycle, as the first owner takes its world back from an idle caller. The request
+/// waits instead of being declined.
+#[test]
+fn an_idle_lease_on_the_way_is_no_cycle() {
+    const ROUNDS: usize = 100_000;
+    let first = Arc::new(Slot::<Log>::new("first"));
+    let second = Arc::new(Slot::<Log>::new("second"));
+    let done = Arc::new(AtomicBool::new(false));
+    let lender = {
+        let (first, done) = (Arc::clone(&first), Arc::clone(&done));
+        spawn(move || {
+            let _owned = first.own();
+            let mut world = Vec::new();
+            first.hold(&mut world, true, || {
+                owner_wait(Wait::Join, || done.load(Ordering::Acquire).then_some(()));
+            });
+        })
+    };
+    let owner = {
+        let (first, second) = (Arc::clone(&first), Arc::clone(&second));
+        let done = Arc::clone(&done);
+        spawn(move || {
+            let _owned = second.own();
+            let mut world = Vec::new();
+            while !done.load(Ordering::Acquire) {
+                first.call(false, |_, _| ()).expect("the first world");
+                end_leases();
+                second.serve(&mut world, true);
+            }
+        })
+    };
+    let refused = (0..ROUNDS)
+        .filter(|_| {
+            first.call(false, |_, _| ()).expect("the first world");
+            second.call(false, |_, _| ()).is_err()
+        })
+        .count();
+    end_leases();
+    done.store(true, Ordering::Release);
+    owner.join().expect("owner");
+    lender.join().expect("lender");
+    assert_eq!(refused, 0, "of {ROUNDS} calls");
+}
+
 /// A lock whose waiters keep serving, as the plugin lock is.
 #[derive(Default)]
 struct TestLock {

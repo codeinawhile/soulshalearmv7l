@@ -91,6 +91,9 @@ version shows its section.
 
 ### Fixes
 
+- Plugins that read players of several worlds from their own threads, such as TAB, no longer get
+  such a read refused now and then. The server took a world that a plugin thread was done with for
+  one that thread still held up, and logged "a call … was refused (reason=cycle…)".
 - Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
   plants, leaves and other blocks a plugin writes while a chunk is generated count in the
   heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
@@ -118,6 +121,9 @@ version shows its section.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
+- A Nether or End world that a Bukkit plugin creates with the flat world type
+  (`/mv create <name> nether -t flat`) gets normal Nether or End terrain, like on Paper; before, it
+  was flat. Worlds created before stay flat, also in new chunks.
 - The log of the first start in a Paper folder no longer says that the dimensions of data packs
   Multiverse knows are missing: the server loads them itself.
 - Plugins can tell whether a world is flat (`world_flag::FLAT` in `WorldInfo`, plugin ABI
