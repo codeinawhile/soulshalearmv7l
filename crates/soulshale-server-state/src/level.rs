@@ -148,20 +148,26 @@ pub struct LevelState {
 }
 
 /// Whether the world in `level_dir` has saved chunks or players: a file below one of their
-/// folders. A new world creates these folders empty before its level data is written.
+/// folders. A new world creates these folders empty before its level data is written; its
+/// dimensions' `data` folders already have files then (the world's UUID), so they do not count.
 fn has_saved_progress(level_dir: &Path) -> bool {
-    fn has_files(dir: &Path) -> bool {
+    fn has_files(dir: &Path, skip: &str) -> bool {
         soulshale_platform::fs::read_dir(dir).is_ok_and(|entries| {
             entries.flatten().any(|e| match e.file_type() {
-                Ok(t) if t.is_dir() => has_files(&e.path()),
+                Ok(t) if t.is_dir() => e.file_name() != skip && has_files(&e.path(), skip),
                 Ok(_) => true,
                 Err(_) => false,
             })
         })
     }
-    ["dimensions", "region", "players", "playerdata"]
-        .iter()
-        .any(|d| has_files(&level_dir.join(d)))
+    [
+        ("dimensions", "data"),
+        ("region", ""),
+        ("players", ""),
+        ("playerdata", ""),
+    ]
+    .iter()
+    .any(|(d, skip)| has_files(&level_dir.join(d), skip))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -685,8 +691,15 @@ mod tests {
         let _ = soulshale_platform::fs::remove_dir_all(&dir);
         let region = dir.join("dimensions/minecraft/overworld/region");
         soulshale_platform::fs::create_dir_all(&region).unwrap();
-        soulshale_platform::fs::create_dir_all(dir.join("players/data")).unwrap();
+        let players = dir.join("players/data");
+        soulshale_platform::fs::create_dir_all(&players).unwrap();
+        let uuid = dir.join("dimensions/minecraft/overworld/data/paper");
+        soulshale_platform::fs::create_dir_all(&uuid).unwrap();
+        soulshale_platform::fs::write(uuid.join("metadata.dat"), b"x").unwrap();
         assert!(!has_saved_progress(&dir));
+        soulshale_platform::fs::write(players.join("p.dat"), b"x").unwrap();
+        assert!(has_saved_progress(&dir));
+        soulshale_platform::fs::remove_file(players.join("p.dat")).unwrap();
         soulshale_platform::fs::write(region.join("r.0.0.vwr"), b"x").unwrap();
         assert!(has_saved_progress(&dir));
         let _ = soulshale_platform::fs::remove_dir_all(&dir);
