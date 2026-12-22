@@ -2,7 +2,7 @@
 //! 26.4 move them into `config/` and the worlds' `paper-world.yml`, partly under other names, and
 //! delete the two files.
 
-use super::{BUKKIT_YML, Migrator, PAPER_GLOBAL, SPIGOT_WORLD, Scope, Yaml};
+use super::{BUKKIT_YML, Migrator, PAPER_GLOBAL, PAPER_WORLD_MAP, SPIGOT_WORLD, Scope, Yaml};
 
 /// Where Paper keeps the world setting `spigot` of `spigot.yml`; `None` where its own table
 /// has the setting already.
@@ -48,8 +48,21 @@ pub(super) fn world_generator<'a>(
 }
 
 impl Migrator {
+    /// Paper's own settings of `scope` in `file`; `defaults` are those of every world.
+    pub(super) fn paper_world(
+        &mut self,
+        scope: &Scope,
+        file: &str,
+        yml: &Yaml,
+        defaults: Option<&Yaml>,
+    ) {
+        self.apply_all(scope, file, "", yml, PAPER_WORLD_MAP);
+        self.merged_world(scope, file, yml);
+        self.anti_xray(scope, file, yml, defaults);
+    }
+
     /// The settings of `spigot.yml`'s `world-settings` in Paper's world file `file`.
-    pub(super) fn merged_world(&mut self, scope: &Scope, file: &str, yml: &Yaml) {
+    fn merged_world(&mut self, scope: &Scope, file: &str, yml: &Yaml) {
         for mapping in SPIGOT_WORLD {
             if let Some(path) = paper_path(mapping.path) {
                 self.apply(scope, file, "", yml, &path, mapping);

@@ -134,15 +134,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
         m.bungeecord(yml, read(BUNGEEGUARD).as_ref());
     }
     if let Some(yml) = &paper_defaults {
-        m.apply_all(
-            &Scope::Global,
-            PAPER_WORLD_DEFAULTS,
-            "",
-            yml,
-            PAPER_WORLD_MAP,
-        );
-        m.merged_world(&Scope::Global, PAPER_WORLD_DEFAULTS, yml);
-        m.anti_xray(&Scope::Global, PAPER_WORLD_DEFAULTS, yml, None);
+        m.paper_world(&Scope::Global, PAPER_WORLD_DEFAULTS, yml, None);
     }
 
     // The worlds: the default world's dimensions under Bukkit's names, then the extra worlds.
@@ -184,9 +176,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
         if let Some(file) = files.iter().find(|f| dir.join(f).is_file())
             && let Some(yml) = read(file)
         {
-            m.apply_all(&scope, file, "", &yml, PAPER_WORLD_MAP);
-            m.merged_world(&scope, file, &yml);
-            m.anti_xray(&scope, file, &yml, paper_defaults.as_ref());
+            m.paper_world(&scope, file, &yml, paper_defaults.as_ref());
             m.unused(file, &yml);
         }
         if let Some((file, path, generator)) =
