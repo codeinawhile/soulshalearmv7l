@@ -388,6 +388,10 @@ impl WorldFactory {
         let tracker = self.tracker.create(&tracker_settings);
         let info = crate::world_setup::world_info(packs, place.dir.clone(), dimension, kind, seed)?;
         global.world.dimensions.set_dir(id, &place.dir);
+        global
+            .world
+            .dimensions
+            .set_flat(id, place.world_gen.has_flat_generator(dimension));
         let (store, codec) = if let Some((pool, settings)) = &self.built_in_storage {
             RegionStoreProvider {
                 format: place.format,

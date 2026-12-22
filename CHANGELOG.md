@@ -73,6 +73,10 @@ version shows its section.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
+- The log of the first start in a Paper folder no longer says that the dimensions of data packs
+  Multiverse knows are missing: the server loads them itself.
+- Plugins can tell whether a world is flat (`world_flag::FLAT` in `WorldInfo`, plugin ABI
+  `soulshale.worlds` 1.21).
 - Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
   forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
   relay, moving a server out) works for them.
