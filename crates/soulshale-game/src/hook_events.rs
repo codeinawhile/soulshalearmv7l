@@ -271,9 +271,9 @@ pub fn shoot_bow_of(
         amount: f64::from(force),
         ..Event::new(EventKind::EntityShootBow)
     };
-    let outer = ents.unadded.replace(projectile);
+    ents.unadded.push(projectile);
     hooks.event_entities(level, ents, &mut ev);
-    ents.unadded = outer;
+    ents.unadded.pop();
     let left = if ev.cancelled {
         Shot::Cancelled
     } else if ev.other != shot {

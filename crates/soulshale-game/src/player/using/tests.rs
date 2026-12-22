@@ -214,7 +214,7 @@ fn bow_event_lends_the_projectile_that_flies() {
 
         fn event_entities(&self, _: Option<&Level>, ents: &mut Entities, event: &mut Event) {
             let id = ents.store.by_uuid(event.other).expect("the arrow is made");
-            assert_eq!(ents.unadded, Some(id));
+            assert_eq!(ents.unadded, [id]);
             let shooter = ents.store.by_uuid(event.entity).expect("shooter");
             let left = ents.player(shooter).expect("player").inventory.get(9);
             assert_eq!(left.count, 7, "the arrow is drawn");
@@ -255,7 +255,7 @@ fn bow_event_lends_the_projectile_that_flies() {
             release(t.ents, t.env, t.level.network_ids(), player);
         });
         let ents = &level.entities;
-        assert_eq!(ents.unadded, None);
+        assert_eq!(ents.unadded, []);
         let inventory = &ents.player(player).expect("player").inventory;
         assert_eq!(inventory.get(9).count, arrows, "{shot:?}");
         assert_eq!(item::damage(inventory.get(0)), damage, "{shot:?}");
