@@ -528,7 +528,7 @@ fn a_death_listener_sees_and_changes_what_the_mob_carries() {
             let expected = [3, 1];
             assert_eq!(dropped, if cleared { &[][..] } else { &expected[..=chest] }, "{mob}");
             let m = level.entities.mob(id).expect("still dying");
-            assert!(crate::mob::inventory(m).is_none_or(|i| i.iter().all(|s| s.is_empty())));
+            assert!(crate::mob::inventory(m).is_none_or(|i| i.iter().all(soulshale_item::ItemStack::is_empty)));
             assert!(crate::menu::mount_chest(m, 0).is_none());
         }
     }
