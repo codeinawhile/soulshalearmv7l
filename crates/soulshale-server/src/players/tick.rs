@@ -506,15 +506,10 @@ impl WorldPlayers {
         }
     }
 
-    pub(crate) fn checkpoint(&self, level: &Level, global: &Global, id: EntityId) -> bool {
-        let Some((uuid, change)) = self.data_change(level, Some(global), id, None) else {
-            return false;
-        };
-        if !self.store.writable(uuid) {
-            return false;
+    pub(crate) fn checkpoint(&self, level: &Level, global: &Global, id: EntityId) {
+        if let Some((uuid, change)) = self.data_change(level, Some(global), id, None) {
+            self.store.checkpoint(uuid, change);
         }
-        self.store.checkpoint(uuid, change);
-        true
     }
 
     pub(crate) fn save_data_now(

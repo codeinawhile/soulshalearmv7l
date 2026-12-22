@@ -15,6 +15,10 @@ pub const RECORD_CHARGE_PER_BYTE: u64 = 64;
 /// Vanilla's maximum nesting depth.
 pub const MAX_DEPTH: u32 = 512;
 
+/// Nesting a record adds around values that may already be [`MAX_DEPTH`] deep: a stack of nested
+/// containers in a block entity or entity of a chunk or player.
+const RECORD_DEPTH: u32 = 128;
+
 /// Memory and depth budget of one read.
 #[derive(Debug, Clone)]
 pub struct Budget {
@@ -46,16 +50,19 @@ impl Budget {
     }
 
     /// The budget of a record the server wrote itself (a chunk, entities or player record of
-    /// `len` uncompressed bytes): depth 512 and a quota no record of that length can exceed, at
-    /// least the file quota. Every charged element takes at least one input byte and is
-    /// charged at most [`RECORD_CHARGE_PER_BYTE`] per byte, so whatever the server writes it
-    /// reads back, while allocations stay proportional to the input. Vanilla reads these
-    /// records without a quota.
+    /// `len` uncompressed bytes): room for a value of the maximum depth inside the record's own
+    /// nesting, and a quota no record of that length can exceed, at least the file quota. Every
+    /// charged element takes at least one input byte and is charged at most
+    /// [`RECORD_CHARGE_PER_BYTE`] per byte, so whatever the server writes it reads back, while
+    /// allocations stay proportional to the input. Vanilla reads these records without a quota.
     pub fn record(len: usize) -> Self {
         let scaled = u64::try_from(len)
             .unwrap_or(u64::MAX)
             .saturating_mul(RECORD_CHARGE_PER_BYTE);
-        Self::new(scaled.max(FILE_QUOTA), MAX_DEPTH)
+        Self::new(
+            scaled.max(FILE_QUOTA),
+            MAX_DEPTH.saturating_add(RECORD_DEPTH),
+        )
     }
 
     /// The budget of `len` bytes that never came from a client (a plugin's data, a value the

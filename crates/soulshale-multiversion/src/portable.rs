@@ -85,7 +85,7 @@ const RESHAPED: &[&str] = &[
 /// shulker box is two).
 const MAX_NESTING: u8 = 4;
 /// The same for stacks of 26.2 and 26.3 clients, which see every level.
-const MAX_NESTING_FULL: u8 = 16;
+const MAX_NESTING_FULL: u8 = 32;
 
 /// Most bytes of a stack from an older client, with room for forms longer than the server's.
 const MAX_CLIENT_STACK: usize = 2 * soulshale_protocol::item::MAX_PATCH_BYTES;

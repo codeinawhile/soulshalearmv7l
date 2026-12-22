@@ -10,9 +10,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use soulshale_nbt::{Budget, Compound};
+use soulshale_nbt::Compound;
 
-use crate::compression::{Compression, MAX_DECOMPRESSED};
+use crate::compression::{Compression, MAX_RECORD, record_budget};
 
 /// `<path>` with `suffix` appended to its file name.
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -165,8 +165,8 @@ pub fn keep_damaged(path: &Path, bytes: &[u8]) -> bool {
 }
 
 /// Largest compressed NBT file read: what the largest record the server writes
-/// ([`MAX_DECOMPRESSED`]) can take compressed, with room for incompressible data.
-pub const MAX_FILE: u64 = (MAX_DECOMPRESSED + MAX_DECOMPRESSED / 8) as u64;
+/// ([`MAX_RECORD`]) can take compressed, with room for incompressible data.
+pub const MAX_FILE: u64 = (MAX_RECORD + MAX_RECORD / 8) as u64;
 
 /// The bytes of `path`, at most `limit` of them; a larger file is an error and is not read.
 pub fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
@@ -203,13 +203,14 @@ pub fn read_gzip_nbt(path: &Path) -> io::Result<Option<Compound>> {
 /// Decodes the bytes of a gzip-compressed named NBT file read from `path`.
 pub fn decode_gzip_nbt(path: &Path, bytes: &[u8]) -> io::Result<Compound> {
     Compression::Gzip.decompress(bytes).and_then(|raw| {
-        soulshale_nbt::read::read_named(&mut raw.as_slice(), &mut Budget::record(raw.len()))
-            .map_err(|e| {
+        soulshale_nbt::read::read_named(&mut raw.as_slice(), &mut record_budget(&raw)?).map_err(
+            |e| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("{}: {e:?}", path.display()),
                 )
-            })
+            },
+        )
     })
 }
 

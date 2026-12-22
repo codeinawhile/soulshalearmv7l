@@ -91,6 +91,18 @@ impl Chunks {
         self.save.outstanding()
     }
 
+    /// Whether a save is under way or unconfirmed. A chunk that cannot be stored is none
+    /// ([`Chunks::left_out`]): the others are saved without it.
+    pub fn saves_under_way(&self) -> bool {
+        self.save.under_way()
+    }
+
+    /// The chunks no save could store, with the reason: they are kept in memory, and the
+    /// store still has their last good version.
+    pub fn left_out(&self) -> &FxHashMap<ChunkPos, String> {
+        self.save.left_out()
+    }
+
     /// Whether a save round is running.
     pub fn save_round_running(&self) -> bool {
         self.save.round_pending().is_some()
@@ -205,7 +217,7 @@ impl Chunks {
 
     /// Capture the last changes of a joint save while the owners hold the same tick.
     /// Wait for encoding (including earlier unloads) to submit, never for the disk.
-    pub fn capture_group(&mut self) -> bool {
+    pub fn capture_group(&mut self) {
         let pending = self.save.take_round();
         let mut captured = Vec::with_capacity(pending.len());
         self.with_system(|system, world| {
@@ -216,9 +228,7 @@ impl Chunks {
         self.save.submit(&captured, true);
         self.wait_until(|chunks, _| chunks.save.is_idle());
         // Busy generation jobs requeue proto chunks. They have no live inventory.
-        let ready = self.save.group_ready();
         self.save.finish_round(self.tick);
-        ready
     }
 
     /// Shares the server's [`SaveFence`] with this world's saves (before the first save).
@@ -232,9 +242,8 @@ impl Chunks {
     /// they stay changed and [`Chunks::finish_group`] leaves them to a save round after the
     /// cut, so the tick does not pack their dense blocks. The caller then holds the
     /// [`SaveFence`] until the writer took the records and calls [`Chunks::finish_group`].
-    /// Returns whether the point may be published as far as this world knows now.
     /// `fork` runs the check for chunks still being generated on several threads.
-    pub fn begin_group(&mut self, fork: &Fork<'_>) -> bool {
+    pub fn begin_group(&mut self, fork: &Fork<'_>) {
         self.wait_for_fence();
         let pending = self.save.take_round();
         let generating = match &self.system {
@@ -252,7 +261,6 @@ impl Chunks {
             }
         });
         self.save.submit_group(&captured);
-        self.save.group_ready()
     }
 
     /// Commits the round of [`Chunks::begin_group`] once the fence is held, then starts a

@@ -128,6 +128,10 @@ fn plugin_transfers_recover_both_worlds_together() {
         fs::create_dir_all(copy.join("soulshale")).unwrap();
         let redo = "soulshale/transfer.redo";
         fs::copy(level.join(redo), copy.join(redo)).unwrap();
+        // The other player's file is written already; only what is missing waits in the log.
+        let other = format!("players/data/{}.dat", uuid_string(2));
+        fs::create_dir_all(copy.join("players/data")).unwrap();
+        fs::copy(level.join(&other), copy.join(&other)).unwrap();
         soulshale_storage::journal::recover(&restart, &copy).unwrap();
         assert_eq!(counts(&copy), [5, 0]);
 

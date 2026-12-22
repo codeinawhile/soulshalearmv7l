@@ -208,9 +208,14 @@ fn failed_save_keeps_a_lent_world_and_its_generation() {
 
     let (dir, mut server) = start(
         "save-failure",
-        "[performance.tick]\nparallel-dimensions = true\n\n[extra-worlds.lobby]\ngenerator = \"void\"\n",
+        "[performance.tick]\nparallel-dimensions = true\n\n[extra-worlds.lobby]\ngenerator = \"void\"\n\n[extra-worlds.other]\ngenerator = \"void\"\n",
     );
     let dims = server.global.world.dimensions.clone();
+    let other = dims.world("minecraft:other").unwrap();
+    let other = WorldHandle {
+        index: u32::from(other.0),
+        generation: dims.generation(other).unwrap(),
+    };
     let id = dims.world("minecraft:lobby").unwrap();
     let generation = dims.generation(id).unwrap();
     let handle = WorldHandle {
@@ -230,7 +235,8 @@ fn failed_save_keeps_a_lent_world_and_its_generation() {
         assert_eq!(worlds.unload_now(handle, true), Err(status::ERROR));
         assert!(dims.is_loaded(id));
         assert_eq!(dims.generation(id), Some(generation));
-        assert!(worlds.unload_now(handle, false).is_err());
+        // Without a save the failed file, which is not the world's, does not keep it.
+        assert_eq!(worlds.unload_now(other, false), Ok(()));
     }
     assert!(server.handle().run_in_world(id, |_| {}));
     fs::remove_dir(&path).unwrap();

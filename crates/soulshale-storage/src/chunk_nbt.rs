@@ -258,7 +258,7 @@ impl Codec {
     /// and decoded again; it is marked [`Decoded::upgraded`], so it is saved in the current
     /// version.
     pub fn read_bytes(&self, pos: ChunkPos, nbt: &[u8]) -> io::Result<Decoded<ProtoChunk>> {
-        let mut budget = Budget::record(nbt.len());
+        let mut budget = crate::compression::record_budget(nbt)?;
         let mut cursor = Cursor::new(nbt, &mut budget);
         let error = match self.stream(pos, &mut cursor, true) {
             Ok(chunk) => return Ok(Decoded::current(chunk)),
@@ -1024,7 +1024,8 @@ pub(crate) fn old_generation_in_extra(extra: &[u8]) -> Option<OldGeneration> {
     if !extra.windows(ENTRY.len()).any(|w| w == ENTRY) {
         return None;
     }
-    let tag = soulshale_nbt::read::read_network(&mut &extra[..], &mut Budget::file()).ok()??;
+    let tag = soulshale_nbt::read::read_network(&mut &extra[..], &mut Budget::record(extra.len()))
+        .ok()??;
     old_generation(tag.as_compound()?.get("blending_data")?)
 }
 
@@ -1198,7 +1199,7 @@ pub(crate) fn marked_for_saving(nbt: &[u8]) -> Option<Vec<u8>> {
     }
     mark_for_saving(&mut tag);
     let mut out = Vec::with_capacity(nbt.len() + 16);
-    soulshale_nbt::write::write_network(&tag, &mut out).ok()?;
+    soulshale_nbt::write::write_stored_compound(tag.as_compound()?, &mut out).ok()?;
     Some(out)
 }
 
@@ -1379,7 +1380,7 @@ pub fn read_entities(pos: ChunkPos, root: &Compound) -> io::Result<Decoded<Vec<A
     if let Some(Tag::List(list)) = root.get("Entities") {
         for entity in list.0.iter().filter_map(Tag::as_compound) {
             let mut nbt = Vec::new();
-            soulshale_nbt::write::write_network_compound(entity, &mut nbt).map_err(nbt_err)?;
+            soulshale_nbt::write::write_stored_compound(entity, &mut nbt).map_err(nbt_err)?;
             out.push(nbt.into());
         }
     }
@@ -1420,7 +1421,7 @@ pub fn read_poi(pos: ChunkPos, mut root: Compound) -> io::Result<Decoded<Arc<[u8
     }
     root.remove("DataVersion");
     let mut nbt = Vec::new();
-    soulshale_nbt::write::write_network_compound(&root, &mut nbt).map_err(nbt_err)?;
+    soulshale_nbt::write::write_stored_compound(&root, &mut nbt).map_err(nbt_err)?;
     Ok(Decoded {
         value: nbt.into(),
         upgraded: crate::datafix::is_old(version),
