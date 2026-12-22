@@ -133,7 +133,7 @@ impl Ring<'_> {
 
 impl<'g> StructureState<'g> {
     /// The searches of `rings`; none for placements of sets that cannot generate.
-    pub(crate) fn ring_searches(&self, rings: &'g ConcentricRings) -> &'g [RingSearch] {
+    pub(crate) fn ring_searches(self, rings: &'g ConcentricRings) -> &'g [RingSearch] {
         if !rings.placeable {
             return &[];
         }
@@ -166,7 +166,7 @@ impl<'g> StructureState<'g> {
 
     /// Whether chunk (`x`, `z`) is a ring position. Waits only for the searches that can end in
     /// it.
-    pub(crate) fn is_ring_chunk(&self, rings: &'g ConcentricRings, x: i32, z: i32) -> bool {
+    pub(crate) fn is_ring_chunk(self, rings: &'g ConcentricRings, x: i32, z: i32) -> bool {
         let position = ChunkPos::new(x, z);
         let near = || {
             self.ring_searches(rings)

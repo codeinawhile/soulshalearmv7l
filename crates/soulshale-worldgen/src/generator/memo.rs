@@ -9,7 +9,7 @@ use soulshale_data::names;
 use soulshale_datapack::LoadedPacks;
 
 use super::TerrainGenerator;
-use crate::structure::rings::SearchControl;
+use crate::structure::rings::{RingSearch, SearchControl};
 use crate::structure::{StructurePlacement, StructureState};
 
 /// Start of an encoded memo; the last byte is the format version.
@@ -248,7 +248,7 @@ impl TerrainGenerator {
         let rings = sets.filter_map(|(index, set)| match &set.placement {
             StructurePlacement::ConcentricRings { rings, .. } => {
                 let searches = state.ring_searches(rings);
-                let positions: Vec<_> = searches.iter().map(|s| s.found()).collect();
+                let positions: Vec<_> = searches.iter().map(RingSearch::found).collect();
                 positions
                     .iter()
                     .any(Option::is_some)
