@@ -13588,7 +13588,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "soulshale.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 23
+#define SOUL_ENTITIES_MINOR 24
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13844,9 +13844,10 @@ struct SoulEntities {
      */
     SoulStatus (*watch_removal)(SoulPluginId plugin, SoulUuid entity, SoulBool watch);
     /**
-     * Since 1.23. Teleports the entity within its world: it gets off its vehicle, what
-     * rides it comes along, and its motion and theirs end except for what `flags`
-     * (`teleport_flag`) keep. As for `teleport`, only a player's teleport fires an event.
+     * Since 1.23. Teleports the entity within its world: it gets off its vehicle (unless
+     * `flags` keep it), what rides it comes along, and its motion and theirs end except for
+     * what `flags` (`teleport_flag`) keep. As for `teleport`, only a player's teleport
+     * fires an event.
      */
     SoulStatus (*teleport_with)(SoulContext *ctx, SoulUuid entity, const SoulLocation *to, uint32_t flags);
     /**
@@ -17990,6 +17991,7 @@ struct SoulTranslations {
 #define SOUL_TELEPORT_FLAG_VELOCITY_Y 64u
 #define SOUL_TELEPORT_FLAG_VELOCITY_Z 128u
 #define SOUL_TELEPORT_FLAG_VELOCITY_ROTATION 256u
+#define SOUL_TELEPORT_FLAG_VEHICLE 512u
 
 /**
  * Limits of entity queries.

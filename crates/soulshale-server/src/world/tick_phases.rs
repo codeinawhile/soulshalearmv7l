@@ -73,6 +73,13 @@ impl ServerWorld {
     /// that wait for the world get it (`docs/architecture/plugin-world-access.md`). In
     /// sequential mode the other worlds, which do not tick now, serve theirs as well.
     pub(super) fn plugin_phase_end(&mut self, ctx: &mut TickContext<'_>) {
+        self.apply_plugin_writes(ctx);
+        let (global, time) = (ctx.global, ctx.global.world.level.game_time());
+        ctx.each_other_world(|other| other.serve_plugin_calls(global, Some(time)));
+    }
+
+    /// This world's part of [`Self::plugin_phase_end`].
+    fn apply_plugin_writes(&mut self, ctx: &TickContext<'_>) {
         // Without queued writes or waiting threads one relaxed load; no slot without plugins.
         if self.level.plugin_phase_due()
             && let Some(slot) = crate::plugins::world_slot(ctx.global, self.id)
@@ -80,8 +87,6 @@ impl ServerWorld {
             let frame = Arc::clone(&self.frame);
             slot.safe_point(&mut crate::plugins::PluginWorld(self, &*frame), true, None);
         }
-        let (global, time) = (ctx.global, ctx.global.world.level.game_time());
-        ctx.each_other_world(|other| other.serve_plugin_calls(global, Some(time)));
     }
 
     /// Lends this world whole to the threads that wait for it (H): between ticks, and in the
@@ -178,13 +183,19 @@ impl ServerWorld {
         self.survival
             .moves(&mut self.level, ctx.global, ctx.frame, &self.dimension);
         self.post_player_game_events();
-        self.mobs.player_actions(
-            &mut self.level,
-            &mut self.survival,
-            ctx.global,
-            ctx.frame,
-            &self.dimension,
-        );
+        let mut actions = crate::mobs::PlayerActions::take(&mut self.level);
+        while !actions.is_empty() {
+            // Writes that wait for the whole world (a spawn) apply between two actions too.
+            self.apply_plugin_writes(ctx);
+            self.mobs.player_actions(
+                &mut actions,
+                &mut self.level,
+                &mut self.survival,
+                ctx.global,
+                ctx.frame,
+                &self.dimension,
+            );
+        }
         // `handleAttack`, `handleInteract`: their game events reach the listeners at once, so
         // a sculk sensor picks the vibration in this tick's block entity tick.
         self.post_survival_game_events();

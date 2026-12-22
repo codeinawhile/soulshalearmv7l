@@ -705,24 +705,23 @@ fn back_to_later(
     }
 }
 
-impl WorldMobs {
-    /// The attacks, interactions, entity item uses and vehicle input of the players since the
-    /// last tick (`handleAttack`, `handleInteract`, `handleUseItem`, `handleMoveVehicle`,
-    /// `handlePaddleBoat`, sneaking off a vehicle).
-    pub(crate) fn player_actions(
-        &mut self,
-        level: &mut Level,
-        survival: &mut WorldSurvival,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        dimension: &str,
-    ) {
-        let mut pending: Vec<(EntityId, EntityAction)> = Vec::new();
-        let mut inputs: Vec<(EntityId, VehicleInput)> = Vec::new();
+/// The players' entity actions and vehicle input of a tick that did not run yet
+/// ([`WorldMobs::player_actions`]).
+#[derive(Debug)]
+pub(crate) struct PlayerActions {
+    actions: std::vec::IntoIter<(EntityId, EntityAction)>,
+    inputs: std::vec::IntoIter<(EntityId, VehicleInput)>,
+}
+
+impl PlayerActions {
+    /// Takes them from the players' connections.
+    pub(crate) fn take(level: &mut Level) -> PlayerActions {
+        let mut actions = Vec::new();
+        let mut inputs = Vec::new();
         let riding = !level.entities.riding_is_empty();
         for (id, p) in level.entities.all_players_mut() {
             for action in p.connection.entity_actions.drain(..) {
-                pending.push((id, action));
+                actions.push((id, action));
             }
             let v = &mut p.connection.vehicle;
             if riding || v.moved.is_some() {
@@ -731,15 +730,39 @@ impl WorldMobs {
                 v.jump = None;
             }
         }
-        if pending.is_empty() && inputs.is_empty() {
-            return;
+        PlayerActions {
+            actions: actions.into_iter(),
+            inputs: inputs.into_iter(),
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.actions.len() == 0 && self.inputs.len() == 0
+    }
+}
+
+impl WorldMobs {
+    /// The attacks, interactions, entity item uses and vehicle input of the players since the
+    /// last tick (`handleAttack`, `handleInteract`, `handleUseItem`, `handleMoveVehicle`,
+    /// `handlePaddleBoat`, sneaking off a vehicle). It stops after an action whose events made
+    /// plugins queue writes and leaves the rest in `todo`: the caller applies the writes first,
+    /// as the next action (the other hand of the same click) acts on what they changed.
+    pub(crate) fn player_actions(
+        &mut self,
+        todo: &mut PlayerActions,
+        level: &mut Level,
+        survival: &mut WorldSurvival,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        dimension: &str,
+    ) {
         let state = &global.world.level;
         let hooks = crate::plugins::hooks(global, dimension);
         let rules = state.rules().clone();
         let network_ids = std::sync::Arc::clone(level.network_ids_arc());
-        let mut pending = pending.into_iter();
         let mut resume: Option<Hit> = None;
+        // Each call runs an action at least, also when writes still wait.
+        let mut ran = false;
         loop {
             let mut ents = std::mem::take(&mut level.entities);
             let mut random = level.lend_random();
@@ -785,7 +808,24 @@ impl WorldMobs {
                     saved.restore(&mut ents);
                     mob::run_projectile_spawned(level, &mut ents, &mut env, &mut self.cx);
                 }
-                for (player, action) in pending.by_ref() {
+                while !todo.is_empty() {
+                    if ran && level.plugin_safe_point_due() {
+                        break 'actions None;
+                    }
+                    ran = true;
+                    let Some((player, action)) = todo.actions.next() else {
+                        if let Some((player, input)) = todo.inputs.next() {
+                            player_vehicle_input(
+                                level,
+                                &mut ents,
+                                &mut env,
+                                &mut self.cx,
+                                player,
+                                input,
+                            );
+                        }
+                        continue;
+                    };
                     if let EntityAction::Attack { entity, pose } = action
                         && env
                             .hooks
@@ -817,9 +857,6 @@ impl WorldMobs {
                         player,
                         action,
                     );
-                }
-                for &(player, input) in &inputs {
-                    player_vehicle_input(level, &mut ents, &mut env, &mut self.cx, player, input);
                 }
                 None
             };

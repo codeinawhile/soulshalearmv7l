@@ -739,6 +739,13 @@ fn checked_velocity(velocity: Vec3) -> Result<[f64; 3]> {
     Ok(v)
 }
 
+/// The packet's relative bits of `teleport_with`'s `flags`, and whether a rider stays on its
+/// vehicle.
+fn teleport_bits(flags: u32) -> Result<(i32, bool)> {
+    use soulshale_abi::entities::teleport_flag::VEHICLE;
+    Ok((teleport_relatives(flags & !VEHICLE)?, flags & VEHICLE != 0))
+}
+
 /// The packet's relative bits of a teleport's `flags`, whose values they are.
 pub fn teleport_relatives(flags: u32) -> Result<i32> {
     use soulshale_abi::entities::teleport_flag as f;
@@ -761,7 +768,7 @@ impl EntitiesWrite for PluginWorld<'_> {
     }
 
     fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
-        let relatives = teleport_relatives(flags)?;
+        let bits = teleport_bits(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
             return Err(Error::invalid("the location is out of range"));
@@ -772,7 +779,7 @@ impl EntitiesWrite for PluginWorld<'_> {
             yaw: to.yaw,
             pitch: to.pitch,
         };
-        entity_ops::teleport(self, entity.to_u128(), to, relatives).map_err(err)
+        entity_ops::teleport(self, entity.to_u128(), to, bits).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
@@ -1231,7 +1238,7 @@ impl EntitiesWrite for LevelView<'_> {
     }
 
     fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
-        let relatives = teleport_relatives(flags)?;
+        let (relatives, keep_vehicle) = teleport_bits(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos)
             || !to.yaw.is_finite()
@@ -1259,6 +1266,7 @@ impl EntitiesWrite for LevelView<'_> {
                 to.yaw,
                 to.pitch,
                 relatives,
+                keep_vehicle,
             )
             .then_some(())
             .ok_or_else(|| err(soulshale_abi::status::ERROR));
@@ -1428,7 +1436,7 @@ fn plugin_teleports_a_player_to_an_unloaded_chunk() {
     let to = soulshale_base::Vec3::new(10_000.5, -60.0, 0.5);
     assert!(!level.is_loaded(soulshale_base::BlockPos::containing(to.x, to.y, to.z)));
     assert!(soulshale_command_exec::exec::teleport_local_player(
-        &mut level, id, to, 0.0, 0.0, 0
+        &mut level, id, to, 0.0, 0.0, 0, false
     ));
     assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
 }
