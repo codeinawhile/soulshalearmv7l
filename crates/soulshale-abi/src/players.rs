@@ -424,7 +424,7 @@ output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "soulshale.players" (1, 23), export soulshale_players {
+    pub interface Players = "soulshale.players" (1, 24), export soulshale_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -669,6 +669,18 @@ interface! {
         /// no `PLAYER_CUSTOM_CLICK`. Ids are not guessable. At most 100000 callbacks per plugin
         /// at once ([`status::ERROR`] beyond).
         fn click_callback(plugin: PluginId, spec: In<ClickCallbackSpec>) -> u64 [host];
+        /// Since 1.24. The online player's display name, the name chat messages show (Bukkit's
+        /// `Player.displayName`), as a JSON text component: what a plugin set with
+        /// [`Players::set_display_name`], else the player's name as plain text, without its
+        /// team's prefix, suffix and colour. The player list has its own name (`list_name`).
+        /// [`status::NOT_FOUND`] for a player that is not online.
+        fn display_name(plugin: PluginId, player: Uuid) -> Str [global];
+        /// Since 1.24. The online player's name in the player list (Bukkit's
+        /// `Player.playerListName`), as a JSON text component: what a plugin set with
+        /// [`Players::set_list_name`], else the player's name as plain text; clients then show
+        /// it in its team's format, which is not part of the answer. Independent of
+        /// `display_name`. [`status::NOT_FOUND`] for a player that is not online.
+        fn list_name(plugin: PluginId, player: Uuid) -> Str [global];
     }
 }
 
