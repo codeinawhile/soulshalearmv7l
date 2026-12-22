@@ -22,6 +22,11 @@ Sources (MIT licence, Copyright (c) 2019-2026 GeyserMC, http://geysermc.org):
   `core/src/main/java/org/geysermc/geyser/registry/populator/conversion` (replacement blocks and
   items for releases that lack them)
 
+- `actor_flags.txt` (the numbers of the actor flags, the same in all supported releases): the
+  flag map of https://github.com/CloudburstMC/Protocol (Apache 2.0), compared with Mojang's
+  https://github.com/Mojang/bedrock-protocol-docs. Older pages there lack `CAN_DASH` (46), so
+  that their later numbers are one too low.
+
 GeyserMC does not relicense Minecraft data owned by Mojang or Microsoft.
 
 To update, check out both repositories at the new versions (a directory with the Geyser

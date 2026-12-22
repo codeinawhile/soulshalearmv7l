@@ -522,7 +522,9 @@ impl Session {
                 &bp::play_sound(&name, pos, 4.0, 1.0, self.version),
             );
             if self.records.len() < 64 {
-                self.records.insert([e.pos.x, e.pos.y, e.pos.z], name);
+                let jukebox = [e.pos.x, e.pos.y, e.pos.z];
+                self.records.insert(jukebox, name);
+                self.parrots_dance(jukebox);
             }
         } else if e.event == 1011
             && let Some(name) = self.records.remove(&[e.pos.x, e.pos.y, e.pos.z])
@@ -574,26 +576,12 @@ impl Session {
     /// Whether the Bedrock client plays a mob's sound at `pos` itself: the animations of the
     /// mob contain it.
     fn animation_plays(&self, sound: &str, pos: [f64; 3]) -> bool {
-        let mob = match sound {
-            "mob.warden.emerge"
-            | "mob.warden.dig"
-            | "mob.warden.sniff"
-            | "mob.warden.roar"
-            | "mob.warden.clicking" => "minecraft:warden",
-            "mob.armadillo.roll"
-            | "mob.armadillo.land"
-            | "mob.armadillo.unroll_start"
-            | "mob.armadillo.unroll_finish" => "minecraft:armadillo",
-            "mob.creaking.sway" | "mob.creaking.twitch" => "minecraft:creaking",
-            "mob.copper_golem.chest_interaction.put_item"
-            | "mob.copper_golem.chest_interaction.put_item_fail"
-            | "mob.copper_golem.chest_interaction.take_item"
-            | "mob.copper_golem.chest_interaction.take_item_fail" => "minecraft:copper_golem",
-            _ => return false,
+        let Some(mob) = crate::looks::animated(sound) else {
+            return false;
         };
         self.world.as_ref().is_some_and(|w| {
             w.entities.values().any(|e| {
-                java_type_name(e.java_type) == mob
+                java_type_name(e.java_type).strip_prefix("minecraft:") == Some(mob)
                     && e.pos.iter().zip(pos).all(|(a, b)| (a - b).abs() < 1.0)
             })
         })

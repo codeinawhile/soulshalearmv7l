@@ -77,6 +77,12 @@ version shows its section.
   slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
   wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
   now really show.
+- Bedrock: mobs show their gestures. Camels sit down and dash, pandas sit, lie, roll, sneeze and
+  eat, frogs croak, leap and catch with their tongue, sniffers sniff, search and dig, foxes stalk
+  and get stuck in the snow, polar bears rear up, horses graze, turtles dig their nest, and
+  parrots dance to a jukebox. Skeletons, pillagers and piglins raise their weapons, piglins admire
+  gold, guardians aim their beam, breezes inhale and shoot, ravagers bite, the wither's heads
+  look at their targets, and the ender dragon sits and has its death animation.
 - Bedrock: holding the button is one use, as for Java players: a crossbow loads once and fires
   with the next click instead of while it loads, a plugin's menu no longer opens again and again,
   and a shield or an ender eye used with a click no longer stays in use.
