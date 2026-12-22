@@ -37,7 +37,10 @@ fn types() -> DamageTypes {
     };
     DamageTypes::new(vec![
         t("minecraft:generic", tag::BYPASSES_ARMOR),
-        t("minecraft:explosion", tag::IS_EXPLOSION),
+        t(
+            "minecraft:explosion",
+            tag::IS_EXPLOSION | tag::ALWAYS_HURTS_ENDER_DRAGONS,
+        ),
         t("minecraft:mob_attack", 0),
         t("minecraft:fall", tag::IS_FALL),
     ])

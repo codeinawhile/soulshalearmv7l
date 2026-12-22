@@ -38,6 +38,17 @@ version shows its section.
 
 ### Fixes
 
+- A player killed by a mace smash is no longer reported as shot: the death message is the one of
+  the mace, Projectile Protection no longer weakens the smash, and the advancement
+  "Over-Overkill" can be earned.
+- Mobs that hold a mace smash with it when they fall on their target, as in Vanilla.
+- The difficulty also scales the damage of a breeze's wind charge and of a witch's potions to
+  players. Fireballs and wither skulls without an owner give the right death message.
+- Tamed wolves no longer attack what must not anger them (a ramming goat, a hot sulfur cube), and
+  a falling block or an arrow without a shooter no longer counts as the player's attacker.
+- Zombies and other mobs swing their arm when they hit in melee, as in Vanilla.
+- `/damage` on a player with `by` names the attacker in the death message and tilts the player's
+  view away from it.
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
