@@ -705,7 +705,7 @@ pub fn hurt(
     damage_game_event(ents, cx, id, source.cause);
     // Bukkit's `VehicleDestroyEvent`: cancelled, it stays with the most damage that does not
     // break it at once.
-    if (destroy || creative) && !hooks::destroy(ents, env, id, &source) {
+    if (destroy || creative) && !hooks::destroy(ents, env, id, &source, amount) {
         if let Some(m) = ents.minecart_mut(id) {
             m.damage = 40.0;
         }
