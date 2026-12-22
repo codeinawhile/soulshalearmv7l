@@ -548,8 +548,13 @@ pub fn open_menu_size(level: &Level, player: EntityId) -> Option<usize> {
 /// `ServerPlayer.closeContainer`: the server closes a player's open container menu and tells
 /// the client. Returns whether the player is in the level.
 pub fn close_for(level: &mut Level, player: EntityId) -> bool {
+    close_for_as(level, player, 0)
+}
+
+/// [`close_for`] for the reason `why` ([`super::close_as`]).
+pub fn close_for_as(level: &mut Level, player: EntityId, why: u32) -> bool {
     with_player(level, player, |inv, level, who, _, drops, sink| {
-        close(inv, level, who, drops, Some(sink));
+        super::close_as(inv, level, who, drops, Some(sink), why);
     })
     .is_some()
 }

@@ -232,7 +232,8 @@ fn vehicle(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>
                     vehicle,
                     attacker: u(e.other),
                     damage_type: Conv::key(e.key),
-                    damage: e.amount
+                    damage: e.amount,
+                    direct: u(e.source)
                 }
             );
             if e.kind == event::VEHICLE_DAMAGE && r.damage.is_finite() {

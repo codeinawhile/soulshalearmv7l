@@ -677,6 +677,15 @@ codes! {
         /// Since 1.11. `INVENTORY_CLOSE`: the player closed it itself (its client); without
         /// it the server closed it.
         CLIENT = 2,
+        /// Since 1.48. `INVENTORY_CLOSE`: another menu opens for the player.
+        REPLACED = 4,
+        /// Since 1.48. `INVENTORY_CLOSE`: the player goes to another world.
+        WORLD_LEFT = 8,
+        /// Since 1.48. `INVENTORY_CLOSE`: the player leaves the server or respawns.
+        PLAYER_LEFT = 16,
+        /// Since 1.48. `INVENTORY_CLOSE`: the menu cannot stay open: its block, entity or world is
+        /// gone or out of reach, or the player is dead.
+        UNUSABLE = 32,
     }
 
     /// Portals (`PortalEvent::portal`).

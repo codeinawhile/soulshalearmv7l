@@ -99,7 +99,7 @@ pub(crate) fn damage(
         hurt_world(ents, env.hook_world.level),
         uuid,
         kind,
-        uuid_of(ents, source.cause),
+        (uuid_of(ents, source.cause), uuid_of(ents, source.direct)),
         &env.types.get(source.kind).id,
         amount,
     )
@@ -107,7 +107,13 @@ pub(crate) fn damage(
 
 /// `VehicleDestroyEvent` right before a hurt vehicle breaks (or a creative player's hit
 /// removes it). `false`: cancelled, it stays (the caller sets its damage to 40).
-pub(crate) fn destroy(ents: &Entities, env: &Env<'_>, id: EntityId, source: &DamageSource) -> bool {
+pub(crate) fn destroy(
+    ents: &Entities,
+    env: &Env<'_>,
+    id: EntityId,
+    source: &DamageSource,
+    amount: f32,
+) -> bool {
     if !env.hooks.wants(EventKind::VehicleDestroy) {
         return true;
     }
@@ -119,8 +125,9 @@ pub(crate) fn destroy(ents: &Entities, env: &Env<'_>, id: EntityId, source: &Dam
         hurt_world(ents, env.hook_world.level),
         uuid,
         kind,
-        uuid_of(ents, source.cause),
+        (uuid_of(ents, source.cause), uuid_of(ents, source.direct)),
         &env.types.get(source.kind).id,
+        amount,
     )
 }
 

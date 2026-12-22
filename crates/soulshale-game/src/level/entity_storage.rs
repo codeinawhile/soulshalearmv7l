@@ -322,12 +322,12 @@ impl Level {
                 return false;
             };
             let mut event = crate::state::Entities::spawn_notification(&entity, reason, parent);
-            let outer = self.entities.unadded.replace(id);
+            self.entities.unadded.push(id);
             hooks.event_level(
                 &mut crate::hooks::LentLevel::with_entities(self),
                 &mut event,
             );
-            self.entities.unadded = outer;
+            self.entities.unadded.pop();
             if self.entities.store.get(id).is_none() {
                 return false;
             }
@@ -337,7 +337,7 @@ impl Level {
             }
         } else if self.entities.has_hooks() {
             let mut data = self.entities.take_spawn_data(id);
-            let outer = self.entities.unadded.replace(id);
+            self.entities.unadded.push(id);
             let keep = self.entities.spawn_event(
                 crate::hooks::HookWorld::of(self),
                 id,
@@ -346,7 +346,7 @@ impl Level {
                 0,
                 &mut data,
             );
-            self.entities.unadded = outer;
+            self.entities.unadded.pop();
             if !self.entities.finish_spawn_event(id, data, keep) {
                 return false;
             }

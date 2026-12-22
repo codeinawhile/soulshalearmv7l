@@ -671,6 +671,8 @@ fn spawn_mob(level: &mut Level, pos: BlockPos) -> Option<(u128, EntityId)> {
     let (mut mob, at) = create_mob(level, &data, spawn_pos)?;
     let y_rot = level.random().next_float() * 360.0;
     if !mob_spawn_checks(level, &mob, at, false) {
+        // The rejected mob was created all the same: its entity id is taken.
+        let _ = level.network_ids().next();
         return None;
     }
     let extra = if data.has_no_configuration() {

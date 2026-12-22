@@ -758,6 +758,9 @@ fn remove_block(
         }
     });
     if !changed {
+        if let Some(level) = ctx.level.level_mut() {
+            drops.release(level);
+        }
         return false;
     }
     if state.block() == soulshale_data::block::ids::MOVING_PISTON
@@ -816,29 +819,28 @@ fn finish_drops(
         }
     });
     if drops.capturing() && !drops.suppressed {
-        let mut event = Event {
-            player: ctx.actor.uuid,
-            pos,
-            state: Some(state),
-            text: std::mem::take(&mut drops.snapshot),
-            item: crate::hooks::items_snbt(drops.stacks.iter()),
-            value: i64::from(xp),
-            ..Event::new(EventKind::BlockDrop)
+        let mut event = match ctx.level.level() {
+            Some(level) => drops.event(level, ctx.actor.uuid, pos, state, xp),
+            None => Event {
+                player: ctx.actor.uuid,
+                pos,
+                state: Some(state),
+                item: crate::hooks::items_snbt(drops.stacks.iter()),
+                value: i64::from(xp),
+                ..Event::new(EventKind::BlockDrop)
+            },
         };
         ctx.lend_event(&mut event);
-        if event.cancelled {
-            xp = 0;
+        xp = if event.cancelled {
+            0
         } else {
-            xp = crate::hooks::experience_value(event.value);
-            if let Some(stacks) = crate::hooks::drops_out(&event) {
-                drops.stacks = stacks;
-            }
-            if let Some(level) = ctx.level.level_mut() {
-                drops.release(level, pos);
-            } else {
-                for stack in drops.stacks {
-                    super::drops::pop_resource(ctx.level, pos, stack);
-                }
+            crate::hooks::experience_value(event.value)
+        };
+        if let Some(level) = ctx.level.level_mut() {
+            drops.finish(level, pos, &event);
+        } else if !event.cancelled {
+            for stack in crate::hooks::drops_out(&event).unwrap_or(drops.stacks) {
+                super::drops::pop_resource(ctx.level, pos, stack);
             }
         }
     }

@@ -230,7 +230,7 @@ fn lease_word(epoch: u64, state: u64) -> u64 {
 
 /// A caller's request, and its lease once lent.
 #[derive(Debug)]
-struct Request {
+pub(crate) struct Request {
     core: Arc<Core>,
     phase: AtomicU8,
     /// The lease: epoch (counts calls) and state.
@@ -241,7 +241,7 @@ struct Request {
     lent_whole: AtomicBool,
     /// The lender's doorbell, set before LENT.
     lender: Mutex<Option<Arc<Doorbell>>>,
-    caller: Arc<Doorbell>,
+    pub(crate) caller: Arc<Doorbell>,
     /// Whether the caller is a generator thread ([`as_generator`]).
     generator: bool,
     /// The chunk jobs the caller runs one of ([`as_job`]), 0 for none.
@@ -253,6 +253,20 @@ struct Request {
 impl Request {
     fn lender(&self) -> Option<Arc<Doorbell>> {
         lock(&self.lender).clone()
+    }
+
+    /// Whether the caller made a call under the lease and is in none now: the lender has the
+    /// world back or takes it as soon as another request waits for it ([`lend_to`]). A caller that waits
+    /// for another world posted that request after its last call here ended, so whoever sees
+    /// the request sees that too.
+    pub(crate) fn between_calls(&self) -> bool {
+        let word = self.lease.load(Ordering::Acquire);
+        match lease_state(word) {
+            IN_CALL => false,
+            // With epoch 0 an offer not taken yet.
+            IDLE => word >> 2 != 0,
+            _ => true,
+        }
     }
 
     /// Enters `IN_CALL` again under a lease; `Err` with the state found otherwise.
@@ -552,7 +566,7 @@ fn lend_to(frame: &Frame, request: &Arc<Request>) {
     let mut idle_since = None;
     bell::wait_for(
         Wait::Lent,
-        Some(Target::Thread(Arc::clone(&request.caller))),
+        Some(Target::Lent(Arc::clone(request))),
         None,
         || {
             let word = request.lease.load(Ordering::Acquire);

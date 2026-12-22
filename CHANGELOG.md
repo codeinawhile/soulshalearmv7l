@@ -59,14 +59,46 @@ version shows its section.
 - Plugins hear of more: the armour a joining player wears, the lock
   of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
   what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
+- **Changed for native plugins:** `ShootBowEvent.force` is a bow's draw from 0 to 1, as documented
+  and as on Paper. Before, it was the arrow's speed: 0 to 3 for a player, 1.6 for a skeleton. A
+  plugin that worked around it (a full draw at 3.0, or a division by 3) has to drop that; one that
+  runs on older servers too asks for the version of `soulshale.events` (the draw since 1.48). A
+  crossbow still reports its projectile's speed. `EntityShootBowEvent.getForce` of Bukkit plugins
+  is right on every server with the next Open Bukkit Layer.
+- `ShootBowEvent.consumable` of a player's bow is the one arrow that is shot, not the whole stack.
+- `VehicleDamageEvent.damage` has the damage of the hit also when the vehicle breaks
+  (`VEHICLE_DESTROY`); it was 0 (`soulshale.events` 1.48).
+- Plugins can read, change and replace the projectile of a bow or crossbow while it is shot: it is
+  there during `ShootBowEvent`, what they write flies, and another entity's UUID in
+  `ShootBowEvent.projectile` takes its place (`soulshale.events` 1.49). A projectile removed there,
+  or whose launch is cancelled, ends a crossbow's volley and costs the weapon no durability.
+- **Changed for plugins:** a cancelled `ShootBowEvent` (`EntityShootBowEvent`) uses up the arrow, or
+  what the crossbow had loaded, as on Paper. Before, it stayed, so a plugin that cancels the shot
+  and gives the arrow back made one too many. The weapon still does not wear.
+- `VehicleDamageEvent.direct` names the entity that hit a boat or minecart: the arrow of a shot,
+  while `attacker` stays the shooter (`soulshale.events` 1.49).
 - Plugins can read and write the biome of every block of a section, replace the data of block
   entities and entities instead of merging into it, and set blocks with Vanilla's own update flags
   (plugin ABI `soulshale.chunks` 1.5, `soulshale.blocks` 1.15, `soulshale.entities` 1.25).
+- Plugins that place thousands of chests or other block entities in one tick no longer hold the
+  server up when the changes go to the players, and they read a chunk's light much faster.
+- Plugins learn why the server closed a menu: another menu opens, the block is gone or out of
+  reach, the player dies, changes the world or leaves (`menu_flag`, plugin ABI events 1.48). A
+  dead player's menu closes at once for them instead of at the respawn.
+- Plugins no longer hear of hits on a player that do nothing because the last one was just as
+  strong and less than half a second ago (a player in a wall or in lava: every tick).
+- What a plugin sets on a player stays after a death, like on Paper: invulnerable, silent, the
+  maximum air and the maximum of the ticks without damage.
+- The items of a block drop event are entities a plugin can change and remove before they join the
+  world (`BlockDropEvent::entities`, plugin ABI events 1.48).
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 
 ### Fixes
 
+- Plugins that read players of several worlds from their own threads, such as TAB, no longer get
+  such a read refused now and then. The server took a world that a plugin thread was done with for
+  one that thread still held up, and logged "a call … was refused (reason=cycle…)".
 - Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
   plants, leaves and other blocks a plugin writes while a chunk is generated count in the
   heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
@@ -94,6 +126,9 @@ version shows its section.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
+- A Nether or End world that a Bukkit plugin creates with the flat world type
+  (`/mv create <name> nether -t flat`) gets normal Nether or End terrain, like on Paper; before, it
+  was flat. Worlds created before stay flat, also in new chunks.
 - The log of the first start in a Paper folder no longer says that the dimensions of data packs
   Multiverse knows are missing: the server loads them itself.
 - Plugins can tell whether a world is flat (`world_flag::FLAT` in `WorldInfo`, plugin ABI
@@ -117,6 +152,10 @@ version shows its section.
   and stopping the server ends the search and keeps what it found so far.
 - Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
   counted as having loaded it without ever getting it.
+- Picking up an item into an empty main hand resets the attack strength in the same tick, as in
+  Vanilla: the next hit did slightly too little damage before.
+- A mob that leaves the world while it moves (a silverfish going into stone, a bee entering its
+  hive) still pushes the mobs around it in that tick, as in Vanilla.
 - Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
   loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
   source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.

@@ -1,4 +1,4 @@
-abi 1.47
+abi 1.49
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -563,6 +563,10 @@ const drag_type::ONE_EACH: u32 = 1
 const drag_type::CLONE: u32 = 2
 const menu_flag::PLUGIN: u32 = 1
 const menu_flag::CLIENT: u32 = 2
+const menu_flag::REPLACED: u32 = 4
+const menu_flag::WORLD_LEFT: u32 = 8
+const menu_flag::PLAYER_LEFT: u32 = 16
+const menu_flag::UNUSABLE: u32 = 32
 const recipe_book::CRAFTING: u32 = 0
 const recipe_book::FURNACE: u32 = 1
 const recipe_book::BLAST_FURNACE: u32 = 2
@@ -1176,7 +1180,7 @@ struct ActionEvent size=224 align=8
   value: i32 @208
   extra: i32 @212
   flags: u32 @216
-struct BlockDropEvent size=104 align=8
+struct BlockDropEvent size=136 align=8
   header: EventHeader @0
   world: WorldHandle @12
   player: Uuid @24
@@ -1186,6 +1190,8 @@ struct BlockDropEvent size=104 align=8
   drops_out: *constItemsOut @72
   experience: i32 @80
   block_entity: Str @88
+  entities: Items<Uuid> @104
+  add: ItemsMut<u8> @120
 struct BlockChangeEvent size=40 align=4
   header: EventHeader @0
   world: WorldHandle @12
@@ -1648,12 +1654,13 @@ struct LecternEvent size=64 align=8
   book: ItemStack @48
   page: i32 @56
   new_page: i32 @60
-struct VehicleDamageEvent size=64 align=8
+struct VehicleDamageEvent size=80 align=8
   header: EventHeader @0
   vehicle: Uuid @16
   attacker: Uuid @32
   damage_type: Key @48
   damage: f64 @56
+  direct: Uuid @64
 struct VehicleMoveEvent size=112 align=8
   header: EventHeader @0
   vehicle: Uuid @16

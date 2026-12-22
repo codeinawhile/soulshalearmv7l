@@ -475,6 +475,17 @@ pub fn do_tick_ai(
     result
 }
 
+/// The reset of `attackStrengthTicker` in `Player.tick` when another item is in the main hand
+/// than at the last tick. A world that picks up items after [`do_tick_end`] asks again after
+/// them: Vanilla touches them in `aiStep`, before this.
+pub fn main_hand_changed(player: &mut PlayerData) {
+    let main_hand = player.inventory.selected_item().item;
+    let s = &mut player.survival;
+    if main_hand != s.last_main_hand_item {
+        (s.attack_ticker, s.last_main_hand_item) = (0, main_hand);
+    }
+}
+
 /// [`do_tick`] after `Player.aiStep`: the body turn, the food tick and the health packets.
 /// `plugin_riptide`: a plugin set the riptide flag (`setRiptiding`), which the pose follows.
 pub fn do_tick_end(
@@ -491,12 +502,8 @@ pub fn do_tick_end(
     }
     // `Player.tick` after `aiStep` (the riptide hit): `attackStrengthTicker`, reset when
     // another item comes into the main hand.
-    let main_hand = player.inventory.selected_item().item;
-    let s = &mut player.survival;
-    s.attack_ticker = s.attack_ticker.saturating_add(1);
-    if main_hand != s.last_main_hand_item {
-        (s.attack_ticker, s.last_main_hand_item) = (0, main_hand);
-    }
+    player.survival.attack_ticker = player.survival.attack_ticker.saturating_add(1);
+    main_hand_changed(player);
     {
         let exempt = player.game_mode == GameMode::Spectator
             || entity.as_ref().flags().contains(EntityFlags::PASSENGER);

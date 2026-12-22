@@ -377,7 +377,7 @@ pub(crate) trait MobProjectile {
         dir: Vec3,
         launch: (f32, f32, Vec3),
         owner: Option<EntityId>,
-        weapon: Option<&ItemStack>,
+        weapon: Option<(&ItemStack, f32)>,
         ammo: &ItemStack,
         crit: bool,
         pickup: u8,

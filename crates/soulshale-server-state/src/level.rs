@@ -194,26 +194,26 @@ impl LevelState {
         setup: &LevelSetup,
         writer: FileWriter,
     ) -> LevelState {
-        let mut level_data = LevelData::read(level_dir)
-            .unwrap_or_else(|e| {
-                log::error!("Cannot read level.dat, starting with a new one: {e}");
-                None
-            })
-            .unwrap_or_else(|| {
-                // An existing world without level data: say so, Vanilla stays silent (#713).
-                if has_saved_progress(level_dir) {
-                    log::warn!(
-                        "{} and level.dat_old are missing, but the world has saved chunks or \
-                         players: starting with new level data (spawn point, time, weather and \
-                         world settings start over). Restore level.dat from a backup to keep \
-                         them.",
-                        level_dir.join("level.dat").display()
-                    );
-                }
-                let mut new = LevelData::new(&setup.level_name);
-                new.hardcore = setup.hardcore;
-                new
-            });
+        let saved = LevelData::read(level_dir).unwrap_or_else(|e| {
+            log::error!("Cannot read level.dat, starting with a new one: {e}");
+            None
+        });
+        let saved_level = saved.is_some();
+        let mut level_data = saved.unwrap_or_else(|| {
+            // An existing world without level data: say so, Vanilla stays silent (#713).
+            if has_saved_progress(level_dir) {
+                log::warn!(
+                    "{} and level.dat_old are missing, but the world has saved chunks or \
+                     players: starting with new level data (spawn point, time, weather and \
+                     world settings start over). Restore level.dat from a backup to keep \
+                     them.",
+                    level_dir.join("level.dat").display()
+                );
+            }
+            let mut new = LevelData::new(&setup.level_name);
+            new.hardcore = setup.hardcore;
+            new
+        });
         level_data.add_brand(BRAND, true);
         level_data.game_type = setup.game_type;
         if level_data.spawn.is_none() {
@@ -291,6 +291,8 @@ impl LevelState {
         let separate = separate(
             level_dir,
             (&values, &loaded),
+            // A new world has no values in force: other worlds keep the ones they have.
+            saved_level || !loaded.iter().all(Compound::is_empty),
             &level_data,
             &setup.values,
             (remembered, last_writer),
@@ -628,17 +630,18 @@ fn last_writer(level: &LevelData, overrides: Option<&Compound>, known: bool) -> 
 }
 
 /// Decides whether each world has its own values and, the first time, gives every world on
-/// disk the ones in force. `remembered`: how it was before.
+/// disk the ones in force (`in_force`: there are any). `remembered`: how it was before.
 fn separate(
     level_dir: &Path,
     (values, loaded): (&WorldValues, &Files),
+    in_force: bool,
     level: &LevelData,
     setup: &ValuesSetup,
     (remembered, last_writer): (Option<bool>, LastWriter),
 ) -> bool {
     let before = remembered == Some(true);
     let separate = setup.separate.unwrap_or(before || setup.java_plugins);
-    if separate && !before && last_writer != LastWriter::Paper {
+    if separate && !before && in_force && last_writer != LastWriter::Paper {
         let overrides = Overrides {
             game_time: level.game_time,
             game_type: level.game_type,
@@ -648,7 +651,8 @@ fn separate(
             own: true,
             spawn: None,
         };
-        let folders = world_values::world_folders(level_dir, setup);
+        let mut folders = world_values::world_folders(level_dir, setup);
+        folders.retain(|f| !world_values::of_separated_server(f, level_dir, setup));
         if let Err(e) = world_values::carry_over(
             &folders,
             values,
@@ -940,6 +944,8 @@ mod tests {
     /// A world folder with the Nether's own files, as Paper leaves them.
     struct Folder {
         dir: PathBuf,
+        /// The server folder with other worlds.
+        server: Option<PathBuf>,
         writer: FileWriter,
     }
 
@@ -949,6 +955,7 @@ mod tests {
             let _ = soulshale_platform::fs::remove_dir_all(&dir);
             Folder {
                 dir,
+                server: None,
                 writer: FileWriter::start().unwrap(),
             }
         }
@@ -975,6 +982,7 @@ mod tests {
                     separate,
                     java_plugins,
                     dimensions: vec![self.world("minecraft:the_nether")],
+                    server_dir: self.server.clone(),
                     ..ValuesSetup::default()
                 },
             };
@@ -1004,6 +1012,44 @@ mod tests {
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = soulshale_platform::fs::remove_dir_all(&self.dir);
+            if let Some(server) = &self.server {
+                let _ = soulshale_platform::fs::remove_dir_all(server);
+            }
+        }
+    }
+
+    /// Another world in the server folder keeps its values when the main world is a new one
+    /// (`level-name` changed) or when it has values of its own already.
+    #[test]
+    fn a_changed_main_world_leaves_the_values_of_the_other() {
+        let mut folder = Folder::new("main");
+        let server = folder.dir.clone();
+        folder.server = Some(server.clone());
+        let world = server.join("world");
+        let nether = soulshale_storage::dimension_dir(&world, "minecraft:the_nether");
+        LevelData::new("world").write(&world).unwrap();
+        for own in [&world, &nether] {
+            Folder::write(own, GAME_RULES, Folder::keep(true));
+        }
+        let keeps = || {
+            [&world, &nether].map(|own| {
+                soulshale_storage::read_saved_data(own, GAME_RULES)
+                    .unwrap()
+                    .unwrap()
+                    == Folder::keep(true)
+            })
+        };
+        folder.dir = server.join("other");
+        folder.save(&folder.load(None, true));
+        assert_eq!(keeps(), [true, true], "a new main world");
+
+        // A main world somebody played: its values are in force in worlds without their own.
+        for (name, separate, kept) in [("played", true, true), ("shared", false, false)] {
+            world_values::remember(&world, separate).unwrap();
+            folder.dir = server.join(name);
+            folder.save(&folder.load(Some(false), false));
+            folder.load(None, true);
+            assert_eq!(keeps(), [kept, kept], "{name}");
         }
     }
 
