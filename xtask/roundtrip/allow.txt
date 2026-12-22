@@ -35,6 +35,12 @@ p0-p0x file only B data/minecraft/weather.dat
 p0-p0x value data/minecraft/world_clocks.dat/data/*/total_ticks
 p0-p0x value level.dat/Data/Time
 
+# --- World UUIDs -------------------------------------------------------------------------------
+# A world has its UUID where Paper keeps it; Vanilla ignores the file. Two servers that upgrade
+# the same old world without one draw two random ones.
+v0-x1,v0-x2e,v0-xu,o1204v-o1204x,o1214v-o1214x,o12111v-o12111x file only B dimensions/*/data/paper/metadata.dat
+o12111x-o12111s value dimensions/*/data/paper/metadata.dat/data/uuid
+
 # --- Entities: format differences Vanilla reads alike (#461) ------------------------------------
 # No Air/Fire/fall_distance on area effect clouds, end crystals, ominous item spawners,
 # fireballs, tridents; Fire:-1 kept on vehicles; LeftOwner:0b; armor stand Pose with all parts;
@@ -145,10 +151,10 @@ s0x-s0xs value */region/r.mca@/sections[]/block_states
 # it, the next Soulshale run updates it.
 * only * players/data/<uuid>.dat/soulshale
 * value players/data/<uuid>.dat/soulshale/*
-# Paper looks for the player's world by these keys before Dimension; Soulshale drops them, as they
-# name the world of the last Paper session, and Paper writes them again.
-p0-p0x only A players/data/<uuid>.dat/WorldUUID*
-p0x-p0xp only B players/data/<uuid>.dat/WorldUUID*
+# Paper and Spigot look for the player's world by these keys before Dimension; Soulshale drops them, as they
+# name the world of the last session there, and they write them again.
+p0-p0x,s0-s0x only A players/data/<uuid>.dat/WorldUUID*
+p0x-p0xp,s0x-s0xs only B players/data/<uuid>.dat/WorldUUID*
 
 # --- Old worlds upgraded (old) -----------------------------------------------------------------
 # Both servers save every chunk, entity and POI record they upgraded (#1049), but they load a

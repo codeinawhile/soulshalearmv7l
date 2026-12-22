@@ -486,7 +486,7 @@ fn hit_entity(
         .owner
         .filter(|o| t.ents.store.contains(*o))
         .unwrap_or(t.id);
-    let kind = t.env.types.named(names::entity_type::TRIDENT);
+    let kind = t.env.types.trident;
     let mut source = combat::entity_source(t.ents, kind, owner, t.id);
     source.position = Some(pos);
     // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).

@@ -198,9 +198,11 @@ Plugins create, load and unload extra worlds while the server runs (`Server::cre
 `load_world`, `unload_world`; events `on_world_load` and `on_world_unload`) and move players
 between worlds (`Server::move_player`). A world loads in the next global phase (the server
 thread waits for its spawn area, like Bukkit's `createWorld`); unloading saves it, releases its
-folder and frees its memory, and is refused while players are in it. A plugin that deletes an
-unloaded world (Multiverse's `/mv delete`) removes its folder. Each world ticks on its
-own thread with `performance.tick.parallel-dimensions`, like every dimension.
+folder and frees its memory, and is refused while players are in it. Unloading without saving
+drops the changes of loaded chunks, finishes the writes already under way and then never touches
+the folder again. A plugin that deletes an unloaded world (Multiverse's `/mv delete`) removes its
+folder. Each world ticks on its own thread with `performance.tick.parallel-dimensions`, like
+every dimension.
 
 **Portals and respawns** work as on Spigot: a nether portal in an extra world leads to the
 default world's Nether (from a world of the `nether` environment to the Overworld), an end

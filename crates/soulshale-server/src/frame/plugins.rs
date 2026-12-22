@@ -68,13 +68,12 @@ impl PluginFrame for Frame {
         true
     }
 
+    fn motd(&self) -> Arc<String> {
+        self.global.edge.motd.json()
+    }
+
     fn set_motd(&self, motd: Component) {
-        *self
-            .global
-            .edge
-            .motd
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(motd);
+        self.global.edge.motd.set(motd);
     }
 
     fn plugin_chat(

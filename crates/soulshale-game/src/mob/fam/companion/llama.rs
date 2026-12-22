@@ -291,7 +291,7 @@ fn spit_hit(t: &mut MissileTick<'_, '_>, owner: Option<EntityId>, target: Entity
     if let Some(owner) = owner
         .filter(|o| t.ents.mob(*o).is_some_and(MobData::is_alive) || t.ents.player(*o).is_some())
     {
-        let kind = t.env.types.named(names::damage_type::SPIT);
+        let kind = t.env.types.spit;
         let source = crate::mob::combat::entity_source(t.ents, kind, owner, t.id);
         if crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, target, source, 1.0) {
             crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);

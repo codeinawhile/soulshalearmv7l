@@ -148,3 +148,24 @@ fn new_and_copied_worlds_have_uuids_of_their_own() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Worlds keep their UUID when the storage layout changes, and those that moved out of their
+/// Spigot folders leave none behind, unless something else is in it.
+#[test]
+fn a_changed_layout_keeps_uuids_and_leaves_no_folder() {
+    let spigot = "storage.layout = \"spigot\"\n";
+    let (dir, server) = start("uid-layout", spigot);
+    let keys = ["minecraft:the_nether", "minecraft:the_end"];
+    let uids = keys.map(|key| uid(&server, key));
+    server.shutdown();
+    assert!(dir.join("world_nether/uid.dat").is_file());
+    fs::write(dir.join("world_the_end/notes.txt"), "mine").unwrap();
+    for toml in ["storage.layout = \"vanilla\"\n", spigot] {
+        let server = start_in(&dir, toml);
+        assert_eq!(keys.map(|key| uid(&server, key)), uids, "{toml}");
+        server.shutdown();
+        assert_eq!(dir.join("world_nether").exists(), toml == spigot);
+        assert!(dir.join("world_the_end/notes.txt").is_file());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

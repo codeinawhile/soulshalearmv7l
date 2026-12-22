@@ -238,7 +238,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
         t.mob().air -= 1;
         if t.mob_ref().air <= -20 {
             t.mob().air = 0;
-            let kind = t.env.types.named(names::damage_type::DRY_OUT);
+            let kind = t.env.types.dry_out;
             let id = t.id;
             crate::mob::combat::hurt(
                 t.level,
