@@ -78,6 +78,9 @@ const LAG_BURST_PACKETS: u32 = 20;
 /// The longest move (squared, in blocks) whose collision [`Movement::collide_ahead`] works
 /// out ahead; longer ones are rare and collide when they are handled.
 const AHEAD_MAX_MOVE_SQR: f64 = 64.0 * 64.0;
+/// How far (squared, in blocks) an accepted teleport puts a passenger back from its vehicle:
+/// what one move may cross.
+const PASSENGER_BACK_SQR: f64 = 100.0;
 /// Real time per client tick.
 const CLIENT_TICK: Duration = Duration::from_millis(50);
 
@@ -469,8 +472,13 @@ impl Movement {
 
     /// `updateAwaitingTeleport`: `true` while a teleport is unconfirmed (it is sent again
     /// after 20 ticks).
-    fn update_awaiting_teleport(&mut self, body: &mut Body, sink: &dyn PacketSink) -> bool {
-        if let Some(pos) = self.awaiting_position {
+    pub(super) fn update_awaiting_teleport(
+        &mut self,
+        body: &mut Body,
+        sink: &dyn PacketSink,
+    ) -> bool {
+        if let Some(awaited) = self.awaiting_position {
+            let pos = self.teleport_spot(body, awaited);
             if self.tick_count.wrapping_sub(self.awaiting_teleport_time) > TELEPORT_RESEND_TICKS {
                 self.awaiting_teleport_time = self.tick_count;
                 let (y_rot, x_rot) = (body.y_rot, body.x_rot);
@@ -501,27 +509,47 @@ impl Movement {
         if contains_invalid_values(reached, packet.y_rot, packet.x_rot) {
             return Err(Kick::invalid_movement());
         }
-        body.pos = Vec3::new(
-            clamp_horizontal(target.x),
-            target.y,
-            clamp_horizontal(target.z),
-        );
-        self.last_good = target;
         // `hasChangedDimension`.
         self.changing_dimension = false;
         self.dropped_position_ticks = 0;
         self.awaiting_position = None;
+        let spot = self.teleport_spot(body, target);
+        body.pos = Vec3::new(clamp_horizontal(spot.x), spot.y, clamp_horizontal(spot.z));
+        self.last_good = spot;
+        if self.passenger {
+            // `handlePlayerPositionChange` only turns a passenger.
+            self.turn_passenger(body, packet.y_rot, packet.x_rot);
+            return Ok(());
+        }
         self.position_change(
             reached,
             packet.y_rot,
             packet.x_rot,
             false,
             false,
+            Some(target),
             body,
             ctx,
             sink,
         );
         Ok(())
+    }
+
+    /// Where the teleport to `target` puts the player: there, but a passenger its vehicle took
+    /// more than [`PASSENGER_BACK_SQR`] away since stays with the vehicle, which places it again
+    /// in the next tick anyway. (Vanilla puts it back over any distance.)
+    fn teleport_spot(&self, body: &Body, target: Vec3) -> Vec3 {
+        if self.passenger && body.pos.distance_to_sqr(target) > PASSENGER_BACK_SQR {
+            body.pos
+        } else {
+            target
+        }
+    }
+
+    /// `handlePlayerPositionChange` of a passenger.
+    fn turn_passenger(&mut self, body: &mut Body, y_rot: f32, x_rot: f32) {
+        snap_rotation(body, wrap_degrees(y_rot), wrap_degrees(x_rot));
+        self.chunk_move = true;
     }
 
     /// `handleMovePlayer`. Errors close the connection.
@@ -554,8 +582,7 @@ impl Movement {
         if self.update_awaiting_teleport(body, sink) {
             snap_rotation(body, wrap_degrees(y_rot), wrap_degrees(x_rot));
         } else if self.passenger {
-            snap_rotation(body, wrap_degrees(y_rot), wrap_degrees(x_rot));
-            self.chunk_move = true;
+            self.turn_passenger(body, y_rot, x_rot);
         } else {
             self.position_change(
                 request.pos.unwrap_or(body.pos),
@@ -563,6 +590,7 @@ impl Movement {
                 x_rot,
                 request.on_ground,
                 request.horizontal_collision,
+                None,
                 body,
                 ctx,
                 sink,
@@ -678,7 +706,10 @@ impl Movement {
         self.should_check_movement(ctx, fall_flying) && excess > f64::from(limit)
     }
 
-    /// `handlePlayerPositionChange` without vehicles.
+    /// `handlePlayerPositionChange` without vehicles. `accepted`: the target of the teleport
+    /// the client accepts with this move, which starts there; the "moved too quickly" check
+    /// then counts the longer of the ways from there and from where the tick began (Vanilla:
+    /// the latter).
     #[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
     fn position_change(
         &mut self,
@@ -687,6 +718,7 @@ impl Movement {
         requested_x_rot: f32,
         on_ground: bool,
         horizontal_collision: bool,
+        accepted: Option<Vec3>,
         body: &mut Body,
         ctx: MoveContext<'_>,
         sink: &dyn PacketSink,
@@ -708,6 +740,7 @@ impl Movement {
             }
             return;
         }
+        let moved = accepted.map_or(moved, |from| moved.max(target.distance_to_sqr(from)));
         let expected = body.velocity.length_sqr();
         let start = (body.pos, body.y_rot, body.x_rot);
         let ask = |check| match ctx.fail_move {

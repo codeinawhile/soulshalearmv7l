@@ -642,6 +642,40 @@ fn dimension_change_ends_the_wait_for_a_respawn() {
     assert!(movement.has_client_loaded());
 }
 
+/// The server moved the player on since the teleport the client accepts: a passenger stays with
+/// its vehicle and only turns, any other player goes back to the target. Neither reads the
+/// blocks on the way in between.
+#[test]
+fn a_late_accepted_teleport_starts_at_its_target() {
+    let rules = rules();
+    for passenger in [true, false] {
+        let world = World::default();
+        let sink = Sink::default();
+        let (mut movement, mut body) = start();
+        let target = body.pos;
+        movement.teleport(&mut body, target, 0.0, 0.0, &sink);
+        let now = Vec3::new(400.5, 90.0, 300.5);
+        body.pos = now;
+        movement.passenger = passenger;
+        movement.reset_position(now);
+        let ack = AcceptTeleportation {
+            id: movement.pending_teleport().unwrap().0,
+            x: now.x,
+            y: now.y,
+            z: now.z,
+            y_rot: 90.0,
+            x_rot: 10.0,
+        };
+        movement
+            .accept_teleport(&ack, &mut body, ctx(&rules, &world), &sink)
+            .unwrap();
+        assert_eq!(world.reads.get(), 0);
+        assert_eq!(body.pos, if passenger { now } else { target });
+        assert_eq!(movement.awaiting_teleport(), !passenger);
+        assert_eq!(body.y_rot, if passenger { 90.0 } else { 0.0 });
+    }
+}
+
 fn start_body() -> Body {
     start().1
 }
