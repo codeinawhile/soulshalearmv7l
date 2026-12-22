@@ -4,7 +4,8 @@ use crate::actions::{EnchantActions, ExperienceOrbActions, Game};
 
 use super::super::MobContext;
 use super::super::combat::{self, entity_source};
-use super::{combat_data, facts, hurt_equipment, post_attack, static_sound};
+use super::{combat_data, entity_context, hurt_equipment, post_attack, static_sound};
+use crate::enchant::EnchantWorld;
 use crate::item::EquipmentSlot;
 use crate::output::Effect;
 use crate::state::Entities;
@@ -13,7 +14,6 @@ use crate::state::damage::DamageSource;
 use crate::survival::player::{self, Env};
 use soulshale_base::Vec3;
 use soulshale_base::random::RandomSource;
-use soulshale_gamedata::enchant::EnchantContext;
 use soulshale_gamedata::enchant::EntityEffect;
 use soulshale_gamedata::enchant::Party;
 use soulshale_protocol::SharedPacket;
@@ -79,20 +79,10 @@ pub fn hit_block_effects(
     );
     // `blockHitContext`: the projectile, the hit position and the hit block.
     let effects = {
-        let ecx = EnchantContext {
-            types: env.types,
-            tags: combat,
-            this: facts(env.data, ents, projectile),
-            attacker: None,
-            direct_attacker: None,
-            attacking_player: None,
-            source: None,
-            raining: level.is_raining(),
-            thundering: level.is_thundering(),
-            location: Some((pos, level)),
-            enchantment_active: None,
-            block_state: Some(state),
-        };
+        let world = EnchantWorld::new(Some(level), ents);
+        let mut ecx = entity_context(&world, env.data, env.types, combat, projectile);
+        ecx.location = Some((pos, level));
+        ecx.block_state = Some(state);
         combat
             .enchants
             .hit_block_effects(env.data, weapon, &ecx, env.random)

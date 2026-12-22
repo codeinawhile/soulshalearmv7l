@@ -133,6 +133,10 @@ impl MobActions for Game {
         crate::mob::entity_component(ents, id, cid)
     }
     #[inline(always)]
+    fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)> {
+        crate::mob::class_components(ents, id)
+    }
+    #[inline(always)]
     fn block_shape_changed(level: &mut Level, pos: BlockPos) {
         crate::mob::nav::block_shape_changed(level, pos);
     }

@@ -541,7 +541,13 @@ impl WorldSurvival {
                 |name: &str, uuid| crate::scoreboard::display_name(&global.parts(), name, uuid);
             let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
             let mut spares = self.lend_spares.take();
-            let mut lend = survival::PlayerLend::new(Some(world), &mut ents, &hooks, &mut spares);
+            let mut lend = survival::PlayerLend::new(
+                world.game_data(),
+                Some(world),
+                &mut ents,
+                &hooks,
+                &mut spares,
+            );
             {
                 let mut env = self.env(
                     world.game_data(),

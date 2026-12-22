@@ -41,6 +41,8 @@ use scores::{apply_tick_scores, fire_scores, take_scores};
 /// The world as the advancement predicates of one player read it.
 struct LevelWorld<'a> {
     level: &'a Level,
+    /// The level's entities (they may be taken out of it meanwhile).
+    entities: &'a soulshale_game::entities::Entities,
     dimension: &'a str,
     tags: &'a RegistryTags,
     biomes: &'a [String],
@@ -121,7 +123,7 @@ impl World for LevelWorld<'_> {
         let at = origin
             .or_else(|| {
                 self.player
-                    .and_then(|p| self.level.entities.store.get(p))
+                    .and_then(|p| self.entities.store.get(p))
                     .map(|e| e.pos())
             })
             .unwrap_or(soulshale_base::Vec3::ZERO);
@@ -131,7 +133,7 @@ impl World for LevelWorld<'_> {
         };
         crate::commands::loot_cmd::test_predicate(
             self.level.game_data(),
-            &self.level.entities,
+            self.entities,
             Some(self.level),
             &self.global.parts(),
             self.global,
@@ -147,21 +149,30 @@ impl World for LevelWorld<'_> {
     fn looking_at(&self) -> Option<&EntityView<'static>> {
         self.looking_at
             .get_or_init(|| {
-                let spectator = |id: EntityId| self.spectators.contains(&id);
+                let spectator = |id: EntityId| {
+                    let here = self.entities.player(id).map(|p| p.game_mode);
+                    here == Some(GameMode::Spectator) || self.spectators.contains(&id)
+                };
                 self.player
-                    .and_then(|p| advancements::looked_at(self.level, p, &spectator))
+                    .and_then(|p| advancements::looked_at(self.level, self.entities, p, &spectator))
                     .and_then(|id| {
-                        advancements::snapshot(self.level.game_data(), &self.level.entities, id)
+                        advancements::snapshot(self.level.game_data(), self.entities, id)
                     })
             })
             .as_deref()
     }
+
+    fn team_of(&self, holder: &str) -> Option<String> {
+        let game = &self.global.systems.game;
+        game.scoreboard().team_of(holder).map(|t| t.name.clone())
+    }
 }
 
-/// A player as the entity predicates see it.
+/// A player of `entities` as the entity predicates see it.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 fn player_view<'a>(
-    level: &Level,
+    data: Option<&soulshale_gamedata::GameData>,
+    entities: &soulshale_game::entities::Entities,
     id: EntityId,
     e: &EntityRef<'_>,
     inv: &'a PlayerInventory,
@@ -170,7 +181,7 @@ fn player_view<'a>(
     recipes: &'a soulshale_game::recipe::book::PlayerRecipeBook,
     input: soulshale_protocol::packets::play::serverbound::Input,
     game_mode: GameMode,
-    team: Option<String>,
+    name: &'a str,
 ) -> EntityView<'a> {
     use std::borrow::Cow;
     let flags = e.flags();
@@ -188,7 +199,7 @@ fn player_view<'a>(
     v.in_water = survival.fluids.in_water();
     v.fall_distance = survival.fall_distance;
     v.tick_count = survival.tick_count;
-    v.movement = soulshale_game::spear::known_movement(&level.entities, id) * 20.0;
+    v.movement = soulshale_game::spear::known_movement(entities, id) * 20.0;
     v.inventory = Some(Cow::Borrowed(&inv.items[..]));
     v.equipment = [
         Cow::Borrowed(head),
@@ -199,7 +210,8 @@ fn player_view<'a>(
         Cow::Borrowed(inv.selected_item()),
         Cow::Borrowed(&inv.offhand),
     ];
-    v.team = team;
+    v.uuid = e.uuid();
+    v.profile_name = Some(Cow::Borrowed(name));
     v.player = Some(PlayerFacts {
         game_mode,
         level: survival.xp.level,
@@ -220,12 +232,10 @@ fn player_view<'a>(
             visible: e.visible,
         })
         .collect();
-    if let Some(vehicle) = level.entities.vehicle_of(id)
-        && let Some(view) =
-            soulshale_game::advancements::snapshot(level.game_data(), &level.entities, vehicle)
-    {
-        v.vehicle = Some(view);
+    if let Some(vehicle) = entities.vehicle_of(id) {
+        v.vehicle = soulshale_game::advancements::snapshot(data, entities, vehicle);
     }
+    v.passengers = advancements::snapshots(data, entities, entities.passengers_of(id));
     v
 }
 
@@ -729,14 +739,8 @@ fn process_events(
     };
     let a = &player.advancements;
     if !extra.is_empty() || a.has_events() {
-        let name = &player.profile.name;
-        let team = global
-            .systems
-            .game
-            .scoreboard()
-            .team_of(name)
-            .map(|t| t.name.clone());
         let PlayerData {
+            profile,
             advancements,
             inventory,
             survival,
@@ -747,7 +751,8 @@ fn process_events(
             ..
         } = player;
         let view = player_view(
-            level,
+            level.game_data(),
+            &level.entities,
             id,
             &entity,
             inventory,
@@ -756,10 +761,11 @@ fn process_events(
             recipe_book,
             connection.vehicle.input,
             *game_mode,
-            team,
+            &profile.name,
         );
         let world = LevelWorld {
             level,
+            entities: &level.entities,
             dimension,
             tags,
             biomes,
@@ -1034,20 +1040,13 @@ impl LootLevel<'_> {
         &self,
         id: EntityId,
         saved: bool,
-        test: impl FnOnce(&EntityView<'_>, &dyn World) -> bool,
+        test: impl FnOnce(&mut EntityView<'_>, &dyn World) -> bool,
     ) -> bool {
-        let level = self.world.level;
+        let data = self.world.level.game_data();
         if let (Some(p), Some(e)) = (self.entities.player(id), self.entities.store.get(id)) {
-            let team = self
-                .world
-                .global
-                .systems
-                .game
-                .scoreboard()
-                .team_of(&p.profile.name)
-                .map(|t| t.name.clone());
             let mut v = player_view(
-                level,
+                data,
+                self.entities,
                 id,
                 &e,
                 &p.inventory,
@@ -1056,35 +1055,20 @@ impl LootLevel<'_> {
                 &p.recipe_book,
                 p.connection.vehicle.input,
                 p.game_mode,
-                team,
+                &p.profile.name,
             );
             v.tags = self.entities.tags_of(id).to_vec();
             if saved {
-                v.nbt = soulshale_game::mob::nbt_save_full(
-                    self.world.level.game_data(),
-                    self.entities,
-                    id,
-                )
-                .map(Box::new);
-            }
-            if v.vehicle.is_none()
-                && let Some(vehicle) = self.entities.vehicle_of(id)
-            {
-                v.vehicle = advancements::snapshot_with(
-                    self.world.level.game_data(),
-                    self.entities,
-                    vehicle,
-                    saved,
-                );
+                v.nbt = soulshale_game::mob::nbt_save_full(data, self.entities, id).map(Box::new);
             }
             let world = soulshale_game::advancements::WithProgress {
                 world: &self.world,
                 progress: &p.advancements,
             };
-            return test(&v, &world);
+            return test(&mut v, &world);
         }
-        advancements::snapshot_with(self.world.level.game_data(), self.entities, id, saved)
-            .is_some_and(|v| test(&v, &self.world))
+        advancements::snapshot_with(data, self.entities, id, saved)
+            .is_some_and(|mut v| test(&mut v, &self.world))
     }
 }
 
@@ -1096,6 +1080,12 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
         origin: Option<soulshale_base::Vec3>,
     ) -> bool {
         self.matches(entity, predicate.reads_saved_data(), |v, world| {
+            use crate::commands::items::{entity_slot, slot_get};
+            let stack = |i| {
+                let slot = entity_slot(self.entities, entity, i)?;
+                Some((i, slot_get(self.entities, entity, slot)))
+            };
+            v.slots = predicate.slot_ids().filter_map(stack).collect();
             predicate.matches(self.world.level.game_data(), v, world, origin)
         })
     }
@@ -1326,6 +1316,7 @@ pub(crate) fn with_loot_world<R>(
     let world = LootLevel {
         world: LevelWorld {
             level,
+            entities,
             dimension: &level.settings.dimension,
             tags: &tags,
             biomes,

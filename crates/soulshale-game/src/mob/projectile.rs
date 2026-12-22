@@ -947,8 +947,8 @@ fn weapon_hit_values(
     if enchants.of(weapon).next().is_none() {
         return (f64::from(base_damage as f32), 0.0);
     }
-    let mut cx =
-        super::attack::damage_context(env.data, env.level, ents, env.types, tags, target, source);
+    let world = crate::enchant::EnchantWorld::new(env.level, ents);
+    let mut cx = super::attack::damage_context(&world, env.data, env.types, tags, target, source);
     // The arrow is at the hit, its stored position still at the start of the tick.
     if let Some(arrow) = &mut cx.direct_attacker {
         arrow.pos = Some(pos);

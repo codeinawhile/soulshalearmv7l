@@ -1,5 +1,6 @@
-//! The world lent to the players' ticks: while plugins listen to a player's damage events, its
-//! entity store and data are out during its tick and go back in while such an event fires.
+//! The world lent to the players' ticks: while plugins listen to a player's damage events, or a
+//! data pack enchantment asks the player's entity itself, its entity store and data are out
+//! during its tick and go back in while such an event fires or such a condition is tested.
 
 use crate::hooks::EventKind;
 use soulshale_data::names;
@@ -30,14 +31,16 @@ impl Default for LendSpares {
 impl<'a> PlayerLend<'a> {
     /// The world of `level` (`None`: only the entities) with its entities lent out to
     /// `entities`. `spares` are kept from call to call while `hooks` listen to one of the
-    /// player's [`lends`] events (made here when missing), else dropped.
+    /// player's [`lends`] events or an enchantment of `data` asks the player's entity itself
+    /// (made here when missing), else dropped.
     pub fn new(
+        data: Option<&soulshale_gamedata::GameData>,
         level: Option<&'a crate::state::Level>,
         entities: &'a mut crate::state::Entities,
         hooks: &dyn crate::hooks::GameHooks,
         spares: &'a mut Option<LendSpares>,
     ) -> Self {
-        if !lends(hooks) {
+        if !lends(hooks) && !data.is_some_and(|d| d.enchants.player_reads_world) {
             *spares = None;
         } else if spares.is_none() {
             *spares = Some(LendSpares::new());
@@ -119,7 +122,7 @@ pub fn lend_player<R>(
     f: impl FnOnce(&mut EntityMut<'_>, &mut PlayerData, &mut Env<'_>) -> R,
 ) -> Option<R> {
     let level = level.or(env.hook_world.level);
-    let mut lend = PlayerLend::new(level, entities, env.hooks, spares);
+    let mut lend = PlayerLend::new(env.data, level, entities, env.hooks, spares);
     let mut env = env.with_lend(&mut lend);
     with_player(&mut env, id, f)
 }
@@ -196,6 +199,11 @@ pub(crate) fn lend_world<R>(
     }
     entity.swap_store(&mut lend.entities.store);
     r
+}
+
+/// Whether the ticking player's store and data can go back ([`lend_world`]).
+pub(crate) fn is_lent(env: &Env<'_>) -> bool {
+    env.lend.as_ref().is_some_and(|l| l.out.is_some())
 }
 
 /// Runs `f` with the hooks and what plugins may read during an event of the ticking player:

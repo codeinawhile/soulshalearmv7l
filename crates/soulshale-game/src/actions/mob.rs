@@ -79,6 +79,7 @@ pub(crate) trait MobActions {
         moved_by_piston: bool,
     );
     fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[u8]>>;
+    fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)>;
     fn block_shape_changed(level: &mut Level, pos: BlockPos);
     fn shear_off_all_leash_connections(
         ents: &mut Entities,

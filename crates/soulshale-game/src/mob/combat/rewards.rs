@@ -38,26 +38,19 @@ pub(super) fn mob_experience(
         .collect();
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
     // `Enchantment.entityContext`: only the killed mob and its position.
-    let cx = soulshale_gamedata::enchant::EnchantContext {
-        types,
-        tags,
-        this: super::super::attack::facts(data, ents, killed),
-        attacker: None,
-        direct_attacker: None,
-        attacking_player: None,
-        source: None,
-        raining: level.is_some_and(Level::is_raining),
-        thundering: level.is_some_and(Level::is_thundering),
-        location: super::super::attack::origin(level, ents, killed),
-        enchantment_active: None,
-        block_state: None,
-    };
-    let Some(m) = ents.mob_mut(killed) else {
+    let world = crate::enchant::EnchantWorld::new(level, ents);
+    let cx = super::super::attack::entity_context(&world, data, types, tags, killed);
+    let Some(m) = ents.mob(killed) else {
         return amount;
     };
-    combat
+    let mut random = m.random.clone();
+    let amount = combat
         .enchants
-        .mob_experience(data, &equipment, &cx, &mut m.random, amount)
+        .mob_experience(data, &equipment, &cx, &mut random, amount);
+    if let Some(m) = ents.mob_mut(killed) {
+        m.random = random;
+    }
+    amount
 }
 
 /// `EnchantmentHelper.processEquipmentDropChance` for each slot with a drop chance: the
@@ -98,26 +91,28 @@ pub(super) fn equipment_drop_chances(
         .collect();
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
     // `Enchantment.damageContext` with the killer as the entity (as Vanilla passes it).
-    let cx = super::super::attack::damage_context(data, level, ents, types, tags, killer, source);
-    let random: &mut dyn soulshale_gamedata::enchant::FloatRandom = if ents.player(killer).is_some()
-    {
-        match ents.player_mut(killer) {
-            Some(p) => &mut p.survival.random,
-            None => return chances,
-        }
-    } else {
-        match ents.mob_mut(killer) {
-            Some(m) => &mut m.random,
-            None => return chances,
-        }
+    let world = crate::enchant::EnchantWorld::new(level, ents);
+    let cx = super::super::attack::damage_context(&world, data, types, tags, killer, source);
+    let random = ents
+        .player(killer)
+        .map(|p| &p.survival.random)
+        .or_else(|| ents.mob(killer).map(|m| &m.random));
+    let Some(mut random) = random.cloned() else {
+        return chances;
     };
-    chances.map(|c| {
+    let chances = chances.map(|c| {
         if c == 0.0 {
             c
         } else {
             combat
                 .enchants
-                .equipment_drop_chance(data, &equipment, &cx, random, c)
+                .equipment_drop_chance(data, &equipment, &cx, &mut random, c)
         }
-    })
+    });
+    if let Some(p) = ents.player_mut(killer) {
+        p.survival.random = random;
+    } else if let Some(m) = ents.mob_mut(killer) {
+        m.random = random;
+    }
+    chances
 }

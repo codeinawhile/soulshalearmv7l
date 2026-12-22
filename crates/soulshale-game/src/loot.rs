@@ -65,7 +65,13 @@ impl LootWorld for LevelLootWorld<'_> {
         predicate: &soulshale_gamedata::advancements::predicate::EntityPredicate,
         origin: Option<Vec3>,
     ) -> bool {
-        self.with(|w| w.entity_matches(entity, predicate, origin))
+        // What a player looks at is asked of the tested one.
+        let mut matches = false;
+        self.access
+            .with_world(self.level, self.entities, Some(entity), &mut |w| {
+                matches = w.entity_matches(entity, predicate, origin);
+            });
+        matches
     }
 
     fn location_matches(

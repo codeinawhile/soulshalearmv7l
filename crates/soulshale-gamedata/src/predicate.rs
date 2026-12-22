@@ -3,15 +3,13 @@
 //! conditions and enchantment requirements share them; unknown parts make a predicate fail
 //! (they are reported by the parser).
 //!
-//! Enchantment requirements do not evaluate `effects`, `equipment` (but Fire Aspect in the main
-//! hand), `team`, `passenger`, `targeted_entity`, `nbt`, `entity_tags`, `slots`,
-//! `type_specific/lightning`, a `vehicle` with more than a type, `components` and `predicates`
-//! but the variants below, and of `type_specific/player` only `gamemode` and `food.level`; loot
-//! takes the full predicate (`crate::advancements::predicate`) for them.
+//! Only parts the few [`EntityFacts`] answer are read here. The complete predicate is
+//! `crate::advancements::predicate`: loot takes it for conditions with other parts, enchantment
+//! requirements for exactly the parts [`EntityPredicate::split`] leaves over.
 
 use crate::advancements::predicate::{DistancePredicate, LocationPredicate};
 use crate::enchant::LocationWorld;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::entity::EntityTypeId;
 use soulshale_data::names;
@@ -368,27 +366,38 @@ impl EntityPredicate {
             || self.distance.is_some()
     }
 
-    /// The parts of the predicate `v` that are not supported, by name; empty when it is no
-    /// object.
-    pub(crate) fn unsupported_parts(v: &Value) -> Vec<String> {
-        let mut out = Vec::new();
-        for (k, part) in v.as_object().into_iter().flatten() {
-            let single = Value::Object(std::iter::once((k.clone(), part.clone())).collect());
-            if !EntityPredicate::parse(&single).unsupported {
-                continue;
+    /// Splits the parts of an entity predicate of an enchantment into those the facts of the
+    /// context answer (all Vanilla's own enchantments use, and the ones that read the place of
+    /// the entity) and those left to the complete predicate.
+    pub(crate) fn split(parts: &Map<String, Value>) -> (Map<String, Value>, Map<String, Value>) {
+        let of_facts = |k: &str, part: &Value| {
+            let single = Value::Object(std::iter::once((k.to_owned(), part.clone())).collect());
+            let p = EntityPredicate::parse(&single);
+            if p.unsupported {
+                return false;
             }
-            let fields = match k.trim_start_matches("minecraft:") {
-                "location" | "stepping_on" | "movement_affected_by" => {
-                    LocationPredicate::unsupported_fields(part)
-                }
-                _ => Vec::new(),
-            };
-            if fields.is_empty() {
-                out.push(format!("`{k}` ({part})"));
+            match k.trim_start_matches("minecraft:") {
+                "type"
+                | "entity_type"
+                | "location"
+                | "stepping_on"
+                | "movement_affected_by"
+                | "distance"
+                | "movement"
+                | "periodic_tick"
+                | "type_specific/player" => true,
+                // Entities that are not living pass the last two whatever they ask for.
+                "flags" => p.sneaking.is_none() && p.baby.is_none() && p.fall_flying != Some(true),
+                // The facts of a ticking player do not know what it rides.
+                "vehicle" => p.in_vehicle,
+                _ => false,
             }
-            out.extend(fields.iter().map(|f| format!("{f} of `{k}`")));
-        }
-        out
+        };
+        let (facts, rest): (Vec<_>, Vec<_>) = parts
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .partition(|(k, v)| of_facts(k, v));
+        (facts.into_iter().collect(), rest.into_iter().collect())
     }
 
     /// The parts that read the level (`origin`: that of the context); without one they do not
@@ -711,27 +720,6 @@ impl DamageSourcePredicate {
     /// Whether testing it needs the level of the context.
     pub(crate) fn needs_level(&self) -> bool {
         self.entities().any(EntityPredicate::needs_level)
-    }
-
-    /// The parts of the predicate `v` that are not supported, by name; empty when it is no
-    /// object.
-    pub(crate) fn unsupported_parts(v: &Value) -> Vec<String> {
-        let mut out = Vec::new();
-        for (k, part) in v.as_object().into_iter().flatten() {
-            let single = Value::Object(std::iter::once((k.clone(), part.clone())).collect());
-            if DamageSourcePredicate::parse(&single).is_supported() {
-                continue;
-            }
-            let parts = match k.as_str() {
-                "direct_entity" | "source_entity" => EntityPredicate::unsupported_parts(part),
-                _ => Vec::new(),
-            };
-            if parts.is_empty() {
-                out.push(format!("`{k}` ({part})"));
-            }
-            out.extend(parts.iter().map(|p| format!("{p} of `{k}`")));
-        }
-        out
     }
 
     /// Whether `source` matches; `origin` as in [`EntityPredicate::test`].
