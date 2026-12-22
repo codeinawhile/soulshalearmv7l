@@ -69,12 +69,14 @@ pub(super) fn stop_riding_in_walk(
             &names,
             &teams,
         );
+        env.level = Some(level);
         // The exit event and the dismount teleport: plugins read the level's blocks.
         env.hook_world = soulshale_game::hooks::HookWorld {
             level: Some(level),
             entities: None,
             player: None,
             attributes: None,
+            held: None,
         };
         riding::stop_riding(ents, &mut env, id);
     }

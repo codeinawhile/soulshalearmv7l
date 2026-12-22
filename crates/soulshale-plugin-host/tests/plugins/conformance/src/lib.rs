@@ -864,6 +864,7 @@ fn refuse_listeners(plugin: PluginId) {
             run: no_packet,
             drop: Some(count_drop),
             user: std::ptr::null_mut(),
+            filter: soulshale_abi::Bytes::EMPTY,
         };
         // SAFETY: the spec and the out value live for the call.
         let s = unsafe { (net.subscribe)(plugin, &raw const spec, &raw mut handle) };

@@ -154,6 +154,8 @@ pub struct NetConfig {
     pub log_ips: bool,
     /// The resource pack sent in configuration. Default none.
     pub resource_pack: Option<ResourcePackInfo>,
+    /// The packs of single client versions, sent instead of `resource_pack`. Default none.
+    pub resource_packs: crate::ResourcePacks,
     /// Links sent in configuration (`bug-report-link`). Default none.
     pub server_links: Vec<soulshale_protocol::packets::common::ServerLink>,
     /// Plugin channels the server receives, announced with `minecraft:register` in
@@ -173,19 +175,27 @@ pub struct NetConfig {
     /// instead of taking the core from it (machines with less than two cores). Default none:
     /// a flush wakes its writer at once.
     pub tick_gate: Option<std::sync::Arc<crate::TickGate>>,
-    /// Connections on the game port that start with a plain HTTP request (`GET ` or `POST`)
+    /// Connections on the game port that start with a plain HTTP request (`GET `, `HEAD` or `POST`)
     /// go here instead of being read as Minecraft: the Bedrock frontend's `NetherNet`
     /// signaling when Bedrock shares the Java port. Default none: every connection is
     /// Minecraft and nothing waits for its first bytes.
     pub http: Option<HttpSender>,
+    /// The plugins' HTTP handlers of the game port: while one is there, connections that
+    /// start with a plain HTTP request go to them first ([`crate::http`]). Default none.
+    pub http_plugins: Option<std::sync::Arc<crate::http::HttpPlugins>>,
 }
 
-/// See [`NetConfig::http`]: an HTTP connection of the game port and its peer address.
-pub type HttpSender =
-    tokio::sync::mpsc::Sender<(soulshale_platform::net::blocking::TcpStream, SocketAddr)>;
+/// See [`NetConfig::http`]: an HTTP connection of the game port, its peer address and what was
+/// read of it already (the head a plugin handler declined; usually nothing).
+pub type HttpHandoff = (
+    soulshale_platform::net::blocking::TcpStream,
+    SocketAddr,
+    Vec<u8>,
+);
+/// See [`NetConfig::http`].
+pub type HttpSender = tokio::sync::mpsc::Sender<HttpHandoff>;
 /// The receiving end of [`HttpSender`].
-pub type HttpReceiver =
-    tokio::sync::mpsc::Receiver<(soulshale_platform::net::blocking::TcpStream, SocketAddr)>;
+pub type HttpReceiver = tokio::sync::mpsc::Receiver<HttpHandoff>;
 
 /// A status request as [`StatusHook::answer`] sees it.
 #[derive(Debug, Clone, Copy)]
@@ -272,6 +282,7 @@ impl Default for NetConfig {
             rate_limit: 0,
             log_ips: true,
             resource_pack: None,
+            resource_packs: crate::ResourcePacks::default(),
             server_links: Vec::new(),
             channels: Vec::new(),
             code_of_conduct: std::collections::BTreeMap::new(),
@@ -280,6 +291,7 @@ impl Default for NetConfig {
             status_hook: None,
             tick_gate: None,
             http: None,
+            http_plugins: None,
         }
     }
 }

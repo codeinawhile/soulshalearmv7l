@@ -17,6 +17,10 @@ use soulshale_world::entity::EntityId;
 
 impl PlayerActions for Game {
     #[inline(always)]
+    fn check_inventory_in(level: &mut Level, player: EntityId) {
+        crate::player::check_inventory_in(level, player);
+    }
+    #[inline(always)]
     fn apply_pending_teleports(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
         crate::player::apply_pending_teleports(ents, env, player);
     }

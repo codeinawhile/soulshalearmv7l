@@ -30,9 +30,13 @@ use super::{
 use crate::PluginFrame;
 use soulshale_server_state::WorldId;
 
-/// The server's shared state while it runs.
+/// The server's shared state while it runs; `NOT_FOUND` while it starts or stops, when no
+/// world is loaded (Paper answers `null` there).
 fn global(services: &Services) -> Result<Arc<dyn PluginFrame>> {
-    services.frame.upgrade().ok_or_else(Error::wrong_phase)
+    services
+        .frame
+        .upgrade()
+        .ok_or_else(|| Error::not_found("no world is loaded"))
 }
 
 /// The world of a current handle; [`status::NOT_FOUND`] for a stale or unknown one.
@@ -171,7 +175,10 @@ impl WorldsGlobal for Services {
     }
 
     fn list(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&WorldHandle)) -> Result<()> {
-        let global = global(self)?;
+        // No world while the server starts or stops: an empty list, as on Paper.
+        let Some(global) = self.frame.upgrade() else {
+            return Ok(());
+        };
         for index in 0..global.parts().world.dimensions.len() {
             if let Some(handle) = u32::try_from(index)
                 .ok()
@@ -581,8 +588,15 @@ fn collide_move(w: &impl ReadWorld, q: &MoveQuery) -> Result<MoveResult> {
 fn spawn(
     w: &(impl ReadWorld + Owned),
     server: Option<&soulshale_server_state::level::SpawnReader>,
+    own: Option<&soulshale_game::level::OwnSpawn>,
 ) -> Result<Location> {
-    let spawn = block_spawn::spawn(w.level()?, server).ok_or_else(Error::wrong_owner)?;
+    let spawn = match (w.level(), own) {
+        (Ok(level), _) => block_spawn::spawn(level, server),
+        // A view without the level (an entity's event) reads the spawn the level shares.
+        (Err(_), Some(own)) => own.get().or_else(|| server?.read()),
+        (Err(e), None) => return Err(e.into()),
+    }
+    .ok_or_else(Error::wrong_owner)?;
     let [x, y, z] = spawn.pos;
     Ok(Location {
         world: w.handle(),
@@ -594,7 +608,7 @@ fn spawn(
 
 impl WorldsRead for PluginWorld<'_> {
     fn spawn(&self, _world: WorldHandle) -> Result<Location> {
-        spawn(self, Some(self.1.parts().world.level.spawn_reader()))
+        spawn(self, Some(self.1.parts().world.level.spawn_reader()), None)
     }
 
     fn border(&self, _world: WorldHandle) -> Result<BorderInfo> {
@@ -699,7 +713,7 @@ impl WorldsRead for PluginWorld<'_> {
 
 impl WorldsRead for LevelView<'_> {
     fn spawn(&self, _world: WorldHandle) -> Result<Location> {
-        spawn(self, self.spawn)
+        spawn(self, self.spawn, self.own_spawn)
     }
 
     fn border(&self, _world: WorldHandle) -> Result<BorderInfo> {
@@ -877,28 +891,7 @@ impl WorldsWrite for PluginWorld<'_> {
     }
 
     fn strike_lightning(&mut self, _world: WorldHandle, pos: Vec3, flags: u32) -> Result<Uuid> {
-        if !valid_pos(pos) || flags & !lightning_flag::VISUAL_ONLY != 0 {
-            return Err(Error::invalid("invalid lightning strike"));
-        }
-        let level = self.0.level_mut();
-        let at = soulshale_base::Vec3::new(pos.x, pos.y, pos.z);
-        let visual = flags & lightning_flag::VISUAL_ONLY != 0;
-        if !soulshale_game::lightning::may_strike(
-            level,
-            at,
-            visual,
-            soulshale_abi::events::lightning_cause::CUSTOM,
-        ) {
-            return Err(Error::new(status::ERROR, "a plugin cancelled the strike"));
-        }
-        let bolt =
-            soulshale_game::lightning::spawn(level, at, flags & lightning_flag::VISUAL_ONLY != 0);
-        level
-            .entities
-            .store
-            .get(bolt)
-            .map(|e| Uuid::from_u128(e.uuid()))
-            .ok_or_else(|| Error::new(status::ERROR, "the bolt was not spawned"))
+        strike_lightning(self.0.level_mut(), pos, flags, None)
     }
 
     fn place_feature(
@@ -978,7 +971,7 @@ impl WorldsWrite for PluginWorld<'_> {
     }
 
     fn structure_at(&mut self, _world: WorldHandle, pos: AbiPos, structure: &str) -> Result<bool> {
-        super::world_queries::structure_at(self, pos, structure)
+        super::world_queries::structure_at(self.0.level(), pos, structure)
     }
 }
 
@@ -990,12 +983,43 @@ impl WorldsWrite for LevelView<'_> {
         forced: bool,
     ) -> Result<Location> {
         // Validation can load chunks, but is not a block write by the plugin.
-        let level = self
-            .play
-            .as_deref_mut()
-            .and_then(|play| play.level_mut())
-            .ok_or_else(Error::wrong_owner)?;
-        super::world_props::respawn_position(level, world, at, forced)
+        if let Some(level) = self.play.as_deref_mut().and_then(|play| play.level_mut()) {
+            return super::world_props::respawn_position(level, world, at, forced);
+        }
+        let level = self.level().map_err(Error::code)?;
+        super::world_props::respawn_position_loaded(level, world, at, forced)
+    }
+
+    /// The rod search reads the level; the search around (without `rod_only`) may draw from
+    /// the level's random, which needs the world.
+    fn lightning_target(
+        &mut self,
+        _world: WorldHandle,
+        pos: AbiPos,
+        rod_only: bool,
+    ) -> Result<Value> {
+        if !rod_only {
+            return Err(Error::wrong_owner());
+        }
+        let level = self.level().map_err(Error::code)?;
+        Ok(super::world_props::lightning_rod(level, pos))
+    }
+
+    fn structure_at(&mut self, _world: WorldHandle, pos: AbiPos, structure: &str) -> Result<bool> {
+        super::world_queries::structure_at(self.level().map_err(Error::code)?, pos, structure)
+    }
+
+    fn locate_structure(
+        &mut self,
+        _world: WorldHandle,
+        from: AbiPos,
+        structure: &str,
+        radius: i32,
+        skip_known: bool,
+    ) -> Result<StructureHit> {
+        let tags = self.tags.ok_or_else(Error::wrong_owner)?.current();
+        let level = self.level().map_err(Error::code)?;
+        world_extras::locate_structure_in(level, &tags, from, structure, radius, skip_known)
     }
 
     fn set_prop(&mut self, _world: WorldHandle, prop: u32, value: &Value) -> Result<()> {
@@ -1117,4 +1141,40 @@ pub(super) fn set_game_rule(
     global.parts().world.level.rules_mut().set(rule, value);
     soulshale_command_exec::on_game_rule_changed(&global.parts(), &**frame, rule, value);
     Ok(())
+}
+
+/// `World.strikeLightning` (`strikeLightningEffect` with [`lightning_flag::VISUAL_ONLY`]): the
+/// bolt's UUID, `uuid` when a queued strike gave it out already. A strike a plugin cancels
+/// adds no bolt but answers one, as Paper returns the bolt it did not add.
+pub(super) fn strike_lightning(
+    level: &mut soulshale_game::level::Level,
+    pos: Vec3,
+    flags: u32,
+    uuid: Option<u128>,
+) -> Result<Uuid> {
+    if !valid_pos(pos) || flags & !lightning_flag::VISUAL_ONLY != 0 {
+        return Err(Error::invalid("invalid lightning strike"));
+    }
+    let at = soulshale_base::Vec3::new(pos.x, pos.y, pos.z);
+    let visual = flags & lightning_flag::VISUAL_ONLY != 0;
+    if !soulshale_game::lightning::may_strike_as(
+        level,
+        at,
+        visual,
+        soulshale_abi::events::lightning_cause::CUSTOM,
+        uuid.unwrap_or(0),
+    ) {
+        let uuid = uuid.unwrap_or_else(|| soulshale_game::seeds::new_uuid(&level.seeds));
+        return Ok(Uuid::from_u128(uuid));
+    }
+    let bolt = match uuid {
+        Some(uuid) => soulshale_game::lightning::spawn_as(level, at, visual, uuid),
+        None => soulshale_game::lightning::spawn(level, at, visual),
+    };
+    level
+        .entities
+        .store
+        .get(bolt)
+        .map(|e| Uuid::from_u128(e.uuid()))
+        .ok_or_else(|| Error::new(status::ERROR, "the bolt was not spawned"))
 }

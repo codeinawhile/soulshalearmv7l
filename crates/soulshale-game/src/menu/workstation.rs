@@ -174,6 +174,8 @@ impl ContainerView<'_> {
             MenuKind::Loom => self.loom_changed(game_data),
             MenuKind::CartographyTable => self.cartography_changed(game_data),
             MenuKind::Smithing => {
+                // `ItemCombinerMenu.slotsChanged` prepares the result, then Paper's
+                // `SmithingMenu.slotsChanged` once more.
                 self.smithing_result(game_data);
                 self.prepare_result();
                 let has_error = !self.local(0).is_empty()
@@ -181,6 +183,7 @@ impl ContainerView<'_> {
                     && !self.local(2).is_empty()
                     && self.local(3).is_empty();
                 self.set_data(0, i32::from(has_error));
+                self.prepare_result();
             }
             _ => {}
         }
@@ -196,6 +199,8 @@ impl ContainerView<'_> {
             !self.menu.last_input.is_empty() && self.menu.last_input.item == input.item
         };
         if same {
+            // Paper's `slotsChanged` prepares the result also when the input stays.
+            self.prepare_result();
             return;
         }
         self.menu.last_input = input.clone();
@@ -238,10 +243,17 @@ impl ContainerView<'_> {
         self.prepare_result();
     }
 
+    /// Whether the menu's result changes fire the prepare events: the server's own menus, also
+    /// those plugins open (Paper's `MenuType` views and `openAnvil`, `openMerchant`, ...), but
+    /// not a menu showing a plugin's container (a custom inventory has no workstation logic).
+    pub(super) fn fires_result_events(&self) -> bool {
+        !self.menu.plugin || self.menu.shared.is_none()
+    }
+
     /// `PREPARE_RESULT` (Bukkit's `PrepareSmithingEvent`, `PrepareGrindstoneEvent`, Paper's
     /// `PrepareResultEvent`) after the menu computed its result: plugins may replace it.
     pub(super) fn prepare_result(&mut self) {
-        if self.menu.plugin {
+        if !self.fires_result_events() {
             return;
         }
         let Some(slot) = result_slot(self.menu.kind) else {
@@ -253,7 +265,7 @@ impl ContainerView<'_> {
         let result = self.local(slot);
         let kind = self.menu.kind.name();
         if let Some(changed) =
-            inventory_events::prepare_result(&*hooks, self.menu.player, kind, &result)
+            inventory_events::prepare_result(&*hooks, (self.menu.player, self), kind, &result)
         {
             self.set_local(slot, changed);
         }
@@ -372,7 +384,7 @@ impl ContainerView<'_> {
         /// The highest level cost a plugin may set.
         const MAX_COST: i64 = 32767;
         self.anvil_create_result(game_data);
-        if self.menu.plugin {
+        if !self.fires_result_events() {
             return;
         }
         let Some(hooks) = self.level.hooks_for(EventKind::AnvilPrepare) else {
@@ -385,7 +397,9 @@ impl ContainerView<'_> {
             text: self.menu.item_name.clone().unwrap_or_default(),
             ..crate::hooks::Event::new(EventKind::AnvilPrepare)
         };
-        hooks.event(crate::hooks::HookWorld::of(self.level), &mut ev);
+        // As the other prepare events: the handlers read the anvil's view (its inputs).
+        let player = self.menu.player;
+        hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, self);
         if let Some(result) = ev.item_out.as_deref().and_then(crate::hooks::parse_item) {
             self.set_local(2, result);
         }

@@ -51,6 +51,27 @@ decl! {
             /// The player limit.
             pub max_players: u32,
         }
+        /// Since 1.10. What `tick_window` reports: the figures `tps` and `mspt` show.
+        pub struct TickWindowStats {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Ticks in the window (fewer than asked while fewer ran; 0 before the first tick).
+            pub ticks: u32,
+            /// Ticks per second (ticks over the time between their starts).
+            pub tps: f64,
+            /// Mean milliseconds per tick.
+            pub mean: f64,
+            /// Median milliseconds per tick.
+            pub median: f64,
+            /// 95th percentile of the milliseconds per tick.
+            pub p95: f64,
+            /// Shortest tick in milliseconds.
+            pub min: f64,
+            /// Longest tick in milliseconds.
+            pub max: f64,
+            /// The milliseconds per tick at the asked percentile.
+            pub percentile: f64,
+        }
         /// An entry of an access list (`access_set`).
         pub struct AccessEntry {
             /// Size of this record in bytes.
@@ -68,10 +89,11 @@ decl! {
 }
 
 output_by_pointer!(ServerStats);
+output_by_pointer!(TickWindowStats);
 
 interface! {
     /// The server as a whole.
-    pub interface Server = "soulshale.server" (1, 9), export soulshale_server {
+    pub interface Server = "soulshale.server" (1, 10), export soulshale_server {
         /// Tick statistics and player counts.
         fn stats(plugin: PluginId) -> ServerStats [global];
         /// Replaces the server list's message of the day.
@@ -164,6 +186,10 @@ interface! {
         /// Since 1.9. In an exclusive global callback, saves all online players including
         /// statistics and advancements. Failure can mean a partial save.
         fn save_players_now(ctx: Ctx) [host];
+        /// Since 1.10. The figures of the last `ticks` ticks of the server's tick history (at
+        /// most 6000, the 5 minutes `tps` and `mspt` show) with the milliseconds per tick at
+        /// `percentile` (0 to 1). [`status::INVALID_ARGUMENT`] for a percentile outside 0 to 1.
+        fn tick_window(plugin: PluginId, ticks: u32, percentile: f64) -> TickWindowStats [global];
     }
 }
 

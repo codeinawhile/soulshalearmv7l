@@ -154,16 +154,17 @@ impl Server {
             new.fixed = spec.spawn;
         }
         if !background || !prep.has_work(&world) {
-            let prepared = prep.run(&mut world).map(|()| world);
+            let prepared = prep.run(&self.global, &mut world).map(|()| world);
             return self.finish_open(id, &key, lock, prepared);
         }
         world.set_off_tick(true);
         self.preparing.insert(key.clone(), id);
         let preparing = key.clone();
         let handle = self.handle();
+        let global = Arc::clone(&self.global);
         let spawned =
             soulshale_platform::thread::named(format!("Prepare world {name}")).spawn(move || {
-                let prepared = prep.run(&mut world).map(|()| {
+                let prepared = prep.run(&global, &mut world).map(|()| {
                     world.set_off_tick(false);
                     world
                 });
@@ -241,6 +242,7 @@ impl Server {
         prepared: Result<ServerWorld, StartError>,
     ) -> Result<WorldId, StartError> {
         self.preparing.remove(key);
+        self.global.world.dimensions.set_building_spawn(id, None);
         let world = match prepared {
             Ok(world) => world,
             Err(e) => {
@@ -276,7 +278,7 @@ impl Server {
     }
 
     /// Tells plugins that an extra world was loaded ([`soulshale_abi::events::event::WORLD_LOAD`]).
-    pub(crate) fn announce_world(&self, id: WorldId) {
+    pub(crate) fn announce_world(&mut self, id: WorldId) {
         let dims = &self.global.world.dimensions;
         let (Some(key), Some(name)) = (dims.name(id), dims.folder(id)) else {
             return;
@@ -286,7 +288,11 @@ impl Server {
             text: name.to_owned(),
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldLoad)
         };
-        crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        let global = Arc::clone(&self.global);
+        // Its callbacks reach the new world at once: this thread holds it while they run (H).
+        lent::LentWorlds::new(self).holding(id, &mut || {
+            crate::plugins::hooks_of_world(&global, id).event(&mut ev);
+        });
     }
 
     /// Builds the extra world `id` stored in `place` (chunks in the folder of the dimension
@@ -412,7 +418,17 @@ impl Server {
             generator,
             keep_without_generator: false,
         };
-        let mut world = self.factory.build(
+        // A plugin generator runs plugin code while the world is built (its `WorldInitEvent`):
+        // reads of the spawn get the level data's until the world is attached (finish_open).
+        let level_spawn = saved_spawn
+            .as_ref()
+            .map(soulshale_server_state::level::spawn_place);
+        let building = Some(level_spawn.unwrap_or_default());
+        self.global
+            .world
+            .dimensions
+            .set_building_spawn(id, building);
+        let world = self.factory.build(
             &self.global,
             &self.frame,
             &self.config,
@@ -421,9 +437,7 @@ impl Server {
             &build,
             players,
         )?;
-        world.level_mut().own_spawn = saved_spawn
-            .as_ref()
-            .map(soulshale_server_state::level::spawn_place);
+        world.level().own_spawn.set(level_spawn);
         // Commit the choice only after the generator loaded. A new world saves it with spawn.
         if store {
             let data = level_data
@@ -438,6 +452,7 @@ impl Server {
             spawn: saved_spawn.is_none().then(|| NewSpawn {
                 flat_height: world_gen.flat_spawn_height_of(key),
                 plugin_generator,
+                has_ceiling: crate::dimensions::facts_of(packs.as_deref(), kind).has_ceiling,
                 key: key.to_owned(),
                 level_data: level_data
                     .unwrap_or_else(|| soulshale_storage::level_dat::LevelData::new(&name)),

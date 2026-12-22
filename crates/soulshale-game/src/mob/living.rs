@@ -376,11 +376,15 @@ fn tick_air(t: &mut Tick<'_, '_>) {
 fn tick_stuck_arrows(t: &mut Tick<'_, '_>) {
     if !t.ents.kinds.stuck_arrows.is_empty() {
         let id = t.id;
-        let changed = t
-            .ents
-            .kinds_of_mut(id)
-            .and_then(|p| p.stuck_arrows.get_mut(&id))
-            .is_some_and(super::projectile::StuckArrows::tick);
+        let mut changed = false;
+        if let Some(new) = arrows(t.ents, id).and_then(super::projectile::StuckArrows::tick_arrows)
+        {
+            let old = arrows(t.ents, id).map_or(0, |a| a.count);
+            // `setArrowCount(arrowCount - 1)` with its event.
+            let new = crate::gameplay_actions::arrow_body_count_of(t.level, t.ents, id, old, new);
+            changed |= arrows(t.ents, id).is_some_and(|a| a.set_arrows(new));
+        }
+        changed |= arrows(t.ents, id).is_some_and(super::projectile::StuckArrows::tick_stingers);
         if t.ents
             .kinds_of(id)
             .and_then(|p| p.stuck_arrows.get(&id))
@@ -394,6 +398,15 @@ fn tick_stuck_arrows(t: &mut Tick<'_, '_>) {
             t.core_mut().mark_data_dirty();
         }
     }
+}
+
+/// The stuck arrows and stingers of the mob `id`.
+fn arrows(
+    ents: &mut crate::state::Entities,
+    id: EntityId,
+) -> Option<&mut super::projectile::StuckArrows> {
+    ents.kinds_of_mut(id)
+        .and_then(|p| p.stuck_arrows.get_mut(&id))
 }
 
 /// `LivingEntity.tickDeath`.

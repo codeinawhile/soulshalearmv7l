@@ -132,7 +132,7 @@ impl ChunkSystem {
             },
         );
         super::step::spawn_step(
-            &*self.slots.executor,
+            &self.slots,
             urgent,
             priority,
             Box::new(move || {

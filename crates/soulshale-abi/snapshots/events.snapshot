@@ -1,4 +1,4 @@
-abi 1.36
+abi 1.42
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -38,6 +38,9 @@ const event::PLAYER_PLUGIN_MESSAGE: u32 = 289
 const event::PLAYER_CUSTOM_CLICK: u32 = 290
 const event::PLAYER_ADVANCEMENT_CRITERION_REVOKE: u32 = 321
 const event::PLAYER_ADVANCEMENT_REVOKE: u32 = 322
+const event::PLAYER_TRACK_ENTITY: u32 = 323
+const event::PLAYER_UNTRACK_ENTITY: u32 = 324
+const event::BLOCK_COMMAND: u32 = 325
 const event::PLAYER_FOOD_LEVEL_CHANGE: u32 = 291
 const event::PLAYER_BUCKET: u32 = 292
 const event::PLAYER_LOCALE_CHANGE: u32 = 293
@@ -207,6 +210,7 @@ const event::ANVIL_DAMAGE: u32 = 1572
 const event::LECTERN_TAKE: u32 = 1573
 const event::LECTERN_INSERT: u32 = 1574
 const event::LECTERN_PAGE: u32 = 1575
+const event::TRADE_RESULT_UPDATE: u32 = 1576
 const event::CHUNK_LOAD: u32 = 1793
 const event::CHUNK_UNLOAD: u32 = 1794
 const event::WORLD_SAVE: u32 = 1795
@@ -262,6 +266,8 @@ const subscribe_flag::NESTED: u32 = 2
 const subscribe_flag::CONCURRENT: u32 = 4
 const subscribe_flag::BATCH: u32 = 8
 const subscribe_flag::BATCH_ONCE: u32 = 16
+const subscribe_flag::SOLE: u32 = 32
+const subscribe_flag::NOT_SOLE: u32 = 64
 const item_frame_action::PLACE: u32 = 0
 const item_frame_action::REMOVE: u32 = 1
 const item_frame_action::ROTATE: u32 = 2
@@ -289,6 +295,8 @@ const teleport_cause::CONSUMABLE: u32 = 4
 const teleport_cause::SPECTATE: u32 = 5
 const teleport_cause::END_GATEWAY: u32 = 6
 const teleport_cause::DISMOUNT: u32 = 7
+const teleport_cause::NETHER_PORTAL: u32 = 8
+const teleport_cause::END_PORTAL: u32 = 9
 const resource_pack_status::SUCCESSFULLY_LOADED: u32 = 0
 const resource_pack_status::DECLINED: u32 = 1
 const resource_pack_status::FAILED_DOWNLOAD: u32 = 2
@@ -465,6 +473,7 @@ const gameplay_action::SLIME_WANDER: u32 = 54
 const gameplay_action::SLIME_CHANGE_DIRECTION: u32 = 55
 const gameplay_action::PLAYER_NATURAL_SPAWN: u32 = 56
 const gameplay_action::ENTITY_INTERACT: u32 = 57
+const gameplay_action::ARROW_BODY_COUNT: u32 = 58
 const hanging_cause::DEFAULT: u32 = 0
 const hanging_cause::ENTITY: u32 = 1
 const hanging_cause::EXPLOSION: u32 = 2
@@ -855,6 +864,14 @@ struct PermissionsEvent size=56 align=8
   player: Uuid @16
   node: Str @32
   change: u32 @48
+struct TrackEntityEvent size=104 align=8
+  header: EventHeader @0
+  player: Uuid @16
+  entity: Uuid @32
+  kind: Key @48
+  removed: Bool @52
+  at: Location @56
+  network_id: i32 @96
 struct PickItemEvent size=96 align=8
   header: EventHeader @0
   world: WorldHandle @12
@@ -865,7 +882,7 @@ struct PickItemEvent size=96 align=8
   include_data: Bool @80
   target_slot: i32 @84
   source_slot: i32 @88
-struct EntityDamageEvent size=96 align=8
+struct EntityDamageEvent size=112 align=8
   header: EventHeader @0
   world: WorldHandle @12
   entity: Uuid @24
@@ -875,6 +892,11 @@ struct EntityDamageEvent size=96 align=8
   attacker: Uuid @56
   direct: Uuid @72
   protection: f32 @88
+  armor: f32 @92
+  toughness: f32 @96
+  resistance: i32 @100
+  absorption: f32 @104
+  helmet: Bool @108
 struct EntityDeathEvent size=64 align=8
   header: EventHeader @0
   world: WorldHandle @12
@@ -1645,11 +1667,13 @@ struct TimeSkipEvent size=40 align=8
   world: WorldHandle @12
   ticks: i64 @24
   reason: u32 @32
-struct PortalCreateEvent size=48 align=8
+struct PortalCreateEvent size=80 align=8
   header: EventHeader @0
   world: WorldHandle @12
   pos: BlockPos @20
   entity: Uuid @32
+  blocks: Items<BlockPos> @48
+  states: Items<BlockState> @64
 struct WorldLoadEvent size=64 align=8
   header: EventHeader @0
   world: WorldHandle @12
@@ -1778,6 +1802,12 @@ struct ServerCommandEvent size=56 align=8
   command: Str @16
   command_out: *constTextOut @32
   address: Str @40
+struct BlockCommandEvent size=96 align=8
+  header: EventHeader @0
+  command: Str @16
+  command_out: *constTextOut @32
+  location: Location @40
+  entity: Uuid @80
 struct UnknownCommandEvent size=72 align=8
   header: EventHeader @0
   player: Uuid @16
@@ -1833,7 +1863,7 @@ struct PluginStateEvent size=48 align=8
 struct ReloadEvent size=16 align=4
   header: EventHeader @0
   cause: u32 @12
-struct Events size=64 align=8
+struct Events size=72 align=8
   subscribe(plugin:PluginId,spec:In<SubscribeSpec>)->u64 [host] @8
   unsubscribe(plugin:PluginId,handler:u64) [host] @16
   kind_of(plugin:PluginId,name:Str)->u32 [host] @24
@@ -1841,3 +1871,4 @@ struct Events size=64 align=8
   fired_kinds(plugin:PluginId)->Each<u32> [host] @40
   take_stages(plugin:PluginId,ctx:Ctx)->Bool [host] @48
   fire_voice(plugin:PluginId,kind:u32,player:Uuid,whispering:Bool)->Bool [host] @56
+  set_armed(plugin:PluginId,handler:u64,armed:Bool) [host] @64

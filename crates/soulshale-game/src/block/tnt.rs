@@ -486,14 +486,13 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
         // Vanilla discards the TNT before `explode`; it leaves the store only afterwards so the
         // plugins' prime and explode events name it (an explosion never touches its source).
         explode(level, id, new_pos, data, fire);
-        level
-            .entities
-            .despawn_for(id, crate::gameplay_actions::remove_cause::EXPLODE);
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::EXPLODE);
     }
 }
 
 /// `Entity.updateFluidInteraction` of a primed TNT at its current place: in water its fall
-/// distance resets; the currents of water and lava push `velocity`.
+/// distance resets; the currents of water and lava push `velocity`. It never splashes:
+/// `PrimedTnt.tick` calls no `baseTick`, so its `firstTick` stays true.
 fn push_by_fluids(level: &mut Level, id: EntityId, velocity: Vec3) -> Vec3 {
     let Some(entity) = level.entities.store.get(id) else {
         return velocity;

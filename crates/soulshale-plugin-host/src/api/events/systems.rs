@@ -85,6 +85,8 @@ pub(crate) fn fire(
     match e.kind {
         s::PLAYER_ADVANCEMENT_CRITERION_REVOKE
         | s::PLAYER_ADVANCEMENT_REVOKE
+        | s::PLAYER_TRACK_ENTITY
+        | s::PLAYER_UNTRACK_ENTITY
         | s::ENTITY_PORTAL_ENTER
         | s::ENTITY_PORTAL_READY
         | s::ENTITY_PORTAL_EXIT => player_entity(e, kind, c, conv, h),
@@ -137,6 +139,22 @@ fn player_entity(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv
                     advancement: soulshale_abi::Str::new(e.key),
                     message: soulshale_abi::Str::new(""),
                     message_out: std::ptr::null()
+                }
+            );
+        }
+        s::PLAYER_TRACK_ENTITY | s::PLAYER_UNTRACK_ENTITY => {
+            let at = conv.location(e.from);
+            record!(
+                h,
+                c,
+                kind,
+                ev::TrackEntityEvent {
+                    player: u(e.entity),
+                    entity: u(e.other),
+                    kind: Conv::key(e.other_type),
+                    removed: flag(e.flags, 1),
+                    network_id: i32::try_from(e.value).unwrap_or(0),
+                    at
                 }
             );
         }

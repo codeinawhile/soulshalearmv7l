@@ -167,9 +167,11 @@ impl Chunks {
     /// seconds.
     pub fn prepare_generator(&self) {
         let generator = Arc::clone(&self.slots.generator);
-        self.slots
-            .executor
-            .spawn_awaited(0, Box::new(move || generator.prepare()));
+        let key = super::jobs_key(&self.slots);
+        self.slots.executor.spawn_awaited(
+            0,
+            Box::new(move || soulshale_handover::as_job(key, || generator.prepare())),
+        );
     }
 
     /// Runs `then` with the running save round's result, at once if none runs.
@@ -300,6 +302,7 @@ impl Chunks {
     pub(super) fn wait_until(&mut self, mut done: impl FnMut(&Self, &system::ChunkSystem) -> bool) {
         self.slots.executor.blocked(true);
         self.with_system(|system, world| {
+            let mut waiting = None;
             loop {
                 world.drain_done(system);
                 // Jobs kept back by a joint save point start once its records are taken.
@@ -312,6 +315,15 @@ impl Chunks {
                 if world.slots.executor.help() {
                     continue;
                 }
+                // An owner's wait: it declines the generators it waits for (H).
+                waiting
+                    .get_or_insert_with(|| {
+                        soulshale_handover::PollingWait::for_jobs(
+                            soulshale_handover::Wait::ChunkLoad,
+                            super::jobs_key(&world.slots),
+                        )
+                    })
+                    .serve();
                 match world
                     .done_rx
                     .get_mut()

@@ -75,6 +75,7 @@ fn hurt_world<'w>(ents: &'w Entities, level: Option<&'w Level>) -> HookWorld<'w>
         entities: Some(ents),
         player: None,
         attributes: None,
+        held: None,
     }
 }
 
@@ -231,6 +232,7 @@ fn collision(
         entities: Some(ents),
         player: None,
         attributes: None,
+        held: None,
     };
     events::vehicle_entity_collision(&*hooks, world, uuid, kind, other.uuid())
         .is_some_and(|flags| flags & suppressed == 0)

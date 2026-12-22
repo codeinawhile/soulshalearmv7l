@@ -490,7 +490,8 @@ pub fn changed_event(t: &mut Tick<'_, '_>) {
         return;
     };
     let (uuid, name) = (e.uuid(), e.kind().name());
-    crate::inventory_events::equipment_changed(hooks.as_ref(), uuid, name, &changes);
+    let world = crate::hooks::HookWorld::split(t.level, t.ents);
+    crate::inventory_events::equipment_changed(hooks.as_ref(), world, uuid, name, &changes);
 }
 
 /// `spawnAtLocation(stack, yOffset)`: an item entity at the mob with the default motion, the
@@ -635,9 +636,6 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         None => return,
     };
     if empty {
-        if let Some(brain) = t.mob().brain.as_deref_mut() {
-            brain.item_picked_up(item, pos);
-        }
         t.cx.discarded.push(item);
     } else if let Some(mut e) = t.ents.store.get_mut(item) {
         e.mark_data_dirty();

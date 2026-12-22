@@ -7,19 +7,30 @@ use soulshale_plugin_host::api::Subject;
 use soulshale_plugin_host::{PlayerWorlds, with_player_worlds};
 use std::sync::Arc;
 
-trait Slot {
+pub(in crate::server) trait Slot {
     fn world(&mut self) -> Option<&mut ServerWorld>;
+
+    /// Whether it has a world now.
+    fn has(&self) -> bool;
 }
 
 impl Slot for Option<ServerWorld> {
     fn world(&mut self) -> Option<&mut ServerWorld> {
         self.as_mut()
     }
+
+    fn has(&self) -> bool {
+        self.is_some()
+    }
 }
 
 impl Slot for Option<LentWorld> {
     fn world(&mut self) -> Option<&mut ServerWorld> {
         self.as_mut()?.world()
+    }
+
+    fn has(&self) -> bool {
+        self.as_ref().is_some_and(|lent| lent.world.is_some())
     }
 }
 
@@ -37,21 +48,37 @@ impl<S: Slot> PlayerWorlds for Others<'_, S> {
     ) {
         for slot in self.before.iter_mut().chain(&mut *self.after) {
             let Some(world) = slot.world() else { continue };
-            let matches = match *subject {
-                Subject::Entity(id) => world.entities().player_by_uuid(id.to_u128()).is_some(),
-                Subject::World(handle) => u32::from(world.id().0) == handle.index,
-                _ => false,
-            };
-            if matches {
+            let player = matches!(*subject, Subject::Entity(id)
+                if world.entities().player_by_uuid(id.to_u128()).is_some());
+            if player {
                 let hooks = crate::plugins::hooks_of_world(self.global, world.id());
                 visitor(&mut hooks.player_view(world.level_mut()));
                 return;
             }
+            // Any other subject of a world this thread has whole now (the world, its other
+            // entities, its blocks): the whole world answers, as a global callback's lent world
+            // does.
+            let frame = Arc::clone(world.frame());
+            let mut whole = crate::plugins::PluginWorld(world, &*frame);
+            if soulshale_plugin_host::api::Owned::owns(&whole, subject) {
+                visitor(&mut whole);
+                return;
+            }
+        }
+    }
+
+    fn has(&self, index: u32) -> bool {
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        match index.checked_sub(self.before.len() + 1) {
+            Some(after) => self.after.get(after).is_some_and(Slot::has),
+            None => self.before.get(index).is_some_and(Slot::has),
         }
     }
 }
 
-fn visit<S: Slot, R>(
+pub(in crate::server) fn visit<S: Slot, R>(
     slots: &mut [S],
     index: usize,
     global: &Global,

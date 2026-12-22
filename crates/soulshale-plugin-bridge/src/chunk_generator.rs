@@ -23,7 +23,7 @@ use soulshale_abi::{self as abi, ItemsMut};
 use soulshale_base::{BlockPos, ChunkPos};
 use soulshale_chunk::chunk::Chunk;
 use soulshale_chunk::slots::{
-    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
+    BuiltInChanges, CarverRule, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
     FeatureFactors, FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk,
     TerrainStep, TerrainSteps, WorldInfo,
 };
@@ -35,6 +35,7 @@ use soulshale_plugin_host::{
 };
 
 mod population;
+mod spare;
 
 use population::{
     TileChanges, append_entities, block_kind, block_pos, existing_tiles, population_block,
@@ -272,6 +273,7 @@ impl PluginGenerator {
                         min,
                         max,
                         axes: u8::try_from(density.axes()).unwrap_or(0b111),
+                        wraps: density.wraps(),
                         source: Arc::new(DensityFromPlugin(density)),
                     }
                 })
@@ -297,8 +299,30 @@ impl PluginGenerator {
                     }
                 })
                 .collect();
+            let carvers: Vec<CarverRule> = generator
+                .inner
+                .carver_rules()?
+                .into_iter()
+                .map(|(carver, scale, factor)| {
+                    match factor {
+                        Some(i) => log::info!(
+                            "{}: carvers {carver} start {scale}× per-chunk factor {i}",
+                            world.dimension
+                        ),
+                        None => {
+                            log::info!("{}: carvers {carver} start {scale}×", world.dimension);
+                        }
+                    }
+                    CarverRule {
+                        carver,
+                        scale,
+                        factor,
+                    }
+                })
+                .collect();
             let feature_factors = (generator.inner.has_feature_factors()
-                && features.iter().any(|rule| rule.factor.is_some()))
+                && (features.iter().any(|rule| rule.factor.is_some())
+                    || carvers.iter().any(|rule| rule.factor.is_some())))
             .then(|| {
                 Arc::new(FeatureFactorsFromPlugin(Arc::clone(&generator.inner)))
                     as Arc<dyn FeatureFactors>
@@ -307,6 +331,7 @@ impl PluginGenerator {
                 densities,
                 features,
                 feature_factors,
+                carvers,
             };
             generator.built_in = Some(built_in.create_with(world, &changes)?);
         }
@@ -381,8 +406,14 @@ impl PluginGenerator {
     }
 
     /// The plugin's terrain without built-in terrain parts: each of `steps` in order, on blocks
-    /// pre-filled with air; blocks, biomes and marks are written back.
-    fn terrain(&self, targets: &mut [ProtoChunk], steps: &[u32]) {
+    /// pre-filled with air; blocks, biomes and marks are written back. `structures` holds the
+    /// structure boxes of each target.
+    fn terrain(
+        &self,
+        targets: &mut [ProtoChunk],
+        steps: &[u32],
+        structures: &[Vec<abi::BlockBox>],
+    ) {
         let area = Area::new(0, &self.world);
         let air = u32::from(self.world.air);
         let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(targets.len());
@@ -396,7 +427,11 @@ impl PluginGenerator {
         let records: Vec<GenChunk> = targets
             .iter()
             .zip(blocks.iter_mut().zip(biomes.iter_mut()))
-            .map(|(t, (b, q))| area.record(t.pos, Some(b), q))
+            .zip(structures)
+            .map(|((t, (b, q)), boxes)| GenChunk {
+                structures: abi::Items::new(boxes),
+                ..area.record(t.pos, Some(b), q)
+            })
             .collect();
         let mut marks = Vec::new();
         for &step in steps {
@@ -424,14 +459,23 @@ impl PluginGenerator {
     }
 
     /// The plugin's parts `steps` of one chunk inside the built-in terrain step: its blocks are
-    /// copied out and the changed ones written back; biomes are read only.
-    fn terrain_hook(&self, chunk: &mut dyn TerrainChunk, steps: &[u32]) {
+    /// copied out and the changed ones written back; biomes are read only. `structures` holds
+    /// the chunk's structure boxes.
+    fn terrain_hook(
+        &self,
+        chunk: &mut dyn TerrainChunk,
+        steps: &[u32],
+        structures: &[abi::BlockBox],
+    ) {
         let area = Area::new(0, &self.world);
-        let mut blocks = vec![0; area.blocks_len()];
+        let mut blocks = spare::take(area.blocks_len());
         let mut biomes = vec![0; area.biomes_len()];
         chunk.read_blocks(&mut blocks);
         chunk.read_biomes(&mut biomes);
-        let records = [area.record(chunk.pos(), Some(&mut blocks), &mut biomes)];
+        let records = [GenChunk {
+            structures: abi::Items::new(structures),
+            ..area.record(chunk.pos(), Some(&mut blocks), &mut biomes)
+        }];
         let mut marks = Vec::new();
         for &step in steps {
             if !self.run(step, &records, &mut marks) {
@@ -439,6 +483,7 @@ impl PluginGenerator {
             }
         }
         chunk.write_blocks(&blocks);
+        spare::give([blocks]);
         for (_, pos) in marks {
             chunk.mark_post_processing(pos);
         }
@@ -478,17 +523,19 @@ impl PluginGenerator {
         let sizes = arrange_apart(targets, |t| t.pos);
         let structures: Vec<Vec<abi::BlockBox>> = targets
             .iter()
-            .map(|t| self.structure_boxes(t.pos, targets, neighbours))
+            .map(|t| self.structure_boxes(t.pos, 1, targets, neighbours))
             .collect();
         self.populate_groups(targets, &sizes, &structures, neighbours);
         targets.sort_by_key(|t| order.iter().position(|&p| p == t.pos));
     }
 
-    /// The boxes of the structure pieces that reach the populate area of `center`, when the
-    /// built-in features step places structures.
+    /// The boxes of the structure pieces that reach the chunks `radius` around `center` (the
+    /// populate area, or the chunk itself in the terrain steps), when the built-in features
+    /// step places structures.
     fn structure_boxes(
         &self,
         center: ChunkPos,
+        radius: u32,
         targets: &[ProtoChunk],
         neighbours: &Neighbours<'_>,
     ) -> Vec<abi::BlockBox> {
@@ -496,7 +543,7 @@ impl PluginGenerator {
         if feature_steps(self.built_in_steps()).is_some_and(|s| s.structures)
             && let Some(built_in) = &self.built_in
         {
-            built_in.structure_pieces(center, 1, targets, neighbours, &mut pieces);
+            built_in.structure_pieces(center, radius, targets, neighbours, &mut pieces);
         }
         let corner = |p: BlockPos| abi::BlockPos {
             x: p.x,
@@ -530,7 +577,7 @@ impl PluginGenerator {
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut existing = Vec::new();
             for (index, t) in (0_u32..).zip(group.iter()) {
-                let mut b = vec![air; area.blocks_len()];
+                let mut b = spare::take(area.blocks_len());
                 let mut q = vec![u32::from(self.world.default_biome); area.biomes_len()];
                 for (ox, oz, pos) in area.chunks(t.pos) {
                     let chunk = if pos == t.pos {
@@ -538,12 +585,14 @@ impl PluginGenerator {
                     } else {
                         neighbours.get(pos)
                     };
-                    if let Some(chunk) = chunk {
-                        area.read(&chunk.chunk, ox, oz, Some(&mut b), &mut q);
+                    // Missing chunks and sections read as air.
+                    let read = chunk.map_or(0, |chunk| {
                         if self.inner.reads_population_blocks() {
                             existing_tiles(chunk, index, &mut existing);
                         }
-                    }
+                        area.read(&chunk.chunk, ox, oz, Some(&mut b), &mut q)
+                    });
+                    area.fill_blocks(ox, oz, read, air, &mut b);
                 }
                 blocks.push(b);
                 biomes.push(q);
@@ -656,6 +705,7 @@ impl PluginGenerator {
                     chunk.post_processing.push(pos);
                 }
             }
+            spare::give(blocks);
         }
     }
 
@@ -667,9 +717,18 @@ impl PluginGenerator {
             .into_iter()
             .filter(|s| plugin_steps & s != 0)
             .collect();
+        // The structure boxes of each target, for the plugin's parts.
+        let structures: Vec<Vec<abi::BlockBox>> = if plugin.is_empty() {
+            Vec::new()
+        } else {
+            targets
+                .iter()
+                .map(|t| self.structure_boxes(t.pos, 0, targets, neighbours))
+                .collect()
+        };
         let Some(built_in) = self.built_in_for(TERRAIN_BUILT_IN) else {
             if !plugin.is_empty() {
-                self.terrain(targets, &plugin);
+                self.terrain(targets, &plugin, &structures);
             }
             return;
         };
@@ -691,10 +750,16 @@ impl PluginGenerator {
             after(TerrainStep::Surface),
             after(TerrainStep::Carvers),
         ];
+        let positions: Vec<ChunkPos> = targets.iter().map(|t| t.pos).collect();
         built_in.generate_terrain_steps(targets, neighbours, parts, &mut |part, chunk| {
             let ids = &parts_after[part as usize];
             if !ids.is_empty() {
-                self.terrain_hook(chunk, ids);
+                let boxes = positions
+                    .iter()
+                    .position(|&p| p == chunk.pos())
+                    .and_then(|i| structures.get(i))
+                    .map_or(&[][..], Vec::as_slice);
+                self.terrain_hook(chunk, ids, boxes);
             }
         });
     }
@@ -1033,7 +1098,8 @@ impl Area {
             .all(|(i, row)| visit(offset(i), row.map(u32::from)))
     }
 
-    /// Copies the chunk at offset `ox`, `oz` into the arrays.
+    /// Copies the chunk at offset `ox`, `oz` into the arrays; returns the number of sections
+    /// it has there.
     fn read(
         &self,
         chunk: &Chunk,
@@ -1041,7 +1107,7 @@ impl Area {
         oz: usize,
         blocks: Option<&mut [u32]>,
         biomes: &mut [u32],
-    ) {
+    ) -> usize {
         // While the chunk is generated its blocks are dense: the sections hold only the biomes.
         let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         if let Some(blocks) = blocks {
@@ -1066,6 +1132,37 @@ impl Area {
                 }
             }
         }
+        sections.len()
+    }
+
+    /// Fills the blocks of the chunk at offset `ox`, `oz` from section `from` up with `state`.
+    fn fill_blocks(&self, ox: usize, oz: usize, from: usize, state: u32, blocks: &mut [u32]) {
+        for s in from..self.height / 16 {
+            for row in 0..256 {
+                let start = self.block_index(ox, oz, s, 0, row >> 4, row & 15);
+                blocks[start..start + 16].fill(state);
+            }
+        }
+    }
+
+    /// Whether the blocks of section `s` of the chunk at offset `ox`, `oz` differ from the
+    /// chunk's (in valid entries).
+    fn section_differs(
+        &self,
+        chunk: &Chunk,
+        ox: usize,
+        oz: usize,
+        s: usize,
+        blocks: &[u32],
+    ) -> bool {
+        !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
+            let new = &blocks[start..start + 16];
+            new == row
+                || new
+                    .iter()
+                    .zip(row)
+                    .all(|(&state, old)| state == old || valid_state(state).is_none())
+        })
     }
 
     /// Whether the arrays differ from the chunk at offset `ox`, `oz` (in valid entries).
@@ -1080,14 +1177,7 @@ impl Area {
     ) -> bool {
         let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         for (s, section) in sections.iter().enumerate() {
-            if !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
-                let new = &blocks[start..start + 16];
-                new == row
-                    || new
-                        .iter()
-                        .zip(row)
-                        .all(|(&state, old)| state == old || valid_state(state).is_none())
-            }) {
+            if self.section_differs(chunk, ox, oz, s, blocks) {
                 return true;
             }
             for y in 0..4 {
@@ -1152,6 +1242,11 @@ impl Area {
                     .iter()
                     .all(|&state| state == skip)
             {
+                continue;
+            }
+            // A populate area changes few sections: comparing rows is much cheaper than
+            // writing each entry.
+            if skip.is_none() && !self.section_differs(chunk, ox, oz, s, blocks) {
                 continue;
             }
             any |= chunk.write_section_blocks(s, |entry| {

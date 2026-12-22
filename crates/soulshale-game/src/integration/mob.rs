@@ -12,8 +12,9 @@ use crate::rules::Difficulty;
 use crate::seeds::Seeds;
 use crate::spawn_data::{ExtraMob, SpawnReason, SpawnTable};
 use crate::state::callback::Tick;
-use crate::state::context::{Env, MobContext};
-use crate::state::damage::DamageSource;
+use crate::state::context::{EnchantWorld, Env, MobContext};
+use crate::state::damage::Attackers;
+use crate::state::damage::{DamageSource, DamageTypes};
 use crate::state::effect::cloud::CloudData;
 use crate::state::environment::Environment;
 use crate::state::experience_orb::ExperienceOrbData;
@@ -36,12 +37,25 @@ use soulshale_data::entity::EntityTypeId;
 use soulshale_data::fluid::FluidState;
 use soulshale_data::tags::BlockTag;
 use soulshale_gamedata::GameData;
+use soulshale_gamedata::enchant::EnchantContext;
+use soulshale_gamedata::predicate::EntityTags;
 use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_protocol::text::Component;
 use soulshale_world::entity::{Dimensions, EntityId, EntityRef, NetworkIds, Rotation};
 
 impl MobActions for Game {
+    #[inline(always)]
+    fn damage_context<'a>(
+        world: &'a EnchantWorld<'a>,
+        data: Option<&GameData>,
+        types: &'a DamageTypes,
+        tags: &'a dyn EntityTags,
+        victim: EntityId,
+        source: &DamageSource,
+    ) -> EnchantContext<'a> {
+        crate::mob::attack::damage_context(world, data, types, tags, victim, source)
+    }
     #[inline(always)]
     fn baby_start_age(kind: Kind) -> i32 {
         crate::mob::age_lock::baby_start_age(kind)
@@ -130,6 +144,10 @@ impl MobActions for Game {
     #[inline(always)]
     fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[u8]>> {
         crate::mob::entity_component(ents, id, cid)
+    }
+    #[inline(always)]
+    fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)> {
+        crate::mob::class_components(ents, id)
     }
     #[inline(always)]
     fn block_shape_changed(level: &mut Level, pos: BlockPos) {
@@ -294,6 +312,15 @@ impl MobCombat for Game {
     #[inline(always)]
     fn attacker_name(ents: &Entities, env: &Env<'_>, id: EntityId) -> Option<AttackerName> {
         crate::mob::combat::attacker_name(ents, env, id)
+    }
+    #[inline(always)]
+    fn attackers(
+        data: Option<&GameData>,
+        ents: &Entities,
+        target: EntityId,
+        source: &DamageSource,
+    ) -> Option<Box<Attackers>> {
+        crate::mob::attack::attackers(data, ents, target, source)
     }
     #[inline(always)]
     fn custom_named_item(stack: &ItemStack) -> Option<Component> {
@@ -583,6 +610,10 @@ impl MobNbt for Game {
 }
 
 impl MobProjectile for Game {
+    #[inline(always)]
+    fn update_special_fluids(t: &mut crate::state::context::SpecialTick<'_, '_>) {
+        crate::mob::boss::special::update_fluids(t);
+    }
     #[inline(always)]
     fn arrow_of(ammo: &ItemStack) -> (EntityTypeId, ItemStack) {
         crate::mob::projectile::arrow_of(ammo)

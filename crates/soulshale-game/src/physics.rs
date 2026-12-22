@@ -267,6 +267,9 @@ pub enum SnowCollision {
 /// `PowderSnowBlock.FALLING_COLLISION_SHAPE` top: `0.9F`.
 const SNOW_FALLING_TOP: f64 = 0.899_999_976_158_142_1;
 
+/// `PowderSnowBlock.FALLING_COLLISION_SHAPE`.
+const SNOW_FALLING_SHAPE: Shape = &[[0.0, 0.0, 0.0, 1.0, SNOW_FALLING_TOP, 1.0]];
+
 /// `getLiquidCollisionShape` of the mobs that stand on lava (`Strider`): the lower half of a
 /// lava source.
 const LAVA_STABLE_TOP: f64 = 0.5;
@@ -1092,14 +1095,21 @@ pub fn no_collision_in_context(
 }
 
 fn no_box_overlaps(aabb: &Aabb, scratch: &[Aabb]) -> bool {
-    // `block_boxes` keeps boxes that intersect; `noCollision` ignores touching faces.
+    // `BlockCollisions` tests a full block (`Shapes.block()`) with the exact `AABB.intersects`
+    // and any other shape with `joinIsNotEmpty`, which ignores less than its epsilon.
+    let full = |min: f64, max: f64| max - min == 1.0 && min.floor() == min;
     !scratch.iter().any(|b| {
-        b.max_x - EPSILON > aabb.min_x
+        let inside = b.max_x - EPSILON > aabb.min_x
             && b.min_x + EPSILON < aabb.max_x
             && b.max_y - EPSILON > aabb.min_y
             && b.min_y + EPSILON < aabb.max_y
             && b.max_z - EPSILON > aabb.min_z
-            && b.min_z + EPSILON < aabb.max_z
+            && b.min_z + EPSILON < aabb.max_z;
+        inside
+            || (b.intersects(aabb)
+                && full(b.min_x, b.max_x)
+                && full(b.min_y, b.max_y)
+                && full(b.min_z, b.max_z))
     })
 }
 
@@ -1190,7 +1200,31 @@ pub fn clip(blocks: &dyn Blocks, from: Vec3, to: Vec3) -> Option<(BlockPos, Vec3
 /// `LivingEntity.hasLineOfSight`): collision shapes from its `EntityCollisionContext`, so the
 /// bottom plate of an unstable scaffolding stops it ([`context_shape`]).
 pub fn clip_as(blocks: &dyn Blocks, from: Vec3, to: Vec3, bottom: f64) -> Option<(BlockPos, Vec3)> {
-    clip_with(blocks, from, to, Fluids::None, Shapes::Entity(bottom))
+    clip_with(
+        blocks,
+        from,
+        to,
+        Fluids::None,
+        Shapes::Entity(bottom, false),
+    )
+}
+
+/// [`clip_as`] for a projectile at `from` (`getHitResultOnMoveVector`, the clip context holds
+/// the projectile): with `falling` (`fallDistance > 2.5`) powder snow stops it at the top of
+/// its falling shape (`PowderSnowBlock.getCollisionShape`).
+pub fn clip_projectile(
+    blocks: &dyn Blocks,
+    from: Vec3,
+    to: Vec3,
+    falling: bool,
+) -> Option<(BlockPos, Vec3)> {
+    clip_with(
+        blocks,
+        from,
+        to,
+        Fluids::None,
+        Shapes::Entity(from.y, falling),
+    )
 }
 
 /// `Level.clip` with `ClipContext.Block.VISUAL` and `Fluid.NONE`: glass, iron bars, powder
@@ -1238,8 +1272,9 @@ pub fn clip_outline_fluids(blocks: &dyn Blocks, from: Vec3, to: Vec3) -> Option<
 #[derive(Clone, Copy, PartialEq)]
 enum Shapes {
     Collider,
-    /// The collision shapes for an entity with its feet at this height.
-    Entity(f64),
+    /// The collision shapes for an entity with its feet at this height, falling fast enough
+    /// for powder snow to hold it.
+    Entity(f64, bool),
     Visual,
     Outline,
     /// A full block for `#fall_damage_resetting`, else nothing.
@@ -1284,7 +1319,10 @@ fn clip_with(
                 state.collision_shape(),
                 collision_offset(state, pos.x, pos.z),
             ),
-            Shapes::Entity(bottom) => (
+            Shapes::Entity(_, true) if state.block() == ids::POWDER_SNOW => {
+                (SNOW_FALLING_SHAPE, (0.0, 0.0))
+            }
+            Shapes::Entity(bottom, _) => (
                 context_shape(state, f64::from(pos.y), Some(bottom)),
                 collision_offset(state, pos.x, pos.z),
             ),
@@ -1387,6 +1425,12 @@ pub fn is_water(state: BlockState) -> bool {
     static ID: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     let f = state.fluid_state();
     !f.is_empty() && f.info().fluid == *ID.get_or_init(|| fluid_id(names::fluid::WATER))
+}
+
+/// Whether a block holds a water source (`isSourceOfType(FluidTags.WATER)`).
+#[inline]
+pub fn is_water_source(state: BlockState) -> bool {
+    state.fluid_state().info().source && is_water(state)
 }
 
 /// Whether a block holds lava (`FluidTags.LAVA`).

@@ -18,6 +18,7 @@ mod piston;
 mod play;
 mod predict;
 mod scoreboard;
+mod skins;
 mod trade;
 mod utility;
 mod vehicle;
@@ -49,8 +50,6 @@ mod connect;
 mod inbound;
 mod java;
 
-/// Java skins loaded at the same time.
-pub(crate) const SKIN_FETCHES: usize = 4;
 /// Eye height of a standing player; Bedrock positions players at their eyes.
 const EYE: f64 = 1.62;
 /// Bytes queued for a client before its login is done (the server sends only a few small
@@ -72,12 +71,7 @@ pub(crate) struct Shared {
     pub status: Arc<Status>,
     pub guid: i64,
     pub entity_types: FxHashSet<String>,
-    /// Java skins by texture URL.
-    pub java_skins: Mutex<FxHashMap<String, crate::skin::JavaSkin>>,
-    /// Java skin loads running at the same time ([`SKIN_FETCHES`]).
-    pub skin_fetches: tokio::sync::Semaphore,
-    /// Java skin loads waiting or running.
-    pub skin_queue: std::sync::atomic::AtomicUsize,
+    pub java_skins: Arc<crate::skin_cache::SkinCache>,
     pub forms: Arc<crate::forms::FormRegistry>,
     /// The server tags of the last session that set them (shared while equal).
     pub tags: Mutex<std::sync::Weak<crate::items::Tags>>,
@@ -96,8 +90,8 @@ pub(crate) struct Shared {
 pub(crate) enum Event {
     /// A form to show (id, JSON).
     Form(u32, String),
-    /// A loaded Java skin of a listed player.
-    Skin(u128, Arc<Skin>),
+    /// A Java skin the session waits for (`None`: it cannot be loaded).
+    Skin(crate::skin::Texture, Option<Arc<Skin>>),
 }
 
 impl std::fmt::Debug for Shared {
@@ -160,8 +154,8 @@ struct Entity {
     baby: bool,
     /// A saddle in the `saddle` equipment slot.
     saddled: bool,
-    /// Sheep wool (colour and the sheared bit).
-    wool: u8,
+    /// What the look of a mob comes from.
+    look: crate::looks::JavaData,
     /// Rides another entity.
     riding: bool,
     /// A tamed mount whose inventory was opened, and whether it carries a chest.
@@ -182,6 +176,21 @@ struct Entity {
     using: u8,
     /// The `max_health` attribute of a mount (its health bar while ridden).
     max_health: f32,
+    /// `TamableAnimal` flags, owner and collar colour of a wolf, cat or parrot.
+    tame: u8,
+    owner: Option<u128>,
+    collar: Option<u8>,
+    /// Object data of the Java spawn packet (the owner of a fishing bobber).
+    data: i32,
+    /// The entity a fishing bobber hooked, id + 1 (0: none).
+    hooked: i32,
+    /// `FLAGS_TWO` bits an entity event set for a while.
+    event_flags: i64,
+    /// What the entity properties of a mob come from, and the values the client has.
+    mob_data: crate::properties::JavaData,
+    properties: crate::properties::Values,
+    /// The gesture of an entity event that is an entity property shows.
+    gesture: bool,
 }
 
 /// The player's world on the Java side, after the Java `login`.
@@ -212,9 +221,15 @@ struct World {
     entities: FxHashMap<i32, Entity>,
     names: FxHashMap<u128, String>,
     listed: FxHashSet<u128>,
+    /// The Java skins of listed players, NPCs and mannequins (loaded or loading).
+    skins: FxHashMap<u128, crate::skin::Texture>,
     batch_ack_due: bool,
     sneaking: bool,
+    /// The client sprints (its last start or stop).
     sprinting: bool,
+    /// The server ended the sprint (a sprint hit): one that goes on starts again with the next
+    /// input, as the Java client does with the key held.
+    sprint_stopped: bool,
     flying: bool,
     abilities: u8,
     walk_speed: f32,
@@ -258,8 +273,17 @@ struct World {
     /// Java `reduced_debug_info` (no coordinates) and no death screen (`doImmediateRespawn`).
     reduced_debug: bool,
     immediate_respawn: bool,
+    rain_level: f32,
+    thunder_level: f32,
     /// The charge of a mount jump.
     ride_jump: vehicle::RideJump,
+}
+
+impl World {
+    /// `Level.isThundering`.
+    fn thunders(&self) -> bool {
+        self.rain_level * self.thunder_level > 0.9
+    }
 }
 
 /// The layout of a Java dimension (`dim_type`: its dimension type name).
@@ -275,9 +299,6 @@ fn layout_for(dimension: &str, dim_type: &str) -> Layout {
 fn rid(java: i32) -> u64 {
     u64::from(u32::from_ne_bytes(java.to_ne_bytes())).saturating_add(1)
 }
-
-/// Most block states kept for block entity updates.
-const RECENT_BLOCKS: usize = 256;
 
 fn uid(java: i32) -> i64 {
     i64::try_from(rid(java)).unwrap_or(i64::MAX)
@@ -390,8 +411,6 @@ pub(crate) struct Session {
     recipes: crate::recipes::Recipes,
     scoreboard: scoreboard::Scoreboard,
     teams: scoreboard::Teams,
-    /// Recent Java states of blocks whose block actor needs their block entity's NBT.
-    recent_blocks: FxHashMap<[i32; 3], u32>,
     /// The sign side the server let the client edit.
     editing_sign: Option<([i32; 3], bool)>,
     /// The Java dialog shown as a form.
@@ -418,6 +437,20 @@ pub(crate) struct Session {
     /// The client swung its arm (`animate` or a missed swing) since the last tick.
     swing_pending: bool,
     combat: combat::Combat,
+    /// When the flags entity events set change next: the Java entity and its new flags.
+    event_flags: Vec<(Instant, i32, i64)>,
+    /// A mob whose `add_entity` waits for the entity data that follows it, and whether a tick
+    /// went by.
+    spawning: Option<(
+        Box<soulshale_protocol::packets::play::clientbound::AddEntity>,
+        bool,
+    )>,
+    /// When the gesture of an entity ends.
+    gestures: Vec<(Instant, i32)>,
+    /// The burning fuses of sulfur cubes.
+    fuses: Vec<play::fuse::Fuse>,
+    /// Dancing parrots and their jukeboxes.
+    dancers: Vec<(i32, [i32; 3])>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
     /// swing is no punch (the Java server swings for those itself).
     interacted: bool,
@@ -479,6 +512,7 @@ impl Session {
             c.max_packets_per_batch,
         );
         let chunk_radius = i32::from(c.max_view_distance);
+        let attack_indicator = c.attack_indicator;
         let plain = Arc::clone(&shared.plain);
         let (events_tx, events_rx) = mpsc::channel(64);
         let dump = c
@@ -525,7 +559,6 @@ impl Session {
             recipes: crate::recipes::Recipes::default(),
             scoreboard: scoreboard::Scoreboard::default(),
             teams: scoreboard::Teams::default(),
-            recent_blocks: FxHashMap::default(),
             editing_sign: None,
             dialog: None,
             dialogs: Vec::new(),
@@ -540,7 +573,12 @@ impl Session {
             probes: Vec::new(),
             taking_book: false,
             swing_pending: false,
-            combat: combat::Combat::default(),
+            combat: combat::Combat::new(attack_indicator),
+            event_flags: Vec::new(),
+            spawning: None,
+            gestures: Vec::new(),
+            fuses: Vec::new(),
+            dancers: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
@@ -765,6 +803,11 @@ impl Session {
         }
         self.resync_inventory(now);
         self.flush_book(now);
+        self.expire_event_flags(now);
+        self.expire_spawn();
+        self.expire_gestures(now);
+        self.tick_fuses(now);
+        self.expire_dances();
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;
@@ -819,12 +862,6 @@ impl Session {
             &bp::update_block(pos, u32::from(e & !crate::data::WATERLOGGED), 0),
         );
         self.send(id::UPDATE_BLOCK, &bp::update_block(pos, water, 1));
-        if crate::blockentity::needs_nbt(java_state) {
-            if self.recent_blocks.len() >= RECENT_BLOCKS {
-                self.recent_blocks.clear();
-            }
-            self.recent_blocks.insert(pos, java_state);
-        }
         if self.piston_animating(pos) {
             return;
         }
@@ -889,6 +926,7 @@ impl Session {
                 .filter(|&u| u != self.uuid)
                 .collect();
             w.listed.retain(|&u| u == self.uuid);
+            w.skins.retain(|&u, _| u == self.uuid);
             w.names.clear();
             self.send(id::PLAYER_LIST, &bp::player_list_remove(&listed));
             self.reset_world(layout, l.spawn.game_mode, true);
@@ -912,9 +950,11 @@ impl Session {
             entities: FxHashMap::default(),
             names: FxHashMap::default(),
             listed: FxHashSet::default(),
+            skins: FxHashMap::default(),
             batch_ack_due: false,
             sneaking: false,
             sprinting: false,
+            sprint_stopped: false,
             flying: false,
             abilities: 0,
             walk_speed: 0.1,
@@ -943,6 +983,8 @@ impl Session {
             max_health: 20.0,
             reduced_debug: l.reduced_debug_info,
             immediate_respawn: !l.show_death_screen,
+            rain_level: 0.0,
+            thunder_level: 0.0,
             ride_jump: vehicle::RideJump::default(),
         });
     }
@@ -1034,10 +1076,12 @@ impl Session {
             self.version,
         );
         let runtime = rid(w.entity_id);
-        let own = uid(w.entity_id);
         self.send(id::JIGSAW_STRUCTURE_DATA, &bp::jigsaw_structure_data());
         self.send(id::VOXEL_SHAPES, &bp::voxel_shapes());
         self.send(id::START_GAME, &body);
+        for definition in crate::properties::sync_packets(self.version) {
+            self.send(id::SYNC_ACTOR_PROPERTY, &definition);
+        }
         self.send(id::ITEM_REGISTRY, self.version.palette.item_registry);
         self.send(id::BIOME_DEFINITION_LIST, crate::data::BIOME_DEFINITIONS);
         self.send(
@@ -1054,17 +1098,8 @@ impl Session {
         self.send(id::CHUNK_RADIUS_UPDATED, &bp::chunk_radius_updated(radius));
         self.send_abilities();
         self.publish_chunks();
-        // The player's own entry, so its skin shows in third person and the player list.
         let skin = Arc::clone(&self.skin);
-        let entry = bp::ListEntry {
-            uuid: self.uuid,
-            entity_id: own,
-            name: &self.name,
-            xuid: &self.xuid,
-            skin: &skin,
-        };
-        let body = bp::player_list_add(&[entry], self.version);
-        self.send(id::PLAYER_LIST, &body);
+        self.list_own(&skin);
         if let Some(w) = &mut self.world {
             w.listed.insert(self.uuid);
         }
@@ -1180,60 +1215,6 @@ impl Session {
             }
             Err(e) => log::debug!("Cannot translate chunk {x} {z} for {}: {e}", self.name),
         }
-    }
-
-    fn player_info(&mut self, u: &pcb::PlayerInfoUpdate) {
-        use pcb::info_action::ADD_PLAYER;
-        if u.actions & ADD_PLAYER == 0 {
-            return;
-        }
-        let skins = self
-            .shared
-            .skins
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default();
-        let mut owned: Vec<(u128, String, Arc<Skin>)> = Vec::new();
-        for e in &u.entries {
-            let Some(profile) = &e.profile else {
-                continue;
-            };
-            let uuid = e.id.0;
-            if let Some(w) = &mut self.world {
-                w.names.insert(uuid, profile.name.clone());
-                if uuid == self.uuid || !w.listed.insert(uuid) {
-                    continue;
-                }
-            }
-            let skin = skins
-                .get(&uuid)
-                .cloned()
-                .unwrap_or_else(|| Arc::clone(&self.shared.plain));
-            owned.push((uuid, profile.name.clone(), skin));
-        }
-        if owned.is_empty() {
-            return;
-        }
-        for e in &u.entries {
-            if let Some(profile) = &e.profile
-                && !skins.contains_key(&e.id.0)
-                && e.id.0 != self.uuid
-            {
-                self.fetch_java_skin(e.id.0, &profile.properties);
-            }
-        }
-        let entries: Vec<bp::ListEntry<'_>> = owned
-            .iter()
-            .map(|(uuid, name, skin)| bp::ListEntry {
-                uuid: *uuid,
-                entity_id: 0,
-                name,
-                xuid: "",
-                skin,
-            })
-            .collect();
-        let body = bp::player_list_add(&entries, self.version);
-        self.send(id::PLAYER_LIST, &body);
     }
 
     fn move_entity(

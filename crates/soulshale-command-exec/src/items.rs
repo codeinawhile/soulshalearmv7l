@@ -88,8 +88,8 @@ pub fn on_player(
     target: &Target,
     f: impl FnOnce(&mut Level, EntityId) + Send + 'static,
 ) -> bool {
-    if let Some((level, id)) = env.target_level(target) {
-        f(level, id);
+    if let Some((mut level, id)) = env.target_level(target) {
+        f(&mut level, id);
         return true;
     }
     let uuid = target.uuid;

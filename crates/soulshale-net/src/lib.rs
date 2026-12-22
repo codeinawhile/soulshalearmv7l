@@ -16,6 +16,7 @@ mod conn;
 mod connections;
 mod ending;
 pub mod handover;
+pub mod http;
 mod limits;
 mod outbound;
 mod oversized;
@@ -23,6 +24,7 @@ mod player;
 pub mod profiles;
 pub mod query;
 pub mod rcon;
+mod resource_packs;
 mod sent_log;
 pub mod services;
 mod status;
@@ -40,8 +42,8 @@ pub use auth::{
     off_io, properties_json, server_hash,
 };
 pub use config::{
-    HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo, StatusAnswer,
-    StatusHook, StatusRequest,
+    HttpHandoff, HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo,
+    StatusAnswer, StatusHook, StatusRequest,
 };
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;
@@ -52,6 +54,7 @@ pub use limits::{
 };
 pub use outbound::{Outbound, TickGate};
 pub use player::{ClientDetails, Injector, Joined, Latency, LoginCheck};
+pub use resource_packs::{CLIENT_VERSION_CHANNEL, FILE as RESOURCE_PACKS_FILE, ResourcePacks};
 pub use soulshale_protocol::{Inbound, SharedPacket};
 pub use status::{StatusCache, StatusInfo};
 
@@ -864,20 +867,26 @@ fn start(
     guard: ConnectionGuard,
     tunnel: u32,
 ) {
-    let Some(http) = shared.config.http.clone() else {
+    // Read once: a connection keeps what it started with while handlers come and go.
+    let plugins = shared
+        .config
+        .http_plugins
+        .as_ref()
+        .filter(|p| p.wanted())
+        .cloned();
+    if shared.config.http.is_none() && plugins.is_none() {
         let (read, out) = open_tcp(shared, socket, addr, guard.slot());
         let conn = conn::Conn::tcp(Arc::clone(shared), addr, read, out, guard);
         conn.details.set_tunnel(tunnel);
         tokio::spawn(conn.run());
         return;
-    };
+    }
     let shared = Arc::clone(shared);
     tokio::spawn(async move {
         if starts_with_http(&socket, shared.config.status_timeout).await {
-            // Over the HTTP listener's own limits; the Java slot is free again.
-            drop(guard);
-            if let Ok(socket) = socket.into_std() {
-                let _ = http.try_send((socket, addr));
+            match plugins {
+                Some(plugins) => http::serve(shared, socket, addr, guard, plugins).await,
+                None => http::decline(&shared, socket, addr, Vec::new(), guard),
             }
             return;
         }
@@ -888,7 +897,7 @@ fn start(
     });
 }
 
-/// Whether a connection starts with `GET ` or `POST`, without reading it. No Minecraft
+/// Whether a connection starts with `GET `, `HEAD` or `POST`, without reading it. No Minecraft
 /// connection does: its second byte would be packet id 0x45 or 0x4f of the handshake (0x00) or
 /// of the legacy ping (0xfe). A client that sends nothing in time is left to the Minecraft
 /// timeouts.
@@ -900,8 +909,8 @@ async fn starts_with_http(
         let mut head = [0u8; 2];
         loop {
             match socket.peek(&mut head).await {
-                Ok(n) if n >= 2 => return matches!(&head, b"GE" | b"PO"),
-                Ok(1) if matches!(head[0], b'G' | b'P') => {
+                Ok(n) if n >= 2 => return matches!(&head, b"GE" | b"HE" | b"PO"),
+                Ok(1) if matches!(head[0], b'G' | b'H' | b'P') => {
                     // The second byte is still on its way.
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
@@ -957,8 +966,9 @@ mod tests {
     /// What a client sends first, and whether the game port hands it to [`NetConfig::http`].
     #[tokio::test]
     async fn http_is_told_apart_from_minecraft() {
-        let cases: [(&[u8], bool); 5] = [
+        let cases: [(&[u8], bool); 6] = [
             (b"GET /v1/join HTTP/1.1\r\n", true),
+            (b"HEAD /pack.zip HTTP/1.1\r\n", true),
             (b"POST /v1/join/1 HTTP/1.1\r\n", true),
             // A handshake of length 71 ('G') and the legacy ping.
             (&[0x47, 0x00, 0xff, 0x05], false),

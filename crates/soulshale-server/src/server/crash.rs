@@ -18,6 +18,10 @@ use crate::world::WorldId;
 /// How long the watchdog waits for the emergency save before it ends the process.
 pub(crate) const EMERGENCY_SAVE_TIME: Duration = Duration::from_secs(10);
 
+/// How long of [`EMERGENCY_SAVE_TIME`] the emergency save waits for the worlds: the rest is
+/// for the server's own data (`level.dat`, the journal), which it saves after them.
+const EMERGENCY_WORLDS_TIME: Duration = Duration::from_secs(7);
+
 thread_local! {
     /// The message and backtrace of the last panic on this thread, for its crash report.
     static LAST_PANIC: RefCell<Option<(String, Backtrace)>> = const { RefCell::new(None) };
@@ -115,13 +119,13 @@ pub(super) fn emergency_save(
     frame: Arc<crate::frame::Frame>,
 ) -> Box<dyn FnOnce(&str) + Send> {
     Box::new(move |details| {
+        let deadline = soulshale_platform::time::now() + EMERGENCY_WORLDS_TIME;
         write_report(
             frame.operator.dir(),
             &global.edge.version,
             "Watching Server",
             details,
         );
-        let deadline = soulshale_platform::time::now() + EMERGENCY_SAVE_TIME;
         let skip_chunks = !global.world.level.auto_save.load(Ordering::Relaxed);
         let (done, saved) = mpsc::channel::<WorldId>();
         let mut pending = Vec::new();

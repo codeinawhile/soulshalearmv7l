@@ -344,8 +344,9 @@ impl Viewers for PluginWorld<'_> {
 }
 
 impl Viewers for LevelView<'_> {
-    fn viewers_of(&self, _entity: u128) -> Result<Vec<u128>> {
-        Err(Error::unsupported())
+    fn viewers_of(&self, entity: u128) -> Result<Vec<u128>> {
+        let entities = ReadWorld::entities(self).map_err(err)?;
+        entity_props::tracked_by(entities, entity).map_err(err)
     }
 }
 
@@ -691,60 +692,6 @@ fn with_rotation(mut nbt: Compound, yaw: f32, pitch: f32) -> Result<Compound> {
     Ok(nbt)
 }
 
-fn clear_field(w: &mut PluginWorld<'_>, entity: Uuid, p: u32, value: &Value) -> Result<()> {
-    use soulshale_game::mob::MemoryType;
-    use soulshale_item::effect::potion::PotionContents;
-    let ents = w.0.entities_mut();
-    let id = player_props::any_entity(ents, entity.to_u128()).map_err(err)?;
-    if p == prop::FORGET_MEMORY {
-        if value.tag != value_tag::KEY {
-            return Err(Error::invalid("expected a memory key"));
-        }
-        let name = keys::require(value.key)?;
-        let name = name.strip_prefix("minecraft:").unwrap_or(name);
-        let memory = MemoryType::ALL
-            .into_iter()
-            .find(|m| m.name() == name && m.serializable())
-            .ok_or_else(|| Error::invalid("unknown serialized memory"))?;
-        let brain = ents
-            .mob_mut(id)
-            .and_then(|m| m.brain.as_deref_mut())
-            .filter(|b| b.is_registered(memory))
-            .ok_or_else(|| Error::invalid("memory is not registered"))?;
-        brain.erase(memory);
-        return Ok(());
-    }
-    if value.tag != value_tag::BOOL || value.i != 1 {
-        return Err(Error::invalid("expected true to clear a potion field"));
-    }
-    let clear = |contents: &mut PotionContents| {
-        if p == prop::CLEAR_BASE_POTION {
-            contents.potion.take().is_some()
-        } else {
-            contents.custom_color.take().is_some()
-        }
-    };
-    let changed = if let Some(cloud) = ents.cloud_mut(id) {
-        clear(&mut cloud.contents)
-    } else if let Some(arrow) = ents.arrow_mut(id) {
-        let mut contents = PotionContents::of_stack(&arrow.item);
-        if !clear(&mut contents) {
-            return Ok(());
-        }
-        arrow.item.set_component(
-            soulshale_protocol::components::ids::POTION_CONTENTS,
-            contents.encode(),
-        );
-        true
-    } else {
-        return Err(Error::invalid("expected a cloud or arrow"));
-    };
-    if changed && let Some(mut entity) = ents.store.get_mut(id) {
-        entity.mark_data_dirty();
-    }
-    Ok(())
-}
-
 fn spawn_data(spec: &SpawnSpec) -> Result<(&'static str, [f64; 3], Compound)> {
     if (spec.size as usize) < size_of::<SpawnSpec>() {
         return Err(Error::invalid("the spawn spec is too small"));
@@ -792,8 +739,36 @@ fn checked_velocity(velocity: Vec3) -> Result<[f64; 3]> {
     Ok(v)
 }
 
+/// The packet's relative bits of `teleport_with`'s `flags`, and whether a rider stays on its
+/// vehicle.
+fn teleport_bits(flags: u32) -> Result<(i32, bool)> {
+    use soulshale_abi::entities::teleport_flag::VEHICLE;
+    Ok((teleport_relatives(flags & !VEHICLE)?, flags & VEHICLE != 0))
+}
+
+/// The packet's relative bits of a teleport's `flags`, whose values they are.
+pub fn teleport_relatives(flags: u32) -> Result<i32> {
+    use soulshale_abi::entities::teleport_flag as f;
+    const ALL: u32 = f::POSITION_X
+        | f::POSITION_Y
+        | f::POSITION_Z
+        | f::VELOCITY_X
+        | f::VELOCITY_Y
+        | f::VELOCITY_Z
+        | f::VELOCITY_ROTATION;
+    i32::try_from(flags)
+        .ok()
+        .filter(|_| flags & !ALL == 0)
+        .ok_or_else(|| Error::invalid("unknown teleport flags"))
+}
+
 impl EntitiesWrite for PluginWorld<'_> {
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
+        self.teleport_with(entity, to, 0)
+    }
+
+    fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
+        let bits = teleport_bits(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
             return Err(Error::invalid("the location is out of range"));
@@ -804,7 +779,7 @@ impl EntitiesWrite for PluginWorld<'_> {
             yaw: to.yaw,
             pitch: to.pitch,
         };
-        entity_ops::teleport(self, entity.to_u128(), to).map_err(err)
+        entity_ops::teleport(self, entity.to_u128(), to, bits).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
@@ -843,35 +818,19 @@ impl EntitiesWrite for PluginWorld<'_> {
     }
 
     fn remove(&mut self, entity: Uuid) -> Result<()> {
-        entity_ops::remove_entity(self.0.entities_mut(), entity.to_u128()).map_err(err)
+        entity_props::remove(self, entity.to_u128()).map_err(err)
     }
 
     fn set(&mut self, entity: Uuid, p: u32, value: &Value) -> Result<()> {
-        if matches!(
-            p,
-            prop::CLEAR_POTION_COLOR | prop::CLEAR_BASE_POTION | prop::FORGET_MEMORY
-        ) {
-            return clear_field(self, entity, p, value);
-        }
-        if let Some(r) = entity_objects::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
+        if let Some(r) =
+            super::stored_writes::set(self.0.entities_mut(), entity.to_u128(), p, value)
+        {
+            return r;
         }
         if let Some(r) = super::entity_gaps::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
-        if let Some(r) = super::body_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
-        if let Some(r) = super::combat_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
         if let Some(r) = super::mob_state_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
-        if let Some(r) = super::mob_more_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
-        if let Some(r) = super::object_state_props::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
         // Paper's setLastDamage keeps any value, Infinity and NaN included.
@@ -1067,11 +1026,12 @@ fn modifier_change(
 
 impl EntitiesWrite for LevelView<'_> {
     fn remove(&mut self, entity: Uuid) -> Result<()> {
+        let level = self.world.level;
         let entities = self
             .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
-        entity_ops::remove_entity(entities, entity.to_u128()).map_err(err)
+        entity_ops::remove_in_event(entities, level, entity.to_u128()).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
@@ -1208,6 +1168,20 @@ impl EntitiesWrite for LevelView<'_> {
         if self.lent_play(uuid).is_none() {
             let entities = self.event_entities()?;
             let id = player_props::any_entity(entities, uuid).map_err(err)?;
+            // The players are out of the level while one of them acts, and what needs the whole
+            // world (a player's view distance, a piglin's dance) is not lent: such writes wait
+            // for the world's next apply point.
+            if entities.player_row(id).is_some() && entities.player(id).is_none() {
+                return Err(Error::wrong_owner());
+            }
+            // What only the entity store holds is written as outside events (`setMemory(..., null)`
+            // of a mob a player clicks).
+            if let Some(r) = super::stored_writes::set(entities, uuid, p, value) {
+                return r;
+            }
+            if super::stored_writes::needs_world(p) {
+                return Err(Error::wrong_owner());
+            }
             let value = number(value)?;
             if entities.player(id).is_some() {
                 // A player that is not acting (its quit event): what its own data holds is set
@@ -1223,6 +1197,11 @@ impl EntitiesWrite for LevelView<'_> {
             let on = matches!(p, prop::NO_AI | prop::SILENT | prop::PERSISTENT)
                 && player_props::whole(value, 0..=1).map_err(err)? == 1;
             return entity_props::set_live_mob(entities, id, p, value, on).map_err(err);
+        }
+        // The acting player's own numbers apply at once; the rest of its data is out of reach
+        // while its packets are handled and waits for the world's next apply point.
+        if !player_props::survival_key(p) {
+            return Err(Error::wrong_owner());
         }
         let play = self.acting_player(uuid)?;
         let survival = play
@@ -1255,6 +1234,11 @@ impl EntitiesWrite for LevelView<'_> {
     }
 
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
+        self.teleport_with(entity, to, 0)
+    }
+
+    fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
+        let (relatives, keep_vehicle) = teleport_bits(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos)
             || !to.yaw.is_finite()
@@ -1281,9 +1265,15 @@ impl EntitiesWrite for LevelView<'_> {
                 soulshale_base::Vec3::new(pos[0], pos[1], pos[2]),
                 to.yaw,
                 to.pitch,
+                relatives,
+                keep_vehicle,
             )
             .then_some(())
             .ok_or_else(|| err(soulshale_abi::status::ERROR));
+        }
+        // The acting player's own movement takes no flags: with some, the teleport waits.
+        if relatives != 0 {
+            return Err(Error::wrong_owner());
         }
         self.acting_player(uuid)?
             .teleport(soulshale_game::hooks::Place {
@@ -1446,7 +1436,7 @@ fn plugin_teleports_a_player_to_an_unloaded_chunk() {
     let to = soulshale_base::Vec3::new(10_000.5, -60.0, 0.5);
     assert!(!level.is_loaded(soulshale_base::BlockPos::containing(to.x, to.y, to.z)));
     assert!(soulshale_command_exec::exec::teleport_local_player(
-        &mut level, id, to, 0.0, 0.0
+        &mut level, id, to, 0.0, 0.0, 0, false
     ));
     assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
 }

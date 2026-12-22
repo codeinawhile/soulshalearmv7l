@@ -133,7 +133,8 @@ them) and named in the report; porting them is part of the switch.
    - the behaviour of new blocks, items and entity types;
    - the Bedrock tables (`tools/bedrock-data/generate.py`) once the Java and Bedrock
      mappings of the new version are published;
-   - a release of the Open Bukkit Layer for the new server (`scripts/release/pin-openbukkit.sh`);
+   - a release of the Open Bukkit Layer for the new server (`scripts/release/pin-layer.sh openbukkit`)
+     and of the WebAssembly plugin layer when the plugin ABI grew (`scripts/release/pin-layer.sh wasm`);
    - `cargo xtask lints` and `cargo xtask parity quick`.
 4. Commit the pins, goldens, vectors, block tags and version texts with the code changes.
 
@@ -196,8 +197,8 @@ see [Build profiles](#build-profiles)):
 calibrates its iterations per sample and prints min, median and max time per iteration
 (`MICROBENCH_MEASURE_MS`, default 3000, sets the measuring time). `cargo test --bench '*'`
 runs every routine once; CI and the train check do that for every bench, the quick check for
-the benches whose file a change touches (`scripts/bench-smoke.sh`), so they keep compiling and
-working.
+the benches whose file a change touches (`scripts/bench-smoke.sh`; what its time limit cuts off is
+left to CI), so they keep compiling and working.
 Under `cargo xtask callgrind -p <crate> --bench <name> -- <filter>`, `--set
 MICROBENCH_SMOKE_ITERS=N --set MICROBENCH_SMOKE_ITERS=2N` gives the instructions of N iterations
 without the setup. The `tick`, `worldgen` benches need the Vanilla data pack
@@ -515,9 +516,16 @@ for plugin in trim voice tablist distant; do
 done
 ```
 
-The workflows build from `plugins.lock`. Each repository
+The workflows build from `plugins.lock`: the commit it pins must be on the plugin's main branch
+(main may already hold newer changes) and gets the release tag. Each repository
 publishes the matching server tag, one package, signed checksums and build attestations.
 Wait for all four releases. If one fails, retry only the missing release for the same commit.
+The release train (soulshale-infra, "Release train") does all of this for every server release:
+when it cuts a candidate it moves each pin to the newest commit of the plugin's main whose
+`soulshale-*` dependencies the candidate contains and whose own check is green, pins a newer
+WebAssembly layer release the same way (`scripts/release/pin-layer.sh`, releasing the layer
+first with its "release if changed" workflow when its code changed), and after approval it
+releases the four plugins for the candidate's head before the server is tagged.
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
 server commit before promotion. The server workflow repeats this check before publishing.
 
@@ -618,6 +626,30 @@ pack is bundled: world and plugin data packs are read from their folders and zip
 that lists or reads data pack files uses `soulshale_datapack::files::{read_dir, read, is_dir,
 is_file}`, never `std::fs` directly, so it gets the bundle too. The browser build makes no bundle:
 its host already serves the pack folder from one archive (`folder_archive`).
+
+### Dev builds
+
+`.github/workflows/dev-build.yml` publishes unstable builds of `dev` for testing as GitHub
+pre-releases, at 00:00 and 12:00 Berlin time (`night.yml` starts it; cron is UTC, so both
+candidate UTC hours are scheduled and the one that is not 00:00/12:00 in Berlin is skipped),
+only when `dev` has commits since the last dev build. A manual run (`gh workflow run
+dev-build.yml --ref dev`, input `force` to build without new commits) takes the current Berlin
+time; it is possible only once the workflow is on `main`. A push to `dev` that changes the
+workflow or `scripts/release/dev-build.sh` runs it as a dry run (nothing published; the first
+dev build, while none exists, is published). Each holds the server archives `soulshale-<os>-<arch>.tar.xz` (`.zip` on Windows; Linux
+x86_64, Windows x86_64, macOS aarch64 and x86_64, built and packed like a release), the Open
+Bukkit Layer as `openbukkit-<os>-<arch>.zip` (the newest layer `main` commit whose plugin ABI the
+server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`) and `SHA256SUMS`
+(the [builder app](builder.md) has releases of its own); the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
+the changes since the previous dev build, and a line `Version: <version>+mc<minecraft>` that
+the server's updater reads. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
+`v*`: install.sh, the website's release and the release train only take `v…` tags; the
+server's updater takes dev builds only with `updates.channel = "dev"` ([Updating](updating.md#update-channels)).
+The programs are built with `SOULSHALE_DEV_BUILD=<tag>`: their version line names the tag, the
+updater compares by it, and the Open Bukkit Layer setup takes the layer of that dev build. Dev builds are never marked latest, and only the newest ten are kept (older ones lose
+their pre-release and tag). Windows is signed only when the repository variable
+`DEV_BUILD_SIGNING` is `true` and the `release-signing` environment admits `dev`; otherwise the
+build is unsigned and its notes say so.
 
 ### Signing the Windows build
 
@@ -732,4 +764,6 @@ first: the release profile stays at opt-level 3 with fat LTO, never opt-level `s
 (`scripts/reference-worlds.sh`, cached) and runs the ignored bulk tests (with Java 25 and a goldens
 cache), a
 release build and the fuzz targets (`scripts/fuzz.sh`, corpus cached between nights) once a
-night.
+night. `.github/workflows/night.yml` starts it and `windows-plugins.yml` each night as runs on
+dev: a schedule runs on the default branch main, where a red night would show as a red release
+branch.

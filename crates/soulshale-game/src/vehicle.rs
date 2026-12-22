@@ -106,6 +106,7 @@ impl BoatData {
             in_lava: false,
             fire_ticks: 0,
             first_tick: true,
+            steps: crate::state::motion::StepDistance::default(),
         }
     }
 }
@@ -128,6 +129,7 @@ pub fn spawn_boat(
     let network_id = new.network_id.0;
     let id = ents.spawn_with(new, |kinds, id| kinds.boats.push(id, data));
     ents.by_network_id.insert(network_id, id);
+    crate::gameplay_actions::added_to_world(ents, id);
     id
 }
 
@@ -351,18 +353,9 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
     b.fluid_tracked = contact.tracked();
     b.in_lava = contact.in_lava();
     b.first_tick = false;
-    if let Some((volume, pitch)) = splash {
-        crate::output::play_sound(
-            env.out,
-            None,
-            pos,
-            names::sound_event::ENTITY_GENERIC_SPLASH,
-            soulshale_protocol::packets::play::clientbound::SoundSource::Neutral,
-            volume,
-            pitch,
-            crate::output::sound_seed(env.seeds),
-        );
-        crate::output::game_event(env.out, crate::game_events::events().splash, pos, Some(id));
+    if let Some(splash) = splash {
+        let source = soulshale_protocol::packets::play::clientbound::SoundSource::Neutral;
+        crate::mob::living::splash_effects(env.out, env.seeds, id, pos, source, splash);
     }
     let scale = crate::experience_orb::lava_current_scale(level);
     let pushed = currents.apply(
@@ -940,7 +933,7 @@ pub(crate) fn push_apart(ents: &mut Entities, boat: EntityId, other: EntityId) {
             && let Some(mut e) = ents.store.get_mut(id)
         {
             let v = e.as_ref().velocity();
-            e.set_velocity(Vec3::new(v.x + x, v.y, v.z + z));
+            e.set_velocity(Vec3::new(v.x + x, v.y + 0.0, v.z + z));
         }
     };
     push(ents, boat, -xa, -za);
@@ -1130,6 +1123,7 @@ fn move_boat(
             Some(id),
         );
     }
+    crate::mob::steps::boat_steps(level, ents, env, id, (new_pos, movement, landed));
 }
 
 /// The fall part of the boat's first `applyEffectsFromBlocks()`: the height moved this tick
@@ -1245,9 +1239,11 @@ pub fn hurt_boat(
         if crate::mob::tame::leash_holder(ents, id).is_some() {
             crate::mob::tame::drop_leash(ents, env, id, true);
         }
-        crate::riding::eject_passengers_of_removed(ents, env, id);
         if let Some(mut e) = ents.store.get_mut(id) {
             e.set_flags(EntityFlags::HURT_MARKED, false);
+        }
+        if destroy {
+            cx.killed.push(id);
         }
         // `destroy` ends in `kill`: plugins see it die (also from a creative player's hit, as
         // Paper reports it).

@@ -89,6 +89,7 @@ mod loadtest;
 mod merge;
 mod microbench;
 mod names_check;
+mod owner_waits;
 mod parity;
 mod parity_farms;
 mod parity_fluids;
@@ -415,7 +416,9 @@ pub const USAGE: &str = "usage:
       must not decrease): random (walk around the spawn) or straight:<speed>[:<turn s>],
       straight flight at y 300 in a random direction per bot at <speed> blocks/s or a preset
       (walk 4.317, sprint 5.612, elytra 33.5, boat 72.7), optionally turning every <turn s>;
-      spread:<radius> (fly to a random point within the radius and stay) or still. Flying
+      spread:<radius> (fly to a random point within the radius and stay), still, or
+      worlds:<s> (a change of world between the overworld and the Nether every <s> seconds by
+      command, the load of portal travel; the bots are made op) or any other loadbot movement. Flying
       bots, like the game client, do not move into chunks they have not received.
       E.g. --steps 50,50@straight:boat:30. Steps also report chunks/s received by the bots,
       holes (missing chunks within 2 chunks of a bot), teleports (rejected moves), the
@@ -689,8 +692,9 @@ pub const USAGE: &str = "usage:
       6) or beyond N GiB (default 2), and run outputs (parity-*, loadtest*, *-sweep) not written
       for N hours (default 72). Nothing written in the last 30 minutes goes. Safe while other
       builds run. --every repeats it every MIN minutes. --auto: this checkout's target directory
-      only, at most every 30 minutes, as a detached low-priority background process (result in
-      target/.clean-stale-stamp); every other xtask command starts it first
+      only, at most every 30 minutes, as a detached low-priority background process that waits
+      up to 20 minutes for a gap between builds (result in target/.clean-stale-stamp; still busy:
+      the next command tries again); every other xtask command starts it first
       (SOULSHALE_NO_AUTO_CLEAN=1 turns that off).";
 
 fn main() -> ExitCode {

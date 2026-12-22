@@ -239,7 +239,7 @@ interface! {
     /// Blocks on their owner. States are numeric ([`BlockState`]); `parse_state` and
     /// `state_text` convert them from and to text. Block arrays over a [`BlockBox`] are indexed
     /// `((y - min.y) * size_z + (z - min.z)) * size_x + (x - min.x)`.
-    pub interface Blocks = "soulshale.blocks" (1, 13), export soulshale_blocks {
+    pub interface Blocks = "soulshale.blocks" (1, 14), export soulshale_blocks {
         /// The state of a text (`minecraft:stone`, `minecraft:oak_log[axis=x]`).
         fn parse_state(plugin: PluginId, text: Str) -> BlockState [global];
         /// The text of a state, e.g. `minecraft:oak_log[axis=y]`.
@@ -279,7 +279,8 @@ interface! {
         /// Writes whether the block changed; air does not.
         fn destroy(ctx: Ctx, world: WorldHandle, pos: BlockPos, tool: ItemStack, breaker: Uuid, flags: u32) -> Bool [write(world, pos)];
         /// Since 1.1. The loot the block would drop when broken with `tool` by `breaker`
-        /// (`Block.getDrops`), rolled once with a random of its own; nothing changes.
+        /// (`Block.getDrops`), rolled once with a random of its own; nothing changes. A breaker
+        /// that is not in this world counts as one the loot knows nothing about.
         fn drops(ctx: Ctx, world: WorldHandle, pos: BlockPos, tool: ItemStack, breaker: Uuid) -> Each<ItemStack> [read(world, pos)];
         /// Since 1.1. A redstone signal at `pos` ([`signal_kind`]; `face` from [`face`],
         /// ignored by `DIRECT_TO` and `NEIGHBOR`), 0 to 15.
@@ -371,6 +372,10 @@ interface! {
         /// Since 1.12. Commit state and block entity together before physics. False for
         /// a type or identity mismatch. A later physics change does not undo success.
         fn update_state(ctx: Ctx, world: WorldHandle, pos: BlockPos, spec: In<BlockUpdate>) -> Bool [write(world, pos)];
+        /// Since 1.14. The outline (selection) boxes of a state at `pos` without an entity
+        /// (`getShape`, Bukkit's `Block.getBoundingBox`), relative to the block's corner: the
+        /// random offset of flowers and other offset outlines at `pos` included.
+        fn state_outline(plugin: PluginId, state: BlockState, pos: BlockPos) -> Each<Aabb> [global];
     }
 }
 

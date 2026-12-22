@@ -525,29 +525,36 @@ impl PlayerInventory {
                 ))
     }
 
-    /// `CRAFT_PREPARE` for a 2 × 2 crafting result computed since the last
-    /// [`Self::flush_result_updates`]: plugins may replace it before it is sent.
-    pub fn craft_prepare_event(
-        &mut self,
+    /// `CRAFT_PREPARE` (Bukkit's `PrepareItemCraftEvent`) for a 2 × 2 crafting result computed
+    /// since the last [`Self::flush_result_updates`], in `world` (whose handlers read the grid
+    /// through this inventory): the result a plugin set, for [`Self::set_craft_prepared`].
+    pub fn craft_prepared(
+        &self,
         game_data: Option<&soulshale_gamedata::GameData>,
         hooks: &dyn crate::hooks::GameHooks,
+        world: crate::hooks::HookWorld<'_>,
         player: u128,
-    ) {
+    ) -> Option<ItemStack> {
         if self.result_updates.is_empty() {
-            return;
+            return None;
         }
         let grid = (&self.craft[..], 2, 2);
-        // The handlers read the grid through the player's inventory menu.
-        let world = crate::hooks::HookWorld::NONE.with_player(player, self);
-        if let Some(new) =
-            menu::craft_prepare_event(game_data, hooks, world, player, &self.craft_result, grid)
-        {
-            self.menu.set_remote(0, &new);
-            if let Some(last) = self.result_updates.last_mut() {
-                *last = new.clone();
-            }
-            self.craft_result = new;
+        let world = world.with_player(player, self);
+        menu::craft_prepare_event(game_data, hooks, world, player, &self.craft_result, grid)
+    }
+
+    /// Whether a 2 × 2 crafting result waits for [`Self::craft_prepared`].
+    pub fn craft_prepare_due(&self) -> bool {
+        !self.result_updates.is_empty()
+    }
+
+    /// The crafting result a plugin set in [`Self::craft_prepared`].
+    pub fn set_craft_prepared(&mut self, new: ItemStack) {
+        self.menu.set_remote(0, &new);
+        if let Some(last) = self.result_updates.last_mut() {
+            *last = new.clone();
         }
+        self.craft_result = new;
     }
 
     /// Sends the inventory slots [`Self::place_back`] filled (`set_player_inventory`) and the

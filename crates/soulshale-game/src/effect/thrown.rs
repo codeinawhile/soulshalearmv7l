@@ -11,9 +11,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{
-    ExperienceOrbActions, Game, MobActions, MobMissile, MobProjectile, SpearActions,
-};
+use crate::actions::{Game, MobActions, MobMissile, MobProjectile, SpearActions};
 use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
@@ -88,6 +86,9 @@ pub fn spawn_shot(
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
+            fall_distance: 0.0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state: own.state(),
         })),
     );
     ents.launched(level, id, None).then_some(id)
@@ -166,6 +167,9 @@ pub fn throw(
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
+            fall_distance: 0.0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state: own.state(),
         })),
     );
     if !ents.launched(level, id, Some(thrower)) {
@@ -218,6 +222,7 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
     p.owner = found;
     p.tick_count = p.tick_count.saturating_add(1);
     let (owner, left_owner, tick_count) = (p.owner, p.left_owner, p.tick_count);
+    let in_water = p.fluids.in_water;
     if !t.level.is_loaded(BlockPos::containing(pos.x, pos.y, pos.z)) {
         return;
     }
@@ -229,12 +234,12 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
     }
     // `applyGravity`, `applyInertia`.
     v = v + Vec3::new(0.0, -0.05, 0.0);
-    // `isInWater()`: water reaches into the box (where the last tick's `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
+    // `isInWater()`: what the last tick's `baseTick` saw.
     v = v * f64::from(if in_water { 0.8_f32 } else { 0.99_f32 });
     // `ProjectileUtil.getHitResultOnMoveVector`.
     let to = pos + v;
-    let block_hit = physics::clip(t.level as &dyn Blocks, pos, to);
+    let falling = thrown_mut(t.ents, id).is_some_and(|p| p.fall_distance > 2.5);
+    let block_hit = physics::clip_projectile(t.level as &dyn Blocks, pos, to, falling);
     let end = block_hit.map_or(to, |(_, p)| p);
     let m = margin(tick_count);
     let area = aabb.expand_towards(v.x, v.y, v.z).inflate(1.0, 1.0, 1.0);
@@ -305,6 +310,7 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
             p.left_owner = left;
         }
     }
+    Game::update_special_fluids(t);
     if hit.is_none() {
         return;
     }
@@ -406,7 +412,7 @@ fn on_hit(
         margin,
         hit_entity,
     );
-    t.cx.discarded.push(id);
+    t.cx.discard_hit(id);
 }
 
 /// `AbstractThrownPotion.douseFire`: fire goes out, lit candles and campfires are put out.
@@ -520,6 +526,9 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
         left_owner: tag.get_bool_or("LeftOwner", false),
         tick_count: 0,
         has_been_shot: tag.get_bool_or("HasBeenShot", false),
+        fall_distance: 0.0,
+        fluids: crate::state::motion::FluidTracking::default(),
+        random_state: 0,
     }
 }
 

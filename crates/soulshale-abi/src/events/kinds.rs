@@ -95,6 +95,17 @@ decl! {
             /// Since 1.7. A done advancement was revoked from a player, after its last
             /// criterion ([`AdvancementEvent`](crate::events::AdvancementEvent)).
             PLAYER_ADVANCEMENT_REVOKE = 0x142,
+            /// Since 1.37. The tracker is about to show an entity to a player, before its spawn
+            /// goes out ([`TrackEntityEvent`](crate::events::TrackEntityEvent)); cancellable: the
+            /// player is not sent the spawn, the tracker counts it as shown all the same.
+            PLAYER_TRACK_ENTITY = 0x143,
+            /// Since 1.37. The tracker stopped showing an entity to a player: out of range, the
+            /// entity left its world (removed, unloaded) or the player its view
+            /// ([`TrackEntityEvent`](crate::events::TrackEntityEvent)).
+            PLAYER_UNTRACK_ENTITY = 0x144,
+            /// Since 1.39. A command block or command block minecart is about to run its command
+            /// ([`BlockCommandEvent`](crate::events::BlockCommandEvent)); cancellable.
+            BLOCK_COMMAND = 0x145,
             /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
             /// Saturation effect, cake ([`FoodLevelEvent`](crate::events::FoodLevelEvent)); cancellable.
             PLAYER_FOOD_LEVEL_CHANGE = 0x123,
@@ -593,7 +604,9 @@ decl! {
             /// ([`TradeEvent`](crate::events::TradeEvent)); cancellable.
             VILLAGER_REPLENISH_TRADE = 0x61C,
             /// Since 1.5. A slot of a player's inventory changed
-            /// ([`SlotChangeEvent`](crate::events::SlotChangeEvent)).
+            /// ([`SlotChangeEvent`](crate::events::SlotChangeEvent)). A menu that opens reports
+            /// every filled slot of the inventory it shows, with an empty old stack; one a
+            /// plugin opened does with `broadcast_changes` or the player's next tick.
             INVENTORY_SLOT_CHANGE = 0x61D,
             /// Since 1.5. A player's armour changed ([`SlotChangeEvent`](crate::events::SlotChangeEvent)).
             ARMOR_CHANGE = 0x61E,
@@ -621,6 +634,10 @@ decl! {
             /// Since 1.5. A player turns a lectern's page
             /// ([`LecternEvent`](crate::events::LecternEvent)); cancellable.
             LECTERN_PAGE = 0x627,
+            /// Since 1.39. A merchant menu computed its result
+            /// ([`ResultPrepareEvent`](crate::events::ResultPrepareEvent), `menu_type`
+            /// `minecraft:merchant`; the result is only to read).
+            TRADE_RESULT_UPDATE = 0x628,
             /// A chunk was loaded ([`ChunkEvent`](crate::events::ChunkEvent)).
             CHUNK_LOAD = 0x701,
             /// A chunk is about to be unloaded ([`ChunkEvent`](crate::events::ChunkEvent)).
@@ -801,6 +818,16 @@ decl! {
             /// only, which delivers each entry to all the plugin's stages; its later handlers get
             /// no batch, as if the first had taken the rest (`events.take_stages`).
             BATCH_ONCE = 16,
+            /// Since 1.42. The handler runs only where it may take the rest of its dispatch (no
+            /// other plugin's handler comes after it, as for `events.take_stages`) and takes it
+            /// at once: no handler after it runs, without a call to `take_stages`. Elsewhere the
+            /// host skips it. For a plugin subscribed once per priority: with a [`NOT_SOLE`]
+            /// handler at its first priority, exactly one of the two runs, and this one knows
+            /// that it runs every stage. Not with [`IGNORE_CANCELLED`], [`NOT_SOLE`] or [`BATCH`].
+            SOLE = 32,
+            /// Since 1.42. The handler runs only where a [`SOLE`] one would not: another plugin's
+            /// handler comes after it. Not with [`SOLE`].
+            NOT_SOLE = 64,
         }
     }
     structs {

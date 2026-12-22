@@ -984,6 +984,7 @@ fn select_entities(
     }
     if !selector.world_limited {
         for (world, level) in env.other_levels() {
+            let level = &*level;
             let ctx = Ctx {
                 entities: &level.entities,
                 level,

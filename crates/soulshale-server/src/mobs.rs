@@ -57,6 +57,7 @@ mod settings;
 mod vehicle_input;
 use settings::{settings, spawn_intervals, spawn_limits};
 mod entity_action;
+pub(crate) use entity_action::PlayerActions;
 pub use entity_action::player_entity_action;
 
 use environment::{EnvMemo, environment, environment_with};
@@ -574,7 +575,9 @@ impl WorldMobs {
             });
         let difficulty = state.difficulty();
         let players: Vec<(EntityId, Vec3)> = live_players(&level.entities).collect();
-        let spawn_enemies = difficulty != Difficulty::Peaceful && rules.bool(Rule::SPAWN_MONSTERS);
+        // `isSpawningMonsters()` (`spawn_mobs` holds here): no difficulty check, the spawners
+        // draw the level random in peaceful too and fail on `canSpawn`/`isHarderThan`.
+        let spawn_enemies = rules.bool(Rule::SPAWN_MONSTERS);
         self.custom_spawners(
             level,
             &table,
@@ -789,6 +792,12 @@ impl WorldMobs {
                 Walk::Tick { id, .. } => {
                     let queued = self.cx.travel.len();
                     self.tick_one(level, &mut run, &mut ents, id);
+                    // The apply point after the entity's tick: plugin writes of its events.
+                    if level.plugin_safe_point_due() {
+                        std::mem::swap(&mut level.entities, &mut ents);
+                        level.plugin_safe_point();
+                        std::mem::swap(&mut level.entities, &mut ents);
+                    }
                     let left = self.cx.travel.get(queued..).is_some_and(|new| {
                         new.iter().any(|r| {
                             matches!(r, soulshale_game::portal::TravelRequest::Portal { entity, .. } if *entity == id)
@@ -1030,6 +1039,7 @@ impl WorldMobs {
                 &names,
                 &teams,
             );
+            env.level = Some(level);
             soulshale_game::mob::land_after(level, &mut ents, &mut env, &mut self.cx, pearl);
         }
         level.restore_random(random);
@@ -1078,6 +1088,7 @@ impl WorldMobs {
                 &teams,
             );
             let mut ents = std::mem::take(&mut level.entities);
+            env.level = Some(level);
             if !falling.is_empty() {
                 soulshale_game::block::apply_falling_hurts(
                     level,
@@ -1232,6 +1243,7 @@ impl WorldMobs {
                 &names,
                 &teams,
             );
+            env.level = Some(level);
             soulshale_game::spear::tick_players(level, &mut ents, &mut env, &mut self.cx);
         }
         level.restore_random(random);
@@ -1279,6 +1291,7 @@ impl WorldMobs {
             &teams,
         );
         let mut ents = std::mem::take(&mut level.entities);
+        env.level = Some(level);
         for (target, amount) in hurts {
             let source = DamageSource::of(env.types.magic);
             mob::combat_hurt(
@@ -1351,6 +1364,7 @@ impl WorldMobs {
                     &names,
                     &teams,
                 );
+                env.level = Some(level);
                 for &target in &hits {
                     lightning::thunder_hit(level, &mut ents, &mut env, &mut self.cx, target, id);
                 }
@@ -1369,7 +1383,7 @@ impl WorldMobs {
 
     /// Despawns the entities removed outside their own tick.
     fn finish_removals(&mut self, level: &mut Level) {
-        self.cx.despawn_removed(&mut level.entities);
+        level.despawn_removed(&mut self.cx);
     }
 }
 

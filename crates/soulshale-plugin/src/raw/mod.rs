@@ -80,7 +80,10 @@ tables! {
     structures: structures::Structures [optional];
     trim: trim::Trim [optional];
     services: services::Services [optional];
+    audio: audio::Audio [optional];
     menu_targets: menu_targets::MenuTargets [optional];
+    fakeplayers: fakeplayers::FakePlayers [optional];
+    translations: translations::Translations [optional];
 }
 
 /// One interface table from the host, or `None` when it has none of that version.

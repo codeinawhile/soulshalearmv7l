@@ -30,6 +30,8 @@ pub struct PluginParts {
     /// The packet tap the network layer asks about every packet (the plugins' packet
     /// listeners).
     pub packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+    /// The plugins' HTTP handlers of the game port.
+    pub http: Arc<soulshale_net::http::HttpPlugins>,
     /// The item stacks plugins hold (`soulshale.items`).
     pub item_stacks: Arc<crate::Stacks>,
     /// What only some clients see (`soulshale.client`), per viewer.
@@ -42,6 +44,10 @@ pub struct PluginParts {
     pub joint_input: std::sync::atomic::AtomicBool,
     /// A player's chat message, command or plugin message waits for the joint input phase.
     pub input_waiting: std::sync::atomic::AtomicBool,
+    /// The slots of the loaded worlds (their queued plugin writes), by world id.
+    pub worlds: crate::world_slots::WorldSlots,
+    /// The registry tags as `/reload` replaces them: hook views read them (a structure search).
+    pub tags: soulshale_command_exec::systems::SharedTags,
 }
 
 impl PluginParts {
@@ -49,20 +55,24 @@ impl PluginParts {
     pub fn new(
         proxy_enabled: bool,
         plugins: soulshale_plugin_host::PluginHost,
-        packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+        hooks: crate::NetHooks,
         journal: Option<Arc<soulshale_storage::journal::Journal>>,
+        tags: soulshale_command_exec::systems::SharedTags,
     ) -> Self {
         Self {
             paused: std::sync::atomic::AtomicBool::new(false),
             proxy_enabled,
             trees: std::sync::OnceLock::new(),
             plugins,
-            packet_tap,
+            packet_tap: hooks.tap,
+            http: hooks.http,
             item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
             joint_input: std::sync::atomic::AtomicBool::new(false),
             input_waiting: std::sync::atomic::AtomicBool::new(false),
+            worlds: crate::world_slots::WorldSlots::default(),
+            tags,
         }
     }
 }
@@ -79,16 +89,22 @@ impl<'a> crate::Hooks<'a> {
     }
 
     fn for_id(plugin: &'a PluginParts, state: &'a WorldState, world: Option<WorldId>) -> Self {
+        let generation = world
+            .and_then(|w| state.dimensions.generation(w))
+            .unwrap_or(0);
         Self {
             packet_frame: None,
             host: &plugin.plugins,
             world: world.map_or(0, |w| u32::from(w.0)),
-            generation: world
-                .and_then(|w| state.dimensions.generation(w))
-                .unwrap_or(0),
+            generation,
             stacks: &plugin.item_stacks,
             spawn: state.level.spawn_reader(),
+            own_spawn: None,
             weather: state.level.weather_cell(),
+            slot: crate::world_slots::SlotRef::Found(
+                world.and_then(|w| plugin.worlds.get(w, generation)),
+            ),
+            tags: &plugin.tags,
         }
     }
 }
@@ -163,6 +179,25 @@ pub trait PluginFrame: CommandFrame {
     /// The folder of a plugin's dimension `key` in the default world `level_dir` (Paper's
     /// `World.getWorldFolder`), `None` for Vanilla's dimensions.
     fn plugin_key_dir(&self, level_dir: &Path, key: &str) -> Option<PathBuf>;
+
+    /// Runs `f` on `world` at once when this thread ticks another world and `world` waits for
+    /// its turn (sequential dimensions), loaded and not in use; false otherwise, when only the
+    /// world's owner can lend it (H).
+    fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool;
+
+    /// Runs `f` on the level of `world` when a command execution of this thread left it for
+    /// another world (`execute in`) and no command uses it now; false otherwise.
+    fn with_left_level(&self, world: WorldId, f: &mut dyn FnMut(&mut Level)) -> bool;
+
+    /// Runs `f` while this thread holds the worlds that wait for their turn while it ticks
+    /// another one (sequential dimensions) whole, so that the waits inside `f` lend them to
+    /// the threads that wait for them (H); just runs `f` otherwise.
+    fn hold_idle_worlds(&self, f: &mut dyn FnMut());
+
+    /// Runs `f`, a plugin callback at a safe point, with the worlds that wait for their turn
+    /// while this thread ticks another one open ([`soulshale_handover::Slot::open`]); just
+    /// runs `f` otherwise.
+    fn open_idle_worlds(&self, f: &mut dyn FnMut());
 
     // --- Game services ---
 
@@ -252,6 +287,18 @@ pub trait PluginPorts: WorldPorts {
 
     /// The chunk tickets plugins hold in this world.
     fn plugin_tickets(&mut self) -> &mut crate::PluginTickets;
+
+    /// Places a player a plugin made without a client in this world now
+    /// ([`soulshale_plugin_host::api::FakePlayersWorld::place_fake`]).
+    fn place_fake(
+        &mut self,
+        player: &soulshale_plugin_host::FakePlayer,
+        here: bool,
+    ) -> Result<Option<soulshale_abi::WorldHandle>, soulshale_abi::Status>;
+
+    /// Lets a player of this world a plugin placed quit now
+    /// ([`soulshale_plugin_host::api::FakePlayersWorld::remove_fake`]).
+    fn remove_fake(&mut self, player: u128) -> Result<(), soulshale_abi::Status>;
 
     /// The dimension's saved data (`<dimension>/data/`).
     fn saved_data(&self) -> &SavedDataStore;

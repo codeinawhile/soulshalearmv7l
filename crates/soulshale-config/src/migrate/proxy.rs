@@ -33,14 +33,26 @@ impl Migrator {
     /// `settings.bungeecord` of `spigot.yml`, with the accepted tokens of the `BungeeGuard`
     /// plugin's `config.yml` (`guard`) if there is one.
     pub(super) fn bungeecord(&mut self, spigot: &Yaml, guard: Option<&Yaml>) {
-        let Some(on) = spigot.at(&["settings", "bungeecord"]).and_then(Yaml::bool) else {
+        self.forwarding(SPIGOT_YML, "settings.bungeecord", spigot, guard);
+    }
+
+    /// The same switch where newer Paper builds keep it: `proxies.bungee-cord.enabled` of
+    /// `paper-global.yml`.
+    pub(super) fn merged_bungeecord(&mut self, paper: &Yaml, guard: Option<&Yaml>) {
+        self.forwarding(PAPER_GLOBAL, "proxies.bungee-cord.enabled", paper, guard);
+    }
+
+    /// `BungeeCord` forwarding when the switch `path` of `file` is on.
+    fn forwarding(&mut self, file: &str, path: &str, yml: &Yaml, guard: Option<&Yaml>) {
+        let keys: Vec<&str> = path.split('.').collect();
+        let Some(on) = yml.at(&keys).and_then(Yaml::bool) else {
             return;
         };
-        self.mark(SPIGOT_YML, "settings.bungeecord");
+        self.mark(file, path);
         if !on {
             return;
         }
-        let source = format!("{SPIGOT_YML} settings.bungeecord: true");
+        let source = format!("{file} {path}: true");
         self.set(
             &Scope::Global,
             &["proxy.bungeecord"],

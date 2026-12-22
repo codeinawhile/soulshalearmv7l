@@ -688,7 +688,8 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
 /// `FlatLevelSource` of `settings` (`FlatLevelGeneratorSettings`) without data packs: its layers
 /// from the bottom of the world up and its biome. Without settings, Vanilla's default layers.
 /// Lakes, features and structures need the data packs (the terrain generator's flat mode).
-/// Applies a plugin generator's feature rules and their per-chunk factors to `terrain`.
+/// Applies a plugin generator's feature and carver rules and their per-chunk factors to
+/// `terrain`.
 fn apply_feature_rules(
     terrain: &mut TerrainGenerator,
     packs: &LoadedPacks,
@@ -697,7 +698,8 @@ fn apply_feature_rules(
     let factors = changes.feature_factors.clone();
     terrain
         .features_mut()
-        .apply_rules(packs, &changes.features, factors)
+        .apply_rules(packs, &changes.features, factors.clone())?;
+    terrain.apply_carver_rules(packs, &changes.carvers, factors)
 }
 
 fn flat_generator(world: &WorldInfo, settings: Option<&serde_json::Value>) -> FlatGenerator {
@@ -832,11 +834,12 @@ fn cloud_height(
 
 /// The simulation settings of a world from its rules, `server.properties` and the
 /// `gameplay` attributes of its dimension type. Game rules keep Vanilla's defaults until
-/// game rules are stored.
+/// game rules are stored. `stem` is the dimension whose level stem the world is (Bukkit's
+/// `getTypeKey`): an extra world's environment's, else its own.
 pub(crate) fn level_settings(
     packs: Option<&LoadedPacks>,
     info: &WorldInfo,
-    kind: &str,
+    (kind, stem): (&str, &str),
     rules: &soulshale_config::WorldRules,
     properties: &soulshale_config::ServerProperties,
 ) -> soulshale_game::level::LevelSettings {
@@ -897,11 +900,12 @@ pub(crate) fn level_settings(
             names::environment_attribute::GAMEPLAY_INCREASED_FIRE_BURNOUT,
         ),
         has_sky_light: info.has_sky_light,
-        // `BaseFireBlock.inPortalDimension`.
+        // `BaseFireBlock.inPortalDimension` (Bukkit's `getTypeKey`).
         portal_dimension: matches!(
-            info.dimension.as_str(),
+            stem,
             names::dimension::OVERWORLD | names::dimension::THE_NETHER
         ),
+        end_stem: stem == names::dimension::THE_END,
         ..soulshale_game::level::LevelSettings::default()
     };
     apply_simulation_rules(

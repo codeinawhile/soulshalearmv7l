@@ -1073,6 +1073,80 @@ fn checkpoint_keeps_the_stored_entities_of_a_chunk_still_loading() {
     assert!(stored[0].windows(7).any(|w| w == b"chicken"));
 }
 
+/// `EntitiesLoadEvent` handlers write the loaded entities at once, as on Paper (a block logger
+/// clears its tracking data): a removed entity is not stored again, a changed one keeps the
+/// change, and nothing is stored twice.
+#[test]
+fn entities_load_listeners_write_the_loaded_entities() {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::state::Entities;
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntitiesLoad
+        }
+
+        fn event_entities(
+            &self,
+            level: Option<&Level>,
+            entities: &mut Entities,
+            event: &mut Event,
+        ) {
+            assert!(level.is_some());
+            assert_eq!(event.entities.len(), 2);
+            for &uuid in &event.entities {
+                let id = entities.store.by_uuid(uuid).expect("loaded entity");
+                if entities
+                    .store
+                    .get(id)
+                    .is_some_and(|e| e.kind() == soulshale_data::entity::ids::CHICKEN)
+                {
+                    assert!(entities.remove_by_plugin(id));
+                } else {
+                    let data = entities.persistent_data_mut(id).expect("data");
+                    assert!(data.remove("test:pending").is_some());
+                    data.insert("test:seen", soulshale_nbt::Tag::Int(1));
+                }
+            }
+        }
+    }
+
+    let mut level = flat_level();
+    let center = ChunkPos::new(0, 0);
+    let mut stored = Vec::new();
+    for snbt in [
+        "{id:\"minecraft:chicken\",Pos:[2.5d,-60.0d,2.5d],UUID:[I;5,6,7,8]}",
+        "{id:\"minecraft:pig\",Pos:[4.5d,-60.0d,4.5d],UUID:[I;1,2,3,4],\
+         BukkitValues:{\"test:pending\":1b}}",
+    ] {
+        let nbt = soulshale_nbt::snbt::parse_compound(snbt).expect("snbt");
+        let mut bytes = Vec::new();
+        soulshale_nbt::write::write_network_compound(&nbt, &mut bytes).expect("encode");
+        stored.push(bytes.into());
+    }
+    level.chunks.set_stored_entities(center, stored);
+    level.chunks.set_entities_loaded(center, false);
+    level.set_hooks(Arc::new(Listener));
+    level.pending_entity_loads.push(center);
+    level.load_pending_entities();
+    assert!(level.entities_loaded(center));
+    let mobs: Vec<_> = level.entities.all_mobs().map(|(id, _)| id).collect();
+    assert_eq!(mobs.len(), 1);
+    assert_eq!(
+        level
+            .entities
+            .persistent_data(mobs[0])
+            .map(soulshale_nbt::Compound::len),
+        Some(1)
+    );
+    assert_eq!(level.checkpoint(&[center]).len(), 1);
+    let stored = level.chunks.stored_entities(center);
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].windows(9).any(|w| w == b"test:seen"));
+    assert!(!stored[0].windows(7).any(|w| w == b"chicken"));
+}
+
 /// The keys Paper, Spigot and Bukkit add to a saved entity survive loading and saving, so a
 /// world goes back to Paper with them (#461).
 #[test]
@@ -1127,6 +1201,34 @@ fn section_write_keeps_block_entity_nbt() {
     assert_eq!(saved.get("Items"), nbt.get("Items"));
     assert_eq!(write(&mut level, ids::STONE.default_state()), Some(1));
     assert!(level.block_entity_nbt(pos).is_none());
+}
+
+/// A container Paper saved with its loot table still set (`lootables.auto-replenish`, plugins)
+/// keeps its stacks through load and save, as on Paper.
+#[test]
+fn loot_table_container_keeps_its_items() {
+    let mut level = flat_level();
+    let pos = BlockPos::new(5, -60, 5);
+    let index: usize = (4 * 16 + 5) * 16 + 5;
+    let barrel = ids::BARREL.default_state();
+    let placed = level.set_section_blocks(ChunkPos::new(0, 0), -4, |i| {
+        (i == index).then_some(barrel.0)
+    });
+    assert_eq!(placed, Some(1));
+    let nbt = soulshale_nbt::snbt::parse_compound(
+        "{id:\"minecraft:barrel\",x:5,y:-60,z:5,LootTable:\"minecraft:chests/simple_dungeon\",\
+         LootTableSeed:7L,Items:[{id:\"minecraft:diamond\",count:3,Slot:0b}]}",
+    )
+    .expect("snbt");
+    assert!(level.load_block_entity_nbt_paper(pos, &nbt));
+    let saved = level.block_entity_nbt(pos).expect("saved");
+    assert_eq!(saved.get("Items"), nbt.get("Items"));
+    // A command's load (`/data merge`) drops them, as Vanilla's `tryLoadLootTable` does.
+    assert!(level.load_block_entity_nbt(pos, &nbt));
+    let saved = level.block_entity_nbt(pos).expect("saved");
+    assert_eq!(saved.get("Items"), None);
+    assert_eq!(saved.get("LootTable"), nbt.get("LootTable"));
+    assert_eq!(saved.get("LootTableSeed"), nbt.get("LootTableSeed"));
 }
 
 /// Plugin hooks that read the world they are lent while the level fires its events.

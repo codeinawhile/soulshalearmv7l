@@ -1,7 +1,8 @@
 //! Plugin tasks on owners. There is no main thread: a task only touches what its owner owns.
 //!
 //! - global: the server thread between ticks, without worlds (`GLOBAL`);
-//! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged when it is slow;
+//! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged at
+//!   debug level when it is slow;
 //! - either of those as soon as the server is between ticks (`task_flag::BETWEEN_TICKS`), on
 //!   queues of their own that the server drains in its wait for the next tick;
 //! - a world: worlds, regions (the world of a block today) and entities (the world the entity
@@ -24,7 +25,8 @@ use crate::api::{Error, Subject};
 use crate::context::CallCtx;
 use crate::{GlobalWorlds, Inner, Plugin, SendPtr, Shared};
 
-/// A stop-the-world task slower than this is logged as a warning.
+/// A stop-the-world task slower than this is logged at debug level (Paper reports overload only as
+/// "Can't keep up!").
 const SLOW_EXCLUSIVE: Duration = Duration::from_millis(50);
 /// After a plugin's slow stop-the-world task is logged, its further ones are counted for this
 /// long and logged as one line (#763).
@@ -272,7 +274,10 @@ pub(crate) struct Tasks {
     cancelled_count: AtomicUsize,
     /// Tasks that run once their chunk request ended, by task id ([`Tasks::request_chunk`]).
     chunk_requests: CheckedMutex<HashMap<u64, Task>>,
-    /// Slow stop-the-world tasks per plugin id since its last warning ([`SLOW_REPORT`]).
+    /// The chunk requests threads wait for, by token ([`Tasks::await_chunk`]): set and woken
+    /// once the request ended.
+    chunk_waits: CheckedMutex<HashMap<u64, (Arc<AtomicBool>, soulshale_handover::Waker)>>,
+    /// Slow stop-the-world tasks per plugin id since its last log line ([`SLOW_REPORT`]).
     slow: CheckedMutex<HashMap<String, SlowTasks>>,
     /// Tasks wait on the queues between ticks and the server was woken for them.
     between_pending: AtomicBool,
@@ -289,7 +294,7 @@ impl std::fmt::Debug for BetweenWaker {
     }
 }
 
-/// A plugin's slow stop-the-world tasks since its last warning.
+/// A plugin's slow stop-the-world tasks since its last log line.
 #[derive(Debug)]
 struct SlowTasks {
     since: Instant,
@@ -593,9 +598,8 @@ impl Tasks {
         }
     }
 
-    /// Logs a slow stop-the-world task: a plugin's first at once, its further ones within
-    /// [`SLOW_REPORT`] as one line when that ends, so a plugin that stalls the server often
-    /// does not flood the console.
+    /// Logs a slow stop-the-world task at debug level: a plugin's first at once, its further
+    /// ones within [`SLOW_REPORT`] as one line when that ends, so the debug log stays readable.
     fn log_exclusive(&self, plugin: &Plugin, took: Duration) {
         if took < SLOW_EXCLUSIVE {
             log::trace!(
@@ -612,7 +616,7 @@ impl Tasks {
             seen.total += took;
             return;
         }
-        log::warn!(
+        log::debug!(
             "Plugin {} stopped every world for {} ms (an exclusive task); further ones within \
              {} s are counted",
             plugin.id(),
@@ -630,7 +634,7 @@ impl Tasks {
         );
     }
 
-    /// Logs the counted slow stop-the-world tasks of every plugin whose [`SLOW_REPORT`] ended
+    /// Logs (debug) the counted slow stop-the-world tasks of every plugin whose [`SLOW_REPORT`] ended
     /// (`all`: also the running ones, when the server stops).
     pub(crate) fn report_slow(&self, all: bool) {
         let mut slow = self.slow.lock().unwrap_or_else(PoisonError::into_inner);
@@ -640,7 +644,7 @@ impl Tasks {
         slow.retain(|plugin, seen| {
             let ended = all || seen.since.elapsed() >= SLOW_REPORT;
             if ended && seen.count > 0 {
-                log::warn!(
+                log::debug!(
                     "Plugin {plugin} stopped every world {} more times in {} s (exclusive \
                      tasks): {} ms in total, the longest {} ms",
                     seen.count,
@@ -741,6 +745,52 @@ impl Tasks {
         Ok(id)
     }
 
+    /// Loads chunk `x`/`z` of `world` for `plugin` (generating it when it never was) and waits
+    /// until it is full, from a thread that holds no world and runs no callback, as Paper's
+    /// off-main `getChunk` waits for its chunk system while the main thread ticks on. The chunk
+    /// is loaded by the world's parallel chunk pipeline, so the world keeps ticking meanwhile
+    /// instead of being lent to this thread for the whole load. Returns early when the world
+    /// unloads, the plugin is disabled or the request is refused; the caller's own load then
+    /// finds the chunk or makes it.
+    pub(crate) fn await_chunk(
+        &self,
+        inner: &Inner,
+        plugin: &Plugin,
+        world: abi::WorldHandle,
+        (x, z): (i32, i32),
+    ) {
+        let Some(server) = inner.server() else {
+            return;
+        };
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let done = Arc::new(AtomicBool::new(false));
+        self.chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, (Arc::clone(&done), soulshale_handover::waker()));
+        let request = ChunkRequest {
+            world: world.index,
+            plugin: plugin.id(),
+            x,
+            z,
+            generate: true,
+            token: id,
+        };
+        if server.request_chunk(request).is_ok() {
+            soulshale_handover::owner_wait(soulshale_handover::Wait::ChunkRequest, || {
+                let gone = server
+                    .current_handle(world.index)
+                    .is_none_or(|h| h.generation != world.generation);
+                (done.load(Ordering::Acquire) || gone || !plugin.enabled.load(Ordering::Relaxed))
+                    .then_some(())
+            });
+        }
+        self.chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+    }
+
     /// Runs the tasks of the chunk requests that ended in `world`.
     pub(crate) fn chunk_requests_done(
         &self,
@@ -749,6 +799,16 @@ impl Tasks {
         done: &[ChunkRequestDone],
     ) {
         for d in done {
+            let waiting = self
+                .chunk_waits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&d.token);
+            if let Some((ended, waker)) = waiting {
+                ended.store(true, Ordering::Release);
+                waker.wake();
+                continue;
+            }
             let task = self
                 .chunk_requests
                 .lock()
@@ -822,9 +882,11 @@ fn call_task(
     f: abi::scheduler::TaskFn,
     ctx: &mut CallCtx<'_, '_>,
 ) -> Status {
-    plugin.call("a scheduled task", || {
-        // SAFETY: the plugin's task and user data live until its drop function runs.
-        unsafe { f(task.user.0, ctx.as_raw()) }
+    plugin.call_in(ctx, "a scheduled task", |ctx| {
+        crate::context::open_call(ctx, |raw| {
+            // SAFETY: the plugin's task and user data live until its drop function runs.
+            unsafe { f(task.user.0, raw) }
+        })
     })
 }
 
@@ -857,7 +919,7 @@ pub(crate) fn current(ctx: &mut CallCtx<'_, '_>) -> abi::Owner {
     }
     let kind = if ctx.worlds.is_some() {
         abi::owner::EXCLUSIVE
-    } else if IN_BACKGROUND.get() {
+    } else if IN_BACKGROUND.get() || ctx.thread {
         abi::owner::BACKGROUND
     } else {
         abi::owner::GLOBAL

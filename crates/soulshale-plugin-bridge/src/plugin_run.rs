@@ -204,7 +204,7 @@ fn run_as(
         level,
         global: &global.parts(),
         world: id,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     };
     let mut engine = soulshale_command_exec::functions::new_engine(&global.parts());
     let line = engine::Line {

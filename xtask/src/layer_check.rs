@@ -22,6 +22,7 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
             "soulshale-abi",
             "soulshale-base",
             "soulshale-datagen",
+            "soulshale-handover",
             "soulshale-keys",
             "soulshale-macros",
             "soulshale-nbt",

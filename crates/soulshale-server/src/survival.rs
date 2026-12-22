@@ -104,6 +104,9 @@ pub(crate) struct WorldSurvival {
     /// The players by row while effects are delivered.
     receivers: Vec<Receiver>,
     scratch: Vec<EntityId>,
+    /// Dead players whose trackers got Paper's untrack event at the death
+    /// ([`crate::world::untrack_viewers`]): the tracker's later removal of them fires none.
+    pub(crate) untracked_dead: Vec<EntityId>,
     /// The players of a tick (reused).
     ticking: Vec<EntityId>,
     /// What the players' ticks ask of the blocks, worked out ahead on the tick phase threads
@@ -364,6 +367,7 @@ impl WorldSurvival {
             grid: FxHashMap::default(),
             receivers: Vec::new(),
             scratch: Vec::new(),
+            untracked_dead: Vec::new(),
             ticking: Vec::new(),
             ahead: Vec::new(),
             outgoing: Outgoing::default(),
@@ -468,6 +472,7 @@ impl WorldSurvival {
         Env {
             types: &level.damage_types,
             data,
+            level: None,
             seeds,
             facts: &level.block_facts,
             blocks,
@@ -536,7 +541,13 @@ impl WorldSurvival {
                 |name: &str, uuid| crate::scoreboard::display_name(&global.parts(), name, uuid);
             let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
             let mut spares = self.lend_spares.take();
-            let mut lend = survival::PlayerLend::new(Some(world), &mut ents, &hooks, &mut spares);
+            let mut lend = survival::PlayerLend::new(
+                world.game_data(),
+                Some(world),
+                &mut ents,
+                &hooks,
+                &mut spares,
+            );
             {
                 let mut env = self.env(
                     world.game_data(),
@@ -552,6 +563,7 @@ impl WorldSurvival {
                     &names,
                     &teams,
                 );
+                env.level = Some(world);
                 env.lend = Some(&mut lend);
                 // The moves run on their packets' time (the level's, see
                 // `TickContext::packet_time`).
@@ -684,22 +696,31 @@ impl WorldSurvival {
         let rules = state.rules().clone();
         // The level random, as in the world's tick (`level.random` of Vanilla).
         let mut random = level.lend_random();
-        let mut out = Vec::new();
-        let mut cx = soulshale_game::mob::MobContext::default();
+        // The level's context and effect list, kept with their capacity between uses.
+        let mut session = level.lend_session();
+        let soulshale_game::level::EntitySession { cx, out } = &mut *session;
         let mut ents = level.lend_entities();
         let r = {
             let level: &soulshale_game::level::Level = level;
             let blocks = WorldBlocks(&level.chunks);
             let raining = |_| false;
             let mut no_gateway = |_| false;
-            let hooks = crate::plugins::hooks(global, dimension);
+            // The hooks the level keeps, else those of its dimension.
+            let fallback;
+            let hooks: &dyn soulshale_game::hooks::GameHooks = if let Some(hooks) = level.hooks() {
+                &**hooks
+            } else {
+                fallback = crate::plugins::hooks(global, dimension);
+                &fallback
+            };
             let names =
                 |name: &str, uuid| crate::scoreboard::display_name(&global.parts(), name, uuid);
             let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
             let mut env = Env {
                 data: level.game_data(),
+                level: Some(level),
                 seeds: &level.seeds,
-                hooks: &hooks,
+                hooks,
                 // The entities are lent to `f`: plugins read only the level's blocks here
                 // (a command's dismount: the exit event and the teleport).
                 hook_world: soulshale_game::hooks::HookWorld {
@@ -707,6 +728,7 @@ impl WorldSurvival {
                     entities: None,
                     player: None,
                     attributes: None,
+                    held: None,
                 },
                 display_name: &names,
                 entity_team: &teams,
@@ -727,15 +749,15 @@ impl WorldSurvival {
                 invulnerable_heal_exhaustion: level.settings.invulnerable_heal_exhaustion,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
-                out: &mut out,
+                out,
                 ahead: &[],
                 lend: None,
             };
-            f(level, &mut ents, &mut env, &mut cx)
+            f(level, &mut ents, &mut env, cx)
         };
         level.return_entities(ents);
         level.restore_random(random);
-        for action in std::mem::take(&mut cx.actions) {
+        for action in cx.actions.drain(..) {
             use soulshale_game::mob::WorldAction;
             match action {
                 // The entities an explosion hurts take the damage in the world's next tick.
@@ -753,45 +775,53 @@ impl WorldSurvival {
             }
         }
         // With the causes the hurt gave (an armor stand's kill: `DEATH`).
-        cx.despawn_removed(&mut level.entities);
+        level.despawn_removed(cx);
         // The End fight is the world's: it takes these before its next tick.
         level.output().dragon_events.append(&mut cx.dragon_events);
-        // To the trackers with the world's next delivery.
-        level.tracking_effects.extend(out.extract_if(.., |e| {
-            matches!(e, Effect::Tracking { .. } | Effect::TrackingAt { .. })
-        }));
-        kills::award_now(level, global, frame, dimension, &mut out);
-        let seeds = level.seeds.clone();
-        let deliver = |level: &mut Level, part: &[Effect]| {
-            if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
-                return;
-            }
-            let mut random = level.lend_random();
-            level.with_spawn_world(|entities, level, network_ids| {
-                deliver_simple(
-                    &seeds,
-                    part,
-                    entities,
-                    level,
-                    network_ids,
-                    &mut random,
-                    global,
-                    frame,
-                );
-            });
-            level.restore_random(random);
-        };
-        kills::spawn_with_deaths(level, global, frame, dimension, &mut out, deliver);
-        for effect in &out {
-            if let Effect::GameEvent {
-                event,
-                pos,
-                context,
-            } = effect
-            {
-                level.game_event(*event, *pos, *context);
+        // Most uses that only look (the filters of a hit) leave no effect.
+        if !out.is_empty() {
+            // To the trackers with the world's next delivery.
+            level.tracking_effects.extend(out.extract_if(.., |e| {
+                matches!(
+                    e,
+                    Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. }
+                )
+            }));
+            kills::award_now(level, global, frame, dimension, out);
+            let seeds = level.seeds.clone();
+            let deliver = |level: &mut Level, part: &[Effect]| {
+                if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
+                    return;
+                }
+                let mut random = level.lend_random();
+                level.with_spawn_world(|entities, level, network_ids| {
+                    deliver_simple(
+                        &seeds,
+                        part,
+                        entities,
+                        level,
+                        network_ids,
+                        &mut random,
+                        global,
+                        frame,
+                    );
+                });
+                level.restore_random(random);
+            };
+            kills::spawn_with_deaths(level, global, frame, dimension, out, deliver);
+            for effect in out.iter() {
+                if let Effect::GameEvent {
+                    event,
+                    pos,
+                    context,
+                } = effect
+                {
+                    level.game_event(*event, *pos, *context);
+                }
             }
         }
+        level.post_dismounts();
+        level.return_session(session);
         r
     }
 
@@ -832,6 +862,7 @@ impl WorldSurvival {
             let blocks = WorldBlocks(&world.chunks);
             let mut env = Env {
                 data: Some(&*game),
+                level: Some(world),
                 seeds: &world.seeds,
                 hooks,
                 hook_world: soulshale_game::hooks::HookWorld::NONE,
@@ -857,13 +888,13 @@ impl WorldSurvival {
                 ahead: &[],
                 lend: None,
             };
-            let step = survival::lend_player(
-                Some(world),
+            let step = soulshale_game::mob::step_player_hurt(
+                world,
                 &mut entities,
                 &mut env,
                 &mut spares,
                 id,
-                |e, data, env| hurt.step(e, data, env, None),
+                &mut hurt,
             );
             world.entities = entities;
             match step {

@@ -168,7 +168,7 @@ impl ChunksWrite for PluginWorld<'_> {
         valid_chunk(x, z)?;
         let pos = soulshale_base::ChunkPos::new(x, z);
         let level = self.0.level_mut();
-        level.load_chunk(pos);
+        level.load_chunk_for_plugin(pos);
         if level.chunks.is_full(pos) {
             Ok(())
         } else {

@@ -36,12 +36,13 @@ pub(super) fn spawn_drops(
                 });
             }
         }
-        if let Effect::RocketElsewhere(rocket) = *effect
+        if let Effect::RocketElsewhere(rocket) = effect
             && let Some(world) = global
                 .roster
                 .players
                 .world_of(crate::player_list::Uuid(rocket.player))
         {
+            let rocket = **rocket;
             frame.run_in_world(world, move |w| w.rocket_from_elsewhere(rocket));
         }
         award_experience(seeds, effect, entities, level, network_ids, random);
@@ -190,6 +191,7 @@ fn drop_event(
         entities: Some(entities),
         player: None,
         attributes: None,
+        held: None,
     };
     soulshale_game::hook_events::entity_drop_item(
         &*hooks,

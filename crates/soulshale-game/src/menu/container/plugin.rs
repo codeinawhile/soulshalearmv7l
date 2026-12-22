@@ -462,20 +462,38 @@ pub fn craft_prepare_now(
     hooks: &dyn crate::hooks::GameHooks,
     uuid: u128,
 ) {
+    let Some(container) = level
+        .entities
+        .player(player)
+        .map(|p| p.inventory.container.is_some())
+    else {
+        return;
+    };
     // The result goes out with it, so the player's tick does not ask the plugins again.
-    with_player(level, player, |inv, level, _, pos, _, sink| {
-        if inv.container.is_some() {
+    if container {
+        with_player(level, player, |inv, level, _, pos, _, sink| {
             // The crafting table's handlers ran when the plugin's change computed the result.
             with_view(inv, level, pos, None, None, |view| {
                 if view.menu.kind == MenuKind::Crafting && !view.menu.plugin {
                     view.flush_result_updates(sink);
                 }
             });
-        } else {
-            inv.craft_prepare_event(level.game_data(), hooks, uuid);
-            inv.flush_result_updates(sink);
-        }
+        });
+        return;
+    }
+    // The handlers of the 2 × 2 grid read the level with the player in it, as in its tick.
+    let world = crate::hooks::HookWorld::of(level);
+    let prepared = level.entities.player(player).and_then(|p| {
+        p.inventory
+            .craft_prepared(level.game_data(), hooks, world, uuid)
     });
+    if let Some(p) = level.entities.player_mut(player) {
+        if let Some(new) = prepared {
+            p.inventory.set_craft_prepared(new);
+        }
+        let sink = Arc::clone(&p.connection.sink);
+        p.inventory.flush_result_updates(sink.as_ref());
+    }
 }
 
 /// The stack in a slot of a player's open menu (its inventory menu when no container is
@@ -573,6 +591,30 @@ pub fn set_cursor(level: &mut Level, player: EntityId, stack: ItemStack) -> Opti
         slots.state().carried = stack;
         crate::menu::broadcast_changes(slots, sink);
     })
+}
+
+/// Opens the menu of a container entity (its `createMenu`) or a mount's inventory
+/// (`openHorseInventory`) for a plugin, on the entity's live slots, with the plugin's title.
+pub fn open_entity(
+    level: &mut Level,
+    player: EntityId,
+    owner: EntityId,
+    mount: bool,
+    title: Component,
+) -> Option<i32> {
+    let mut request = if mount {
+        crate::menu::mount::menu_of(&level.entities, owner, player)?
+    } else {
+        crate::minecart::menu_request(&level.entities, owner, Some(player))?
+    };
+    request.title = title;
+    let storage = request.storage;
+    with_player(level, player, |inv, level, who, _, drops, sink| {
+        open_with(inv, level, request, who, drops, sink, None);
+        let menu = inv.container.as_ref()?;
+        (menu.storage == storage).then_some(menu.state.container_id)
+    })
+    .flatten()
 }
 
 /// Opens storage directly on its owner. No slot is copied on open or close.

@@ -74,6 +74,14 @@ event_kinds! {
     /// Since 1.7. A done advancement was revoked from a player, after its last
     /// criterion.
     PlayerAdvancementRevoke = 0x142,
+    /// Since 1.37. The tracker is about to show an entity to a player (`entity` the player,
+    /// `other` the entity, `value` its network id, `from` where it is); cancellable: the
+    /// spawn does not go out.
+    PlayerTrackEntity = 0x143,
+    /// Since 1.37. The tracker stopped showing an entity to a player (`entity` the player,
+    /// `other` the entity, `value` its network id, `from` where it is or was last, `flags`
+    /// bit 1: the entity left its world).
+    PlayerUntrackEntity = 0x144,
     /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
     /// Saturation effect, cake; cancellable.
     PlayerFoodLevelChange = 0x123,
@@ -496,6 +504,8 @@ event_kinds! {
     LecternInsert = 0x626,
     /// Since 1.5. A player turns a lectern's page; cancellable.
     LecternPage = 0x627,
+    /// Since 1.39. A merchant menu computed its result.
+    TradeResultUpdate = 0x628,
     /// A chunk was loaded.
     ChunkLoad = 0x701,
     /// A chunk is about to be unloaded.

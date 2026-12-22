@@ -528,10 +528,12 @@ impl PluginHost {
             args: abi::Items::new(&raw_args),
         };
         let execute = callbacks.execute;
-        let s = plugin.call_command(|| {
-            // SAFETY: the plugin's callback and user data live as long as its library; the
-            // records, strings and context are valid for the call.
-            unsafe { execute(user.0, ctx.as_raw(), &raw const invocation, &raw mut result) }
+        let s = plugin.call_command(&mut ctx, |ctx| {
+            crate::context::open_call(ctx, |raw| {
+                // SAFETY: the plugin's callback and user data live as long as its library; the
+                // records, strings and context are valid for the call.
+                unsafe { execute(user.0, raw, &raw const invocation, &raw mut result) }
+            })
         });
         (s == status::OK).then_some(result)
     }

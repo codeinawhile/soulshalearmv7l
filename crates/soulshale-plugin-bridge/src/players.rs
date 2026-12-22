@@ -42,9 +42,16 @@ impl Services {
         self.with_entry(player, PlayerEntry::clone)
     }
 
+    /// The global state while players can be online; `None` while the server starts or stops,
+    /// when no player is online (Paper's empty lists and `null`).
+    fn running(&self) -> Option<Arc<dyn PluginFrame>> {
+        self.frame.upgrade()
+    }
+
     /// `f` on an online player's entry, without copying the list (plugins ask per packet).
     fn with_entry<R>(&self, player: AbiUuid, f: impl FnOnce(&PlayerEntry) -> R) -> Result<R> {
-        self.live()?
+        self.running()
+            .ok_or_else(|| Error::not_found("the player is not online"))?
             .parts()
             .roster
             .players
@@ -171,7 +178,9 @@ fn position_of(
 
 impl PlayersGlobal for Services {
     fn position(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<PlayerPosition> {
-        let global = self.live()?;
+        let global = self
+            .running()
+            .ok_or_else(|| Error::not_found("the player is not online in a world"))?;
         let uuid = Uuid(player.to_u128());
         global
             .parts()
@@ -183,7 +192,9 @@ impl PlayersGlobal for Services {
     }
 
     fn positions(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&PlayerPosition)) -> Result<()> {
-        let global = self.live()?;
+        let Some(global) = self.running() else {
+            return Ok(());
+        };
         for (uuid, world, presence) in global.parts().roster.players.presences() {
             if let Some(p) = position_of(&*global, uuid, world, &presence) {
                 out(&p);
@@ -203,21 +214,28 @@ impl PlayersGlobal for Services {
     }
 
     fn hidden_by_default(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&AbiUuid)) -> Result<()> {
-        for uuid in self.live()?.parts().roster.players.hidden_by_default() {
+        let Some(global) = self.running() else {
+            return Ok(());
+        };
+        for uuid in global.parts().roster.players.hidden_by_default() {
             out(&AbiUuid::from_u128(uuid.0));
         }
         Ok(())
     }
 
     fn online(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&AbiUuid)) -> Result<()> {
-        for uuid in self.live()?.parts().roster.players.uuids() {
+        let Some(global) = self.running() else {
+            return Ok(());
+        };
+        for uuid in global.parts().roster.players.uuids() {
             out(&AbiUuid::from_u128(uuid.0));
         }
         Ok(())
     }
 
     fn find(&self, _caller: &Caller<'_>, name: &str) -> Result<AbiUuid> {
-        self.live()?
+        self.running()
+            .ok_or_else(|| Error::not_found("no online player has that name"))?
             .parts()
             .roster
             .players
@@ -233,9 +251,11 @@ impl PlayersGlobal for Services {
     }
 
     fn info(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<PlayerInfo> {
-        let global = self.live()?;
+        let global = self
+            .running()
+            .ok_or_else(|| Error::not_found("the player is not online"))?;
         let (world, game_mode, latency) =
-            self.with_entry(player, |p| (p.world, p.info.game_mode, p.info.latency))?;
+            self.with_entry(player, |p| (p.world, p.info.game_mode, p.latency_ms()))?;
         Ok(PlayerInfo {
             size: soulshale_abi::size_of::<PlayerInfo>(),
             world: super::owners::handle_of(&*global, u32::from(world.0))

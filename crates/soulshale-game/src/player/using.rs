@@ -655,19 +655,7 @@ fn emit(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, c: &Consumable
         return;
     };
     let drawn = random(ents, player, |r| {
-        if c.has_consume_particles {
-            for _ in 0..particles.saturating_mul(4) {
-                r.next_float();
-            }
-        }
-        if c.sound.is_empty() {
-            None
-        } else if c.drink {
-            Some((0.5, r.next_float() * (1.0 - 0.9) + 0.9))
-        } else {
-            let volume = if r.next_boolean() { 0.5 } else { 1.0 };
-            Some((volume, 1.0 + 0.2 * (r.next_float() - r.next_float())))
-        }
+        crate::effect::consume::emit_draws(r, c, &c.sound, particles)
     });
     let Some(Some((volume, pitch))) = drawn else {
         return;
@@ -698,6 +686,7 @@ fn with_host(
             env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         f(&mut host);
     });
@@ -725,8 +714,7 @@ fn consume(
             crate::hooks::HookWorld {
                 level: env.hook_world.level,
                 entities: Some(ents),
-                player: None,
-                attributes: None,
+                ..crate::hooks::HookWorld::default()
             },
             EventKind::PlayerItemConsume,
             uuid,
@@ -1127,7 +1115,7 @@ fn crossbow_shoot(
     let Some(mut own) = ents.player(player).map(|p| p.survival.random.clone()) else {
         return;
     };
-    let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
+    let hooks = (env.hooks, env.hook_world);
     let random = &mut *env.random;
     let mut broke = false;
     let mut expected = weapon.clone();
@@ -1152,7 +1140,7 @@ fn crossbow_shoot(
             {
                 return true;
             }
-            let b = !creative && hurt_held(env.data, ents, random, owner, player, i, amount);
+            let b = !creative && hurt_held(env.data, ents, random, hooks, player, i, amount);
             if let Some(p) = ents.player(player) {
                 expected = p.inventory.get(i).clone();
             }
@@ -1187,13 +1175,14 @@ fn crossbow_shoot(
 }
 
 /// `hurtAndBreak(amount, player, slot)` of the stack in inventory slot `i`: the
-/// `item_damage` effects (Unbreaking) from the level random; whether it broke (the caller
-/// sends the break event).
+/// `item_damage` effects (Unbreaking) from the level random, with the plugins' item events of
+/// the player read in `ents` (`hooks` and their world); whether it broke (the caller sends the
+/// break entity event).
 fn hurt_held(
     data: Option<&GameData>,
     ents: &mut Entities,
     random: &mut soulshale_base::random::LegacyRandom,
-    owner: Option<crate::gameplay_events::ItemOwner<'_>>,
+    (hooks, world): (&dyn crate::hooks::GameHooks, crate::hooks::HookWorld<'_>),
     player: EntityId,
     i: usize,
     amount: i32,
@@ -1201,6 +1190,7 @@ fn hurt_held(
     let Some(stack) = ents.player(player).map(|p| p.inventory.get(i).clone()) else {
         return false;
     };
+    let owner = crate::gameplay_events::ItemOwner::of(ents, hooks, world, player);
     let points = crate::durability::change_by(data, &stack, amount, false, random, owner);
     if points == 0 {
         return false;
@@ -1212,9 +1202,15 @@ fn hurt_held(
         return false;
     };
     let d = item::damage(s).saturating_add(points);
-    crate::gameplay_events::apply_damage(owner, s, |s| {
-        crate::advancements::view::apply_damage(Some(&mut p.advancements), Some(&mut p.stats), s, d)
-    })
+    let before = crate::gameplay_events::before_break(hooks, s);
+    let broke = crate::advancements::view::apply_damage(
+        Some(&mut p.advancements),
+        Some(&mut p.stats),
+        s,
+        d,
+    );
+    crate::gameplay_events::broke_in(ents, hooks, world, player, before, broke);
+    broke
 }
 
 /// `BowItem.getPowerForTime`.
@@ -1298,6 +1294,7 @@ fn food_event(
         entities: Some(ents),
         player: None,
         attributes: None,
+        held: None,
     };
     let new = old.saturating_add(food.nutrition);
     let level = crate::hook_events::food_level(env.hooks, world, uuid, new, Some(stack))?;
@@ -1411,8 +1408,8 @@ fn shoot_bow(
     // the sound.
     if !creative {
         let i = hand_index(ents, player, u.hand);
-        let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
-        if hurt_held(env.data, ents, env.random, owner, player, i, 1) {
+        let hooks = (env.hooks, env.hook_world);
+        if hurt_held(env.data, ents, env.random, hooks, player, i, 1) {
             crate::durability::broken_in_env(ents, env, player, hand_slot(u.hand));
         }
     }

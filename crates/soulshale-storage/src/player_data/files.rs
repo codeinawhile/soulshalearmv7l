@@ -21,7 +21,9 @@ pub struct PlayerFilesProvider;
 
 impl PlayerDataStoreProvider for PlayerFilesProvider {
     fn open(&self, world: &PlayerDataWorld<'_>) -> io::Result<Arc<dyn PlayerRecordStore>> {
-        Ok(Arc::new(PlayerFiles::new(world.level_dir)))
+        let files = PlayerFiles::new(world.level_dir);
+        files.create_data_dir()?;
+        Ok(Arc::new(files))
     }
 }
 
@@ -48,6 +50,12 @@ impl PlayerFiles {
             journal: Some(journal),
             ..Self::new(level)
         }
+    }
+
+    /// Creates `<world>/players/data` as Vanilla's `PlayerDataStorage` does when the server
+    /// starts: plugins look for the player files there before anyone joined.
+    pub fn create_data_dir(&self) -> io::Result<()> {
+        soulshale_platform::fs::create_dir_all(self.data_dir())
     }
 
     fn data_dir(&self) -> PathBuf {
@@ -227,6 +235,23 @@ mod tests {
             })
             .count();
         assert_eq!(kept, 1);
+        std::fs::remove_dir_all(&level).unwrap();
+    }
+
+    /// The player data folder exists once the store is opened, before any player is saved.
+    #[test]
+    fn opening_creates_the_player_data_folder() {
+        let level = soulshale_platform::env::temp_dir().join(format!(
+            "soulshale-player-folder-{}",
+            soulshale_platform::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&level);
+        let world = PlayerDataWorld {
+            level_name: "world",
+            level_dir: &level,
+        };
+        PlayerFilesProvider.open(&world).unwrap();
+        assert!(level.join("players").join("data").is_dir());
         std::fs::remove_dir_all(&level).unwrap();
     }
 }

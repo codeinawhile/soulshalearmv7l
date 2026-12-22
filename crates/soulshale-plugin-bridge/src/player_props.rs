@@ -78,7 +78,7 @@ pub(super) fn env<'a>(
         world,
         level,
         global,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     }
 }
 
@@ -347,6 +347,20 @@ pub(super) fn set_live_player(
 
 /// Updates shared by whole-world and synchronous play callbacks. Returns whether the
 /// entity tracker must send updated metadata. Death needs the whole player's death path.
+/// Whether [`set_survival`] sets `key`.
+pub(super) fn survival_key(key: u32) -> bool {
+    matches!(
+        key,
+        prop::HEALTH
+            | prop::PLAYER_FOOD
+            | prop::PLAYER_SATURATION
+            | prop::PLAYER_EXHAUSTION
+            | prop::PLAYER_XP_LEVEL
+            | prop::PLAYER_XP_PROGRESS
+            | prop::PLAYER_XP_TOTAL
+    )
+}
+
 pub(super) fn set_survival(
     s: &mut soulshale_game::survival::Survival,
     key: u32,

@@ -5,10 +5,52 @@ use soulshale_game::level::Level;
 use soulshale_game::player::{self, Body};
 use soulshale_world::entity::{EntityFlags, EntityId};
 
-use super::{LATENCY_UPDATE_TICKS, WorldBlocks, WorldPlayers};
+use super::{LATENCY_UPDATE_TICKS, WorldPlayers};
 use crate::compute::Compute;
 use crate::global::Global;
 use crate::player_list::Uuid;
+
+impl crate::world::ServerWorld {
+    /// The start of the players' connection tick ([`WorldPlayers::tick_connections`]): the
+    /// command suggestions they asked for, then the players who left leave the player list
+    /// (Paper's `PlayerConnectionCloseEvent`). This world waits held meanwhile: the event's
+    /// handlers read the players and blocks of every world, this one too (H).
+    pub(crate) fn close_connections(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+    ) {
+        let id = self.id();
+        let entities = &mut self.level_mut().entities;
+        crate::commands::answer_suggestions(entities, &global.parts(), &**frame, id);
+        self.close_left(global, frame);
+    }
+
+    /// The players who left this world leave the player list (Paper's
+    /// `PlayerConnectionCloseEvent`), as [`Self::close_connections`] does.
+    pub(crate) fn close_left(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+    ) {
+        for (uuid, reconfigured) in std::mem::take(&mut self.players.left) {
+            crate::scoreboard::left(&global.parts(), uuid);
+            crate::client_views::left(&**frame, uuid, reconfigured);
+            global.systems.game.bossbars().player_disconnected(uuid);
+            if let Some(entry) = global.roster.players.remove(Uuid(uuid)) {
+                global
+                    .roster
+                    .players
+                    .broadcast(&player::player_info_remove(uuid), None);
+                if !reconfigured {
+                    crate::plugins::holding(global, self, || {
+                        crate::plugins::connection_close(&**frame, &entry);
+                    });
+                }
+            }
+        }
+    }
+}
 
 impl WorldPlayers {
     /// The connection tick (`ServerGamePacketListenerImpl.tick`) after the world tick.
@@ -23,25 +65,9 @@ impl WorldPlayers {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
-        blocks: &mut WorldBlocks<'_>,
         compute: &Compute,
     ) {
-        crate::commands::answer_suggestions(&mut level.entities, &global.parts(), &**frame, world);
-        for (uuid, reconfigured) in std::mem::take(&mut self.left) {
-            crate::scoreboard::left(&global.parts(), uuid);
-            crate::client_views::left(&**frame, uuid, reconfigured);
-            global.systems.game.bossbars().player_disconnected(uuid);
-            if let Some(entry) = global.roster.players.remove(Uuid(uuid)) {
-                global
-                    .roster
-                    .players
-                    .broadcast(&player::player_info_remove(uuid), None);
-                if !reconfigured {
-                    crate::plugins::connection_close(&**frame, &entry);
-                }
-            }
-        }
-        self.tick_players(level, global, frame, world, blocks);
+        self.tick_players(level, global, frame, world);
         crate::progress::tick_location(
             level,
             global,
@@ -55,6 +81,9 @@ impl WorldPlayers {
         let (store, kinds) = entities.split_kinds();
         let mut floating = Vec::new();
         for (id, player) in kinds.players.iter_mut() {
+            if player.survival.portal.departing {
+                continue;
+            }
             if player.connection.recorded.is_some() {
                 global.diagnostics.session.damage(player);
             }

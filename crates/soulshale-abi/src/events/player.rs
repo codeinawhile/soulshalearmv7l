@@ -94,6 +94,10 @@ decl! {
             END_GATEWAY = 6,
             /// Dismounting a vehicle.
             DISMOUNT = 7,
+            /// Since 1.39. A nether portal.
+            NETHER_PORTAL = 8,
+            /// Since 1.39. An end portal.
+            END_PORTAL = 9,
         }
         /// Resource pack statuses ([`ResourcePackEvent::status`]), Vanilla's action ids.
         pub mod resource_pack_status: u32 {
@@ -735,6 +739,24 @@ decl! {
             pub node: Str,
             /// One of [`permission_change`].
             pub change: u32,
+        }
+        /// `PLAYER_TRACK_ENTITY` and `PLAYER_UNTRACK_ENTITY`. Since 1.37.
+        pub struct TrackEntityEvent {
+            /// Header; cancellable for `PLAYER_TRACK_ENTITY`.
+            pub header: EventHeader,
+            /// The player.
+            pub player: Uuid,
+            /// The entity.
+            pub entity: Uuid,
+            /// Its type.
+            pub kind: Key,
+            /// `PLAYER_UNTRACK_ENTITY`: the entity left its world (removed, unloaded) and reads
+            /// of it fail; `at` is where it was last.
+            pub removed: Bool,
+            /// Where the entity is, or was last.
+            pub at: Location,
+            /// Its network id (`Entity.getEntityId`), for a removed entity too.
+            pub network_id: i32,
         }
         /// `PLAYER_PICK_BLOCK` and `PLAYER_PICK_ENTITY`. Since 1.32.
         pub struct PickItemEvent {

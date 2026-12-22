@@ -304,10 +304,16 @@ pub(crate) fn install() {
         if let Some(table) = soulshale_server::spawn_table(Some(&packs)) {
             soulshale_game::mob::install_table(Arc::new(table));
         }
-        // Loot tables and item tags (block drops), as the server installs them.
-        let _ = GAME_DATA.set(Arc::new(soulshale_server::game_data(Some(&packs))));
         let _ = PACKS.set(packs);
     });
+}
+
+/// Loot tables and item tags (block drops) of the Vanilla data pack, as the server installs
+/// them. Not part of [`install`]: the first game data of a process also sets the registry names
+/// of saved items, which a server with a data pack must do itself.
+fn base_game_data() -> Arc<soulshale_gamedata::GameData> {
+    let data = GAME_DATA.get_or_init(|| Arc::new(soulshale_server::game_data(PACKS.get())));
+    Arc::clone(data)
 }
 
 /// The server of [`command_server`], once a scenario ran a command.
@@ -578,6 +584,7 @@ impl GameWorld {
             let mut env = Env {
                 types,
                 data: level.game_data(),
+                level: Some(level),
                 seeds: &level.seeds,
                 facts,
                 blocks: &blocks,
@@ -856,7 +863,7 @@ fn open_level(
         spec.seed,
     );
     level.set_tree_features(Arc::clone(TREES.get().expect("installed")));
-    level.set_game_data(GAME_DATA.get().cloned());
+    level.set_game_data(Some(base_game_data()));
     level.entities.minecart_improvements = spec
         .features
         .iter()

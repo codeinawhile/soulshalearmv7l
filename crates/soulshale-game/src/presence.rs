@@ -46,6 +46,17 @@ impl Presence {
         self.hidden.store(hidden, Ordering::Release);
     }
 
+    /// Whether the player travels between worlds (out of one, not yet in another): what it
+    /// published last is all there is of it ([`Self::read_values`]).
+    pub fn in_transit(&self) -> bool {
+        self.transit.load(Ordering::Acquire)
+    }
+
+    /// The player left its world to travel (`true`) or landed in one (`false`).
+    pub fn set_transit(&self, transit: bool) {
+        self.transit.store(transit, Ordering::Release);
+    }
+
     /// The player as it is at the end of server tick `tick`.
     pub fn publish(&self, tick: u64, player: RemotePlayer) {
         self.positions
@@ -60,6 +71,16 @@ impl Presence {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .publish(tick, values);
+    }
+
+    /// What the plugin bridge read of the player as it entered its world, before its world
+    /// ends a tick with it: a joining player's callbacks (its command tree's permission checks)
+    /// read it from the world's own thread, which cannot lend the world then.
+    pub fn publish_joined_values(&self, values: PlayerValues) {
+        self.values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_now(values);
     }
 
     /// The values published before server tick `tick` ([`Presence::read`]).
@@ -114,7 +135,7 @@ impl Elsewhere {
     }
 
     /// [`PlayersElsewhere::values`].
-    pub fn values(&self, uuid: u128) -> Option<PlayerValues> {
+    pub fn values(&self, uuid: u128) -> Option<(PlayerValues, bool)> {
         self.0.as_ref()?.values(uuid)
     }
 
@@ -213,5 +234,26 @@ mod tests {
         assert_eq!(p.read(5), Some(at(4.0)));
         assert_eq!(p.read(6), Some(at(5.0)));
         assert_eq!(p.latest(), Some(at(5.0)));
+    }
+
+    /// A joining player's values are there for its join's callbacks before its world ends a
+    /// tick with it; the end of that tick publishes over them as usual.
+    #[test]
+    fn joined_values_are_read_before_the_first_tick_ends() {
+        let p = Presence::default();
+        let values = |health: f64| PlayerValues {
+            world: 0,
+            generation: 1,
+            pos: Vec3::ZERO,
+            rot: (0.0, 0.0),
+            velocity: Vec3::ZERO,
+            props: [health; PLAYER_PROPS],
+        };
+        assert_eq!(p.read_values(u64::MAX), None);
+        p.publish_joined_values(values(20.0));
+        assert_eq!(p.read_values(u64::MAX), Some(values(20.0)));
+        p.publish_values(7, values(19.0));
+        assert_eq!(p.read_values(7), Some(values(20.0)));
+        assert_eq!(p.read_values(8), Some(values(19.0)));
     }
 }

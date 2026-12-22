@@ -132,11 +132,11 @@ pub fn load_special(
     super::boss::special::SpecialData,
 )> {
     let kind = type_of(tag)?;
-    let data = super::boss::special::load(kind, tag)?;
+    let mut data = super::boss::special::load(kind, tag)?;
+    super::boss::special::seed(&mut data, seed);
     let pos = vec3_of(tag, "Pos")?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
-    let rot = entity_nbt::rotation(tag.get("Rotation"))
-        .map_or_else(Rotation::default, |(y, x)| loaded_rotation(y, x));
+    let rot = entity_nbt::loaded_rotation(tag);
     // Generated entities (the pillars' crystals) have no UUID yet.
     let uuid = uuid_of(tag).unwrap_or_else(|| {
         let mut r = soulshale_base::random::LegacyRandom::new(seed);
@@ -393,7 +393,7 @@ pub fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
     let kind = Kind::of(type_of(tag)?)?;
     let pos = vec3_of(tag, "Pos")?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
-    let (y_rot, x_rot) = entity_nbt::rotation(tag.get("Rotation")).unwrap_or_default();
+    let rot = entity_nbt::loaded_rotation(tag);
     let uuid = uuid_of(tag).unwrap_or_else(|| {
         let mut r = soulshale_base::random::LegacyRandom::new(seed);
         crate::seeds::random_uuid(&mut r)
@@ -401,11 +401,11 @@ pub fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
     let mut m = MobData::new(kind, seed);
     read_mob(&mut m, tag);
     // `setYBodyRot(getYRot())`: an armor stand's override (`snapToYRot`) turns its body too.
-    m.y_body_rot = y_rot;
+    m.y_body_rot = rot.y_head_rot;
     Some(LoadedMob {
         pos,
         velocity,
-        rot: loaded_rotation(y_rot, x_rot),
+        rot,
         uuid,
         on_ground: tag.get_bool_or("OnGround", false),
         data: m,
@@ -644,22 +644,12 @@ pub fn apply_orb(o: &mut ExperienceOrbData, tag: &Compound) {
 
 pub use crate::state::mob::entity_nbt::LoadedEntity;
 
-/// `Entity.load`: the head takes the stored yaw, then `setRot` keeps yaw and pitch `% 360`.
-fn loaded_rotation(y_rot: f32, x_rot: f32) -> Rotation {
-    Rotation {
-        y_rot: y_rot % 360.0,
-        x_rot: x_rot % 360.0,
-        y_head_rot: y_rot,
-    }
-}
-
 fn load_entity(tag: &Compound) -> Option<LoadedEntity> {
     let pos = vec3_of(tag, "Pos")?;
-    let (y_rot, x_rot) = entity_nbt::rotation(tag.get("Rotation")).unwrap_or_default();
     Some(LoadedEntity {
         pos,
         velocity: entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO),
-        rot: loaded_rotation(y_rot, x_rot),
+        rot: entity_nbt::loaded_rotation(tag),
         uuid: uuid_of(tag)?,
         on_ground: tag.get_bool_or("OnGround", false),
     })
@@ -749,8 +739,7 @@ pub fn load_arrow(
             random_state: LegacyRandom::new(seed.unwrap_or_else(|| seeds.entity_seed())).state(),
             knockback: 0.0,
             fire: int(tag, "Fire").unwrap_or(0).max(0),
-            touching_water: false,
-            fluid_tracked: false,
+            fluids: crate::state::motion::FluidTracking::default(),
             item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: int(tag, "Duration").unwrap_or(200),
@@ -891,7 +880,8 @@ pub fn apply_boat(b: &mut crate::state::vehicle::BoatData, tag: &Compound) {
     }
 }
 
-/// `ContainerEntity.addChestVehicleSaveData`: the loot table, or the items.
+/// `ContainerEntity.addChestVehicleSaveData`: the loot table with the stacks next to it (like
+/// Paper, see `chest_loot::load`), or the items.
 fn save_chest_vehicle(
     items: &[crate::item::ItemStack],
     loot_table: Option<&(String, i64)>,
@@ -903,6 +893,7 @@ fn save_chest_vehicle(
             if *seed != 0 {
                 out.insert("LootTableSeed", *seed);
             }
+            crate::block::container::save_items(items, out);
         }
         None => crate::block::container::save_items_always(items, out),
     }
@@ -913,12 +904,13 @@ fn load_chest_vehicle(
     tag: &Compound,
     items: &mut [crate::item::ItemStack],
 ) -> Option<(String, i64)> {
-    if let Some(Tag::String(table)) = tag.get("LootTable") {
-        let seed = tag.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
-        return Some((table.clone(), seed));
-    }
+    // The stacks also next to a table, like Paper (`chest_loot::load`).
     crate::block::container::load_items(tag, items);
-    None
+    let Some(Tag::String(table)) = tag.get("LootTable") else {
+        return None;
+    };
+    let seed = tag.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
+    Some((table.clone(), seed))
 }
 
 /// A minecart as entity NBT (`AbstractMinecart.addAdditionalSaveData` and the kinds').

@@ -23,7 +23,9 @@ use crate::loot::{LootContext, LootRandom};
 use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
 
-/// `tryLoadLootTable`: `LootTable` and `LootTableSeed`.
+/// `tryLoadLootTable`: `LootTable` and `LootTableSeed`. The stacks are read next to a table
+/// too, as Paper does ("table may still remain"): Paper keeps a table on filled containers
+/// (`lootables.auto-replenish`, plugins), and Vanilla never stores stacks next to one.
 pub fn load(nbt: &Compound) -> (Option<String>, i64) {
     match nbt.get("LootTable") {
         Some(Tag::String(table)) => (
@@ -34,7 +36,21 @@ pub fn load(nbt: &Compound) -> (Option<String>, i64) {
     }
 }
 
-/// `trySaveLootTable`: whether there is a table (then the stacks are not saved).
+/// Vanilla's `tryLoadLootTable` on a live load (commands, placed block entity data, templates):
+/// the stacks next to a table are not read (`Items`, a decorated pot's or brushable block's
+/// `item`). Only a stored world keeps them, like Paper ([`load`]).
+pub fn without_stacks_next_to_table(nbt: &Compound) -> std::borrow::Cow<'_, Compound> {
+    if !matches!(nbt.get("LootTable"), Some(Tag::String(_))) {
+        return std::borrow::Cow::Borrowed(nbt);
+    }
+    let mut out = nbt.clone();
+    out.remove("Items");
+    out.remove("item");
+    std::borrow::Cow::Owned(out)
+}
+
+/// `trySaveLootTable`: whether there is a table (then only stacks that are there are saved,
+/// see [`load`]).
 pub fn save(table: Option<&str>, seed: i64, out: &mut Compound) -> bool {
     let Some(table) = table else {
         return false;
@@ -386,4 +402,21 @@ fn with_context(
         }
     }
     level.restore_random(random);
+}
+
+/// `ContainerEntity.chestVehicleDestroyed` of a container entity removed at `at`: every stack
+/// of `items` drops, of `loot` rolled into them if it was not yet.
+pub(crate) fn drop_removed(
+    level: &mut Level,
+    at: Vec3,
+    mut items: Vec<ItemStack>,
+    loot: Option<(String, i64)>,
+) {
+    if let Some((table, seed)) = loot {
+        fill(level, &table, seed, at, 0.0, None, &mut items);
+    }
+    let base = BlockPos::containing(at.x, at.y, at.z);
+    for stack in items {
+        crate::block::container::drop_item_stack(level, base, stack);
+    }
 }

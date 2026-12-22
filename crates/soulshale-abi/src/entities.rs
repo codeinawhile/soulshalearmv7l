@@ -938,6 +938,27 @@ decl! {
             /// `add_multiplied_total`.
             ADD_MULTIPLIED_TOTAL = 2,
         }
+        /// What a teleport keeps (Vanilla's `Relative`, Bukkit's `TeleportFlag.Relative`), a sum
+        /// of these. Since 1.23.
+        pub mod teleport_flag: u32 {
+            /// The client gets x as an offset from where it is; the destination is the same.
+            POSITION_X = 1,
+            /// As `POSITION_X`, for y.
+            POSITION_Y = 2,
+            /// As `POSITION_X`, for z.
+            POSITION_Z = 4,
+            /// The motion along x stays (else it ends).
+            VELOCITY_X = 32,
+            /// The motion along y stays.
+            VELOCITY_Y = 64,
+            /// The motion along z stays.
+            VELOCITY_Z = 128,
+            /// The motion that stays turns with the rotation.
+            VELOCITY_ROTATION = 256,
+            /// Since 1.24, only for `teleport_with`. A rider stays on its vehicle, which puts it
+            /// back in its seat when it ticks (Vanilla's `ServerGamePacketListenerImpl.teleport`).
+            VEHICLE = 512,
+        }
         /// Limits of entity queries.
         pub mod entity_limits: u32 {
             /// The longest side of a box `in_box` takes, in blocks.
@@ -1040,13 +1061,13 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "soulshale.entities" (1, 21), export soulshale_entities {
+    pub interface Entities = "soulshale.entities" (1, 24), export soulshale_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.
         fn kind(ctx: Ctx, entity: Uuid) -> Key [read(entity)];
-        /// Teleports the entity; players may go to another world, other entities only within
-        /// theirs.
+        /// Teleports the entity (`teleport_with` without flags); players may go to another
+        /// world, other entities only within theirs (`move_now` takes them to another).
         fn teleport(ctx: Ctx, entity: Uuid, to: In<Location>) [write(entity)];
         /// Sets the entity's motion in blocks per tick (at most 10 per axis).
         fn set_velocity(ctx: Ctx, entity: Uuid, velocity: Vec3) [write(entity)];
@@ -1177,6 +1198,24 @@ interface! {
         /// ones being moved between worlds) of one type ([`key::NONE`]: any), as
         /// `in_box_into` writes them.
         fn all_into(ctx: Ctx, world: WorldHandle, kind: Key, found: ItemsMut<EntityInfo>) -> u32 [read(world)];
+        /// Since 1.22. Watches the removal of `entity` (`watch` true) or stops watching it:
+        /// when it is about to leave its world (removed, dead, unloaded, moved to another
+        /// world) the server fires its `ENTITY_WORLD_CHANGE` event `REMOVE_FROM_WORLD` also
+        /// while every handler of the kind rests (`events.set_armed`), and
+        /// forgets the watch. A layer that keeps the last state of the entities it handed out
+        /// reads it then. From any thread; a player's removal is never watched. While no entity
+        /// is watched a removal costs one load.
+        fn watch_removal(plugin: PluginId, entity: Uuid, watch: Bool) [host];
+        /// Since 1.23. Teleports the entity within its world: it gets off its vehicle (unless
+        /// `flags` keep it), what rides it comes along, and its motion and theirs end except for
+        /// what `flags` ([`teleport_flag`]) keep. As for `teleport`, only a player's teleport
+        /// fires an event.
+        fn teleport_with(ctx: Ctx, entity: Uuid, to: In<Location>, flags: u32) [write(entity)];
+        /// Since 1.23. Moves the entity (a player too) and what rides it to another loaded
+        /// world before returning, with `flags` as for `teleport_with`. Where `players.move_now`
+        /// may be called; [`status::DENIED`] when it cannot leave, which changes nothing. Its
+        /// UUID stays, its network id changes.
+        fn move_now(ctx: Ctx, entity: Uuid, to: In<Location>, flags: u32) [host];
     }
 }
 

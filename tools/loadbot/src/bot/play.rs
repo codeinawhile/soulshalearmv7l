@@ -10,10 +10,10 @@ use soulshale_protocol::ids;
 use soulshale_protocol::packets::play::clientbound::{PlayerPosition, relative};
 use soulshale_protocol::packets::play::serverbound::{
     AcceptTeleportation, Attack, ChunkBatchReceived, ClientCommand, ClientCommandAction,
-    ClientTickEnd, DigAction, Hand, MoveFlags, MovePlayerPos, MovePlayerPosRot, PickItemFromEntity,
-    PlayerActionPacket, PlayerLoaded, UseItemOn,
+    ClientTickEnd, DigAction, Hand, Interact, MoveFlags, MovePlayerPos, MovePlayerPosRot,
+    PickItemFromEntity, PlayerActionPacket, PlayerLoaded, UseItemOn,
 };
-use soulshale_protocol::types::BlockPos;
+use soulshale_protocol::types::{BlockPos, LpVec3, Vec3};
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use super::{
@@ -81,6 +81,8 @@ pub(super) struct PlayState {
     pub(super) transferred: bool,
     /// The pattern modes' state (zigzag, circle, glide, hop, ...).
     pub(super) pattern: super::pattern::Pattern,
+    /// The voice listeners (`!voice`).
+    pub(super) voice: crate::voice::Voice,
 }
 
 /// Answers one packet `action` of the server.
@@ -149,6 +151,15 @@ pub(super) async fn handle_action(
         }
         Action::Chat(kind, json, name) => {
             crate::control::log_text(bot.name, kind, &json, name.as_deref());
+        }
+        Action::Payload(channel, data) => {
+            st.voice.payload(
+                bot.name,
+                (&bot.config.host, bot.config.port),
+                conn,
+                &channel,
+                &data,
+            )?;
         }
         Action::Screen(id, title) => {
             st.screen = id;
@@ -388,12 +399,39 @@ pub(super) async fn tick_moves(
                 conn.view.print(bot.name);
             } else if text == "!skins" {
                 conn.view.print_skins(bot.name);
+            } else if text == "!tablist" {
+                conn.view.print_tab_list(bot.name);
+            } else if text == "!players" {
+                conn.view.print_players(bot.name);
+            } else if text == "!names" {
+                conn.view.print_names(bot.name);
+            } else if let Some(what) = text.strip_prefix("!voice ") {
+                st.voice.command(what.trim(), bot.name, conn)?;
             } else if text == "!pickentity" {
                 // A middle click on the nearest mob the bot sees.
                 if let Some((id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
                     conn.queue(&PickItemFromEntity {
                         id,
                         include_data: false,
+                    })?;
+                }
+            } else if text == "!attackmob" {
+                // A left click on the nearest mob the bot sees.
+                if let Some((entity_id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
+                    conn.queue(&Attack { entity_id })?;
+                }
+            } else if let Some(rest) = text.strip_prefix("!interactmob") {
+                // A right click on the nearest mob the bot sees; `sneak` as a sneaking player.
+                if let Some((entity_id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
+                    conn.queue(&Interact {
+                        entity_id,
+                        hand: Hand::MainHand,
+                        location: LpVec3(Vec3 {
+                            x: 0.0,
+                            y: 0.5,
+                            z: 0.0,
+                        }),
+                        using_secondary_action: rest.trim() == "sneak",
                     })?;
                 }
             } else {
@@ -582,6 +620,7 @@ fn speed(
         | Movement::BackForth { .. }
         | Movement::Glide
         | Movement::Hop { .. }
+        | Movement::Worlds { .. }
         | Movement::To { .. }
         | Movement::Look
         | Movement::Mix => 0.0,

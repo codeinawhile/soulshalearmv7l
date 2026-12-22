@@ -25,6 +25,8 @@
 //! dives speed it up (13 to 54 blocks per second, 20 s a dive); `hop:<blocks>:<s>` sends
 //! `/tp @s ~<dx> ~ ~<dz>` (`<blocks>` in a random direction) every `<s>` seconds, like a
 //! teleport, an ender pearl or a nether portal, and hovers in between (the bots must be op);
+//! `worlds:<s>` changes the world every `<s>` seconds, between the overworld and the Nether in
+//! turns (`/execute in <dimension> run tp @s ~ ~ ~`, the load of portal travel; op too);
 //! `to:<speed>:<dx>:<dz>` flies to the point `<dx>`, `<dz>` blocks from where the mode started
 //! and hovers there (`to_ms`: from the start until it is there with its whole view);
 //! `look` stands and turns its head all the time; `mix` gives each bot one of four: a random
@@ -55,7 +57,11 @@
 //! `!slot <0-8>` selects a hotbar slot), `quit` ends the process. With `--log-chat` every
 //! received chat message, action bar, title, tab list header/footer and kick goes to stdout as
 //! one JSON line `{"bot", "kind", "json"}` (the component as JSON; player chat also `name`), and
-//! `say !view` prints what each bot sees of the per-player views (kind `view`, see [`views`]).
+//! `say !view` prints what each bot sees of the per-player views (kind `view`, see [`views`];
+//! `say !names` the names in other entities' data and the open container; `say !tablist` the
+//! player list in the client's order; `say !voice svc`,
+//! `!voice plasmo` and `!voice report` connect and read the bot's voice listeners, kind `voice`,
+//! see [`voice`]).
 //! Every second one JSON line with the
 //! metrics of that second goes to stdout (see [`Metrics::report`]). Driven by
 //! `cargo xtask loadtest`.
@@ -72,6 +78,7 @@ mod bot;
 mod control;
 mod near;
 mod views;
+mod voice;
 
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -169,6 +176,9 @@ pub enum Movement {
     /// A `/tp` of `distance` blocks in a random direction every `every` seconds; hovering in
     /// between.
     Hop { distance: f64, every: f64 },
+    /// A change of world every `every` seconds, between the overworld and the Nether in turns,
+    /// at the same coordinates; hovering in between.
+    Worlds { every: f64 },
     /// Flight at `speed` to the point `dx`, `dz` blocks from where the mode started, then
     /// hovering there.
     To { speed: f64, dx: f64, dz: f64 },
@@ -314,6 +324,9 @@ impl Movement {
             ["backforth", speed, length] => Ok(Self::BackForth {
                 speed: Self::speed(speed).ok_or_else(bad)?,
                 length: positive(length)?,
+            }),
+            ["worlds", every] => Ok(Self::Worlds {
+                every: positive(every)?,
             }),
             ["hop", distance, every] => Ok(Self::Hop {
                 distance: positive(distance)?.min(Self::MAX_HOP),

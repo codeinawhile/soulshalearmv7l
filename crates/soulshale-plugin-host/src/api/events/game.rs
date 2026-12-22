@@ -863,6 +863,7 @@ fn world(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) 
             e.value = r.ticks;
         }
         k::PORTAL_CREATE => {
+            let (blocks, states) = super::text::blocks_with_states(e.text);
             record!(
                 h,
                 c,
@@ -870,7 +871,9 @@ fn world(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) 
                 ev::PortalCreateEvent {
                     world,
                     pos: pos(e.pos),
-                    entity: u(e.entity)
+                    entity: u(e.entity),
+                    blocks: Items::new(&blocks),
+                    states: Items::new(&states)
                 }
             );
         }

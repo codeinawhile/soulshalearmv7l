@@ -95,15 +95,15 @@ impl Inner {
             }
         }
         self.events.remove_plugin(self, local);
-        self.packets.remove(local, None);
-        self.packets.remove_transactions(local, None);
+        self.packets.forget_plugin(local);
+        self.translations_of_restarted(local);
         self.tasks.drop_plugin(self, local);
         self.clicks.drop_plugin(local);
         self.services
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
+        self.contracts.remove_plugin(self, local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -230,8 +230,12 @@ impl PluginHost {
         {
             let mut ctx = context::CallCtx::lifecycle(worlds, &plugin);
             log::info!("Disabling plugin {id} for a reload");
-            // SAFETY: validated entry; the context lives for the call.
-            plugin.call("disable", || unsafe { (plugin.info.disable)(ctx.as_raw()) });
+            plugin.call("disable", || {
+                context::open_call(&mut ctx, |raw| {
+                    // SAFETY: validated entry; the context lives for the call.
+                    unsafe { (plugin.info.disable)(raw) }
+                })
+            });
         }
         plugin.enabled.store(false, Ordering::Release);
         inner.drop_registrations(plugin.local);
@@ -279,8 +283,12 @@ impl PluginHost {
             plugin.enabled.store(true, Ordering::Release);
             worlds.lend();
             let mut ctx = context::CallCtx::lifecycle(worlds, &plugin);
-            // SAFETY: validated entry; the context lives for the call.
-            let enabled = plugin.call("enable", || unsafe { (plugin.info.enable)(ctx.as_raw()) });
+            let enabled = plugin.call("enable", || {
+                context::open_call(&mut ctx, |raw| {
+                    // SAFETY: validated entry; the context lives for the call.
+                    unsafe { (plugin.info.enable)(raw) }
+                })
+            });
             if enabled == status::OK {
                 log::info!(
                     "{} plugin {} {}",

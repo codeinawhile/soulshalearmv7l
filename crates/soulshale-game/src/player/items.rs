@@ -273,23 +273,22 @@ fn use_knowledge_book(
         }
     }
     let i = hand_index(ents, player, hand);
-    let kinds = [crate::hooks::EventKind::RecipeDiscover];
-    super::with_player_hooks(ents, player, &kinds, |p, events| {
-        // `consume(1, player)`.
-        if !creative && let Some(s) = p.inventory.get_mut(i) {
-            s.shrink(1);
-        }
-        if recipes.is_empty() {
-            return;
-        }
-        let Some(data) = game_data else {
-            return;
-        };
-        if let Some(missing) = recipes.iter().find(|r| !data.recipes.book.contains(r)) {
-            log::error!("Invalid recipe: {missing}");
-            return;
-        }
-        let refs: Vec<&str> = recipes.iter().map(String::as_str).collect();
+    // `consume(1, player)`.
+    if !creative && let Some(s) = ents.player_mut(player).and_then(|p| p.inventory.get_mut(i)) {
+        s.shrink(1);
+    }
+    if recipes.is_empty() {
+        return;
+    }
+    let Some(data) = game_data else {
+        return;
+    };
+    if let Some(missing) = recipes.iter().find(|r| !data.recipes.book.contains(r)) {
+        log::error!("Invalid recipe: {missing}");
+        return;
+    }
+    let refs: Vec<&str> = recipes.iter().map(String::as_str).collect();
+    super::with_recipe_events(ents, player, game_data, &refs, |p, events| {
         p.unlock_recipes(game_data, events, &refs);
         p.stats.award(Stat::of(StatType::Used, stack.item), 1);
     });
@@ -373,18 +372,19 @@ fn use_instrument(
         1.0,
     );
     let i = hand_index(ents, player, hand);
-    let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
     let Some(p) = ents.player_mut(player) else {
         return;
     };
     p.survival
         .game_events
         .push((crate::game_events::events().instrument_play, pos, None));
-    // `hurtAndBreak(durabilityDamage, player, hand)`.
+    // `hurtAndBreak(durabilityDamage, player, hand)`; plugins read the player in its events.
     let change = if instrument.durability_damage > 0 {
+        let held = p.inventory.get(i).clone();
+        let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
         crate::durability::change_by(
             env.data,
-            p.inventory.get(i),
+            &held,
             instrument.durability_damage,
             creative,
             env.random,
@@ -395,18 +395,22 @@ fn use_instrument(
     };
     let mut broke = false;
     if change != 0
+        && let Some(p) = ents.player_mut(player)
         && let Some(s) = p.inventory.get_mut(i)
     {
         let d = item::damage(s).saturating_add(change);
-        broke = crate::gameplay_events::apply_damage(owner, s, |s| {
-            crate::advancements::view::apply_damage(
-                Some(&mut p.advancements),
-                Some(&mut p.stats),
-                s,
-                d,
-            )
-        });
+        let before = crate::gameplay_events::before_break(env.hooks, s);
+        broke = crate::advancements::view::apply_damage(
+            Some(&mut p.advancements),
+            Some(&mut p.stats),
+            s,
+            d,
+        );
+        crate::gameplay_events::broke_in(ents, env.hooks, env.hook_world, player, before, broke);
     }
+    let Some(p) = ents.player_mut(player) else {
+        return;
+    };
     if instrument.use_duration > 0.0 {
         #[allow(
             clippy::as_conversions,

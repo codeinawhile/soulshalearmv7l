@@ -74,4 +74,5 @@ pub struct BoatData {
     /// `Entity.firstTick`: true until the end of the first `baseTick` of this entity object
     /// (also after a load).
     pub first_tick: bool,
+    pub steps: crate::state::motion::StepDistance,
 }

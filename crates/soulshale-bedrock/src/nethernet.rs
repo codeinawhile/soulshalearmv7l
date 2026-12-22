@@ -252,13 +252,19 @@ pub(crate) enum Incoming {
 }
 
 impl Incoming {
-    /// The next connection; `None` once the Java listener is gone.
-    async fn next(&mut self) -> Option<std::io::Result<(TcpStream, SocketAddr)>> {
+    /// The next connection with what was read of it already; `None` once the Java listener is
+    /// gone.
+    async fn next(&mut self) -> Option<std::io::Result<(TcpStream, SocketAddr, Vec<u8>)>> {
         match self {
-            Incoming::Listener(listener) => Some(listener.accept().await),
+            Incoming::Listener(listener) => Some(
+                listener
+                    .accept()
+                    .await
+                    .map(|(s, from)| (s, from, Vec::new())),
+            ),
             Incoming::Java(handed) => {
-                let (stream, from) = handed.recv().await?;
-                Some(TcpStream::from_std(stream).map(|s| (s, from)))
+                let (stream, from, read) = handed.recv().await?;
+                Some(TcpStream::from_std(stream).map(|s| (s, from, read)))
             }
         }
     }
@@ -279,7 +285,7 @@ pub(crate) async fn serve(
     );
     let mut retry = soulshale_net::accept_retry::AcceptRetry::default();
     while let Some(next) = incoming.next().await {
-        let (stream, from) = match next {
+        let (stream, from, read) = match next {
             Ok(v) => v,
             Err(e) => {
                 retry
@@ -298,9 +304,11 @@ pub(crate) async fn serve(
         let (shared, hub, socket) = (Arc::clone(&shared), Arc::clone(&hub), Arc::clone(&socket));
         tokio::spawn(async move {
             let _permit = permit;
-            let _ =
-                tokio::time::timeout(HTTP_TIMEOUT, request(stream, from, &shared, &hub, &socket))
-                    .await;
+            let _ = tokio::time::timeout(
+                HTTP_TIMEOUT,
+                request(stream, from, read, &shared, &hub, &socket),
+            )
+            .await;
         });
     }
 }
@@ -324,6 +332,7 @@ impl Response {
 async fn request(
     mut stream: TcpStream,
     from: SocketAddr,
+    read: Vec<u8>,
     shared: &Arc<Shared>,
     hub: &Arc<Hub>,
     socket: &Arc<UdpSocket>,
@@ -331,7 +340,8 @@ async fn request(
     let Ok(local) = stream.local_addr() else {
         return;
     };
-    let mut buf = Vec::with_capacity(2048);
+    let mut buf = read;
+    buf.reserve(2048);
     let Ok(Some(head_end)) =
         tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream, &mut buf)).await
     else {
@@ -608,12 +618,35 @@ fn is_dns_name(name: &str) -> bool {
         })
 }
 
-/// Sets up a session for an offer and returns the answer.
+/// Sets up a session for an offer that came over HTTP and returns the answer.
 async fn accept(
     sdp: &str,
     from: SocketAddr,
     tcp_local: SocketAddr,
     host: &str,
+    shared: &Arc<Shared>,
+    hub: &Arc<Hub>,
+    socket: &Arc<UdpSocket>,
+) -> Result<String, (u16, String)> {
+    let udp_port = socket
+        .local_addr()
+        .map_err(|e| (503, e.to_string()))?
+        .port();
+    let candidate_addr = public_address(hub, host, tcp_local, udp_port)
+        .await
+        .filter(|a| !a.ip().is_unspecified())
+        .ok_or_else(|| (400, "cannot resolve the Host header".to_owned()))?;
+    open(sdp, from, candidate_addr, false, shared, hub, socket)
+}
+
+/// Sets up a session for an offer from `from` and returns the answer. The server's candidate
+/// is `candidate_addr`. `lan`: the offer came through LAN discovery from a private address, so
+/// it may come without an identity (the login is then not required to be Xbox Live's either).
+pub(crate) fn open(
+    sdp: &str,
+    from: SocketAddr,
+    candidate_addr: SocketAddr,
+    lan: bool,
     shared: &Arc<Shared>,
     hub: &Arc<Hub>,
     socket: &Arc<UdpSocket>,
@@ -624,17 +657,11 @@ async fn accept(
     let offer = parse_offer(sdp).ok_or_else(|| bad("malformed SDP offer"))?;
     let client_key = match offer.identity {
         Some(identity) => Some(verify_identity(identity, offer.fingerprint).map_err(|e| bad(&e))?),
-        None if shared.config.online_mode => return Err(bad("the offer has no identity")),
+        None if shared.config.online_mode && !lan => {
+            return Err(bad("the offer has no identity"));
+        }
         None => None,
     };
-    let udp_port = socket
-        .local_addr()
-        .map_err(|e| (503, e.to_string()))?
-        .port();
-    let candidate_addr = public_address(hub, host, tcp_local, udp_port)
-        .await
-        .filter(|a| !a.ip().is_unspecified())
-        .ok_or_else(|| bad("cannot resolve the Host header"))?;
     let (mut conn, answer) = connect(
         &offer,
         candidate_addr,
@@ -643,6 +670,7 @@ async fn accept(
         &hub.key,
         soulshale_platform::time::now(),
     )?;
+    conn.lan = lan;
     let ufrag = conn.ufrag.clone();
     let pwd = std::mem::take(&mut conn.pwd);
     let (tx, rx) = mpsc::channel(512);
@@ -719,6 +747,7 @@ fn connect(
         next_timeout: now,
         last_receive: now,
         client_key,
+        lan: false,
         ufrag: String::new(),
         pwd: String::new(),
     };
@@ -954,6 +983,8 @@ pub(crate) struct NetConn {
     pub last_receive: Instant,
     /// The key the client proved in its offer.
     pub client_key: Option<p384::PublicKey>,
+    /// Joined through LAN discovery from a private address: the login may lack Xbox Live.
+    pub lan: bool,
     /// The local ICE username (the session's key in the hub).
     ufrag: String,
     /// The local ICE password (handed to the hub).

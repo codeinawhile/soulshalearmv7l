@@ -845,6 +845,35 @@ pub mod trim {
     soulshale_abi::soulshale_trim!(crate::raw::generate::sdk_interface { trim; });
 }
 
+pub mod audio {
+    //! `soulshale.audio` ([`soulshale_abi::audio`]).
+
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use soulshale_abi::audio::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the documentation of the definition links to them"
+    )]
+    use soulshale_abi::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use soulshale_abi::{
+        Aabb, BlockBox, BlockPos, BlockState, Bool, Bytes, Ctx, DataValue, Each, In, InOut,
+        ItemStack, Items, ItemsMut, Key, Location, Opt, Owner, PluginId, Ptr, Str, Text, Uuid,
+        Value, Vec3, WorldHandle,
+    };
+
+    soulshale_abi::soulshale_audio!(crate::raw::generate::sdk_interface { audio; });
+}
+
 pub mod services {
     //! `soulshale.services` ([`soulshale_abi::services`]).
 
@@ -901,4 +930,62 @@ pub mod menu_targets {
     };
 
     soulshale_abi::soulshale_menu_targets!(crate::raw::generate::sdk_interface { menu_targets; });
+}
+
+pub mod fakeplayers {
+    //! `soulshale.fakeplayers` ([`soulshale_abi::fakeplayers`]).
+
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use soulshale_abi::fakeplayers::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the documentation of the definition links to them"
+    )]
+    use soulshale_abi::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use soulshale_abi::{
+        Aabb, BlockBox, BlockPos, BlockState, Bool, Bytes, Ctx, DataValue, Each, In, InOut,
+        ItemStack, Items, ItemsMut, Key, Location, Opt, Owner, PluginId, Ptr, Str, Text, Uuid,
+        Value, Vec3, WorldHandle,
+    };
+
+    soulshale_abi::soulshale_fakeplayers!(crate::raw::generate::sdk_interface { fakeplayers; });
+}
+
+pub mod translations {
+    //! `soulshale.translations` ([`soulshale_abi::translations`]).
+
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use soulshale_abi::translations::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the documentation of the definition links to them"
+    )]
+    use soulshale_abi::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use soulshale_abi::{
+        Aabb, BlockBox, BlockPos, BlockState, Bool, Bytes, Ctx, DataValue, Each, In, InOut,
+        ItemStack, Items, ItemsMut, Key, Location, Opt, Owner, PluginId, Ptr, Str, Text, Uuid,
+        Value, Vec3, WorldHandle,
+    };
+
+    soulshale_abi::soulshale_translations!(crate::raw::generate::sdk_interface { translations; });
 }

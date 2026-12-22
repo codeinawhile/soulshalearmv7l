@@ -250,6 +250,7 @@ impl Chunks {
         done: impl Fn(&Self, &system::ChunkSystem) -> bool,
     ) -> bool {
         let mut last_progress = soulshale_platform::time::now();
+        let mut waiting = None;
         loop {
             let mut progress = self.drain_done(system);
             self.apply_level_changes(system);
@@ -283,6 +284,15 @@ impl Chunks {
                 );
                 return false;
             }
+            // An owner's wait: it declines the generators it waits for (H).
+            waiting
+                .get_or_insert_with(|| {
+                    soulshale_handover::PollingWait::for_jobs(
+                        soulshale_handover::Wait::ChunkLoad,
+                        super::jobs_key(&self.slots),
+                    )
+                })
+                .serve();
             match self
                 .done_rx
                 .get_mut()

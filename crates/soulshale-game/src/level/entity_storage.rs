@@ -226,9 +226,10 @@ impl Level {
     }
 
     /// Fires `EventKind::EntitiesLoad` after the entities of a chunk loaded or `EventKind::EntitiesUnload` before
-    /// they unload, with the chunk's entities (players left out). One mask test without a
-    /// listener.
-    fn chunk_entities_event(&self, chunk: ChunkPos, unload: bool) {
+    /// they unload, with the chunk's entities (players left out). The handlers get the live
+    /// entities lent writable, as on Paper; what they change or remove is what the chunk keeps
+    /// or writes afterwards. One mask test without a listener.
+    fn chunk_entities_event(&mut self, chunk: ChunkPos, unload: bool) {
         use crate::hooks::EventKind;
         let kind = if unload {
             EventKind::EntitiesUnload
@@ -251,7 +252,9 @@ impl Level {
             entities,
             ..crate::hooks::Event::new(kind)
         };
-        hooks.event(crate::hooks::HookWorld::of(self), &mut ev);
+        let mut ents = self.lend_entities();
+        hooks.event_entities(Some(self), &mut ents, &mut ev);
+        self.return_entities(ents);
     }
 
     /// Whether the entities of a chunk are in the world (`areEntitiesLoaded`): its stored
@@ -318,10 +321,12 @@ impl Level {
                 return false;
             };
             let mut event = crate::state::Entities::spawn_notification(&entity, reason, parent);
+            let outer = self.entities.unadded.replace(id);
             hooks.event_level(
                 &mut crate::hooks::LentLevel::with_entities(self),
                 &mut event,
             );
+            self.entities.unadded = outer;
             if self.entities.store.get(id).is_none() {
                 return false;
             }
@@ -331,6 +336,7 @@ impl Level {
             }
         } else if self.entities.has_hooks() {
             let mut data = self.entities.take_spawn_data(id);
+            let outer = self.entities.unadded.replace(id);
             let keep = self.entities.spawn_event(
                 crate::hooks::HookWorld::of(self),
                 id,
@@ -339,7 +345,13 @@ impl Level {
                 0,
                 &mut data,
             );
+            self.entities.unadded = outer;
             if !self.entities.finish_spawn_event(id, data, keep) {
+                return false;
+            }
+            // `/summon` of a projectile (`addFreshEntity`): Paper's launch event. Shot ones
+            // fire theirs where they are shot (`Entities::launched`).
+            if reason == crate::hooks::codes::spawn_reason::COMMAND && !self.launch_event(id) {
                 return false;
             }
         }
@@ -359,6 +371,27 @@ impl Level {
     /// they were out, so the stand-in is still empty and is kept for the next time.
     pub fn return_entities(&mut self, entities: Box<crate::state::Entities>) {
         self.spare_entities = Some(std::mem::replace(&mut self.entities, entities));
+    }
+
+    /// Lends the level's [`EntitySession`](crate::state::level::EntitySession) for entity work
+    /// outside the tick; give it back with [`Level::return_session`]. A session asked for while
+    /// it is out is a new one.
+    pub fn lend_session(&mut self) -> Box<crate::state::level::EntitySession> {
+        self.session
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap_or_default()
+    }
+
+    /// Takes back a session of [`Level::lend_session`], emptied: its effects were delivered or
+    /// are dropped, as a context of its own would be.
+    pub fn return_session(&mut self, mut session: Box<crate::state::level::EntitySession>) {
+        session.reset();
+        *self
+            .session
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
     }
 
     /// Runs `f` with this level's entities and their network ids. While a plugin listens to
@@ -442,20 +475,6 @@ impl Level {
         self.entities.store.last_with_uuid(uuid)
     }
 
-    /// `teleportCrossDimension` into this level of an entity saved in another one, without its
-    /// passengers: `EntityType.create` (a new entity: its random takes the next entity seed)
-    /// and `restoreFrom` the stored data. Returns the new entity.
-    pub fn load_travelled_entity(&mut self, nbt: Compound) -> Option<EntityId> {
-        let uuid = nbt.get_uuid("UUID")?;
-        self.next_entity_seed = Some(crate::seeds::new_entity_seed(&self.seeds));
-        let loaded = self.load_entity(nbt);
-        self.next_entity_seed = None;
-        if !loaded {
-            return None;
-        }
-        self.entities.store.last_with_uuid(uuid)
-    }
-
     /// Writes the live entities of a chunk and its parked ones back into the chunk's stored
     /// entities (`storeChunkSections`).
     pub(super) fn write_entities(&mut self, chunk: ChunkPos) {
@@ -467,8 +486,17 @@ impl Level {
 
     /// Writes the entity lists of `chunks`, worked out on `fork`'s threads, and marks what
     /// they hold as written for the journal cut.
+    /// Fewer chunks than one part of [`super::block_entity::fork_map`] split their records
+    /// among the threads instead.
     pub(super) fn write_entity_chunks(&mut self, fork: &Fork<'_>, chunks: &[ChunkPos]) {
-        let lists = super::block_entity::fork_map(fork, chunks, |chunk| self.entity_list(chunk));
+        let lists: Vec<Option<EntityList>> = if chunks.len() > super::block_entity::SAVE_PART {
+            super::block_entity::fork_map(fork, chunks, |chunk| self.entity_list(chunk))
+        } else {
+            chunks
+                .iter()
+                .map(|&chunk| self.entity_list_with(chunk, fork))
+                .collect()
+        };
         for (&chunk, list) in chunks.iter().zip(lists) {
             if let Some((list, written)) = list {
                 self.put_entities(chunk, list);
@@ -482,18 +510,14 @@ impl Level {
     /// data holds): `None` if it is not loaded full. Reads only, so a save point works it out
     /// on several threads.
     pub(super) fn entity_list(&self, chunk: ChunkPos) -> Option<EntityList> {
-        if !self.chunks.is_loaded_full(chunk) {
-            return None;
-        }
-        let ids: Vec<EntityId> = self
-            .entities
-            .store
-            .sections()
-            .in_chunk(chunk.x, chunk.z)
-            .collect();
+        self.entity_list_with(chunk, &super::tiles::inline_fork)
+    }
+
+    /// The records of the root vehicles among `ids` and the entities each holds, in order.
+    pub(super) fn entity_records(&self, ids: &[EntityId]) -> EntityList {
         let mut list: Vec<Arc<[u8]>> = Vec::with_capacity(ids.len());
         let mut written = Vec::with_capacity(ids.len());
-        for id in ids {
+        for &id in ids {
             // `shouldBeSaved`: passengers go with their root vehicle, a root vehicle with
             // exactly one player aboard goes with that player's data.
             if self.entities.vehicle_of(id).is_some() {
@@ -511,10 +535,7 @@ impl Level {
                 list.push(bytes.into());
             }
         }
-        if let Some(parked) = self.parked_entities.get(&chunk) {
-            list.extend(parked.iter().cloned());
-        }
-        Some((list, written))
+        (list, written)
     }
 
     /// A root vehicle and all its passengers, the entities of its record.
@@ -556,7 +577,7 @@ impl Level {
         clippy::option_option,
         reason = "None: absent; Some(None): present but empty, like Vanilla's optional of an optional"
     )]
-    fn load_with_passengers(
+    pub(super) fn load_with_passengers(
         &mut self,
         mut nbt: Compound,
         loaded: &mut Vec<EntityId>,
@@ -617,7 +638,7 @@ impl Level {
     /// entity already has is not added ("UUID of added entity already exists"), so an entity
     /// stored twice cannot come back twice.
     /// Discards the loaded entities whose UUID another entity has.
-    fn discard_duplicate_uuids(&mut self, loaded: &[EntityId]) {
+    pub(super) fn discard_duplicate_uuids(&mut self, loaded: &[EntityId]) {
         let store = &self.entities.store;
         let duplicates: Vec<EntityId> = loaded
             .iter()
@@ -636,7 +657,7 @@ impl Level {
         self.discard_loaded(&duplicates);
     }
 
-    fn discard_loaded(&mut self, loaded: &[EntityId]) {
+    pub(super) fn discard_loaded(&mut self, loaded: &[EntityId]) {
         for &id in loaded {
             self.entities.despawn_kept(id);
             self.entity_nbt.remove(&id);
@@ -644,7 +665,7 @@ impl Level {
     }
 
     /// `getRootVehicle`.
-    fn root_vehicle(&self, mut id: EntityId) -> EntityId {
+    pub(super) fn root_vehicle(&self, mut id: EntityId) -> EntityId {
         while let Some(vehicle) = self.entities.vehicle_of(id) {
             id = vehicle;
         }
@@ -652,7 +673,7 @@ impl Level {
     }
 
     /// `countPlayerPassengers`: the players among the direct and indirect passengers.
-    fn player_passengers(&self, id: EntityId) -> usize {
+    pub(super) fn player_passengers(&self, id: EntityId) -> usize {
         self.entities
             .passengers_of(id)
             .iter()
@@ -662,7 +683,7 @@ impl Level {
 
     /// `Entity.saveWithoutId` with `Tags` and `Passengers`: the entity and the entities riding
     /// it; players and kinds that are not saved are left out.
-    fn save_with_passengers(&self, id: EntityId) -> Option<Compound> {
+    pub(super) fn save_with_passengers(&self, id: EntityId) -> Option<Compound> {
         // A plugin's NPC is never saved: the plugin spawns it again; nor is an entity a plugin
         // made not persistent (`Entity.setPersistent(false)`).
         if self.entities.npc(id).is_some() || !self.entities.saved(id) {
@@ -689,84 +710,6 @@ impl Level {
             nbt.insert("Passengers", Tag::List(List(passengers)));
         }
         Some(nbt)
-    }
-
-    /// `ServerPlayer.saveParentVehicle`: a riding player's `RootVehicle` (the vehicle it rides
-    /// as `Attach`, the root vehicle with its passengers as `Entity`), when the root vehicle
-    /// carries no other player.
-    pub fn save_root_vehicle(&self, player: EntityId) -> Option<Compound> {
-        let vehicle = self.entities.vehicle_of(player)?;
-        let root = self.root_vehicle(vehicle);
-        if self.player_passengers(root) != 1 {
-            return None;
-        }
-        let entity = self.save_with_passengers(root)?;
-        let mut out = Compound::with_capacity(2);
-        out.insert(
-            "Attach",
-            Tag::uuid(self.entities.store.get(vehicle)?.uuid()),
-        );
-        out.insert("Entity", Tag::Compound(entity));
-        Some(out)
-    }
-
-    /// `PlayerList.remove` of a riding player: a root vehicle that carries no other player
-    /// leaves the world with it, with all its passengers (`UNLOADED_WITH_PLAYER`).
-    pub fn remove_root_vehicle(&mut self, player: EntityId) {
-        let Some(vehicle) = self.entities.vehicle_of(player) else {
-            return;
-        };
-        let root = self.root_vehicle(vehicle);
-        if self.player_passengers(root) != 1 {
-            return;
-        }
-        self.entities.remove_passenger(player);
-        if let Some(mut e) = self.entities.store.get_mut(player) {
-            e.set_flags(EntityFlags::PASSENGER, false);
-        }
-        let mut stack = vec![root];
-        let mut all = Vec::new();
-        while let Some(id) = stack.pop() {
-            stack.extend_from_slice(self.entities.passengers_of(id));
-            all.push(id);
-        }
-        self.discard_loaded(&all);
-    }
-
-    /// `ServerPlayer.loadAndSpawnParentVehicle`: creates the saved root vehicle with its
-    /// passengers and lets the player ride the one it rode; without it the vehicles are
-    /// discarded again.
-    pub fn spawn_root_vehicle(&mut self, player: EntityId, data: &Compound) {
-        let Some(Tag::Compound(entity)) = data.get("Entity") else {
-            return;
-        };
-        let attach = data.get_uuid("Attach");
-        let mut loaded = Vec::new();
-        let result = self.load_with_passengers(entity.clone(), &mut loaded, false, false);
-        // `addWithUUID`: a vehicle that is in the world already is not added again.
-        self.discard_duplicate_uuids(&loaded);
-        let target = match result {
-            Some(Some(_)) => loaded.iter().copied().find(|&id| {
-                self.entities
-                    .store
-                    .get(id)
-                    .is_some_and(|e| Some(e.uuid()) == attach)
-            }),
-            _ => None,
-        };
-        let Some(vehicle) = target else {
-            log::warn!("Couldn't reattach entity to player");
-            self.discard_loaded(&loaded);
-            return;
-        };
-        let first = self.entities.player_goes_first(vehicle);
-        self.entities.add_passenger(player, vehicle, first);
-        if let Some(mut e) = self.entities.store.get_mut(player) {
-            e.set_flags(EntityFlags::PASSENGER, true);
-        }
-        if let Some(p) = self.entities.player_mut(player) {
-            p.connection.movement.passenger = true;
-        }
     }
 
     /// `Entity.save`: the stored data of a live entity of a modelled kind, `None` for players
@@ -1310,6 +1253,7 @@ fn create_entity_in(
     if let Some((pos, velocity, uuid, orb)) = Game::load_orb(seeds, &nbt) {
         let mut new = NewEntity::new(ids::EXPERIENCE_ORB, network_ids.next(), uuid, pos);
         new.velocity = velocity;
+        new.rot = crate::entity_nbt::loaded_rotation(&nbt);
         return Some(Some(ents.spawn_experience_orb(new, orb)));
     }
     if let Some((e, data)) = Game::load_arrow(seeds, &nbt, next) {

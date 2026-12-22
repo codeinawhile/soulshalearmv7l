@@ -2,9 +2,9 @@
 
 use super::super::living::event;
 use super::super::{Kind, MobContext, kinds};
+use super::rewards::{equipment_drop_chances, mob_experience};
 use super::{
-    attacker_name, blame, entity_source, equipment_drop_chances, mob_experience, named_table_loot,
-    names, source_names, table_loot,
+    attacker_name, blame, entity_source, named_table_loot, names, source_names, table_loot,
 };
 use crate::advancements::trigger::{Event, TriggerKind};
 use crate::advancements::view;
@@ -187,7 +187,7 @@ pub(super) fn die(
         if baby {
             0
         } else {
-            mob_experience(data, ents, types, target, killer, reward)
+            mob_experience(data, Some(level), ents, types, target, killer, reward)
         }
     };
     if let Some(cause) = source.cause
@@ -236,9 +236,10 @@ pub(super) fn die(
         },
     ));
     // `dropAllDeathLoot`: the loot table, then the experience.
-    let mut drops = Vec::new();
+    let mut drops = fox_mouth_item(ents, cx, target, pos);
     if !loot_baby && env.rules.bool(Rule::MOB_DROPS) {
-        drops = death_loot(level, ents, env, cx, target, &source, killed_by_player);
+        let loot = death_loot(level, ents, env, cx, target, &source, killed_by_player);
+        drops.extend(loot);
     }
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
@@ -327,13 +328,13 @@ fn tame_death_message(ents: &Entities, env: &mut Env<'_>, target: EntityId, sour
         {
             let mut tracker = crate::survival::combat::CombatTracker::default();
             tracker.record_damage(
-                crate::survival::combat::CombatEntry {
-                    source,
-                    damage: 0.0,
-                    fall_location: None,
-                    fall_distance: 0.0,
-                    names: source_names(ents, env, &source),
-                },
+                crate::survival::combat::CombatEntry::new(
+                    &source,
+                    0.0,
+                    None,
+                    0.0,
+                    source_names(ents, env, &source),
+                ),
                 0,
                 false,
                 false,
@@ -433,6 +434,43 @@ fn sculk_catalyst_advancement(
     }
 }
 
+/// The game event of a dying mob's emptied slot (an empty slot makes no sound).
+fn unequip_event(
+    cx: &mut MobContext,
+    target: EntityId,
+    pos: soulshale_base::Vec3,
+    equipped: &crate::equip::MobEquipped,
+) {
+    if let Some(event) = equipped.event {
+        cx.actions.push(super::super::WorldAction::Level(
+            super::super::boss::warden::LevelAction::GameEvent {
+                event,
+                pos,
+                context: crate::level::game_event::GameEventContext::of(Some(target)),
+            },
+        ));
+    }
+}
+
+/// What a dying fox holds in its mouth (`Fox.dropAllDeathLoot`), nothing for other mobs.
+fn fox_mouth_item(
+    ents: &mut Entities,
+    cx: &mut MobContext,
+    target: EntityId,
+    pos: soulshale_base::Vec3,
+) -> Vec<crate::item::ItemStack> {
+    let Some(m) = ents.mob_mut(target) else {
+        return Vec::new();
+    };
+    let (stack, equipped) = super::super::fam::companion::fox::take_mouth_item(m);
+    unequip_event(cx, target, pos, &equipped);
+    // `spawnAtLocation` leaves out empty and broken stacks.
+    if stack.is_empty() || crate::item::is_broken(&stack) {
+        return Vec::new();
+    }
+    vec![stack]
+}
+
 /// `dropAllDeathLoot` of a mob: the loot table and the equipment.
 fn death_loot(
     level: &Level,
@@ -456,7 +494,7 @@ fn death_loot(
         .mob(target)
         .filter(|m| m.kind.family() != super::super::Family::Decor)
         .map(|m| m.equipment.drop_chances)
-        .map(|c| equipment_drop_chances(env.data, ents, env.types, source, c));
+        .map(|c| equipment_drop_chances(env.data, Some(level), ents, env.types, source, c));
     let pos = ents.store.get(target).map(|e| e.pos());
     if let Some(chances) = chances
         && let Some(m) = ents.mob_mut(target)
@@ -475,16 +513,9 @@ fn death_loot(
         // event, and a skeleton reassesses its weapon goal at once (no bow, no bow goal).
         for (slot, old) in emptied.into_iter().zip(&loot[before..]) {
             let empty = crate::item::ItemStack::EMPTY;
-            if let (Some(event), Some(pos)) =
-                (crate::equip::mob_on_equip(m, slot, old, &empty).event, pos)
-            {
-                cx.actions.push(super::super::WorldAction::Level(
-                    super::super::boss::warden::LevelAction::GameEvent {
-                        event,
-                        pos,
-                        context: crate::level::game_event::GameEventContext::of(Some(target)),
-                    },
-                ));
+            let equipped = crate::equip::mob_on_equip(m, slot, old, &empty);
+            if let Some(pos) = pos {
+                unequip_event(cx, target, pos, &equipped);
             }
         }
         super::super::fam::undead::skeletons::reassess_due_now(m, env.difficulty);

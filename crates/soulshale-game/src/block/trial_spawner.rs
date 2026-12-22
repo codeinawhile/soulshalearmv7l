@@ -574,20 +574,18 @@ fn apply_ominous(level: &mut Level, pos: BlockPos) {
             let at = e.pos();
             level.level_event(None, 3012, BlockPos::containing(at.x, at.y, at.z), 0);
             // `Mob.dropPreservedEquipment`: what the mob picked up drops.
-            let mut preserved = Vec::new();
-            if let Some(m) = level.entities.mob_mut(id) {
-                for slot in crate::equip::SLOTS {
-                    if m.equipment.drop_chance(slot) > 1.0 && !m.equipment.get(slot).is_empty() {
-                        preserved.push(std::mem::take(
-                            &mut m.equipment.items[usize::from(slot.ordinal())],
-                        ));
-                    }
+            for slot in crate::equip::SLOTS {
+                let Some(m) = level.entities.mob_mut(id) else {
+                    break;
+                };
+                if m.equipment.drop_chance(slot) <= 1.0 || m.equipment.get(slot).is_empty() {
+                    continue;
                 }
-            }
-            for stack in preserved {
+                let (stack, equipped) = crate::equip::mob_swap_slot(m, slot, ItemStack::default());
+                equipped.emit(level, id);
                 super::drops::spawn_item_moving(level, at, stack, None, 10, None);
             }
-            level.entities.despawn(id);
+            level.despawn(id);
         }
     }
     mark_updated(level, pos);

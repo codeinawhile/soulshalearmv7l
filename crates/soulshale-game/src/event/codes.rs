@@ -534,6 +534,11 @@ codes! {
         /// about to trigger the block at `pos` by touching it (a pressure plate, a tripwire,
         /// farmland it tramples). Cancellable: it does not.
         ENTITY_INTERACT = 57,
+        /// Since 1.38. Bukkit's `ArrowBodyCountChangeEvent` (`setArrowCount`): the arrows stuck
+        /// in the body of the living `entity` are about to change from `extra` to `value`
+        /// (changeable, not negative): one fell out, or an arrow hit it. Cancellable: the
+        /// count stays (a falling-out starts its countdown again).
+        ARROW_BODY_COUNT = 58,
     }
 
     /// Since 1.10. Why a hanging entity breaks (`gameplay_action::HANGING_BREAK`),
@@ -859,6 +864,10 @@ codes! {
         END_GATEWAY = 6,
         /// Dismounting a vehicle.
         DISMOUNT = 7,
+        /// A nether portal.
+        NETHER_PORTAL = 8,
+        /// An end portal.
+        END_PORTAL = 9,
     }
 
     /// What primed TNT (`TntPrimeEvent::cause`).

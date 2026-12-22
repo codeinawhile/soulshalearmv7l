@@ -1,6 +1,5 @@
 //! Startup, the tick loop (a port of Vanilla's `MinecraftServer.runServer`), world threads,
 //! global phases, autosave, config reload and shutdown.
-use soulshale_base::jcast;
 use soulshale_platform::fs::{self, File};
 use soulshale_platform::thread::mailbox::{Receiver, Sender};
 use soulshale_platform::time::{Duration, Instant};
@@ -17,7 +16,7 @@ use std::{fmt, io};
 use soulshale_chunk::slots::{
     ChunkGeneratorProvider, ChunkStoreProvider, DimensionId, LightEngineProvider,
 };
-use soulshale_config::{Config, Profile, SOULSHALE_FILE, VanillaOr};
+use soulshale_config::{Config, Profile, SOULSHALE_FILE};
 use soulshale_light::BfsLightEngineProvider;
 use soulshale_storage::player_data::{
     PlayerDataStore, PlayerDataStoreProvider, PlayerDataWorld, PlayerFilesProvider,
@@ -51,8 +50,6 @@ const MEMORY_RELEASE_TICKS: u64 = 600;
 const MEMORY_RELEASE_PRIORITY: u32 = 0;
 /// Minimum time between two "Can't keep up!" warnings (plus 100 ticks).
 const OVERLOADED_WARNING_INTERVAL: u64 = 10 * NANOS_PER_SECOND;
-/// Vanilla's autosave period in seconds of game time.
-const AUTOSAVE_SECONDS: f32 = 300.0;
 
 /// Work that runs on the server thread in the global pre-phase, with `&mut` to everything.
 pub type GlobalTask = Box<dyn FnOnce(&mut Server) + Send + 'static>;
@@ -113,6 +110,10 @@ fn attach_world(
             watch.register(Arc::clone(&heartbeat));
             let thread =
                 spawn_world_thread(world, compute, budget, global, sender.clone(), heartbeat)?;
+            let tasks = thread.sender.clone();
+            crate::plugins::wake_owner_with(global, id, move |t| {
+                drop(tasks.send(WorldMsg::Task(t)));
+            });
             let route = Route::World(thread.sender.clone());
             put(threads, id, thread);
             route
@@ -134,6 +135,10 @@ fn attach_world(
                     }),
                 ));
             }));
+            let tasks = sender.clone();
+            crate::plugins::wake_owner_with(global, id, move |t| {
+                drop(tasks.send(ServerMsg::WorldTask(id, t)));
+            });
             put(worlds, id, world);
             Route::Server
         }
@@ -240,7 +245,8 @@ pub struct Server {
     generators_released: bool,
     /// `performance.sleep`.
     sleep: idle::Sleep,
-    /// The tick of the last server-list ping that built ahead what a join needs.
+    /// The empty tick (`empty_ticks`) of the last server-list ping that built ahead
+    /// what a join needs while the server was empty.
     last_join_hint: Option<u64>,
     /// [`Server::warm_up`] ran after the start.
     warmed_up: bool,
@@ -560,7 +566,7 @@ impl Server {
             return self.held_tick(started, false);
         }
 
-        self.tick_count += 1;
+        self.count_tick();
         self.global.diagnostics.session.begin_server_tick(
             self.tick_count,
             &self.loaded_worlds(),
@@ -674,6 +680,7 @@ impl Server {
                 other => self.dispatch(other),
             }
         }
+        self.travel_step();
         lent::LentWorlds::new(self).menu_clicks();
     }
 
@@ -757,7 +764,7 @@ impl Server {
             .as_ref()
             .is_some_and(|net| net.network.take_join_hint())
         {
-            self.last_join_hint = Some(self.tick_count);
+            self.last_join_hint = Some(self.empty_ticks);
             self.warm_up();
         }
         self.take_logins();
@@ -943,11 +950,12 @@ impl Server {
     /// The end of [`Server::accept`]: the player list entry, then the world part on the
     /// player's world.
     fn place_new_player(&mut self, arrival: crate::players::Arrival, from: std::net::SocketAddr) {
-        let players = &self.global.roster.players;
         let world = (arrival.dimension())
             .and_then(|d| self.global.world.dimensions.world(d))
             .unwrap_or(WorldId(0));
-        players.add(crate::players::player_entry(&arrival, world, from));
+        if !crate::players::list_arrival(&self.global.roster.players, &arrival, world, from) {
+            return;
+        }
         let global = Arc::clone(&self.global);
         self.run_in_world(
             world,
@@ -971,6 +979,7 @@ impl Server {
         }
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {
+                let _owned = crate::plugins::own_worlds(&self.global, worlds.iter().flatten());
                 for (index, outbox) in outboxes.iter_mut().enumerate() {
                     let (before, rest) = worlds.split_at_mut(index);
                     let Some((world, after)) = rest.split_first_mut() else {
@@ -979,6 +988,9 @@ impl Server {
                     let Some(world) = world else {
                         continue;
                     };
+                    // The other worlds wait for their turn: the tick and this thread's plugin
+                    // calls reach them, one use at a time.
+                    let others = crate::world::idle::IdleWorlds::new(before, after);
                     let mut ctx = TickContext::new(
                         world.id(),
                         tick,
@@ -990,8 +1002,8 @@ impl Server {
                         &self.frame,
                         outbox,
                     )
-                    .with_others(before, after);
-                    world.tick(&mut ctx);
+                    .with_others(&others);
+                    crate::world::idle::with_registered(&others, || world.tick(&mut ctx));
                 }
             }
             Worlds::Parallel(threads) => {
@@ -1028,9 +1040,9 @@ impl Server {
                 }
             }
         }
-        for (target, op) in outboxes.into_iter().flatten() {
-            self.run_in_world(target, op);
-        }
+        let outboxes = outboxes.into_iter().flatten();
+        outboxes.for_each(|(target, op)| self.run_in_world(target, op));
+        self.travel_step();
     }
 
     /// G2: console commands, player list and autosave.
@@ -1236,11 +1248,11 @@ impl Server {
     /// parallel mode.
     fn run_in_world(&mut self, id: WorldId, task: WorldTask) {
         match &mut self.worlds {
-            Worlds::Sequential(worlds) => match worlds.get_mut(id.index()).and_then(Option::as_mut)
-            {
-                Some(world) => task(world),
-                None => log::warn!("Task for unknown world {} dropped", id.0),
-            },
+            Worlds::Sequential(worlds) => {
+                if crate::world::idle::run_on(&self.global, worlds, id.index(), task).is_none() {
+                    log::warn!("Task for unknown world {} dropped", id.0);
+                }
+            }
             Worlds::Parallel(threads) => match threads.get(id.index()).and_then(Option::as_ref) {
                 Some(thread) => {
                     if thread.sender.send(WorldMsg::Task(task)).is_err() {
@@ -1375,28 +1387,6 @@ impl Server {
             }
             global.diagnostics.stats.profiler.collected();
         });
-    }
-
-    /// Ticks until the next autosave (Vanilla's `computeNextAutosaveInterval`).
-    fn autosave_interval(&self) -> i64 {
-        match self.config.server.autosave.interval {
-            VanillaOr::Value(ticks) => i64::from(ticks),
-            VanillaOr::Vanilla => {
-                let tick_rate = self.global.ticking.tick_rate();
-                let rate = if tick_rate.is_sprinting() {
-                    1e9 / (jcast::d2f(self.average_tick_nanos) + 1.0)
-                } else {
-                    tick_rate.tick_rate()
-                };
-                jcast::f2l(rate * AUTOSAVE_SECONDS).max(100)
-            }
-        }
-    }
-
-    fn autosave(&mut self) {
-        self.ticks_until_autosave = self.autosave_interval();
-        log::debug!("Autosave started");
-        self.save_everything(false, false, None);
     }
 
     /// The ids of the loaded worlds.

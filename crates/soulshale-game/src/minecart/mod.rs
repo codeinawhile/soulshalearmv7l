@@ -168,6 +168,7 @@ impl MinecartData {
             in_lava: false,
             fluid_tracked: false,
             fall_distance: 0.0,
+            steps: crate::state::motion::StepDistance::default(),
             fire_ticks: 0,
             stuck: Vec3::ZERO,
             custom_name: None,
@@ -223,6 +224,7 @@ pub fn spawn(
     let network_id = new.network_id.0;
     let id = ents.spawn_with(new, |kinds, id| kinds.minecarts.push(id, data));
     ents.by_network_id.insert(network_id, id);
+    crate::gameplay_actions::added_to_world(ents, id);
     id
 }
 
@@ -387,18 +389,9 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
     if let Some(mut e) = ents.store.get_mut(id) {
         e.set_velocity(pushed);
     }
-    if let Some((volume, pitch)) = splash {
-        crate::output::play_sound(
-            env.out,
-            None,
-            pos,
-            names::sound_event::ENTITY_GENERIC_SPLASH,
-            SoundSource::Neutral,
-            volume,
-            pitch,
-            crate::output::sound_seed(env.seeds),
-        );
-        crate::output::game_event(env.out, crate::game_events::events().splash, pos, Some(id));
+    if let Some(splash) = splash {
+        let source = SoundSource::Neutral;
+        crate::mob::living::splash_effects(env.out, env.seeds, id, pos, source, splash);
     }
 }
 
@@ -726,7 +719,6 @@ pub fn hurt(
         let taken = ents
             .minecart_mut(id)
             .map(|m| (std::mem::take(&mut m.items), m.loot_table.take()));
-        crate::riding::eject_passengers_of_removed(ents, env, id);
         discard_killed(cx, id);
         if let (Some(pos), Some((items, loot))) = (pos, taken)
             && !items.is_empty()
@@ -808,7 +800,7 @@ fn destroy_minecart(
         && by_player.is_some();
     let drop = m.kind.drop_item();
     let name = m.custom_name.clone();
-    crate::riding::eject_passengers_of_removed(ents, env, id);
+    cx.killed.push(id);
     discard_killed(cx, id);
     let mut stack = ItemStack::new(drop.0, 1);
     if let Some(n) = name {
@@ -845,16 +837,31 @@ fn destroy_minecart(
 /// (`getItem` → `unpackChestVehicleLootTable(null)`) and drops the contents; with entity
 /// drops the vehicle's item follows.
 pub fn destroy_with_loot(level: &mut Level, d: LootVehicleDrop) {
-    let mut items = vec![ItemStack::EMPTY; d.slots];
-    crate::block::chest_loot::fill(level, &d.table, d.seed, d.pos, 0.0, None, &mut items);
-    let base = BlockPos::containing(d.pos.x, d.pos.y, d.pos.z);
-    for stack in items {
-        crate::block::container::drop_item_stack(level, base, stack);
-    }
+    let items = vec![ItemStack::EMPTY; d.slots];
+    crate::block::chest_loot::drop_removed(level, d.pos, items, Some((d.table, d.seed)));
     if d.entity_drops
         && let Some(stack) = d.drop
     {
         crate::block::drops::spawn_item_moving(level, d.pos, stack, None, 10, None);
+    }
+}
+
+impl Entities {
+    /// `remove(KILLED)` or `remove(DISCARDED)` of a container entity, before it goes: takes
+    /// its contents out of it; [`Level::post_dismounts`] drops them.
+    pub(crate) fn spill_contents(&mut self, id: EntityId) {
+        let Some(at) = self.store.get(id).map(|e| e.pos()) else {
+            return;
+        };
+        let loot = self.container_loot_mut(id).and_then(Option::take);
+        let Some(slots) = self.container_items_mut(id) else {
+            return;
+        };
+        let items: Vec<_> = slots.iter_mut().map(std::mem::take).collect();
+        if loot.is_some() || items.iter().any(|s| !s.is_empty()) {
+            self.left_behind
+                .push(crate::state::entities::LeftBehind::Contents { at, items, loot });
+        }
     }
 }
 
@@ -925,7 +932,7 @@ pub(crate) fn drop_contents(env: &mut Env<'_>, pos: Vec3, items: &[ItemStack]) {
 pub fn menu_request(
     ents: &Entities,
     id: EntityId,
-    player: EntityId,
+    player: Option<EntityId>,
 ) -> Option<crate::state::menu::container::MenuRequest> {
     use crate::state::menu::container::MenuRequest;
     use crate::state::menu::container::Storage;
@@ -957,7 +964,7 @@ pub fn menu_request(
         );
     let p = e.pos();
     Some(MenuRequest {
-        player: Some(player),
+        player,
         menu,
         storage: Storage::Entity(id),
         title,
@@ -1043,7 +1050,7 @@ pub fn open_container(
     player: EntityId,
     target: EntityId,
 ) {
-    if let Some(request) = menu_request(ents, target, player) {
+    if let Some(request) = menu_request(ents, target, Some(player)) {
         cx.menus.push(request);
     }
 }

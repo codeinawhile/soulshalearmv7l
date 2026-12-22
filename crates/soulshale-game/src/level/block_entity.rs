@@ -874,6 +874,7 @@ impl Level {
             timer.record(pos, mark, || {
                 BlockCost::BlockEntity(state.block().info().block_entity)
             });
+            self.plugin_safe_point();
         }
         true
     }
@@ -950,8 +951,16 @@ impl Level {
     /// entity at `pos` (the data commands, `setblock` and `fill` with block entity data,
     /// `clone`): the live one is rebuilt from `nbt`, a kind the world does not model keeps
     /// `nbt` as its stored data. `id`, `x`, `y` and `z` in `nbt` are ignored. Returns whether
-    /// the block has a block entity.
+    /// the block has a block entity. Stacks next to a loot table are not read, as in Vanilla
+    /// (`crate::block::chest_loot::without_stacks_next_to_table`).
     pub fn load_block_entity_nbt(&mut self, pos: BlockPos, nbt: &Compound) -> bool {
+        let nbt = crate::block::chest_loot::without_stacks_next_to_table(nbt);
+        self.load_block_entity_nbt_paper(pos, &nbt)
+    }
+
+    /// [`Self::load_block_entity_nbt`] for Paper's API (`BlockState.update`, data merges by a
+    /// plugin): stacks next to a loot table are read too, as Paper does.
+    pub fn load_block_entity_nbt_paper(&mut self, pos: BlockPos, nbt: &Compound) -> bool {
         let state = self.block(pos);
         let kind = state.block().info().block_entity;
         if kind == u16::MAX && !state.is(soulshale_data::block::ids::MOVING_PISTON) {
@@ -1153,7 +1162,7 @@ impl Level {
             }
         }
         chunks.clear();
-        self.finish_promotions(&mut chunks);
+        self.finish_promotions(&mut chunks, crate::hooks::LentWrites::World);
         self.apply_visibility();
         self.chunk_scratch = chunks;
     }
@@ -1168,7 +1177,7 @@ impl Level {
         if !self.chunks.promote_between_ticks(chunks) {
             return false;
         }
-        self.finish_promotions(&mut Vec::new());
+        self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         self.apply_visibility();
         self.post_process();
         true
@@ -1183,7 +1192,7 @@ impl Level {
     /// [`Chunks::apply_tickets_between_ticks`]: soulshale_world::chunks::Chunks::apply_tickets_between_ticks
     pub fn apply_tickets_between_ticks(&mut self) {
         self.chunks.apply_tickets_between_ticks();
-        self.finish_promotions(&mut Vec::new());
+        self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         self.apply_visibility();
         self.post_process();
     }
@@ -1206,8 +1215,16 @@ impl Level {
         }
     }
 
-    /// Fires `CHUNK_LOAD` for chunks that became live (`flags` 1: generated now).
-    pub(super) fn finish_promotions(&mut self, chunks: &mut Vec<ChunkPos>) {
+    /// Fires `CHUNK_LOAD` for chunks that became live (`flags` 1: generated now); the
+    /// handlers' writes within `writes` apply at once, as on Paper. The chunk runtime's tick,
+    /// the promotions between ticks and the loads plugins ask for run no action that depends
+    /// on the world and lend [`crate::hooks::LentWrites::World`]; a synchronous load inside a
+    /// running game action ([`Level::load_chunk`]) lends the chunks' plugin data only.
+    pub(super) fn finish_promotions(
+        &mut self,
+        chunks: &mut Vec<ChunkPos>,
+        writes: crate::hooks::LentWrites,
+    ) {
         if !self.prepared_chunks.is_empty() {
             std::mem::swap(chunks, &mut self.prepared_chunks);
         }
@@ -1221,7 +1238,11 @@ impl Level {
                 flags: u32::from(self.chunks.generated_now(chunk)),
                 ..crate::hooks::Event::new(crate::hooks::EventKind::ChunkLoad)
             };
-            hooks.event(crate::hooks::HookWorld::of(self), &mut ev);
+            let mut lent = crate::hooks::LentLevel {
+                writes,
+                ..crate::hooks::LentLevel::of(self)
+            };
+            hooks.event_level(&mut lent, &mut ev);
         }
     }
 
@@ -1424,4 +1445,4 @@ pub(super) fn fork_map<T: Send>(
 }
 
 /// Chunks per job of [`fork_map`].
-const SAVE_PART: usize = 64;
+pub(super) const SAVE_PART: usize = 64;

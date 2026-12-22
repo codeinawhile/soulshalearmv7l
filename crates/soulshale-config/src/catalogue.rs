@@ -5,8 +5,9 @@
 //! group key must be unique across both sets. Performance knobs live under `performance.*`.
 
 use crate::rule::{
-    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, JournalCut,
-    PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
+    AttackIndicator, AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages,
+    JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, UpdateChannel, VanillaOr,
+    WorldFormat,
 };
 use crate::rules;
 
@@ -316,12 +317,23 @@ rules! {
         /// (`https://api.github.com/repos/hthoene/soulshale/releases`, a plain request with
         /// `Soulshale/<version>` as its User-Agent; nothing else is sent).
         updates: UpdateRules = "updates" {
-            /// Say in the console when a newer release is out (once per release). Asks
+            /// Say in the console when a newer build of `channel` is out (once per build). Asks
             /// `https://api.github.com/repos/hthoene/soulshale/releases` shortly after the start
             /// and then once a day; nothing is sent but the request, with `Soulshale/<version>`
-            /// as its User-Agent. Off: no request at all.
+            /// as its User-Agent. Off: no automatic request at all (`/soulshale update` still
+            /// asks when it is run).
             check: bool = "check", Setting, vanilla = true;
-            /// Also download a newer release for the same Minecraft version in the
+            /// Which builds the check, `auto-update` and `/soulshale update` offer; each
+            /// channel also gets those of the more stable ones. "release": stable releases
+            /// only. "beta": also pre-releases (`-beta.N`, `-rc.N`); the default while every
+            /// release is a pre-release (it may become "release" once stable releases exist).
+            /// "dev": also the development builds of the `dev` branch (unstable, for testing;
+            /// every 12 hours), the newest for the same Minecraft version; a release published
+            /// after it wins. Going to a more stable channel updates only once one of its
+            /// builds is newer than the running one. An unknown channel is "beta", with a
+            /// warning.
+            channel: UpdateChannel = "channel", Setting, vanilla = UpdateChannel::Beta;
+            /// Also download a newer build of `channel` for the same Minecraft version in the
             /// background, verified against the checksums the release publishes, as
             /// `<program>.new` next to the server program: it replaces the program on the next
             /// start or restart (or at once with `/soulshale restart update`); the previous one
@@ -642,7 +654,10 @@ rules! {
                 vanilla = false;
         }
         /// Clients of older Minecraft versions (`soulshale-multiversion`): their packets are
-        /// translated to the server's version and back, like with ViaVersion.
+        /// translated to the server's version and back, like with ViaVersion. The blocks
+        /// their version lacks show as similar ones; `multiversion-blocks.toml` next to this
+        /// file changes that choice for single blocks, and `multiversion-resource-packs.toml`
+        /// sends single versions their own resource pack.
         multiversion: MultiversionRules = "multiversion" {
             /// Older versions whose clients may join: `"all"` (every version this build
             /// translates, currently 1.20 to 26.4), `"none"`, or a comma-separated list of
@@ -675,11 +690,11 @@ rules! {
             /// Which build loads the plugins. The Linux release downloads and the Docker image
             /// run a static build, which cannot load libraries; it starts `soulshale-gnu` (built
             /// from the same commit against glibc) next to it in its place: `"auto"` when
-            /// `plugins/` holds plugins (packages or Paper/Spigot jars), `"gnu"` always,
-            /// `"static"` never (plugins are then not loaded). The archives and the image ship
-            /// `soulshale-gnu`; the single Linux program downloads it from its own release. If
-            /// it cannot be had, the server does not start. Other builds load plugins
-            /// themselves and ignore this.
+            /// `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins),
+            /// `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and
+            /// the image ship `soulshale-gnu`; the single Linux program downloads it from its own
+            /// release. If it cannot be had, the server does not start. Other builds load
+            /// plugins themselves and ignore this.
             runtime: PluginRuntime = "runtime", Setting, restart = true,
                 vanilla = PluginRuntime::Auto;
         }
@@ -707,6 +722,21 @@ rules! {
             /// layer only starts when every Bukkit jar in `plugins/` has a listed hash;
             /// otherwise the log names each jar with its hash and no Java runtime starts.
             pins: String = "pins", Security, restart = true, vanilla = String::new();
+        }
+        /// WebAssembly plugins (`plugins/wasm/*.wasm`). They run on the WebAssembly plugin
+        /// layer, a native plugin in `plugins/wasm/`; without such files nothing of it exists.
+        wasm: WasmRules = "plugins.wasm" {
+            /// When `plugins/wasm/` holds WebAssembly plugins and the layer is not installed,
+            /// download the layer release made for this Soulshale version into `plugins/wasm/`
+            /// (checked by SHA-256). Off (offline servers): the log says what to download and
+            /// where to put it.
+            auto_setup: bool = "auto-setup", Setting, restart = true, vanilla = true;
+            /// When the installed layer (`plugins/wasm/`) is older than the release made for this
+            /// Soulshale version, replace it at startup with that release (checked by SHA-256;
+            /// the plugins, `permissions.toml` and the plugins' folders stay). Off for a layer you
+            /// installed or built yourself: it is then never replaced. Downloads also need
+            /// `auto-setup`.
+            auto_update: bool = "auto-update", Setting, restart = true, vanilla = true;
         }
         /// Bedrock Edition players (`soulshale-bedrock`): a RakNet listener on UDP that
         /// translates Bedrock clients into virtual connections. The address is `server-ip`.
@@ -745,6 +775,29 @@ rules! {
                 range = [0, 1_048_576], restart = true, vanilla = 16_384;
             /// Threads of the Bedrock frontend.
             threads: u16 = "threads", Performance, range = [1, 64], restart = true, vanilla = 2;
+            /// Where Bedrock players see the attack cooldown that Java shows at the crosshair:
+            /// `"actionbar"` above the hotbar (action bar texts of the server take precedence),
+            /// `"title"` as a title above the crosshair (it replaces the server's titles while
+            /// it shows), `"off"` not at all.
+            attack_indicator: AttackIndicator = "attack-indicator", Setting, restart = true,
+                vanilla = AttackIndicator::ActionBar;
+            /// Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients
+            /// on the same network under "Friends → LAN Games": answer NetherNet LAN discovery
+            /// on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is
+            /// verified as usual; joins through the list from private addresses (RFC 1918, IPv6
+            /// unique local and link-local) may come without one even with `online-mode`, and
+            /// such players get the offline UUID of their name instead of their XUID's (whitelist
+            /// and bans still apply). Anyone on the network can claim any name that way: never
+            /// forward the discovery port from the internet. Broadcasts do not cross Docker's
+            /// default bridge network: give the container its own address (macvlan) or the host
+            /// network. Off: the port is not bound.
+            lan_discovery: bool = "lan-discovery", Security, restart = true, vanilla = false;
+            /// Address and port of LAN discovery (`address:port`, or an address for port 7551).
+            /// Clients ask on port 7551 by broadcast, which a socket bound to one address does
+            /// not receive on Linux: several servers on one host need their own network
+            /// namespace each (Docker macvlan).
+            lan_discovery_bind: String = "lan-discovery-bind", Setting, restart = true,
+                vanilla = String::from("0.0.0.0:7551");
         }
         /// Play with friends without port forwarding (`/soulshale tunnel`): the server connects
         /// outward to a relay, and players join the address the relay gives it. Off costs

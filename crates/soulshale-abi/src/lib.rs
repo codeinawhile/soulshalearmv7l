@@ -95,6 +95,7 @@ pub mod layout;
 
 pub mod advancements;
 pub mod ai;
+pub mod audio;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;
@@ -105,6 +106,7 @@ pub mod data;
 pub mod embed;
 pub mod entities;
 pub mod events;
+pub mod fakeplayers;
 pub mod hosting;
 pub mod inventories;
 pub mod items;
@@ -126,6 +128,7 @@ pub mod slots;
 pub mod structures;
 mod target;
 pub mod tiers;
+pub mod translations;
 pub mod trim;
 pub mod worldgen;
 pub mod worlds;
@@ -757,7 +760,7 @@ decl! {
     }
 }
 
-output_by_pointer!(WorldHandle, Location, Value, Owner);
+output_by_pointer!(WorldHandle, Location, Value, Owner, Ctx);
 
 impl WorldHandle {
     /// No world.
@@ -884,6 +887,9 @@ pub const UNITS: &[(&str, &crate::layout::Abi)] = &[
     ("structures", &structures::LAYOUT),
     ("trim", &trim::LAYOUT),
     ("services", &services::LAYOUT),
+    ("audio", &audio::LAYOUT),
+    ("fakeplayers", &fakeplayers::LAYOUT),
+    ("translations", &translations::LAYOUT),
 ];
 
 /// A unit of one interface: its records and constants (the `declared` module of its file) and

@@ -1,8 +1,8 @@
 //! Joining players and their incoming packets.
 
 use super::{
-    AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldBlocks, WorldPlayers, actor_of,
-    arrival, body_of, chunk_of, game_mode, works_ahead,
+    AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldPlayers, actor_of, arrival,
+    body_of, chunk_of, game_mode, works_ahead,
 };
 use crate::blocks::WorldLevel;
 use crate::compute::Compute;
@@ -164,6 +164,7 @@ impl WorldPlayers {
         // A new `ServerPlayer`'s values (its health) are dirty until the tracker sends them.
         entity.mark_data_dirty();
         let network_id = entity.as_ref().network_id().0;
+        publish_joined(entities, global, world, id);
         let mut body = body_of(entities, id);
         let Some(player) = entities.player_mut(id) else {
             return;
@@ -374,7 +375,6 @@ impl WorldPlayers {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
-        blocks: &mut WorldBlocks<'_>,
         compute: &Compute,
         resume: bool,
     ) {
@@ -486,7 +486,7 @@ impl WorldPlayers {
             }
         }
         let entities = &mut level.entities;
-        send_swings(entities, blocks.tracker, swings);
+        send_swings(entities, swings);
         for id in std::mem::take(&mut self.chatting) {
             self.chat_requests(level, global, frame, id, world);
         }
@@ -691,9 +691,21 @@ impl WorldPlayers {
         // `PlayerInventorySlotChangeEvent`) before `detectEquipmentUpdates`.
         let slot_change = soulshale_game::hooks::EventKind::InventorySlotChange;
         if soulshale_game::hooks::GameHooks::wants(&hooks, slot_change) {
-            player
-                .advancements
-                .check_inventory(&player.inventory, Some((&hooks, player_uuid)));
+            let world = soulshale_game::hooks::HookWorld::of(&*level.level);
+            let attributes = soulshale_game::player::lent_attributes(
+                player_uuid,
+                player.game_mode,
+                &player.survival,
+                &player.inventory,
+                &player.connection,
+            );
+            soulshale_game::player::check_inventory_lent(
+                &mut player.advancements,
+                &player.inventory,
+                (player_uuid, attributes),
+                &hooks,
+                world,
+            );
         }
         let ctx = MoveContext {
             no_wrong_move_check: matches!(
@@ -855,7 +867,7 @@ impl WorldPlayers {
 
 /// Keep the acting player out of the level, preserving the row order used by collision
 /// jobs. A menu backed by another player's slots needs the exclusive menu loan.
-fn with_packet_player(
+pub(super) fn with_packet_player(
     level: &mut Level,
     players: &mut soulshale_world::entity::Dense<PlayerData>,
     row: u32,
@@ -869,22 +881,12 @@ fn with_packet_player(
         soulshale_game::menu::with_menu_owner(level, players, row, f);
         return;
     }
-    let Some((mut actor, moved)) = players.swap_remove(row) else {
-        return;
-    };
-    let last = u32::try_from(players.len()).unwrap_or(u32::MAX);
-    if let Some(other) = moved {
-        level.entities.store.set_kind_row(other, row);
-        level.entities.store.set_kind_row(id, last);
-    }
     level.entities.restore_players(std::mem::take(players));
-    f(&mut actor, level);
-    *players = level.entities.lend_players();
-    players.restore_row(row, id, actor);
-    if let Some(other) = moved {
-        level.entities.store.set_kind_row(other, last);
-        level.entities.store.set_kind_row(id, row);
+    if let Some(mut taken) = level.entities.take_player(id) {
+        f(&mut taken.data, level);
+        level.entities.return_player(taken);
     }
+    *players = level.entities.lend_players();
 }
 
 /// The stacks the handled packets of one player dropped ([`WorldPlayers::play_packets`]),
@@ -990,11 +992,7 @@ fn idle_timeout(
 }
 
 /// Hand swings go to the players that see the swinging one (`sendToTrackingPlayers`).
-fn send_swings(
-    entities: &mut Entities,
-    tracker: &dyn soulshale_world::tracking::EntityTracker,
-    swings: Vec<(EntityId, (Hand, Swing))>,
-) {
+fn send_swings(entities: &mut Entities, swings: Vec<(EntityId, (Hand, Swing))>) {
     for (id, (hand, swing)) in swings {
         let Some(network_id) = entities.store.get(id).map(|e| e.network_id().0) else {
             continue;
@@ -1008,7 +1006,7 @@ fn send_swings(
             kind,
             duration,
         });
-        for viewer in super::trackers_of(tracker, entities, id) {
+        for viewer in super::trackers_of(entities, id) {
             if let Some(p) = entities.player(*viewer) {
                 p.connection.sink.send_shared(&packet);
             }
@@ -1188,4 +1186,27 @@ fn load_saved_extras(
         global.systems.game.waypoints().insert(uuid, icon);
     }
     (previous_game_mode, tags, persistent, motion)
+}
+
+/// Publishes a joining player's values for the plugin callbacks of its join (the permission
+/// checks of its command tree) before its world ends a tick with it (only while plugins listen
+/// to events).
+fn publish_joined(
+    entities: &Entities,
+    global: &Global,
+    world: crate::world::WorldId,
+    id: EntityId,
+) {
+    if !global.plugin.plugins.listens() {
+        return;
+    }
+    let Some(generation) = global.world.dimensions.generation(world) else {
+        return;
+    };
+    if let (Some(values), Some(player)) = (
+        soulshale_plugin_bridge::player_values(entities, id, world.0, generation),
+        entities.player(id),
+    ) {
+        player.connection.presence.publish_joined_values(values);
+    }
 }

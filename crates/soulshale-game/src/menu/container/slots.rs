@@ -139,6 +139,23 @@ impl MenuSlots for ContainerView<'_> {
         }
     }
 
+    fn container_set_item(
+        &mut self,
+        game_data: Option<&soulshale_gamedata::GameData>,
+        slot: usize,
+        stack: ItemStack,
+    ) {
+        // A workstation's input container calls `slotsChanged` from its own `setItem`
+        // (`set_item` runs `workstation_changed`), a merchant's `updateSellItem` for a payment
+        // slot; `Slot.setChanged` would run them again (and a merchant's would compute the
+        // result a plugin just wrote anew).
+        let own_reaction = self.menu.kind.is_workstation() || self.menu.kind == MenuKind::Merchant;
+        self.set_item(game_data, slot, stack);
+        if !own_reaction {
+            self.set_changed(game_data, slot);
+        }
+    }
+
     fn set_changed(&mut self, game_data: Option<&soulshale_gamedata::GameData>, slot: usize) {
         if let Some(Source::Container(i)) = self.menu.source(slot)
             && self.menu.kind.is_workstation()

@@ -434,10 +434,14 @@ impl Signals {
     }
 }
 
-/// `Soulshale <version> (Minecraft <id>, <commit>)`.
+/// `Soulshale <version> (Minecraft <id>, <commit>)`, for a development build with its tag
+/// after the commit (`SOULSHALE_DEV_BUILD`).
 fn version() -> String {
+    let dev = option_env!("SOULSHALE_DEV_BUILD")
+        .map(|tag| format!(", {tag}"))
+        .unwrap_or_default();
     format!(
-        "Soulshale {} (Minecraft {}, {})",
+        "Soulshale {} (Minecraft {}, {}{dev})",
         env!("CARGO_PKG_VERSION"),
         soulshale_data::version::VERSION_ID,
         env!("SOULSHALE_COMMIT")

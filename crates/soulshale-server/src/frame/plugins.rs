@@ -161,6 +161,51 @@ impl PluginFrame for Frame {
         crate::worlds::plugin_key_dir(level_dir, key)
     }
 
+    fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool {
+        let time = self.global.world.level.game_time();
+        crate::world::idle::with_idle_world(world.index(), |w| {
+            // All worlds read the overworld's time (`DerivedLevelData`), as in `in_world`.
+            w.level_mut().set_game_time(time);
+            f(w);
+        })
+        .is_some()
+    }
+
+    fn with_left_level(&self, world: WorldId, f: &mut dyn FnMut(&mut Level)) -> bool {
+        let time = self.global.world.level.game_time();
+        crate::world::idle::left_level(world.index(), |level| {
+            level.set_game_time(time);
+            f(level);
+        })
+        .is_some()
+    }
+
+    fn hold_idle_worlds(&self, f: &mut dyn FnMut()) {
+        let time = self.global.world.level.game_time();
+        let held = crate::world::idle::with_idle_worlds(|mut worlds| {
+            for w in &mut worlds {
+                w.level_mut().set_game_time(time);
+            }
+            crate::plugins::hold_worlds(&self.global, &mut worlds, f);
+        });
+        if held.is_none() {
+            f();
+        }
+    }
+
+    fn open_idle_worlds(&self, f: &mut dyn FnMut()) {
+        let time = self.global.world.level.game_time();
+        let opened = crate::world::idle::with_idle_worlds(|mut worlds| {
+            for w in &mut worlds {
+                w.level_mut().set_game_time(time);
+            }
+            crate::plugins::open_worlds(&self.global, &mut worlds, f);
+        });
+        if opened.is_none() {
+            f();
+        }
+    }
+
     fn player_die(&self, level: &mut Level, dimension: &str, id: EntityId) -> bool {
         WorldSurvival::die(level, &self.global, &self.shared(), dimension, id)
     }
@@ -267,6 +312,18 @@ impl PluginPorts for ServerWorld {
 
     fn plugin_tickets(&mut self) -> &mut PluginTickets {
         &mut self.plugin_tickets
+    }
+
+    fn place_fake(
+        &mut self,
+        player: &soulshale_plugin_host::FakePlayer,
+        here: bool,
+    ) -> Result<Option<soulshale_abi::WorldHandle>, soulshale_abi::Status> {
+        ServerWorld::place_fake(self, player, here)
+    }
+
+    fn remove_fake(&mut self, player: u128) -> Result<(), soulshale_abi::Status> {
+        ServerWorld::remove_fake(self, player)
     }
 
     fn saved_data(&self) -> &SavedDataStore {

@@ -111,18 +111,52 @@ pub fn server_command<'a>(
     address: &str,
     command: &'a str,
 ) -> Option<Cow<'a, str>> {
-    let host = &global.plugin().plugins;
-    if !host.wants(event::SERVER_COMMAND) {
-        return Some(Cow::Borrowed(command));
-    }
-    let mut ev = GameEvent {
+    let ev = GameEvent {
         kind: event::SERVER_COMMAND,
         cause: sender,
         key: address,
-        text: command,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    fire_server_command(global, None, ev, command)
+}
+
+/// Paper's `ServerCommandEvent` of a command block or command block minecart
+/// (`BaseCommandBlock.performCommand`; `BLOCK_COMMAND`) in `world`, whose level the handlers
+/// read: `pos` the block's corner or the minecart's position, `minecart` its UUID (0 for a
+/// block). The command line that runs, `None` when a plugin cancelled it.
+pub fn block_command<'a>(
+    global: &dyn PluginFrame,
+    world: (&mut dyn soulshale_plugin_host::api::World, WorldId),
+    (pos, minecart): ([f64; 3], u128),
+    command: &'a str,
+) -> Option<Cow<'a, str>> {
+    let (view, id) = world;
+    let ev = GameEvent {
+        kind: event::BLOCK_COMMAND,
+        entity: minecart,
+        to: Location {
+            world: u32::from(id.0),
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+        },
+        ..GameEvent::default()
+    };
+    fire_server_command(global, Some(view), ev, command)
+}
+
+fn fire_server_command<'a: 'b, 'b>(
+    global: &dyn PluginFrame,
+    world: Option<&mut dyn soulshale_plugin_host::api::World>,
+    mut ev: GameEvent<'b>,
+    command: &'a str,
+) -> Option<Cow<'a, str>> {
+    let host = &global.plugin().plugins;
+    if !host.wants(ev.kind) {
+        return Some(Cow::Borrowed(command));
+    }
+    ev.text = command;
+    host.game_event(world, &mut ev);
     if ev.cancelled {
         return None;
     }
@@ -137,9 +171,10 @@ pub fn server_command<'a>(
 pub use soulshale_command_exec::UnknownCommand as UnknownCommandMessage;
 
 /// Bukkit's `UnknownCommandEvent` (`UNKNOWN_COMMAND`) for a command no command of the tree
-/// matched, with Vanilla's error `message`.
+/// matched, with Vanilla's error `message`; `world` is the command's world for the handlers.
 pub fn unknown_command(
     global: &dyn PluginFrame,
+    world: Option<&mut dyn soulshale_plugin_host::api::World>,
     player: Option<u128>,
     command: &str,
     message: &Component,
@@ -157,7 +192,7 @@ pub fn unknown_command(
         text: &json,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    host.game_event(world, &mut ev);
     match ev.text_out {
         None => UnknownCommandMessage::Vanilla,
         Some(text) if is_empty(&text) => UnknownCommandMessage::Hidden,

@@ -44,17 +44,21 @@ mod entity;
 pub mod forms;
 mod io;
 mod items;
+mod lan;
 mod login;
+mod looks;
 mod names;
 mod nbt;
 mod nethernet;
 mod num;
 mod packets;
 mod png;
+mod properties;
 mod raknet;
 mod recipes;
 mod session;
 mod skin;
+mod skin_cache;
 mod text;
 pub mod version;
 
@@ -129,6 +133,21 @@ pub struct BedrockConfig {
     pub packet_dump: Option<std::path::PathBuf>,
     /// `log-ips`: client addresses in the log.
     pub log_ips: bool,
+    /// Where to answer NetherNet LAN discovery (`None`: off, nothing is bound).
+    pub lan_discovery: Option<SocketAddr>,
+    /// Where the attack cooldown shows (`bedrock.attack-indicator`).
+    pub attack_indicator: AttackIndicator,
+}
+
+/// Where the attack cooldown indicator shows (the Java client draws it at the crosshair).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AttackIndicator {
+    /// The action bar above the hotbar; the server's action bar texts win.
+    #[default]
+    ActionBar,
+    /// One title above the crosshair.
+    Title,
+    Off,
 }
 
 impl Default for BedrockConfig {
@@ -157,6 +176,8 @@ impl Default for BedrockConfig {
             language: Arc::default(),
             packet_dump: dump::dir_from_env(),
             log_ips: true,
+            lan_discovery: None,
+            attack_indicator: AttackIndicator::default(),
         }
     }
 }
@@ -252,6 +273,8 @@ pub struct Frontend {
         tokio::task::AbortHandle,
         Option<soulshale_platform::net::blocking::TcpListener>,
     )>,
+    /// The LAN discovery task (`bedrock.lan-discovery`).
+    lan: Option<tokio::task::AbortHandle>,
 }
 
 impl std::fmt::Debug for Frontend {
@@ -373,9 +396,7 @@ impl Frontend {
             status,
             guid: i64::from_ne_bytes(soulshale_net::rand_bytes()),
             entity_types,
-            java_skins: Mutex::new(FxHashMap::default()),
-            skin_fetches: tokio::sync::Semaphore::new(session::SKIN_FETCHES),
-            skin_queue: std::sync::atomic::AtomicUsize::new(0),
+            java_skins: Arc::default(),
             forms: Arc::clone(&forms),
             tags: Mutex::default(),
             names: names::Names::default(),
@@ -397,6 +418,16 @@ impl Frontend {
             ));
             (task.abort_handle(), copy)
         });
+        let lan = shared.config.lan_discovery.map(|bind| {
+            runtime
+                .spawn(lan::run(
+                    bind,
+                    Arc::clone(&shared),
+                    Arc::clone(&hub),
+                    Arc::clone(&socket),
+                ))
+                .abort_handle()
+        });
         runtime.spawn(listen(
             Arc::clone(&socket),
             Arc::clone(&shared),
@@ -409,6 +440,7 @@ impl Frontend {
             shared,
             socket,
             signaling,
+            lan,
             local_addr,
             forms: Forms(forms),
         })
@@ -430,6 +462,10 @@ impl Frontend {
     /// the players' connection attempts wait meanwhile.
     pub fn hand_over(&self) -> Option<soulshale_net::handover::BedrockSockets> {
         self.shared.restarting.store(true, Ordering::Release);
+        // The next process binds the discovery port (it retries while this one lets it go).
+        if let Some(lan) = &self.lan {
+            lan.abort();
+        }
         let signaling = self.signaling.as_ref().and_then(|(task, copy)| {
             task.abort();
             copy.as_ref().and_then(|l| l.try_clone().ok())

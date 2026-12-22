@@ -7,11 +7,12 @@ its dependencies. The Rust SDK [`soulshale-plugin`](../crates/soulshale-plugin) 
 over it; any language that can export a C function can use the ABI directly through the C header
 [`soulshale.h`](../crates/soulshale-abi/include/soulshale.h).
 
-WebAssembly (WASM) plugins use the same plugin API: the optional
+WebAssembly (WASM) plugins use the same plugin API: the
 [WASM plugin layer](https://github.com/hthoene/soulshale-wasm) is a native plugin that runs
 plugins built as WebAssembly components in Rust, C, Go, C# or Java, each in its own sandbox with
-memory and time limits, with dangerous permissions only when the operator grants them. Its
-repository has the SDKs, the examples and the guide for operators and authors.
+memory and time limits, with dangerous permissions only when the operator grants them. The server
+installs it by itself, see [WebAssembly plugins](#webassembly-plugins); its repository has the
+SDKs, the examples and the guide for operators and authors.
 
 Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spigot-plugins).
 
@@ -27,6 +28,7 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 | [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, the standard contracts (placeholders, economy, groups, protection), services between plugins. |
 | [C plugins](plugins-c.md) | Writing a plugin in C (or any language with a C interface). |
 | [Coming from Paper](plugins-paper.md) | Paper's API and its counterparts here. |
+| [Building plugins with an AI agent](plugins-agents.md) | For AI agents and the people who guide them: how plugins and the server fit together, where to look things up, rules with good and bad examples, recipes, a checklist and an `AGENTS.md` template for plugin repositories. |
 | [Build a host](plugins-host.md) | Running Soulshale plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |
 
 Examples, each about one topic, are in [`examples/`](../examples): `hello` (the smallest
@@ -50,7 +52,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # The SDK of the server version you build for (a release tag, or a path to a checkout).
-soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.35+mc26.4.1" }
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.36+mc26.4.1" }
 ```
 
 `src/lib.rs`:
@@ -120,6 +122,40 @@ loot tables, recipes, advancements, structures, tags, ...) loads as the data pac
 is enabled at its first start and can be turned off with `/datapack disable "plugin/<id>"`;
 `/datapack list` shows it. Removing the plugin removes the pack at the next start.
 
+### Plugin translations
+
+The server translates a plugin's own text keys for each player, as Paper renders the
+translations plugins register with Adventure's global translator. Put one file per locale into
+the package's `lang/` folder, in the format of Minecraft's language files:
+
+```json
+{
+  "myplugin.greeting": "Hello, %s!",
+  "myplugin.price": "%2$s costs %1$s (100%%)"
+}
+```
+
+`lang/en_us.json`, `lang/ru_ru.json`, or a language alone (`lang/de.json` serves `de_de`,
+`de_at`, ...). `%s` takes the next argument, `%1$s` the first, `%%` is a percent sign; a pattern
+with any other `%`, or one that names a missing argument, is shown as written (as Minecraft
+does). Send the key as a translatable text: `Component::translatable("myplugin.greeting")
+.args([name])` (MiniMessage: `<lang:myplugin.greeting>`). Each player gets the
+pattern of their client's language, else of its language alone, else of the plugin's default
+locale (`translations::set_default_locale`, `en_us` unless set), else of `en_us`; plugins are
+asked in load order, the first that has the key wins. The texts keep their colours, clicks and
+hovers; arguments and children may be translatable texts too.
+
+Rendered are the texts of chat and system messages, the action bar, titles, boss bars,
+scoreboards and teams, the tab list, menu titles, death messages, kicks and entity names.
+Item names and lore stay as they are, as on Paper: for those, take the pattern with
+`translations::pattern(key, locale)`. Keys of Minecraft and keys no plugin has reach the client
+unchanged, and while no plugin has a pattern the server does no work for it at all.
+
+The files are read when the plugin loads (and again on a reload or restart). At runtime,
+`soulshale_plugin::translations::register(locale, json)` adds patterns (a WebAssembly plugin,
+which has no package, registers its files this way with `include_str!`), and `clear` removes
+them all. The C ABI is `soulshale.translations` 1.0. See the `hello` example.
+
 ## Development and operation
 
 - **Reload while developing:** with `plugins.development = true`, the console command
@@ -161,6 +197,34 @@ directory. This takes up to 48 hours. If it is not listed after 48 hours, ask on
 - Renaming the repository or changing its description sends the listing back to review until a
   moderator approves it again. Removing the topic, making the repository private or deleting it
   removes the listing.
+
+## WebAssembly plugins
+
+WebAssembly plugins (`plugins/wasm/*.wasm`) run on the
+[WebAssembly plugin layer](https://github.com/hthoene/soulshale-wasm): an ordinary native plugin
+(`plugins/wasm/`) that runs each of them in a sandbox of its own. Put the `.wasm` files into
+`plugins/wasm/` and start the server:
+
+1. At startup the server finds them. If the layer is not installed it takes the layer release
+   pinned for this Soulshale version (`crates/soulshale-plugin-bridge/wasm.txt`):
+   `plugins/wasm-<version>-<target>.tar.gz` if it lies there, else a download from the layer's
+   GitHub releases into `plugins/.cache/`. The archive must match the pinned SHA-256; it is
+   unpacked into `plugins/wasm/` next to the plugins. Layer releases are built for Linux
+   (x86_64, aarch64), Windows (x86_64) and macOS (aarch64, x86_64).
+2. The layer loads with the other plugins and loads the `.wasm` plugins (see its
+   [guide for operators](https://github.com/hthoene/soulshale-wasm/blob/main/docs/wasm-plugins.md)
+   for permissions and limits).
+
+An installed layer that is older than the release pinned for this Soulshale version is replaced
+by that release at startup, the same way (archive checked by SHA-256; the plugins,
+`permissions.toml`, the plugins' folders and everything else of yours in `plugins/wasm/` stay).
+`plugins.wasm.auto-update = false` keeps the installed layer as it is (a layer you built or chose
+yourself); a newer or self-built version (not `<number>.<number>.<number>`) is never replaced.
+`plugins.wasm.auto-setup = false` turns the download off (offline or air-gapped servers): the log
+then names the archive with its SHA-256 and where to put it. While no layer release is pinned
+for this Soulshale version or this platform, the log says how to build and install the layer by
+hand. Without `.wasm` plugins none of this runs. The server itself contains no WebAssembly
+runtime; only the layer does.
 
 ## Paper and Spigot plugins
 
@@ -213,8 +277,8 @@ names each other jar with its hash. The check runs at startup.
 
 The static Linux builds (release archives, the release's single Linux program, Docker image)
 cannot load libraries. They start `soulshale-gnu`, the same commit linked against glibc 2.28, in
-their place when `plugins/` holds packages or Bukkit jars (`plugins.runtime`: `auto`, `gnu` or
-`static`). The archives and the image ship it next to `soulshale`. The single program
+their place when `plugins/` holds packages, Bukkit jars or WebAssembly plugins
+(`plugins.runtime`: `auto`, `gnu` or `static`). The archives and the image ship it next to `soulshale`. The single program
 (`soulshale-<version>-mc<mc>-linux-<arch>`) downloads it on the first start with plugins: the file
 `soulshale-<version>-mc<mc>-linux-<arch>-gnu` of exactly its own release, checked against the
 release's `SHA256SUMS`, saved next to it as `soulshale-gnu`. Both must come from the same build

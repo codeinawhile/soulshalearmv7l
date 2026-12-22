@@ -25,7 +25,7 @@ impl ServerWorld {
             .hooks_for(soulshale_game::hooks::EventKind::WorldSave)
         {
             hooks.event(
-                soulshale_game::hooks::HookWorld::NONE,
+                soulshale_game::hooks::HookWorld::of(&self.level),
                 &mut soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldSave),
             );
         }
@@ -48,7 +48,7 @@ impl ServerWorld {
         if self.level.forced.take_dirty() | std::mem::take(&mut self.tickets_dirty) {
             crate::chunk_tickets::save(&self.data, &self.level, &self.saved_tickets());
         }
-        if let (Some(extra), Some(spawn)) = (&mut self.extra_spawn, self.level.own_spawn)
+        if let (Some(extra), Some(spawn)) = (&mut self.extra_spawn, self.level.own_spawn.get())
             && extra.submitted != spawn
         {
             extra.save(

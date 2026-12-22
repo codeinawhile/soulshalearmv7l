@@ -30,6 +30,13 @@ load.on::<event::BlockBreak>()
   caused on the same thread; `nested()` lets it.
 - **Later**: through the C ABI (`events.subscribe`, `soulshale.events` 1.14) a handler can also
   be added while the plugin is enabled, from any thread; the next event of its kind reaches it.
+- **Resting**: `events.set_armed` (`soulshale.events` 1.40) rests a handler by its handle and
+  arms it again, at any time. While every handler of a kind rests, the server builds no event
+  of it, as if nobody had subscribed; a layer that subscribes for listeners of its own rests
+  its handlers while it has none.
+- **Watched removals**: `entities.watch_removal` (`soulshale.entities` 1.22) makes the server
+  fire `REMOVE_FROM_WORLD` of one entity also while every `ENTITY_WORLD_CHANGE` handler rests;
+  a layer keeps the last state of the entities it handed out without hearing every removal.
 
 The smaller actions of entities share one record (`ActionEvent`, the kind `GAMEPLAY_ACTION`
 and a few own kinds for frequent ones); `event::action` has one kind per action

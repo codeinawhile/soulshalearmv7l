@@ -1,12 +1,12 @@
 //! Ender pearls, placing arriving travellers, landing search and portal tickets.
 
 use super::super::ServerWorld;
+use super::step::Leaver;
 use super::{
-    KEEP_ALL_DATA, KEEP_MOTION_AND_ROTATION, NETHER, OVERWORLD, PORTAL_TICKET_TICKS,
-    PORTAL_TRAVEL_SOUND, PortalTicket, Route, Traveller, landing, placement, respawn_dimension,
+    KEEP_ALL_DATA, KEEP_MOTION_AND_ROTATION, PORTAL_TICKET_TICKS, PORTAL_TRAVEL_SOUND,
+    PortalTicket, Route, Traveller, landing, main_dimension, placement, respawn_dimension,
 };
 use crate::global::Global;
-use crate::player_list::Uuid;
 use landing::Landing;
 use placement::{containing, free_position};
 use soulshale_base::{BlockPos, ChunkPos, Vec3};
@@ -127,13 +127,16 @@ impl ServerWorld {
     }
 
     /// Synchronous command travel between worlds already lent to a plugin task. Finish all
-    /// fallible preparation before removing the player from its world.
+    /// fallible preparation before removing the player from its world. While one of the two
+    /// worlds fires events, the other waits held, so their plugin calls reach it (H). A
+    /// handler that moves the destination drops `relatives`.
     pub(crate) fn move_player_now(
         &mut self,
         global: &Global,
         uuid: u128,
         target: &mut Self,
         to: &soulshale_abi::Location,
+        mut relatives: i32,
     ) -> Result<(), soulshale_abi::Status> {
         use soulshale_abi::status;
         use soulshale_game::hooks::{EventKind, HookWorld, Place};
@@ -152,51 +155,68 @@ impl ServerWorld {
         if !placement::valid_destination(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
             return Err(status::INVALID_ARGUMENT);
         }
-        let mut place = Place {
+        let wanted = Place {
             world: Some(to.world.index),
             ..Place::looking(pos, to.yaw, to.pitch)
         };
+        let mut place = wanted;
         if let Some(hooks) = self.level.hooks_for(EventKind::PlayerTeleport) {
-            place = player::teleport_event(
-                Some(&*hooks),
-                HookWorld::of(&self.level),
-                id,
-                soulshale_abi::events::teleport_cause::PLUGIN,
-                place,
-            )
+            place = crate::plugins::holding(global, target, || {
+                player::teleport_event(
+                    Some(&*hooks),
+                    HookWorld::of(&self.level),
+                    id,
+                    soulshale_abi::events::teleport_cause::PLUGIN,
+                    place,
+                )
+            })
             .ok_or(status::DENIED)?;
         }
         if place.world != Some(to.world.index) || !placement::valid_destination(place.vec()) {
             return Err(status::DENIED);
         }
+        if place != wanted {
+            relatives = 0;
+        }
         let route = Route::Command {
             pos: place.vec(),
             y_rot: soulshale_base::math::wrap_degrees_f(place.yaw),
             x_rot: soulshale_base::math::wrap_degrees_f(place.pitch),
-            keep_rotation: false,
+            relatives: relatives & super::KEEP_MOTION,
         };
-        let (center, radius) = super::arrival_area(&route).ok_or(status::ERROR)?;
-        for x in center.x - radius..=center.x + radius {
-            for z in center.z - radius..=center.z + radius {
-                target.level.load_chunk(ChunkPos::new(x, z));
-            }
-        }
-        if !target.area_loaded(center, radius) {
+        self.load_destination(global, target, &route)?;
+        let departure = self.departure(id, target.id, route).drop_motion();
+        let pair = super::step::Pair::Two {
+            source: self,
+            target,
+        };
+        if super::step::step(global, pair, departure).is_some() {
             return Err(status::NOT_LOADED);
         }
-        let mut traveller = self
-            .take_player(id, route, target.id)
-            .ok_or(status::NOT_FOUND)?;
-        traveller.data.connection.movement.floating.reset_ticks();
-        traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
-        global.roster.players.set_world(Uuid(uuid), target.id);
-        let frame = std::sync::Arc::clone(&target.frame);
-        if let Some(back) = target.place(global, &frame, traveller) {
-            global.roster.players.set_world(Uuid(uuid), self.id);
-            self.place_back(back);
-            return Err(status::ERROR);
-        }
         Ok(())
+    }
+
+    /// Loads the chunks `route` needs in the lent world `target`.
+    pub(super) fn load_destination(
+        &mut self,
+        global: &Global,
+        target: &mut Self,
+        route: &Route,
+    ) -> Result<(), soulshale_abi::Status> {
+        use soulshale_abi::status;
+        let (center, radius) = super::arrival_area(route).ok_or(status::ERROR)?;
+        crate::plugins::holding(global, self, || {
+            for x in center.x - radius..=center.x + radius {
+                for z in center.z - radius..=center.z + radius {
+                    target.level.load_chunk(ChunkPos::new(x, z));
+                }
+            }
+        });
+        if target.area_loaded(center, radius) {
+            Ok(())
+        } else {
+            Err(status::NOT_LOADED)
+        }
     }
 
     pub(super) fn place_arrivals(
@@ -214,65 +234,25 @@ impl ServerWorld {
             }
             self.place_entity(global, frame, wait.traveller);
         }
-        if self.arrivals.is_empty() {
-            return;
-        }
-        let waiting = std::mem::take(&mut self.arrivals);
-        let mut back = Vec::new();
-        let mut urgent_done = false;
-        for wait in waiting {
-            if let Some((center, radius, ticket)) = wait.area {
-                if !self.area_loaded(center, radius) {
-                    self.arrivals.push(wait);
-                    continue;
-                }
-                self.level.chunks.remove_ticket(ticket);
-                urgent_done = true;
-            }
-            if let Some(traveller) = self.place(global, frame, wait.traveller) {
-                back.push(traveller);
-            }
-        }
-        if urgent_done {
-            self.update_urgent_spawns();
-        }
-        // Travellers without a place return to their world (this one for a failed respawn,
-        // which cannot happen).
-        for mut traveller in back {
-            traveller.route = Route::Back;
-            let target = traveller.from;
-            if target == self.id {
-                self.place(global, frame, traveller);
-                continue;
-            }
-            global
-                .roster
-                .players
-                .set_world(Uuid(traveller.uuid), target);
-            if let Some(global_arc) = global.arc() {
-                frame.run_in_world(target, move |world: &mut ServerWorld| {
-                    world.arrive(&global_arc, traveller);
-                });
-            }
-        }
     }
 
     /// Whether every chunk within `radius` of `center` is full.
-    fn area_loaded(&self, center: ChunkPos, radius: i32) -> bool {
+    pub(super) fn area_loaded(&self, center: ChunkPos, radius: i32) -> bool {
         (center.x - radius..=center.x + radius).all(|x| {
             (center.z - radius..=center.z + radius)
                 .all(|z| self.level.chunks.chunk(ChunkPos::new(x, z)).is_some())
         })
     }
 
-    /// Finds or builds the destination and places the traveller; returns it when there is no
-    /// place for it here.
-    fn place(
+    /// Places the traveller at `landing` (the hand-over step found it before the traveller
+    /// left its world).
+    pub(super) fn place(
         &mut self,
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         mut traveller: Traveller,
-    ) -> Option<Traveller> {
+        landing: Landing,
+    ) {
         let keep_all = match traveller.route {
             Route::Respawn { keep_all } => Some(keep_all),
             _ => None,
@@ -296,13 +276,7 @@ impl ServerWorld {
             Route::NetherPortal { .. } | Route::EndPlatform | Route::Spawn
         );
         let spawn_route = matches!(traveller.route, Route::Spawn);
-        let Some(landing) = self.landing(global, &traveller) else {
-            return Some(traveller);
-        };
-        if traveller.route_is_back() {
-            self.place_back(traveller);
-            return None;
-        }
+        let defer_tree = defers_tree(global);
         self.arrival_data(global, &mut traveller, keep_all);
         let data = &mut traveller.data;
         // A respawn position that is gone (`NO_RESPAWN_BLOCK_AVAILABLE`): cleared, the world
@@ -385,7 +359,9 @@ impl ServerWorld {
             view,
             traveller_uuid,
         );
-        let player = self.level.entities.player_mut(id)?;
+        let Some(player) = self.level.entities.player_mut(id) else {
+            return;
+        };
         send_arrival_sounds(&sink, anchor, landing.sound);
         // `handleClientCommand(PERFORM_RESPAWN)`: a hardcore death respawns as a spectator.
         if keep_all == Some(false) && self.players.level.hardcore {
@@ -403,8 +379,15 @@ impl ServerWorld {
         if let Some((arrival, from)) = pearl {
             self.pearl_landed(global, frame, id, arrival, from);
         }
-        self.finish_arrival(global, frame, id, mount, finish_tick);
-        // Plugins see the player in its place: a respawn, or the arrival in another world.
+        if defer_tree {
+            let now = global
+                .server_tick
+                .load(std::sync::atomic::Ordering::Relaxed);
+            self.deferred_trees.push((now + 1, uuid));
+        }
+        // Plugins see the player in its place: a respawn, or the arrival in another world
+        // (`PlayerChangedWorldEvent` inside `teleport`, before the rest of the player's tick
+        // and the riding of a vehicle that came along).
         let respawned = keep_all.is_some();
         if respawned || from_world != self.id {
             let plugins = global.plugin.plugins.clone();
@@ -417,7 +400,7 @@ impl ServerWorld {
                 [body.y_rot, body.x_rot],
             );
         }
-        None
+        self.finish_arrival(global, frame, id, mount, finish_tick);
     }
 
     /// The packets of the player once it is placed, up to the arrival sounds: a dimension
@@ -445,7 +428,7 @@ impl ServerWorld {
                 level: &mut self.level,
                 global: &global.parts(),
                 world: self.id,
-                others: Vec::new(),
+                others: soulshale_command_exec::OtherLevels::none(),
             };
             crate::progress::settle(global, &mut env, dimension);
             if let Some(player) = self.level.entities.player(id) {
@@ -453,7 +436,8 @@ impl ServerWorld {
             }
         }
         // `sendPlayerPermissionLevel` of a respawn: the operator level and the command tree
-        // (a dimension change sent them before the player moved).
+        // (a dimension change sent them before the player moved). A tree [`defers_tree`]
+        // holds back goes out in the next tick only, so the player gets one tree.
         if keep_all.is_some()
             && let Some(source) = crate::commands::player_source(
                 &self.level.entities,
@@ -463,7 +447,16 @@ impl ServerWorld {
                 self.id,
             )
         {
-            crate::commands::send_permissions(&global.parts(), sink.as_ref(), network_id, &source);
+            if defers_tree(global) {
+                sink.send(&crate::commands::permission_event(network_id, source.level));
+            } else {
+                crate::commands::send_permissions(
+                    &global.parts(),
+                    sink.as_ref(),
+                    network_id,
+                    &source,
+                );
+            }
         }
         let anchor = self.respawn_anchor_sound(keep_all, id);
         let Some(player) = self.level.entities.player_mut(id) else {
@@ -520,30 +513,41 @@ impl ServerWorld {
         let data = &mut traveller.data;
         // `teleport(TeleportTransition)`: `enteredNetherPosition` and
         // `triggerDimensionChangeTriggers` (`changed_dimension`, `nether_travel`) from the world
-        // it left; a respawn (`PlayerList.respawn`) fires none.
+        // it left; a respawn (`PlayerList.respawn`) fires none. As on Paper, they go by the main
+        // dimensions (an extra world's environment), and `changed_dimension` fires again with
+        // the worlds' own keys where those differ.
+        let dimensions = &global.world.dimensions;
         if keep_all.is_none()
             && traveller.from != self.id
-            && let (Some(from), Some(to)) = (
-                global.world.dimensions.name(traveller.from),
-                global.world.dimensions.name(self.id),
+            && let (Some(from), Some(to), Some(main_from), Some(main_to)) = (
+                dimensions.name(traveller.from),
+                dimensions.name(self.id),
+                main_dimension(global, traveller.from),
+                main_dimension(global, self.id),
             )
         {
             use soulshale_game::advancements::{Event, TriggerKind};
             let tracking = &mut data.survival.tracking;
-            if from == names::dimension::OVERWORLD && to == names::dimension::THE_NETHER {
+            if main_from == names::dimension::OVERWORLD && main_to == names::dimension::THE_NETHER {
                 tracking.entered_nether = Some(traveller.pos);
             }
-            data.advancements
-                .trigger(Event::ChangedDimension(from.to_owned(), to.to_owned()));
-            if from == names::dimension::THE_NETHER
-                && to == names::dimension::OVERWORLD
+            data.advancements.trigger(Event::ChangedDimension(
+                main_from.to_owned(),
+                main_to.to_owned(),
+            ));
+            if main_from != from || main_to != to {
+                data.advancements
+                    .trigger(Event::ChangedDimension(from.to_owned(), to.to_owned()));
+            }
+            if main_from == names::dimension::THE_NETHER
+                && main_to == names::dimension::OVERWORLD
                 && let Some(entered) = data.survival.tracking.entered_nether
             {
                 let kind = TriggerKind::NETHER_TRAVEL;
                 data.advancements
                     .trigger_with(kind, || Event::Distance(kind, entered));
             }
-            if to != names::dimension::THE_NETHER {
+            if main_to != names::dimension::THE_NETHER {
                 data.survival.tracking.entered_nether = None;
             }
         }
@@ -654,9 +658,13 @@ impl ServerWorld {
                 // `isChangingDimension` until the client accepts the teleport below.
                 data.connection.movement.start_changing_dimension();
                 let portal = &mut data.survival.portal;
-                if traveller.from == OVERWORLD && self.id == NETHER {
+                let main_to = main_dimension(global, self.id);
+                let to_nether = main_to == Some(names::dimension::THE_NETHER);
+                if to_nether
+                    && main_dimension(global, traveller.from) == Some(names::dimension::OVERWORLD)
+                {
                     portal.entered_nether_pos = Some(traveller.pos);
-                } else if self.id != NETHER {
+                } else if !to_nether {
                     portal.entered_nether_pos = None;
                 }
             }
@@ -677,6 +685,7 @@ impl ServerWorld {
                 self.id,
                 landing.pos,
                 (landing.y_rot, landing.x_rot),
+                !defers_tree(global),
             );
             // `removePlayerImmediately`: each entity the player saw is removed for it.
             for id in std::mem::take(&mut traveller.removed_entities) {
@@ -785,61 +794,20 @@ impl ServerWorld {
                 frame,
                 &self.dimension,
             );
-            self.players.touch_after_portal(
-                &mut self.level,
-                global,
-                frame,
-                self.id,
-                &crate::players::WorldBlocks {
-                    tracker: &*self.survival.tracker,
-                },
-                id,
-            );
-        }
-    }
-
-    /// Puts a traveller back where it left, unchanged (its client never saw it go).
-    pub(super) fn place_back(&mut self, traveller: Traveller) {
-        let Traveller {
-            sprinting,
-            uuid,
-            network_id,
-            data,
-            pos,
-            velocity,
-            y_rot,
-            x_rot,
-            tags,
-            persistent,
-            sent_data,
-            ..
-        } = traveller;
-        let id = self.level.entities.spawn_player_as(
-            network_id,
-            uuid,
-            pos,
-            Rotation {
-                y_rot,
-                x_rot,
-                y_head_rot: y_rot,
-            },
-            data,
-        );
-        self.level.entities.set_tags(id, tags);
-        self.level.entities.set_persistent_data(id, persistent);
-        if let Some(mut entity) = self.level.entities.store.get_mut(id) {
-            entity.set_flags(EntityFlags::SPRINTING, sprinting);
-            entity.set_velocity(velocity);
-        }
-        if let Some(sent) = sent_data {
-            self.fan_out.restore_sent(id, sent);
+            self.players
+                .touch_after_portal(&mut self.level, global, frame, self.id, id);
         }
     }
 
     /// The transition's destination in this world (`getPortalDestination`); `None` if there
     /// is none.
-    fn landing(&mut self, global: &Global, traveller: &Traveller) -> Option<Landing> {
-        match &traveller.route {
+    pub(super) fn landing(
+        &mut self,
+        global: &Global,
+        route: &Route,
+        leaver: &Leaver,
+    ) -> Option<Landing> {
+        match route {
             Route::NetherPortal {
                 approx,
                 to_nether,
@@ -850,10 +818,10 @@ impl ServerWorld {
                 *approx,
                 *to_nether,
                 entry,
-                traveller.width,
-                traveller.height,
-                traveller.data.game_mode == GameMode::Spectator,
-                traveller.uuid,
+                leaver.width,
+                leaver.height,
+                leaver.spectator,
+                leaver.uuid,
             ),
             Route::EndPlatform => {
                 let spawn = portal::END_SPAWN_POINT;
@@ -878,10 +846,8 @@ impl ServerWorld {
             Route::Spawn | Route::Respawn { .. } => {
                 // `findRespawnPositionAndUseSpawnBlock`: a respawn after death (not the End's
                 // exit, not the return from the credits) uses an anchor charge.
-                let consume = matches!(traveller.route, Route::Respawn { keep_all: false });
-                let config = traveller
-                    .data
-                    .survival
+                let consume = matches!(route, Route::Respawn { keep_all: false });
+                let config = leaver
                     .respawn
                     .as_ref()
                     .filter(|r| r.dimension == self.dimension);
@@ -916,8 +882,7 @@ impl ServerWorld {
                     &mut self.level,
                     BlockPos::containing(spawn.x, spawn.y, spawn.z),
                     radius,
-                    crate::players::game_mode_by_id(global.world.level.default_game_type())
-                        == Some(GameMode::Adventure),
+                    crate::players::game_mode_by_id(global.world.level.default_game_type()),
                 );
                 Some(Landing {
                     pos,
@@ -942,16 +907,20 @@ impl ServerWorld {
                 pos,
                 y_rot,
                 x_rot,
-                keep_rotation,
+                relatives,
             } => Some(Landing {
                 pos,
-                y_rot: if keep_rotation { 0.0 } else { y_rot },
-                x_rot: if keep_rotation { 0.0 } else { x_rot },
-                relatives: if keep_rotation {
-                    relative::Y_ROT | relative::X_ROT
+                y_rot: if relatives & relative::Y_ROT != 0 {
+                    0.0
                 } else {
-                    0
+                    y_rot
                 },
+                x_rot: if relatives & relative::X_ROT != 0 {
+                    0.0
+                } else {
+                    x_rot
+                },
+                relatives,
                 sound: false,
                 ticket: None,
                 missing: false,
@@ -965,20 +934,12 @@ impl ServerWorld {
                 ticket: at.ticket,
                 missing: false,
             }),
-            Route::Back => Some(Landing {
-                pos: traveller.pos,
-                y_rot: traveller.y_rot,
-                x_rot: traveller.x_rot,
-                relatives: 0,
-                sound: false,
-                ticket: None,
-                missing: false,
-            }),
         }
     }
 
     /// `NetherPortalBlock.getExitPortal` in this world: the closest portal to `approx`, else a
-    /// new one (not for spectators); the landing in it (`createDimensionTransition`).
+    /// new one (not for spectators); the landing in it (`createDimensionTransition`). `entity`
+    /// is the traveller's UUID (the creator of a new portal).
     #[allow(clippy::too_many_arguments, reason = "Vanilla's method parameters")]
     pub(super) fn nether_landing(
         &mut self,
@@ -1008,8 +969,9 @@ impl ServerWorld {
                 .dimensions
                 .facts(self.id)
                 .map_or(256, |t| t.logical_height);
+            // The player is still in its world (held): plugins reach it there.
             let created =
-                portal::create_portal_by(level, approx, entry.axis, logical_height, entity);
+                portal::create_portal_by(level, approx, entry.axis, logical_height, entity, None);
             let Some(created) = created else {
                 log::error!("Unable to create a portal, likely target out of worldborder");
                 return None;
@@ -1093,6 +1055,59 @@ impl ServerWorld {
         SavedTickets {
             portal,
             kept: self.kept_tickets.clone(),
+        }
+    }
+}
+
+/// Whether the command tree of an arriving player goes out in the travel step of this world's
+/// next tick (after the player's packets of that tick) instead of with the arrival: while a
+/// plugin listens to the tree a player is sent, as Paper builds it off the main thread and
+/// sends it, after `PlayerCommandSendEvent`, from a task of its next tick.
+fn defers_tree(global: &Global) -> bool {
+    global.plugin.plugins.listens_clientbound_play(
+        <soulshale_protocol::packets::play::clientbound::Commands as soulshale_protocol::Packet>::ID,
+    )
+}
+
+impl ServerWorld {
+    /// Sends the command trees [`defers_tree`] held back once their tick came (to players
+    /// still in this world; one that left got its tree from its next world).
+    pub(super) fn send_deferred_trees(&mut self, global: &Global) {
+        if self.deferred_trees.is_empty() {
+            return;
+        }
+        let now = global
+            .server_tick
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let due: Vec<u128> = self
+            .deferred_trees
+            .iter()
+            .filter(|&&(at, _)| at <= now)
+            .map(|&(_, uuid)| uuid)
+            .collect();
+        self.deferred_trees.retain(|&(at, _)| at > now);
+        let parts = global.parts();
+        for uuid in due {
+            let Some(id) = self.level.entities.player_by_uuid(uuid) else {
+                continue;
+            };
+            let Some(sink) = self
+                .level
+                .entities
+                .player(id)
+                .map(|p| Arc::clone(&p.connection.sink))
+            else {
+                continue;
+            };
+            if let Some(source) = crate::commands::player_source(
+                &self.level.entities,
+                &parts,
+                &*self.frame,
+                id,
+                self.id,
+            ) {
+                sink.send(&crate::commands::tree_packet(&parts, &source));
+            }
         }
     }
 }

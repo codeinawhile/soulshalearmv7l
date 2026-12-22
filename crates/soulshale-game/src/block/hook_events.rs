@@ -138,8 +138,13 @@ pub fn redstone(level: &Level, pos: BlockPos, state: BlockState, old: i32, new: 
 /// The UUID of an entity for an event (0 for none or unknown).
 #[inline]
 pub fn uuid(level: &Level, id: Option<soulshale_world::entity::EntityId>) -> u128 {
-    id.and_then(|id| level.entities.store.get(id))
-        .map_or(0, |e| e.uuid())
+    let Some(id) = id else { return 0 };
+    if let Some(e) = level.entities.store.get(id) {
+        return e.uuid();
+    }
+    // The source of a game event that was removed meanwhile.
+    let gone = level.entities.event_source.filter(|&(s, _)| s == id);
+    gone.map_or(0, |(_, uuid)| uuid)
 }
 
 /// Whether plugins let the block at `pos` react to a neighbour update from a `source` block

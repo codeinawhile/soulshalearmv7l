@@ -43,7 +43,8 @@ pub(super) fn mace_bonus(
     };
     let combat = combat_data(env.data);
     let (enchants, tags): (&Enchantments, &dyn EntityTags) = (&combat.enchants, combat);
-    let ecx = damage_context(env.data, ents, env.types, tags, target, source);
+    let world = crate::loot::EnchantWorld::new(env.level, ents);
+    let ecx = damage_context(&world, env.data, env.types, tags, target, source);
     let per_block =
         enchants.modify_fall_based_damage(env.data, weapon, &ecx, env.random, 0.0) * f as f32;
 

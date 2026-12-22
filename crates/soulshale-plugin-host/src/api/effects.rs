@@ -9,11 +9,13 @@
 pub(crate) const CHANGES: &[(&str, &[&str])] = &[
     ("Advancements", &["load", "remove"]),
     ("Chunks", &["write_queued", "request"]),
+    ("Entities", &["move_now"]),
     (
         "Commands",
         &["run_console", "grant", "revoke", "remove", "set_storage"],
     ),
     ("Data", &["modify_registry"]),
+    ("FakePlayers", &["place", "remove"]),
     (
         "Maps",
         &["set_info", "create", "colors", "set_plugin_drawn"],
@@ -104,8 +106,30 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "prepared_slot",
             "set_prepared_slot",
             "prepared_data",
+            "watch_removal",
         ],
     ),
+    // Audio only the voice chat's clients hear, and the plugins' own codecs and channels.
+    (
+        "Audio",
+        &[
+            "provider_register",
+            "provider_unregister",
+            "distance",
+            "open",
+            "update",
+            "target",
+            "frame",
+            "close",
+            "codec_open",
+            "codec",
+            "category",
+            "category_remove",
+            "voice_state",
+        ],
+    ),
+    // The motion packets kept for the plugin that holds the player, read off its connection.
+    ("FakePlayers", &["take_packet"]),
     ("MenuStorage", &["track", "deposits"]),
     (
         "Services",
@@ -135,6 +159,11 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
         ],
     ),
     ("Advancements", &["list", "info", "toast"]),
+    ("FakePlayers", &["take_packet"]),
+    (
+        "Translations",
+        &["add", "set_default_locale", "clear", "pattern"],
+    ),
     ("Bedrock", &["player", "send_form"]),
     (
         "Blocks",
@@ -144,6 +173,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "state_type",
             "face_sturdy",
             "state_shape",
+            "state_outline",
         ],
     ),
     (
@@ -260,6 +290,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "fired_kinds",
             "take_stages",
             "fire_voice",
+            "set_armed",
         ],
     ),
     (
@@ -345,6 +376,10 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "send_transaction",
             "decode",
             "encode",
+            "subscribe_http",
+            "unsubscribe_http",
+            "http_write",
+            "http_close",
         ],
     ),
     (
@@ -388,7 +423,10 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
         ],
     ),
     ("Recipes", &["list", "info"]),
-    ("Scheduler", &["of_entity", "schedule", "cancel", "current"]),
+    (
+        "Scheduler",
+        &["of_entity", "schedule", "cancel", "current", "thread_ctx"],
+    ),
     (
         "Scoreboard",
         &[
@@ -423,6 +461,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "start_backup",
             "cancel_pregen",
             "tick_times",
+            "tick_window",
             "set_max_players",
             "update_resources",
             "next_entity_id",

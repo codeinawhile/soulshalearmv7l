@@ -227,7 +227,7 @@ impl ItemStack {
     /// A copy with another count (`copyWithCount`).
     #[must_use]
     pub fn with_count(&self, count: i32) -> ItemStack {
-        if count <= 0 {
+        if count <= 0 || self.is_empty() {
             return ItemStack::EMPTY;
         }
         ItemStack {

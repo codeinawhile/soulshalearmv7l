@@ -344,6 +344,38 @@ impl EventKind for PlayerAdvancementRevoke {
     type Event<'a> = AdvancementEvent<'a>;
 }
 
+///  Since 1.37. The tracker is about to show an entity to a player, before its spawn
+///  goes out (`TrackEntityEvent`); cancellable: the
+///  player is not sent the spawn, the tracker counts it as shown all the same.
+#[derive(Debug)]
+pub enum PlayerTrackEntity {}
+
+impl EventKind for PlayerTrackEntity {
+    const KIND: u32 = abi::events::event::PLAYER_TRACK_ENTITY;
+    type Event<'a> = TrackEntityEvent<'a>;
+}
+
+///  Since 1.37. The tracker stopped showing an entity to a player: out of range, the
+///  entity left its world (removed, unloaded) or the player its view
+///  (`TrackEntityEvent`).
+#[derive(Debug)]
+pub enum PlayerUntrackEntity {}
+
+impl EventKind for PlayerUntrackEntity {
+    const KIND: u32 = abi::events::event::PLAYER_UNTRACK_ENTITY;
+    type Event<'a> = TrackEntityEvent<'a>;
+}
+
+///  Since 1.39. A command block or command block minecart is about to run its command
+///  (`BlockCommandEvent`); cancellable.
+#[derive(Debug)]
+pub enum BlockCommand {}
+
+impl EventKind for BlockCommand {
+    const KIND: u32 = abi::events::event::BLOCK_COMMAND;
+    type Event<'a> = BlockCommandEvent<'a>;
+}
+
 ///  Since 1.3. A player's food level is about to change: eating, exhaustion, the
 ///  Saturation effect, cake (`FoodLevelEvent`); cancellable.
 #[derive(Debug)]

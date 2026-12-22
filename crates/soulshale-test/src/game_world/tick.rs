@@ -172,6 +172,11 @@ impl GameWorld {
             self.portal_travel_now();
             return;
         }
+        let settings = soulshale_server::ItemSettings {
+            lifetime: ITEM_LIFETIME,
+            merge_radius: 0.5,
+            idle_interval: 1,
+        };
         let burn = {
             let raining = |pos| level.is_raining_at(pos);
             soulshale_server::tick_item(
@@ -179,11 +184,7 @@ impl GameWorld {
                 level,
                 id,
                 MIN_Y,
-                soulshale_server::ItemSettings {
-                    lifetime: ITEM_LIFETIME,
-                    merge_radius: 0.5,
-                    idle_interval: 1,
-                },
+                settings,
                 &mut self.item_scratch,
                 &soulshale_game::item_entity::FireWorld {
                     blocks: &ChunkBlocks(&level.chunks, &level.block_entities),
@@ -198,6 +199,10 @@ impl GameWorld {
         level.entities = ents;
         if !burn.is_none() {
             soulshale_game::item_entity::burn_effects(level, id, &burn);
+            let mut ents = level.lend_entities();
+            soulshale_server::finish_item(&mut ents, level, settings, &mut self.item_scratch);
+            level.return_entities(ents);
+            level.post_dismounts();
         }
         self.enter_portals(id);
     }
@@ -622,10 +627,11 @@ impl GameWorld {
                         mob::item_picked_up(level.game_data(), ents, id, thrower, &stack);
                     }
                 });
+                let riptide = ents.plugin_riptide(id);
                 let Some((mut entity, data)) = ents.player_entity_mut(id) else {
                     continue;
                 };
-                survival::do_tick_end(&mut entity, data, env, result);
+                survival::do_tick_end(&mut entity, data, env, result, riptide);
                 soulshale_game::player::apply_pending_teleports(ents, env, id);
             }
             soulshale_game::spear::tick_players(level, ents, env, cx);

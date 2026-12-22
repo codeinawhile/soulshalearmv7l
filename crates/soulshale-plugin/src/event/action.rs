@@ -978,3 +978,21 @@ impl EventKind for EntityInteract {
         event.action() == gameplay_action::ENTITY_INTERACT
     }
 }
+
+/// Since 1.38. Bukkit's `ArrowBodyCountChangeEvent` (`setArrowCount`): the arrows stuck
+/// in the body of the living `entity` are about to change from `extra` to `value`
+/// (changeable, not negative): one fell out, or an arrow hit it. Cancellable: the
+/// count stays (a falling-out starts its countdown again).
+///
+/// Kind: `GAMEPLAY_ACTION`.
+#[derive(Debug)]
+pub enum ArrowBodyCount {}
+
+impl EventKind for ArrowBodyCount {
+    const KIND: u32 = event::GAMEPLAY_ACTION;
+    type Event<'a> = ActionEvent<'a>;
+
+    fn accepts(event: &ActionEvent<'_>) -> bool {
+        event.action() == gameplay_action::ARROW_BODY_COUNT
+    }
+}

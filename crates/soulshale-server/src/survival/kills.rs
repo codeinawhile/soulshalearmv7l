@@ -167,7 +167,7 @@ fn award_mob_kill(
         victim,
         removed_victim,
         (killer, killer_kind),
-        message.as_ref(),
+        message.as_deref(),
     );
     let Some(killed) = killed else {
         return;
@@ -222,7 +222,7 @@ fn settle(
         level,
         global: &global.parts(),
         world,
-        others: Vec::new(),
+        others: soulshale_command_exec::OtherLevels::none(),
     };
     crate::progress::settle_player(global, &mut env, dimension, player);
 }

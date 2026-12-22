@@ -883,6 +883,11 @@ impl PlayerData {
             List(self.rotation.iter().map(|&v| Tag::Float(v)).collect()),
         );
         root.insert("OnGround", self.on_ground);
+        // Paper looks for the player in the world of this UUID before it reads `Dimension`: after
+        // a change of worlds here it would put the player at these coordinates of the old one.
+        for key in PAPER_WORLD {
+            root.remove(key);
+        }
         root.insert("Dimension", self.dimension.as_str());
         root.insert("playerGameType", self.game_mode);
         root
@@ -920,6 +925,9 @@ pub enum PlayTimeKeys {
     Paper,
 }
 
+/// The UUID of the player's world in Bukkit's keys, and the world's name in those of older
+/// versions.
+const PAPER_WORLD: [&str; 3] = ["WorldUUIDMost", "WorldUUIDLeast", "world"];
 /// Bukkit's compound in a player's file.
 const BUKKIT: &str = "bukkit";
 /// Paper's compound in a player's file.
@@ -1043,6 +1051,22 @@ mod tests {
         let file = store.load(7).unwrap().unwrap();
         assert_eq!(file.other.get("Score"), Some(&Tag::Int(1)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Paper reads the world's UUID before `Dimension`: one of the world the player has left
+    /// would put it there again.
+    #[test]
+    fn a_save_drops_papers_world_of_the_player() {
+        let mut root = Compound::new();
+        root.insert("Dimension", "minecraft:the_nether");
+        root.insert("WorldUUIDMost", 1_i64);
+        root.insert("WorldUUIDLeast", 2_i64);
+        root.insert("Paper.SpawnReason", "DEFAULT");
+        let mut data = PlayerData::from_nbt(root);
+        data.dimension = names::dimension::OVERWORLD.to_owned();
+        let saved = data.to_nbt();
+        assert!(PAPER_WORLD.iter().all(|key| saved.get(key).is_none()));
+        assert!(saved.get("Paper.SpawnReason").is_some());
     }
 
     #[test]

@@ -66,6 +66,7 @@ pub struct PluginDensity {
     min: f32,
     max: f32,
     axes: u32,
+    flags: u32,
     plugin: Arc<Plugin>,
     spec: Shared<DensityFunctionSpec>,
     instance: SendPtr,
@@ -108,8 +109,9 @@ impl PluginDensity {
             min: 0.0,
             max: 0.0,
             axes: ALL_AXES,
+            flags: 0,
         };
-        let s = plugin.call_provider(|| {
+        let s = crate::generator::generating(&plugin, || {
             // SAFETY: the plugin's function and user data live as long as its library; the
             // world record and the output are valid for the call.
             unsafe { (spec.0.create)(spec.0.user, world, &raw mut out) }
@@ -127,6 +129,7 @@ impl PluginDensity {
             min: out.min,
             max: out.max,
             axes: out.axes,
+            flags: out.flags,
             plugin,
             spec,
             instance: Shared(out.instance),
@@ -142,6 +145,12 @@ impl PluginDensity {
             return Err(format!(
                 "density function {} has invalid axes {:#x}",
                 density.function, density.axes
+            ));
+        }
+        if density.flags & !slots::density_flag::WRAP != 0 {
+            return Err(format!(
+                "density function {} has invalid flags {:#x}",
+                density.function, density.flags
             ));
         }
         Ok(density)
@@ -167,8 +176,15 @@ impl PluginDensity {
         self.axes
     }
 
+    /// Whether it wraps what it replaces ([`slots::density_flag::WRAP`]): `out` holds the
+    /// replaced function's values when it is sampled.
+    pub fn wraps(&self) -> bool {
+        self.flags & slots::density_flag::WRAP != 0
+    }
+
     /// Writes its values at the points of `grid` to `out` (one per point, in the grid's
-    /// order); `false` when it fails (its generator then fails: the world generates nothing
+    /// order; for one that [`Self::wraps`], `out` holds the replaced function's values on
+    /// entry); `false` when it fails (its generator then fails: the world generates nothing
     /// more), its generator failed before, or `out` does not fit the grid.
     pub fn sample(&self, grid: &DensityGrid, out: &mut [f32]) -> bool {
         let points = [grid.count_x, grid.count_y, grid.count_z]
@@ -182,7 +198,7 @@ impl PluginDensity {
             return false;
         }
         let spec = self.spec;
-        let s = self.plugin.call_provider(|| {
+        let s = crate::generator::generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the grid and the array are valid for
             // the call.
             unsafe {
@@ -209,7 +225,7 @@ impl PluginDensity {
 impl Drop for PluginDensity {
     fn drop(&mut self) {
         let destroy = self.spec.0.destroy;
-        self.plugin.call_provider(|| {
+        crate::generator::generating(&self.plugin, || {
             // SAFETY: the instance comes from `create` and is destroyed once.
             unsafe { destroy(self.instance.0) };
             status::OK

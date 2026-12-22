@@ -869,6 +869,7 @@ pub(super) fn move_cart(
         }
         c.set_velocity(after);
     }
+    step_events(c, new_pos, movement, below);
     // `getBlockSpeedFactor`: 1 on rails.
     let here_pos = BlockPos::containing(new_pos.x, new_pos.y, new_pos.z);
     let here = c.level.block(here_pos);
@@ -886,6 +887,33 @@ pub(super) fn move_cart(
         let effect_state = c.level.block(effect_pos);
         check_fall(c, p.y - pos.y, water_visited, effect_state);
     }
+}
+
+/// The step and swim events of a move ([`crate::mob::steps`]), not while the minecart rides
+/// something.
+#[inline]
+fn step_events(c: &mut Cart<'_, '_>, pos: Vec3, movement: Vec3, on_ground: bool) {
+    if c.ents.vehicle_of(c.id).is_some() {
+        return;
+    }
+    let Some(aabb) = c.ents.store.get(c.id).map(|e| e.aabb()) else {
+        return;
+    };
+    let (mut steps, on_rails, in_water) = {
+        let m = c.data();
+        (m.steps, m.on_rails, m.in_water)
+    };
+    let moved = crate::mob::steps::Moved {
+        id: c.id,
+        pos,
+        aabb,
+        movement,
+        on_ground,
+        on_rails,
+        in_water,
+    };
+    crate::mob::steps::movement_emission(c.level, c.env, &mut steps, &moved);
+    c.data_mut().steps = steps;
 }
 
 /// 26.4 `updateFallDistanceAndCheckFallDamage(y, onGround, effectState, effectPos)`: the height

@@ -303,7 +303,14 @@ fn set_object_field(entities: &mut Entities, id: EntityId, prop: u32, value: f64
         match prop {
             p::FIRE_TICKS => i.fire_ticks = fire?,
             p::FALL_DISTANCE => i.fall_distance = value,
-            _ => i.tick_count = ticks?.unsigned_abs(),
+            _ => {
+                let ticks = ticks?;
+                i.tick_count = ticks.unsigned_abs();
+                // `CraftItem.setTicksLived`: also the age it despawns at.
+                if i.age != soulshale_game::item_entity::UNLIMITED_LIFETIME {
+                    i.age = i16::try_from(ticks).unwrap_or(i16::MAX);
+                }
+            }
         }
     } else if let Some(m) = entities.minecart_mut(id) {
         match prop {
@@ -973,6 +980,12 @@ pub(super) fn mount(w: &mut PluginWorld<'_>, passenger: u128, vehicle: u128) -> 
     }
 }
 
+/// `Entity.discard`: its passengers get off as off a removed vehicle, then it goes; players
+/// cannot be removed.
+pub(super) fn remove(w: &mut PluginWorld<'_>, entity: u128) -> Result<()> {
+    super::entity_ops::remove_entity(w.0.level_mut(), entity)
+}
+
 /// `/ride <passenger> dismount`: `NOT_FOUND` when it rides nothing.
 pub(super) fn dismount(w: &mut PluginWorld<'_>, passenger: u128) -> Result<()> {
     let entities = w.0.entities();
@@ -1088,11 +1101,20 @@ pub(super) fn modifiers(
 pub(super) fn viewers(w: &PluginWorld<'_>, entity: u128) -> Result<Vec<u128>> {
     let entities = w.0.entities();
     let id = any_entity(entities, entity)?;
-    Ok(w.0
-        .viewers_now(id)
-        .iter()
+    Ok(uuids(entities, &w.0.viewers_now(id)))
+}
+
+/// `Entity.getTrackedBy` in the middle of a step, from the entities alone: the players the
+/// entity is shown to ([`Entities::viewers`]).
+pub(super) fn tracked_by(entities: &Entities, entity: u128) -> Result<Vec<u128>> {
+    let id = any_entity(entities, entity)?;
+    Ok(uuids(entities, entities.viewers(id)))
+}
+
+fn uuids(entities: &Entities, ids: &[EntityId]) -> Vec<u128> {
+    ids.iter()
         .filter_map(|&p| entities.store.get(p).map(|e| e.uuid()))
-        .collect())
+        .collect()
 }
 
 /// `/attribute ... base set`; a base outside the attribute's range is `INVALID_ARGUMENT`.
@@ -1217,5 +1239,140 @@ pub(super) fn write_lent_attribute(
                 })
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use soulshale_abi::Uuid;
+    use soulshale_base::{ChunkPos, Vec3};
+    use soulshale_config::{Profile, RuleSet, WorldRules};
+    use soulshale_game::hooks::HookWorld;
+    use soulshale_game::player::PlayerData;
+    use soulshale_game::presence::{PlayerValues, PlayersElsewhere, RemotePlayer};
+    use soulshale_plugin_host::api::EntitiesRead;
+    use soulshale_world::entity::Rotation;
+    use soulshale_world::tracking::{
+        ChunkTracker, EntityTracker, TrackerInput, TrackerOutput, TrackerSettings, Viewer,
+        inline_fork,
+    };
+
+    use crate::LevelView;
+
+    /// `Entity.getTrackedBy` in an event of a step that lends only the entities (a mob's
+    /// tick): the players of the tracker's last update, as from the whole world.
+    #[test]
+    fn tracked_by_reads_from_the_entities_in_the_middle_of_a_step() {
+        let mut level = crate::test_level::flat_level();
+        let ids = std::sync::Arc::clone(level.network_ids_arc());
+        let players = [(1, 1.5), (2, 4.5)].map(|(uuid, x)| {
+            level.entities.spawn_player(
+                &ids,
+                uuid,
+                Vec3::new(x, -60.0, 2.5),
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        });
+        let viewers = players.map(|entity| Viewer {
+            entity,
+            view_center: ChunkPos::new(0, 0),
+            view_distance: 4,
+            sent_radius: 4,
+        });
+        let rules = WorldRules::for_profile(Profile::Vanilla);
+        let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
+        let (entities, seen) = level.entities.tracking_parts();
+        let input = TrackerInput {
+            entities: entities.store,
+            viewers: &viewers,
+            chunk_pending: &|_, _| false,
+            moved_viewers: &[],
+            shown: &|_, _| None,
+            update_scale: 1,
+            threads: 1,
+            fork: &inline_fork,
+        };
+        tracker.update(&input, seen, &mut TrackerOutput::default());
+        let stacks = crate::items::Stacks::default();
+        let view = LevelView::new(HookWorld::entities(&level.entities), 0, 0, &stacks);
+        let mut tracked_by = Vec::new();
+        view.viewers(Uuid::from_u128(1), &mut |v| tracked_by.push(v.to_u128()))
+            .expect("the entities answer");
+        assert_eq!(tracked_by, [2]);
+    }
+
+    /// The players of other worlds as one published them, for a player travelling between
+    /// worlds.
+    struct Travelling(PlayerValues);
+
+    impl PlayersElsewhere for Travelling {
+        fn find(&self, _uuid: u128) -> Option<RemotePlayer> {
+            None
+        }
+
+        fn values(&self, uuid: u128) -> Option<(PlayerValues, bool)> {
+            (uuid == 7).then_some((self.0, true))
+        }
+    }
+
+    /// A player between worlds, read in the `PlayerTeleportEvent` of a portal and in the
+    /// `InventoryCloseEvent` (`UNLOADED`) of its arrival: the landing lends its inventory, its
+    /// place answers from what its world published last.
+    #[test]
+    fn a_player_between_worlds_answers_from_its_landing_and_its_last_tick() {
+        use soulshale_abi::inventories::{Holder, SlotContent, holder};
+        use soulshale_game::item::ItemStack;
+        use soulshale_game::presence::{Elsewhere, PLAYER_PROPS};
+        use soulshale_plugin_host::api::{InventoriesRead, Owned, Subject};
+
+        let mut level = crate::test_level::flat_level();
+        let published = PlayerValues {
+            world: 1,
+            generation: 0,
+            pos: Vec3::new(8.5, 70.0, -3.5),
+            rot: (90.0, 10.0),
+            velocity: Vec3::ZERO,
+            props: [0.0; PLAYER_PROPS],
+        };
+        level.entities.elsewhere = Elsewhere(Some(std::sync::Arc::new(Travelling(published))));
+        let stone = soulshale_data::registry::ITEM
+            .id(soulshale_data::names::item::STONE)
+            .expect("stone");
+        let mut inventory = PlayerData::placeholder().inventory;
+        inventory.set(0, ItemStack::new(stone, 3));
+        let stacks = crate::items::Stacks::default();
+        let world = HookWorld::of(&level).with_player(7, &inventory);
+        let view = LevelView::new(world, 0, 0, &stacks);
+        let uuid = Uuid::from_u128(7);
+        let player = Subject::Entity(uuid);
+        assert!(view.owns(&player) && view.owns_inventory_only(&player));
+        let mut location = None;
+        view.last_tick(&player, &mut |w| location = Some(w.location(uuid)));
+        let location = location.expect("published").expect("its place");
+        assert_eq!(location.world.index, 1);
+        assert_eq!(
+            (location.pos.x, location.pos.y, location.pos.z),
+            (8.5, 70.0, -3.5)
+        );
+        let inventory = Holder {
+            size: soulshale_abi::size_of::<Holder>(),
+            kind: holder::ENTITY,
+            entity: uuid,
+            pos: soulshale_abi::BlockPos { x: 0, y: 0, z: 0 },
+            world: soulshale_abi::WorldHandle {
+                index: 0,
+                generation: 0,
+            },
+            container: 0,
+        };
+        let mut out = [SlotContent {
+            item: 0,
+            count: 0,
+            stack: soulshale_abi::item_stack::EMPTY,
+        }];
+        view.slot_contents(&inventory, 0, &mut out)
+            .expect("the landing lends it");
+        assert_eq!((out[0].item, out[0].count), (u32::from(stone), 3));
     }
 }

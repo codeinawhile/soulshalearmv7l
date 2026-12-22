@@ -224,7 +224,9 @@ impl LentWorlds<'_> {
         if flush && !unloading {
             self.check_independent(id)?;
         }
-        self.world(id.index()).ok_or(status::NOT_FOUND)?.fire_save();
+        // The other worlds answer the listeners' reads meanwhile.
+        self.visit_world(id.index(), |w| w.fire_save())
+            .ok_or(status::NOT_FOUND)?;
         if unloading {
             self.removable(handle, true)?;
         } else {
@@ -308,7 +310,10 @@ impl LentWorlds<'_> {
             flags: u32::from(save),
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldUnload)
         };
-        crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        let global = Arc::clone(&self.global);
+        let hooks = crate::plugins::hooks_of_world(&global, id);
+        // Every world here answers the listeners' calls meanwhile, the closing one too.
+        soulshale_plugin_host::GlobalWorlds::hold(self, &mut || hooks.event(&mut ev));
         if ev.cancelled {
             return Err(status::DENIED);
         }
@@ -317,6 +322,8 @@ impl LentWorlds<'_> {
             self.save_checked(handle, true, true)?;
             self.removable(handle, false)?;
         }
+        // The world goes: the worlds this callback opened are its alone from now on.
+        soulshale_handover::withdraw();
         let (world, thread) = match &mut self.server.worlds {
             Worlds::Sequential(worlds) => {
                 let world = worlds

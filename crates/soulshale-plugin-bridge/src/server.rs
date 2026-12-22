@@ -1,7 +1,7 @@
 //! `soulshale.server` for plugins: tick statistics, the server list's message, messages
 //! to everyone and the access lists, as `/op`, `/whitelist`, `/ban` and `/ban-ip` change them.
 
-use soulshale_abi::server::{AccessEntry, ServerStats, access_list, tick_flag};
+use soulshale_abi::server::{AccessEntry, ServerStats, TickWindowStats, access_list, tick_flag};
 use soulshale_abi::{Str, Uuid as AbiUuid, WorldHandle, status};
 use soulshale_plugin_host::Text;
 use soulshale_plugin_host::api::{Caller, Error, Result, ServerGlobal};
@@ -389,6 +389,39 @@ impl ServerGlobal for Services {
         Ok(self.live()?.cancel_pregen(world))
     }
 
+    fn tick_window(
+        &self,
+        _caller: &Caller<'_>,
+        ticks: u32,
+        percentile: f64,
+    ) -> Result<TickWindowStats> {
+        if !(0.0..=1.0).contains(&percentile) {
+            return Err(Error::invalid("percentile outside 0 to 1"));
+        }
+        let ticks = usize::try_from(ticks).unwrap_or(usize::MAX);
+        let window = self
+            .live()?
+            .parts()
+            .ticking
+            .tick_times
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .window_at(ticks, percentile);
+        let (w, at) = window.unwrap_or_default();
+        let stats = TickWindowStats {
+            size: soulshale_abi::size_of::<TickWindowStats>(),
+            ticks: u32::try_from(w.ticks).unwrap_or(u32::MAX),
+            tps: w.tps,
+            mean: w.mean,
+            median: w.p50,
+            p95: w.p95,
+            min: w.min,
+            max: w.max,
+            percentile: at,
+        };
+        Ok(stats)
+    }
+
     fn tick_times(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&i64)) -> Result<()> {
         let samples = *self
             .live()?
@@ -441,7 +474,7 @@ impl ServerGlobal for Services {
             let pos = soulshale_base::BlockPos::new(x as i32, y as i32, z as i32);
             soulshale_command_exec::world_cmd::set_respawn(
                 &shared.parts(),
-                w.frame(),
+                (w.frame(), Some(w.level())),
                 &dimension,
                 pos,
                 spawn.yaw,

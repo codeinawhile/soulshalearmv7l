@@ -48,6 +48,7 @@ impl WorldMobs {
                     &names,
                     &teams,
                 );
+                env.level = Some(level);
                 for (player, only_if_seen) in anger {
                     soulshale_game::mob::anger_nearby_piglins(
                         level,
@@ -124,11 +125,16 @@ pub(super) fn tick_leashes(
             &names,
             &teams,
         );
+        env.level = Some(level);
         // Leads of knots and loaded mobs.
         let mut discarded = Vec::new();
         mob::tick_leashes(level, ents, &mut env, &mut discarded);
         for d in discarded {
-            ents.despawn(d);
+            ents.despawn_in(
+                Some(level),
+                d,
+                soulshale_game::gameplay_actions::remove_cause::DISCARD,
+            );
         }
     }
     level.restore_random(random);

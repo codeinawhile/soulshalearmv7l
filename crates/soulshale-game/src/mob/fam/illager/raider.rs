@@ -717,7 +717,7 @@ pub fn pick_up_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
                 stack: current,
             });
         }
-        t.mob().equipment.set(EquipmentSlot::Head, stack.clone());
+        crate::equip::tick_set_item_slot(t, EquipmentSlot::Head, stack.clone());
         equipment::take(t, item, stack.count);
         if !t.cx.discarded.contains(&item) {
             t.cx.discarded.push(item);
@@ -729,7 +729,7 @@ pub fn pick_up_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         }
         // `Raid.setLeader`: the banner and its drop chance.
         let banner = ominous_banner(level_data);
-        t.mob().equipment.set(EquipmentSlot::Head, banner);
+        crate::equip::tick_set_item_slot(t, EquipmentSlot::Head, banner);
         t.mob().equipment.set_drop_chance(EquipmentSlot::Head, 2.0);
         equipment::broadcast(t);
         st_mut(t.mob()).patrol_leader = true;

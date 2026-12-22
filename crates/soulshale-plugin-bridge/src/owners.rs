@@ -1,7 +1,10 @@
 //! Which world owns what, for the owner checks of the plugin ABI.
 
+use std::hash::BuildHasher;
+
 use soulshale_abi::WorldHandle;
-use soulshale_plugin_host::api::{Owned, Subject};
+use soulshale_plugin_host::api::write_behind::{Take, WriteBehind};
+use soulshale_plugin_host::api::{BlocksRead, InventoriesRead, Owned, Subject, WorldRead};
 
 use super::{LevelView, PluginWorld, ReadWorld, goals};
 use crate::PluginFrame;
@@ -21,6 +24,52 @@ fn owns(world: &impl ReadWorld, handle: WorldHandle, subject: &Subject) -> bool 
             .is_ok_and(|e| e.store.by_uuid(uuid.to_u128()).is_some()),
         Subject::Any => true,
     }
+}
+
+/// The stamp of what a taking write takes, as `w` has it now: the entity's id with its
+/// generation, the contents of the slots, the block's state. `None` when `w` cannot read it.
+fn stamp<W: ReadWorld + WorldRead + ?Sized>(
+    w: &W,
+    stacks: &crate::Stacks,
+    take: &Take,
+) -> Option<u64> {
+    let hash = soulshale_base::hash::FxBuildHasher;
+    match take {
+        Take::Entity(uuid) => {
+            let id = w.entities().ok()?.store.by_uuid(uuid.to_u128())?;
+            Some(hash.hash_one(id))
+        }
+        Take::Block(world, pos) => BlocksRead::get(w, *world, *pos).ok().map(u64::from),
+        Take::Slot(holder, name) => {
+            let handle = InventoriesRead::slot(w, *holder, name).ok()?;
+            stack_stamp(stacks, &[handle])
+        }
+        Take::Slots(holder, first, count) => {
+            let mut handles = vec![soulshale_abi::item_stack::EMPTY; usize::try_from(*count).ok()?];
+            InventoriesRead::slots(w, holder, *first, &mut handles).ok()?;
+            stack_stamp(stacks, &handles)
+        }
+    }
+}
+
+/// The stamp of the stacks of `handles`, which it releases.
+fn stack_stamp(stacks: &crate::Stacks, handles: &[soulshale_abi::ItemStack]) -> Option<u64> {
+    let mut stamp = Some(0u64);
+    for &handle in handles {
+        let one = held_stack_stamp(stacks, handle);
+        stamp = stamp.zip(one).map(|(a, b)| a.rotate_left(5) ^ b);
+        let _ = stacks.release(handle);
+    }
+    stamp
+}
+
+/// The stamp of the stack of `handle`, which stays held: one slot's stamp ([`stack_stamp`]).
+fn held_stack_stamp(stacks: &crate::Stacks, handle: soulshale_abi::ItemStack) -> Option<u64> {
+    stacks
+        .with(handle, |s| {
+            soulshale_base::hash::FxBuildHasher.hash_one(&*s)
+        })
+        .ok()
 }
 
 /// The current handle of the world with index `index`; `None` for no such world.
@@ -60,9 +109,30 @@ impl Owned for PluginWorld<'_> {
     ) {
         crate::last_tick::visit(self.0.entities(), subject, visitor);
     }
+
+    fn stamp(&self, take: &Take) -> Option<u64> {
+        stamp(self, &self.1.plugin().item_stacks, take)
+    }
+
+    fn stack_stamp(&self, stack: soulshale_abi::ItemStack) -> Option<u64> {
+        held_stack_stamp(&self.1.plugin().item_stacks, stack)
+    }
+
+    fn strike_lightning_as(
+        &mut self,
+        pos: soulshale_abi::Vec3,
+        flags: u32,
+        uuid: soulshale_abi::Uuid,
+    ) -> soulshale_plugin_host::api::Result<soulshale_abi::Uuid> {
+        crate::worlds::strike_lightning(self.0.level_mut(), pos, flags, Some(uuid.to_u128()))
+    }
 }
 
 impl ReadWorld for LevelView<'_> {
+    fn held(&self, entity: u128) -> Option<&soulshale_game::hooks::HeldEntity> {
+        self.world.held.filter(|h| h.uuid == entity)
+    }
+
     fn lent_play(&self, player: u128) -> Option<&dyn LentPlay> {
         self.play
             .as_deref()
@@ -79,6 +149,10 @@ impl ReadWorld for LevelView<'_> {
             .map_or(self.world, |p| p.world())
             .attributes
             .filter(|a| a.uuid == player)
+    }
+
+    fn lent_inventory(&self, player: u128) -> Option<&soulshale_game::inventory::PlayerInventory> {
+        self.player_inventory(player)
     }
 
     fn entities(&self) -> Result<&Entities, i32> {
@@ -125,6 +199,45 @@ impl Owned for LevelView<'_> {
         // The acting player lent with its inventory (an event without its level) is its own.
         matches!(*subject, Subject::Entity(uuid) if self.player_inventory(uuid.to_u128()).is_some())
             || owns(self, self.handle(), subject)
+    }
+
+    fn owns_inventory_only(&self, subject: &Subject) -> bool {
+        // A player between worlds whose landing lends its inventory: these entities do not
+        // have it.
+        matches!(*subject, Subject::Entity(uuid) if self.player_inventory(uuid.to_u128()).is_some())
+            && self.entities().is_ok()
+            && !owns(self, self.handle(), subject)
+    }
+
+    fn write_behind(&self) -> Option<&WriteBehind> {
+        // Only a view of the world's own step: one that reads its entities.
+        self.behind.filter(|_| self.entities().is_ok())
+    }
+
+    fn stamp(&self, take: &Take) -> Option<u64> {
+        stamp(self, self.stacks, take)
+    }
+
+    fn stack_stamp(&self, stack: soulshale_abi::ItemStack) -> Option<u64> {
+        held_stack_stamp(self.stacks, stack)
+    }
+
+    fn dispenses(&self, state: soulshale_abi::BlockState) -> Option<bool> {
+        use soulshale_data::block::ids;
+        let block = crate::blocks::plugin_state(state)?.block();
+        Some(block == ids::DISPENSER || block == ids::DROPPER)
+    }
+
+    fn destroyed(&self, state: soulshale_abi::BlockState) -> Option<soulshale_abi::BlockState> {
+        let state = crate::blocks::plugin_state(state)?;
+        Some(u32::from(state.fluid_state().block_state().0))
+    }
+
+    fn new_uuid(&self) -> Option<soulshale_abi::Uuid> {
+        let seeds = crate::seeds_of(self);
+        Some(soulshale_abi::Uuid::from_u128(
+            soulshale_game::seeds::new_uuid(&seeds),
+        ))
     }
 
     fn last_tick(

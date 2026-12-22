@@ -160,14 +160,16 @@ impl ContainerView<'_> {
         provided_patterns(data, pattern).unwrap_or_default()
     }
 
-    /// `LoomMenu.slotsChanged` with `PREPARE_RESULT`.
+    /// `LoomMenu.slotsChanged` with `PREPARE_RESULT`, which Paper fires only with a banner and
+    /// a dye in the loom.
     pub(super) fn loom_changed(&mut self, game_data: Option<&soulshale_gamedata::GameData>) {
-        self.loom_update(game_data);
-        self.prepare_result();
+        if self.loom_update(game_data) {
+            self.prepare_result();
+        }
     }
 
-    /// `LoomMenu.slotsChanged`.
-    fn loom_update(&mut self, game_data: Option<&soulshale_gamedata::GameData>) {
+    /// `LoomMenu.slotsChanged`: whether the loom holds a banner and a dye.
+    fn loom_update(&mut self, game_data: Option<&soulshale_gamedata::GameData>) -> bool {
         let banner = self.station_local(0);
         let dye = self.station_local(1);
         let pattern = self.station_local(2);
@@ -175,7 +177,7 @@ impl ContainerView<'_> {
             self.station_set_local(3, ItemStack::EMPTY);
             self.menu.recipes.clear();
             self.set_selected(-1);
-            return;
+            return false;
         }
         let selected = self.selected();
         let valid = usize::try_from(selected).is_ok_and(|i| i < self.menu.recipes.len());
@@ -216,6 +218,7 @@ impl ContainerView<'_> {
             }
             None => self.station_set_local(3, ItemStack::EMPTY),
         }
+        true
     }
 
     /// `LoomMenu.setupResultSlot`.

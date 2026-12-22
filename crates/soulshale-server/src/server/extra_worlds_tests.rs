@@ -694,6 +694,9 @@ mod world_save;
 #[path = "extra_worlds_tests/kills.rs"]
 mod kills;
 
+#[path = "extra_worlds_tests/nether_spawn.rs"]
+mod nether_spawn;
+
 #[test]
 fn failed_save_keeps_a_lent_world_and_its_generation() {
     use soulshale_plugin_host::GlobalWorlds;
@@ -1020,6 +1023,15 @@ fn event_views_read_the_current_spawn_of_each_world() {
 #[path = "extra_worlds_tests/plugin_transfers.rs"]
 mod plugin_transfers;
 
+#[path = "extra_worlds_tests/idle_worlds.rs"]
+mod idle_worlds;
+
+#[path = "extra_worlds_tests/building_spawn.rs"]
+mod building_spawn;
+
+#[path = "extra_worlds_tests/fake_players.rs"]
+mod fake_players;
+
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
     use soulshale_plugin_host::{GlobalWorlds, api::EntitiesRead};
@@ -1155,6 +1167,18 @@ fn load_test_can_read_each_tick_before_the_next_one() {
 #[path = "extra_worlds_tests/console.rs"]
 mod console;
 
+#[path = "extra_worlds_tests/tracking.rs"]
+mod tracking;
+
+#[path = "extra_worlds_tests/travel.rs"]
+mod travel;
+
+#[path = "extra_worlds_tests/player_ping.rs"]
+mod player_ping;
+
+#[path = "extra_worlds_tests/join_placement.rs"]
+mod join_placement;
+
 /// With the worlds ticking in parallel, another world can get to its tick before the overworld
 /// advanced the shared game time: it still runs on the advanced time, like after the overworld in
 /// Vanilla. Otherwise the stored ticks it unpacks start one tick early and a fluid tick stored
@@ -1188,74 +1212,6 @@ fn other_worlds_run_on_the_advanced_time_before_the_overworld_ticks() {
     );
     assert_eq!(nether.level().game_time(), time + 1);
     assert_eq!(nether.survival.tick_time, Some(time + 1));
-    server.shutdown();
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// A new player placed away from the world spawn (a plugin's spawn location, the parity
-/// harness's scenario player) has its spawn chunks prepared where it will stand, not around
-/// the world spawn (`PrepareSpawnTask`): it is placed only once the chunk under it is there.
-/// Chunks prepared at the world spawn instead would go live (and run their generation's
-/// post-processing) for a player that is never there, and the player would stand above
-/// chunks that are not loaded yet.
-#[test]
-fn a_new_player_placed_elsewhere_waits_for_its_own_chunks() {
-    let (dir, mut server) = start("join-new-at", "");
-    let here = soulshale_base::ChunkPos::new(250, 250);
-    let loaded = |server: &Server| match &server.worlds {
-        Worlds::Sequential(worlds) => worlds[0]
-            .as_ref()
-            .is_some_and(|w| w.level().chunks.chunk(here).is_some()),
-        Worlds::Parallel(_) => unreachable!("sequential test server"),
-    };
-    assert!(!loaded(&server), "the player's chunk is new terrain");
-    let uuid = 0x5a7e;
-    let _inbound = server.join_new_at(
-        "Walker",
-        uuid,
-        None,
-        2,
-        ("minecraft:overworld", [4000.5, 100.0, 4000.5], [0.0, 0.0]),
-    );
-    let deadline = Instant::now() + WAIT;
-    while !server.holds_player(WorldId(0), uuid) && Instant::now() < deadline {
-        server.step_once();
-    }
-    assert!(
-        server.holds_player(WorldId(0), uuid),
-        "the player is placed"
-    );
-    assert!(loaded(&server), "placed only above its own loaded chunk");
-    server.shutdown();
-
-    // A restart and a server list ping must not pin the spawn, even with old settings.
-    let mut server = start_in(
-        &dir,
-        r#"
-[performance.chunks]
-warm-spawn = true
-[worlds."minecraft:overworld".performance.chunks]
-warm-spawn = true
-"#,
-    );
-    let config = fs::read_to_string(dir.join(SOULSHALE_FILE)).unwrap();
-    assert!(!config.contains("warm-spawn"));
-    server.warm_up();
-    server.step_once();
-    server.warm_up();
-    server.run_in_world(
-        WorldId(0),
-        Box::new(|world| {
-            let at = world.players.level.spawn.0;
-            let spawn = soulshale_base::BlockPos::containing(at.x, at.y, at.z).chunk();
-            for dx in -4..=4 {
-                for dz in -4..=4 {
-                    let pos = soulshale_base::ChunkPos::new(spawn.x + dx, spawn.z + dz);
-                    assert!(world.chunks().level(pos) > soulshale_world::chunks::MAX_TICKET_LEVEL);
-                }
-            }
-        }),
-    );
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1297,7 +1253,7 @@ fn damage_and_death_read_live_player_distances() {
             _: &str,
             _: &str,
             amount: f32,
-            _: f32,
+            _: &soulshale_game::hooks::DamageReductions,
             _: Option<u128>,
             _: Option<u128>,
         ) -> Option<f32> {
@@ -1312,13 +1268,13 @@ fn damage_and_death_read_live_player_distances() {
 
         fn player_death(
             &self,
-            world: HookWorld<'_>,
+            world: soulshale_game::hooks::DamageWorld<'_>,
             player: u128,
             _: &str,
             _: Option<u128>,
             _: &mut Death,
         ) {
-            self.read(world, player, EventKind::PlayerDeath);
+            self.read(world.read(), player, EventKind::PlayerDeath);
         }
     }
 

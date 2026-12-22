@@ -27,12 +27,15 @@ pub use tracking::tick as tracking_tick;
 pub use trigger::{Event, Snapshot, TriggerContext, TriggerKind, WithProgress};
 pub use view::{
     RemoteAward, RemoteKill, award_remote_kill, fire, killed_by_remote, listens, looked_at,
-    resolve_combat, snapshot, snapshot_with, take_remote_kills,
+    resolve_combat, snapshot, snapshot_with, snapshots, take_remote_kills,
 };
 
 use std::collections::BTreeMap;
 
-pub use progress::{Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements};
+pub use progress::{
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate,
+    PlayerAdvancements, SlotChange, fire_slot_changes,
+};
 use serde_json::Value;
 use soulshale_protocol::packets::play::clientbound::{AdvancementDisplay, AdvancementEntry};
 use soulshale_protocol::text::{Color, Component, HoverEvent, NamedColor};

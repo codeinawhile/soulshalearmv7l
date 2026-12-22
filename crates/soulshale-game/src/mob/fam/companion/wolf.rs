@@ -293,6 +293,8 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
                 (r.next_float() - r.next_float()) * 0.2 + 1.0
             };
             crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_WOLF_SHAKE, 0.4, pitch);
+            let (event, at) = (crate::game_events::events().entity_action, t.pos());
+            crate::mob::living::post_game_event(t, event, at, None);
         }
         let s = st_mut(t.mob());
         let old = s.shake_anim;
@@ -437,12 +439,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         if item_name(ix.stack) == names::item::WOLF_ARMOR && !wearing && owned && !baby {
             let one = ix.stack.with_count(1);
             consume(ix);
-            if let Some(m) = ix.ents.mob_mut(ix.target) {
-                m.equipment.set(EquipmentSlot::Body, one);
-                m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
-            }
-            super::horse::send_equipment(ix);
-            sound(ix, names::sound_event::ITEM_ARMOR_EQUIP_WOLF, 1.0, 1.0);
+            super::horse::equip(ix, EquipmentSlot::Body, one);
             return Interaction::Success;
         }
         let m = ix.ents.mob(ix.target).map(|m| {

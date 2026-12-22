@@ -531,7 +531,13 @@ impl Parser<'_> {
                 let p = crate::predicate::DamageSourcePredicate::parse(
                     o.get("predicate").unwrap_or(&Value::Null),
                 );
-                if p.unsupported {
+                // The frog itself drops the froglight of its variant.
+                let of_frog = o
+                    .get("predicate")
+                    .and_then(|p| p.pointer("/source_entity/minecraft:components"))
+                    .is_some_and(|c| c.get(names::data_component_type::FROG_VARIANT).is_some());
+                // Loot tests it without the level.
+                if (!p.is_supported() || p.needs_level()) && !of_frog {
                     self.unsupported("damage_source_properties predicate part (false)".into());
                 }
                 Cond::DamageSource(Box::new(p))
@@ -567,7 +573,7 @@ impl Parser<'_> {
                         | EntityTarget::AttackingPlayer
                 );
                 let full = crate::advancements::predicate::EntityPredicate::parse(p).ok();
-                if (predicate.unsupported || !light)
+                if (predicate.unsupported || predicate.needs_level() || !light)
                     && let Some(full) = full
                 {
                     return Ok(Cond::EntityFull(target, Box::new(full)));

@@ -3,6 +3,7 @@
 use soulshale_command::error::{Arg as ErrArg, CommandError};
 use soulshale_data::names;
 use soulshale_data::registry::qualify;
+use soulshale_game::level::Level;
 use soulshale_game::survival::{
     MoveResult, RAIN_DELAY, RAIN_DURATION, Rule, RuleType, THUNDER_DURATION,
     weather_sample as sample,
@@ -75,7 +76,7 @@ pub fn clock_changed(global: &Parts<'_>, clock: usize) {
 
 /// `TIME_SKIP` (Bukkit's `TimeSkipEvent`, reason `COMMAND`) of `ticks`: the ticks to skip
 /// (`None` when a plugin cancelled it).
-fn time_skip_event(source: &CommandSource, ticks: i64) -> Option<i64> {
+fn time_skip_event(source: &CommandSource, level: Option<&Level>, ticks: i64) -> Option<i64> {
     if !source
         .frame
         .wants_event(soulshale_abi::events::event::TIME_SKIP)
@@ -87,14 +88,14 @@ fn time_skip_event(source: &CommandSource, ticks: i64) -> Option<i64> {
         cause: soulshale_abi::events::time_skip_reason::COMMAND,
         ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::TimeSkip)
     };
-    source.frame.fire_event(source.world, &mut ev);
+    source.frame.fire_event(source.world, level, &mut ev);
     (!ev.cancelled).then_some(ev.value)
 }
 
 /// `time set <time>`.
 pub fn time_set(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     (clock, name): (usize, String),
     ticks: i32,
 ) -> Result<i32, CommandError> {
@@ -108,7 +109,7 @@ pub fn time_set(
             ));
         }
         drop(clocks);
-        let Some(skip) = time_skip_event(source, i64::from(ticks) - current) else {
+        let Some(skip) = time_skip_event(source, level, i64::from(ticks) - current) else {
             return Ok(0);
         };
         global
@@ -132,11 +133,11 @@ pub fn time_set(
 /// `time add <time>`.
 pub fn time_add(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     (clock, name): (usize, String),
     ticks: i32,
 ) -> i32 {
-    let Some(skip) = time_skip_event(source, i64::from(ticks)) else {
+    let Some(skip) = time_skip_event(source, level, i64::from(ticks)) else {
         return 0;
     };
     let ticks = i32::try_from(skip).unwrap_or(ticks);
@@ -160,7 +161,7 @@ pub fn time_add(
 /// `time set <timemarker>`.
 pub fn time_set_marker(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     (clock, name): (usize, String),
     marker: &str,
 ) -> Result<i32, CommandError> {
@@ -175,7 +176,7 @@ pub fn time_set_marker(
     // plugin's amount.
     if matches!(result, MoveResult::Moved) {
         let moved = total.saturating_sub(before);
-        let skip = time_skip_event(source, moved).unwrap_or(0);
+        let skip = time_skip_event(source, level, moved).unwrap_or(0);
         if skip != moved {
             total = before.saturating_add(skip);
             global.world.level.clocks().set_total_ticks(clock, total);
@@ -369,7 +370,11 @@ pub fn weather(
         duration.or_else(|| (source.world == env.world).then(|| sample(range, env.level.random())));
     let before = global.world.level.weather().clone();
     set_weather(global, kind, ticks);
-    weather_command_event(source, global, &before);
+    weather_command_event(
+        source,
+        (global, env.level_ref(source.world).as_deref()),
+        &before,
+    );
     source.send_success(global, Component::translatable(key, vec![]), true);
     duration.unwrap_or(-1)
 }
@@ -379,7 +384,7 @@ pub fn weather(
 /// weather comes back.
 fn weather_command_event(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     before: &soulshale_game::survival::WeatherData,
 ) {
     if !source
@@ -405,7 +410,7 @@ fn weather_command_event(
         flags: crate::world_sync::thunder_bits(before.thundering, thundering),
         ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WeatherChange)
     };
-    source.frame.fire_event(source.world, &mut ev);
+    source.frame.fire_event(source.world, level, &mut ev);
     if ev.cancelled {
         *global.world.level.weather() = before.clone();
     }
@@ -445,7 +450,7 @@ pub fn game_rule_query(source: &CommandSource, global: &Parts<'_>, rule: Rule) -
 /// `gamerule <rule> <value>` and the rule's side effects (`onGameRuleChanged`).
 pub fn game_rule_set(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     frame: &dyn crate::CommandFrame,
     rule: Rule,
     value: i32,
@@ -472,7 +477,7 @@ pub fn game_rule_set(
             text: rule.serialize(value),
             ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::GameRuleChange)
         };
-        source.frame.fire_event(source.world, &mut ev);
+        source.frame.fire_event(source.world, level, &mut ev);
         if ev.cancelled {
             return Ok(0);
         }

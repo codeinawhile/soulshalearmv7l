@@ -210,8 +210,9 @@ These apply to the whole server.
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
-| `check` | setting |  | `true` | `true` | `true` | `true` | `true` | Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/hthoene/soulshale/releases` shortly after the start and then once a day; nothing is sent but the request, with `Soulshale/<version>` as its User-Agent. Off: no request at all. Environment: `SOULSHALE_UPDATES__CHECK`. |
-| `auto-update` | setting |  | `false` | `false` | `false` | `false` | `false` | Also download a newer release for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/soulshale restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. Environment: `SOULSHALE_UPDATES__AUTO_UPDATE`. |
+| `check` | setting |  | `true` | `true` | `true` | `true` | `true` | Say in the console when a newer build of `channel` is out (once per build). Asks `https://api.github.com/repos/hthoene/soulshale/releases` shortly after the start and then once a day; nothing is sent but the request, with `Soulshale/<version>` as its User-Agent. Off: no automatic request at all (`/soulshale update` still asks when it is run). Environment: `SOULSHALE_UPDATES__CHECK`. |
+| `channel` | setting |  | `"beta"` | `"beta"` | `"beta"` | `"beta"` | `"beta"` | Which builds the check, `auto-update` and `/soulshale update` offer; each channel also gets those of the more stable ones. "release": stable releases only. "beta": also pre-releases (`-beta.N`, `-rc.N`); the default while every release is a pre-release (it may become "release" once stable releases exist). "dev": also the development builds of the `dev` branch (unstable, for testing; every 12 hours), the newest for the same Minecraft version; a release published after it wins. Going to a more stable channel updates only once one of its builds is newer than the running one. An unknown channel is "beta", with a warning. Values: `"release"`, `"beta"`, `"dev"`. Environment: `SOULSHALE_UPDATES__CHANNEL`. |
+| `auto-update` | setting |  | `false` | `false` | `false` | `false` | `false` | Also download a newer build of `channel` for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/soulshale restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. Environment: `SOULSHALE_UPDATES__AUTO_UPDATE`. |
 
 #### `[pregen]`
 
@@ -334,7 +335,7 @@ These apply to the whole server.
 | `skip-crashed` | setting | yes | `false` | `false` | `false` | `false` | `false` | A crash inside a plugin's code (a fatal signal or a watchdog kill) is recorded in `plugins/.crashed`. The server always starts again and loads the plugin again; only when it crashed the server at the last two runs in a row within ten minutes (a crash loop) one start goes without it, shown red in `/plugins`. `true` starts without a plugin after its first crash instead, until its library changes or `plugins/.crashed` is deleted. Environment: `SOULSHALE_PLUGINS__SKIP_CRASHED`. |
 | `development` | setting | yes | `false` | `false` | `false` | `false` | `false` | Development: the console command `soulshale plugin reload <id>` loads a new build of a plugin at runtime and moves its state. Old builds stay in memory. Not for production servers. Environment: `SOULSHALE_PLUGINS__DEVELOPMENT`. |
 | `pins` | security | yes | `""` | `""` | `""` | `""` | `""` | Pinned SHA-256 hashes of plugin libraries, `id=hex,id=hex`. Empty: every plugin package loads. Set: only listed plugins load, each only with its pinned hash (also at a development reload); others are refused and named in the log. Environment: `SOULSHALE_PLUGINS__PINS`. |
-| `runtime` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `soulshale-gnu` (built from the same commit against glibc) next to it in its place: `"auto"` when `plugins/` holds plugins (packages or Paper/Spigot jars), `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and the image ship `soulshale-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. Values: `"auto"`, `"gnu"`, `"static"`. Environment: `SOULSHALE_PLUGINS__RUNTIME`. |
+| `runtime` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `soulshale-gnu` (built from the same commit against glibc) next to it in its place: `"auto"` when `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins), `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and the image ship `soulshale-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. Values: `"auto"`, `"gnu"`, `"static"`. Environment: `SOULSHALE_PLUGINS__RUNTIME`. |
 
 #### `[plugins.openbukkit]`
 
@@ -343,6 +344,13 @@ These apply to the whole server.
 | `auto-setup` | setting | yes | `true` | `true` | `true` | `true` | `true` | When `plugins/` holds Paper or Spigot plugins and the layer is not installed, download the layer release made for this Soulshale version into `plugins/openbukkit/` and, without a runtime of the Java release the layer needs or newer, Eclipse Temurin of the newest Java release into `plugins/openbukkit/runtime/` (both checked by SHA-256); a runtime there that is older than that is replaced. Off (offline servers): the log says what to download and where to put it. Environment: `SOULSHALE_PLUGINS__OPENBUKKIT__AUTO_SETUP`. |
 | `auto-update` | setting | yes | `true` | `true` | `true` | `true` | `true` | When the installed layer (`plugins/openbukkit/`) is older than the release made for this Soulshale version, replace it at startup with that release (checked by SHA-256; the Java runtime and the layer's `config.toml` stay). Off for a layer you installed or built yourself: it is then never replaced. Downloads also need `auto-setup`. Environment: `SOULSHALE_PLUGINS__OPENBUKKIT__AUTO_UPDATE`. |
 | `pins` | security | yes | `""` | `""` | `""` | `""` | `""` | Allowed Paper and Spigot plugin jars by SHA-256, comma-separated (`hex` or `name=hex`). Empty: every Bukkit jar in `plugins/` loads, and the first one makes the server install and start the layer with its Java runtime. Set: the layer only starts when every Bukkit jar in `plugins/` has a listed hash; otherwise the log names each jar with its hash and no Java runtime starts. Environment: `SOULSHALE_PLUGINS__OPENBUKKIT__PINS`. |
+
+#### `[plugins.wasm]`
+
+| Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
+|---|---|---|---|---|---|---|---|---|
+| `auto-setup` | setting | yes | `true` | `true` | `true` | `true` | `true` | When `plugins/wasm/` holds WebAssembly plugins and the layer is not installed, download the layer release made for this Soulshale version into `plugins/wasm/` (checked by SHA-256). Off (offline servers): the log says what to download and where to put it. Environment: `SOULSHALE_PLUGINS__WASM__AUTO_SETUP`. |
+| `auto-update` | setting | yes | `true` | `true` | `true` | `true` | `true` | When the installed layer (`plugins/wasm/`) is older than the release made for this Soulshale version, replace it at startup with that release (checked by SHA-256; the plugins, `permissions.toml` and the plugins' folders stay). Off for a layer you installed or built yourself: it is then never replaced. Downloads also need `auto-setup`. Environment: `SOULSHALE_PLUGINS__WASM__AUTO_UPDATE`. |
 
 #### `[bedrock]`
 
@@ -358,6 +366,9 @@ These apply to the whole server.
 | `max-view-distance` | performance | yes | `12` | `12` | `12` | `12` | `12` | Largest chunk radius granted to Bedrock clients. Integer from 2 to 32. Environment: `SOULSHALE_BEDROCK__MAX_VIEW_DISTANCE`. |
 | `chunk-cache-sections` | performance | yes | `16384` | `16384` | `16384` | `16384` | `16384` | Translated chunk sections kept for all Bedrock players (each section is translated once for every viewer). About 4 KiB each. Integer from 0 to 1048576. Environment: `SOULSHALE_BEDROCK__CHUNK_CACHE_SECTIONS`. |
 | `threads` | performance | yes | `2` | `2` | `2` | `2` | `2` | Threads of the Bedrock frontend. Integer from 1 to 64. Environment: `SOULSHALE_BEDROCK__THREADS`. |
+| `attack-indicator` | setting | yes | `"actionbar"` | `"actionbar"` | `"actionbar"` | `"actionbar"` | `"actionbar"` | Where Bedrock players see the attack cooldown that Java shows at the crosshair: `"actionbar"` above the hotbar (action bar texts of the server take precedence), `"title"` as a title above the crosshair (it replaces the server's titles while it shows), `"off"` not at all. Values: `"actionbar"`, `"title"`, `"off"`. Environment: `SOULSHALE_BEDROCK__ATTACK_INDICATOR`. |
+| `lan-discovery` | security | yes | `false` | `false` | `false` | `false` | `false` | Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients on the same network under "Friends → LAN Games": answer NetherNet LAN discovery on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is verified as usual; joins through the list from private addresses (RFC 1918, IPv6 unique local and link-local) may come without one even with `online-mode`, and such players get the offline UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never forward the discovery port from the internet. Broadcasts do not cross Docker's default bridge network: give the container its own address (macvlan) or the host network. Off: the port is not bound. Environment: `SOULSHALE_BEDROCK__LAN_DISCOVERY`. |
+| `lan-discovery-bind` | setting | yes | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | Address and port of LAN discovery (`address:port`, or an address for port 7551). Clients ask on port 7551 by broadcast, which a socket bound to one address does not receive on Linux: several servers on one host need their own network namespace each (Docker macvlan). Environment: `SOULSHALE_BEDROCK__LAN_DISCOVERY_BIND`. |
 
 #### `[tunnel]`
 
@@ -674,3 +685,56 @@ generate-structures = true
 | `generator` | `normal` | `normal`, `flat`, `void`, `amplified`, `large_biomes`, a dimension key, `plugin:<name>[:<id>]`, `bukkit:<Plugin>[:<id>]` | The terrain of a new world; a dimension key takes that dimension's generator, a plugin generator is stored in the world like `generation.generator`. |
 | `seed` | (empty) | text | The seed of a new world, like `level-seed`; empty for a random one. |
 | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |
+
+### Stand-in blocks for older clients
+
+Clients of an older version (`[multiversion]`) see each block their version lacks as a similar block it has. The optional `multiversion-blocks.toml` next to `soulshale.toml` changes that choice for single blocks; every other block keeps its built-in stand-in. The server never creates or rewrites the file: blocks of a new Minecraft version get their stand-ins from the built-in list with the Soulshale update. It is read at the start and by `/soulshale reload config` (players see a change when they join again); [`/soulshale multiversion blocks [<version>]`](commands.md) shows what applies.
+
+```toml
+[blocks]
+# Every older version that lacks the block (`minecraft:` may be left out).
+"minecraft:snow_bricks" = "minecraft:snow_block"
+# Property names that differ: <property of the block> = "<property of the stand-in>".
+"minecraft:icicle" = { block = "minecraft:amethyst_cluster", properties = { vertical_direction = "facing" } }
+
+# Only clients of one version (any of its release names); wins over [blocks] there.
+[versions."1.21.4".blocks]
+"minecraft:icicle" = "minecraft:pointed_dripstone"
+```
+
+Each state of the block shows as the stand-in with the same values of the properties it shares by name (or by the mapped name); other properties take the stand-in's default. An entry is skipped with one warning in the log and in the answer of the reload when the server does not know a block (also one a newer Minecraft version removed), a mapped property does not exist, the version has the block, or the version lacks the stand-in too (its clients keep the built-in one). Items keep their built-in stand-ins.
+
+### Resource packs per Minecraft version
+
+By default every player gets the same resource pack: `resource-pack` in `server.properties`. If that pack does not work in some Minecraft versions, you can give those versions their own pack, or none.
+
+**Do you need this?** Often one pack is enough: from Minecraft 1.20.2 on, a pack can contain [overlays](https://minecraft.wiki/w/Pack.mcmeta), folders that only some versions use. Use this file when one pack cannot cover all your players, for example for 1.20 and 1.20.1.
+
+1. Create the file `multiversion-resource-packs.toml` next to `soulshale.toml`.
+2. Add an entry for each version that needs something else than the normal pack. Write the version in quotes:
+
+```toml
+# Players on 1.21.4 get this pack.
+["1.21.4"]
+url = "https://example.com/pack-1.21.4.zip"
+sha1 = "0123456789abcdef0123456789abcdef01234567"
+
+# Players on 1.20.1 get no pack.
+["1.20.1"]
+send = false
+```
+
+3. Run `/soulshale reload config` or restart the server. Players get the new pack when they join again.
+
+| Key | Description |
+|---|---|
+| `url` | Where players download the pack (`https://` or `http://`). |
+| `sha1` | The SHA-1 of the zip file, 40 characters (`sha1sum pack.zip`). Optional, but without it players keep an old copy when you change the file under the same URL. |
+| `send` | `false`: these players get no pack and can join even with `require-resource-pack=true`. |
+
+- Versions without an entry get the normal pack from `server.properties`.
+- `require-resource-pack` and `resource-pack-prompt` count for the packs of this file too.
+- Some releases look the same to the server, such as 1.21 and 1.21.1. One entry covers both.
+- An entry with a mistake is skipped, and its players get the normal pack. The log and the answer of the reload name the entry and the mistake.
+- It also works behind the [Soulshale proxy](proxy.md) (update the proxy too) and behind other proxies. Only if another proxy translates older versions itself, the server sees every player on the proxy's version.
+- Packs that plugins send are not changed, and neither are Bedrock players. Soulshale does not convert packs between versions.

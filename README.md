@@ -33,7 +33,7 @@
   <a href="https://github.com/hthoene/soulshale/releases">Downloads</a>
 </p>
 
-> **Beta.** Soulshale `0.1.0-beta.35` is a beta. Back up your worlds and report problems in the
+> **Beta.** Soulshale `0.1.0-beta.36` is a beta. Back up your worlds and report problems in the
 > [issues](https://github.com/hthoene/soulshale/issues) or on [Discord](https://discord.soulshale.org).
 
 > **Built with AI.** Soulshale is developed with AI. How we use it and how we keep the quality up:
@@ -71,6 +71,9 @@ Or get your own free Soulshale test server at [megapanel.cloud](https://megapane
 - **Profiles.** `balanced` (default: faster than Vanilla without changes players notice) or
   `vanilla` for the most exact Vanilla behaviour.
 - **Runs anywhere.** Windows, Linux, macOS, Docker and Pterodactyl. No Java needed.
+
+**Building a plugin with an AI agent?** Start with
+[Building plugins with an AI agent](docs/plugins-agents.md).
 
 **Publish a plugin:** put your native or WASM plugin in a public GitHub repository with the topic
 `soulshale-plugin` and a short description. Nothing else is needed: after review it appears on
@@ -110,6 +113,12 @@ On Linux take the `.tar.xz` archive (`tar -xf <file>`): it also holds `soulshale
 the plugins. The single Linux program loads plugins only together with it; it downloads it from its
 own release on the first start with plugins.
 On the first start, accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
+
+To test a development version, the [Soulshale Builder](https://github.com/hthoene/soulshale-builder), a small window app,
+builds any branch or commit together with the matching Open Bukkit Layer; download it for your
+system from [soulshale.org/downloads](https://soulshale.org/downloads#builder). Ready-made
+[dev builds](https://soulshale.org/dev-builds) appear twice a day (00:00 and 12:00 Berlin time);
+they are unstable and only meant for testing.
 
 ### Linux and Raspberry Pi (64-bit, systemd), with autostart
 

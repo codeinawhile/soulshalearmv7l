@@ -51,6 +51,14 @@ pub struct RemoteCause {
     pub life: u64,
 }
 
+/// The entities behind a damage source as the enchantments of a hurt player see them, read
+/// before the player is borrowed ([`crate::mob::attack::attackers`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Attackers {
+    pub cause: Option<soulshale_gamedata::predicate::EntityFacts>,
+    pub direct: Option<soulshale_gamedata::predicate::EntityFacts>,
+}
+
 impl DamageSource {
     /// A source without entities (environment damage).
     pub fn of(kind: DamageKind) -> DamageSource {
@@ -69,6 +77,11 @@ impl DamageSource {
             remote: None,
             cause_creative_player: false,
         }
+    }
+
+    /// `isDirect`: the causing entity is the direct one; also without any entity.
+    pub fn is_direct(&self) -> bool {
+        self.cause == self.direct
     }
 
     /// The horizontal direction towards the attacker for the default knockback

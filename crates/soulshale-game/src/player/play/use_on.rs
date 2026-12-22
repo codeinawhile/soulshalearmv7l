@@ -900,7 +900,8 @@ impl Digging {
                 return false;
             }
         }
-        // Bukkit's `BlockIgniteEvent` (`FLINT_AND_STEEL`): a cancelled use does nothing.
+        // Bukkit's `BlockIgniteEvent` (`FLINT_AND_STEEL`): a cancelled use lights nothing but
+        // still wears the flint and steel, as in Paper.
         if ctx.hooks.wants(crate::hooks::EventKind::BlockIgnite) {
             let mut ev = crate::hooks::Event {
                 pos: target,
@@ -913,6 +914,7 @@ impl Digging {
             ctx.hooks.event(ctx.hook_world(), &mut ev);
             if ev.cancelled {
                 self.plugin_denied = true;
+                hurt_and_break(ctx, hand, 1);
                 return false;
             }
         }

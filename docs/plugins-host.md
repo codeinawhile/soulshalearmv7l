@@ -150,15 +150,21 @@ ProtocolLib reach.
 
 - `[global]` functions may be called from **any thread**, including plugin threads (the
   Open Bukkit Layer's JVM). They answer from server-wide state, which may be up to one tick old.
-- `[read(x)]` and `[write(x)]` take the `Ctx` of a callback. A host may accept any live context
-  that can reach the subject `x`, which is simplest for a single-threaded server. `WRONG_OWNER`
-  is the refusal a multithreaded host gives when the context's owner does not own `x`. A
-  context is valid only during its callback. Refuse a stale one with `WRONG_PHASE` *(crate)*.
-  *(Server)* A world's callback reads a player of another world as that world ended its last
-  tick (position, velocity, health, food, experience, game mode and similar values); writes
-  to it answer `WRONG_OWNER`. The events of player joins, leaves, chat, commands and plugin
-  messages run with every world lent, so their handlers read, change and teleport across
-  worlds at once.
+- `[read(x)]` and `[write(x)]` take a `Ctx`: the context of a callback, or, for code outside
+  every callback (plugin threads, the network), the thread's context from `scheduler.thread_ctx`
+  (ABI 1.2), which owns no world. A host may accept any live context that can reach the
+  subject `x`, which is simplest for a single-threaded server. `WRONG_OWNER` is the refusal a
+  multithreaded host without a handover gives when the context's owner does not own `x`. A
+  callback's context is valid only during its callback. Refuse a stale or NULL one with
+  `WRONG_PHASE` *(crate)*.
+  *(Server)* One gate routes every such call
+  ([plugin world access](architecture/plugin-world-access.md)): a world the context holds
+  answers at once; a write from a hook site that lends its world read-only applies right after
+  the current step (an entity's tick, a packet), and the plugin reads it back at once. Any other
+  world hands itself over to the caller at its next safe point. A player of another world reads
+  as that world ended its last tick (position, velocity, health, food, experience, game mode and
+  similar values). The events of player joins, leaves, chat, commands and plugin messages run
+  with every world lent, so their handlers read, change and teleport across worlds at once.
 - Owners (`owner::*`):
 
   | Owner | Runs |

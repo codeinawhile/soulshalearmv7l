@@ -74,7 +74,7 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
             _: &str,
             _: &str,
             amount: f32,
-            _: f32,
+            _: &soulshale_game::hooks::DamageReductions,
             _: Option<u128>,
             _: Option<u128>,
         ) -> Option<f32> {
@@ -109,6 +109,42 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
     assert!(!hurts.is_empty(), "the console hit hurt the player");
     let next: Vec<i64> = hurts.iter().map(|t| t + 1).collect();
     assert_eq!(velocities, next, "hit ticks {hurts:?}");
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A console command's world while its `ServerCommandEvent` fires: the event's plugin calls on
+/// the server thread, which owns every world for the command, reach it at once instead of
+/// being refused as a world in use (Paper's listeners read the players of every world).
+#[test]
+fn a_console_commands_world_answers_the_plugin_calls_of_its_event() {
+    use soulshale_command_exec::WorldPorts;
+    use soulshale_handover::Refused;
+    use soulshale_plugin_host::Handover;
+
+    let (dir, mut server) = start("console-event-world", "");
+    server.step_once();
+    let services = server.services();
+    let global = server.global.clone();
+    // The world's plugin slot, which only exists with plugins: its hooks own it.
+    let _hooks = crate::plugins::world_hooks(&global, WorldId(0));
+    let Worlds::Sequential(worlds) = &mut server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let owned = crate::plugins::own_worlds(&global, worlds.iter().flatten());
+    let overworld = worlds[0].as_mut().expect("the overworld is loaded");
+    assert_eq!(
+        services.with_world(0, false, &mut |_, _| {}),
+        Err(Refused::Reentrant),
+        "the command has the world"
+    );
+    let mut answered = None;
+    overworld.idle(&mut |_| {
+        answered = Some(services.with_world(0, true, &mut |_, whole| assert!(whole)));
+    });
+    assert_eq!(answered, Some(Ok(())));
+    drop(owned);
+    server.step_once();
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

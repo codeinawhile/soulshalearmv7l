@@ -110,3 +110,22 @@ impl RaidsWrite for PluginWorld<'_> {
 }
 
 impl RaidsWrite for LevelView<'_> {}
+
+/// The whole world places and removes players without a client; its owner's
+/// ([`crate::PluginPorts`]).
+impl soulshale_plugin_host::api::FakePlayersWorld for PluginWorld<'_> {
+    fn place_fake(
+        &mut self,
+        player: &soulshale_plugin_host::FakePlayer,
+        here: bool,
+    ) -> std::result::Result<Option<WorldHandle>, soulshale_abi::Status> {
+        self.0.place_fake(player, here)
+    }
+
+    fn remove_fake(&mut self, player: u128) -> std::result::Result<(), soulshale_abi::Status> {
+        self.0.remove_fake(player)
+    }
+}
+
+/// A step's view cannot place or remove players: the call waits for the world's owner.
+impl soulshale_plugin_host::api::FakePlayersWorld for LevelView<'_> {}

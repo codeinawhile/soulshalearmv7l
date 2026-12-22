@@ -10,6 +10,7 @@ use soulshale_abi::{
     Vec3, WorldHandle, block_state, status,
 };
 use soulshale_base::Direction;
+use soulshale_data::names;
 use soulshale_nbt::Tag;
 use soulshale_plugin_host::SetMode;
 use soulshale_plugin_host::api::{
@@ -78,7 +79,7 @@ fn load_edge_chunks(level: &mut soulshale_game::level::Level, pos: soulshale_bas
         if level.chunks.visibility(at) == soulshale_world::chunks::Visibility::Hidden
             && super::chunks::valid_chunk(at.x, at.z).is_ok()
         {
-            level.load_chunk(at);
+            level.load_chunk_for_plugin(at);
         }
     };
     if dx != 0 {
@@ -170,22 +171,45 @@ impl BlocksGlobal for Services {
         out: &mut dyn FnMut(&Aabb),
     ) -> Result<()> {
         let state = self::state(state)?;
-        let (dx, dz) = soulshale_game::mob::collision_offset(state, pos.x, pos.z);
-        for b in state.collision_shape() {
-            out(&Aabb {
-                min: Vec3 {
-                    x: b[0] + dx,
-                    y: b[1],
-                    z: b[2] + dz,
-                },
-                max: Vec3 {
-                    x: b[3] + dx,
-                    y: b[4],
-                    z: b[5] + dz,
-                },
-            });
-        }
+        let offset = soulshale_game::mob::collision_offset(state, pos.x, pos.z);
+        shape_out(state.collision_shape(), offset, out);
         Ok(())
+    }
+
+    fn state_outline(
+        &self,
+        _caller: &Caller<'_>,
+        state: BlockState,
+        pos: BlockPos,
+        out: &mut dyn FnMut(&Aabb),
+    ) -> Result<()> {
+        let state = self::state(state)?;
+        let offset = soulshale_game::mob::shape_offset(
+            state,
+            soulshale_data::block::flags::OUTLINE_OFFSET,
+            pos.x,
+            pos.z,
+        );
+        shape_out(state.outline_shape(), offset, out);
+        Ok(())
+    }
+}
+
+/// The boxes of a block-local shape moved by `(dx, dz)` into `out`.
+fn shape_out(shape: &[[f64; 6]], (dx, dz): (f64, f64), out: &mut dyn FnMut(&Aabb)) {
+    for b in shape {
+        out(&Aabb {
+            min: Vec3 {
+                x: b[0] + dx,
+                y: b[1],
+                z: b[2] + dz,
+            },
+            max: Vec3 {
+                x: b[3] + dx,
+                y: b[4],
+                z: b[5] + dz,
+            },
+        });
     }
 }
 
@@ -311,7 +335,9 @@ fn drops(
     let level = w.level()?;
     let at = soulshale_base::BlockPos::new(pos.x, pos.y, pos.z);
     let state = level.loaded_block(at).ok_or_else(not_loaded)?;
-    let (tool, by) = (stacks.get(tool)?, breaker(w, by)?);
+    let tool = stacks.get(tool)?;
+    // A breaker of another world (as on Paper): the loot knows that there is one.
+    let by = (breaker(w, by).unwrap_or_default(), !by.is_nil());
     let data = crate::game_data_of(w)
         .ok_or_else(|| Error::new(status::WRONG_PHASE, "the game data is not loaded yet"))?;
     // `RandomSource.create()`: a random of its own (a read changes no level random).
@@ -398,7 +424,8 @@ fn is_suffocating(w: &(impl ReadWorld + Facts), pos: BlockPos) -> Result<bool> {
     Ok(w.facts()?.is_suffocating(state))
 }
 
-/// `getDestroyProgress` of the block at `pos` for the player `player`.
+/// `getDestroyProgress` of the block at `pos` for the player `player`: from its data in the
+/// level, or as the hook site lends it (the acting player, out of the level during its events).
 fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f32> {
     let level = w.level()?;
     let at = soulshale_base::BlockPos::new(pos.x, pos.y, pos.z);
@@ -407,24 +434,47 @@ fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f
         .entities
         .player_by_uuid(player.to_u128())
         .ok_or_else(|| Error::not_found("no such player in this world"))?;
-    let (Some(entity), Some(p)) = (level.entities.store.get(id), level.entities.player(id)) else {
-        return Err(Error::not_found("no such player in this world"));
-    };
+    let gone = || Error::not_found("no such player in this world");
+    let entity = level.entities.store.get(id).ok_or_else(gone)?;
     let data =
         crate::game_data_of(w).ok_or_else(|| Error::new(status::WRONG_PHASE, "no game data"))?;
-    let actor = soulshale_game::player::player_actor(
-        crate::game_data_of(w).as_deref(),
+    let (game_mode, survival, inventory, on_ground) = if let Some(p) = level.entities.player(id) {
+        (p.game_mode, &p.survival, &p.inventory, None)
+    } else {
+        let lent = w.lent_attributes(player.to_u128()).ok_or_else(gone)?;
+        let inventory = w.lent_inventory(player.to_u128()).ok_or_else(gone)?;
+        (lent.game_mode, lent.survival, inventory, lent.on_ground)
+    };
+    let mut actor = soulshale_game::player::player_actor(
+        Some(&*data),
         &entity,
-        p.game_mode,
-        &p.survival,
-        &p.inventory,
+        game_mode,
+        survival,
+        inventory,
         0,
     );
-    Ok(soulshale_game::player::destroy_progress(
+    actor.on_ground = on_ground.unwrap_or(actor.on_ground);
+    // As on Paper the attributes count the equipment of the player's last tick, also when a
+    // handler just changed the tool.
+    let attribute = |name: &str| -> Result<f32> {
+        let (_, value) = super::entity_props::attribute(w, player.to_u128(), name)?;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::as_conversions,
+            reason = "Java's `(float)` of the attribute value"
+        )]
+        Ok(value as f32)
+    };
+    Ok(soulshale_game::player::progress_with(
         &actor,
-        &p.inventory,
+        inventory.selected_item(),
         &data,
         state,
+        [
+            attribute(names::attribute::MINING_EFFICIENCY)?,
+            attribute(names::attribute::BLOCK_BREAK_SPEED)?,
+            attribute(names::attribute::SUBMERGED_MINING_SPEED)?,
+        ],
     ))
 }
 

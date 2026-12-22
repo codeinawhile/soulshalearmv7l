@@ -35,7 +35,8 @@ pub(crate) mod tests;
 
 pub use container::data::{menu_recipe, merchant_menu};
 pub use container::plugin::{
-    open_bound, open_merchant, open_player_storage, own_offers, set_own_offers, with_menu_owner,
+    open_bound, open_entity, open_merchant, open_player_storage, own_offers, set_own_offers,
+    with_menu_owner,
 };
 pub use container::{
     AnvilFields, ContainerView, MenuKind, Opener, SharedContainer, SharedItems, Storage,
@@ -47,4 +48,6 @@ pub use container::{
 };
 pub use container::{remote, shared_click};
 pub use merchant::open_offers;
-pub use mount::request as mount_request;
+pub use mount::{
+    chest_item as mount_chest, chest_item_mut as mount_chest_mut, request as mount_request,
+};

@@ -206,6 +206,65 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Newer Paper builds move `bukkit.yml` and `spigot.yml` into `config/` and `paper-world.yml`:
+/// their settings are taken from there.
+#[test]
+fn settings_paper_merged_into_its_own_files_are_migrated() {
+    let dir = folder("merged");
+    write(&dir, "server.properties", "level-name=world\n");
+    write(
+        &dir,
+        PAPER_GLOBAL,
+        "_version: 32\nproxies:\n  bungee-cord:\n    enabled: true\n    online-mode: true\n\
+         world-generators:\n  world:\n    generator: PlotMe\n",
+    );
+    write(
+        &dir,
+        PAPER_WORLD_DEFAULTS,
+        "_version: 33\nchunks:\n  simulation-distance: default\n  view-distance: 7\nentities:\n  \
+         activation-range:\n    monsters: 24\n    wake-up-inactive:\n      animals-every: 900\n  \
+         behavior:\n    merge-radius:\n      experience: -1.0\n      item: 4.5\n  spawning:\n    \
+         item-despawn-rate: 4321\n  tracking-range:\n    animal: 60\nfixes:\n  \
+         max-tnt-per-tick: 55\ntick-rates:\n  hopper-transfer: 9\n",
+    );
+    write(
+        &dir,
+        "world/dimensions/minecraft/the_nether/paper-world.yml",
+        "_version: 33\nentities:\n  spawning:\n    item-despawn-rate: 1234\n",
+    );
+    let config = Config::load(&dir).unwrap();
+    assert!(config.server.proxy.bungeecord);
+    // A world made here must be readable when the folder goes back to Paper.
+    assert_eq!(
+        config.server.storage.world_format,
+        crate::WorldFormat::Anvil
+    );
+    let world = config.world_rules("minecraft:overworld");
+    assert_eq!(world.generation.generator, "bukkit:PlotMe");
+    let text = fs::read_to_string(dir.join(crate::SOULSHALE_FILE)).unwrap();
+    for (path, value) in [
+        ("chunks.view-distance", "7"),
+        ("entities.activation-range.monsters", "24"),
+        (
+            "entities.activation-range.wake-up-inactive.animals-every",
+            "900",
+        ),
+        ("entities.behavior.merge-radius.item", "4.5"),
+        ("entities.spawning.item-despawn-rate", "4321"),
+        ("entities.tracking-range.animal", "60"),
+        ("fixes.max-tnt-per-tick", "55"),
+        ("tick-rates.hopper-transfer", "9"),
+    ] {
+        let line = format!("# Migrated from {PAPER_WORLD_DEFAULTS} {path}: {value}.");
+        assert!(text.contains(&line), "{line} missing");
+    }
+    assert!(
+        text.contains("the_nether/paper-world.yml entities.spawning.item-despawn-rate: 1234."),
+        "{text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A Spigot folder keeps its Nether and End where Spigot put them, and its extra world folders
 /// are found by their files.
 #[test]

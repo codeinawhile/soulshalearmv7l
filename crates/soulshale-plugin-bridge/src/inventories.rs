@@ -225,8 +225,7 @@ pub(super) fn set_menu_stack(
             return false;
         }
         stacks.link_inventory(world);
-        slots.set_item(w_data.as_deref(), slot, stack);
-        slots.set_changed(w_data.as_deref(), slot);
+        slots.container_set_item(w_data.as_deref(), slot, stack);
         let current = slots.item(slot).clone();
         let state = slots.state();
         state.set_remote(slot, &current);
@@ -407,7 +406,7 @@ impl InventoriesRead for PluginWorld<'_> {
     }
 
     fn offers(&self, holder: &Holder, out: &mut dyn FnMut(&MerchantOffer)) -> Result<()> {
-        let offers = holders::offers(self.0.level(), holders::checked(holder)?)?;
+        let offers = holders::offers(self, holders::checked(holder)?)?;
         holders::deliver_offers(&self.1.plugin().item_stacks, &offers, out)
     }
 
@@ -763,7 +762,7 @@ impl InventoriesRead for LevelView<'_> {
         if let Some(Lent::Menu(lent)) = self.lent_holder(holder) {
             return holders::deliver_offers(self.stacks, menu_extras::lent_offers(lent)?, out);
         }
-        let offers = holders::offers(self.level()?, holder)?;
+        let offers = holders::offers(self, holder)?;
         holders::deliver_offers(self.stacks, &offers, out)
     }
 
@@ -830,8 +829,7 @@ impl LevelView<'_> {
                     store.link_inventory(world);
                 }
                 for (i, stack) in (start..end).zip(new) {
-                    slots.set_item(data, i, stack);
-                    slots.set_changed(data, i);
+                    slots.container_set_item(data, i, stack);
                 }
                 Ok(())
             }
@@ -919,8 +917,7 @@ impl InventoriesWrite for LevelView<'_> {
         {
             self.stacks.link_inventory(self.id);
             let slots = lent.slots_mut();
-            slots.set_item(None, i, stack);
-            slots.set_changed(None, i);
+            slots.container_set_item(None, i, stack);
             return Ok(());
         }
         let uuid = holder.to_u128();
@@ -956,8 +953,7 @@ impl InventoriesWrite for LevelView<'_> {
             (lent.slots_mut(), slot)
         };
         stacks.link_inventory(world);
-        slots.set_item(game_data, slot, stack);
-        slots.set_changed(game_data, slot);
+        slots.container_set_item(game_data, slot, stack);
         Ok(())
     }
 

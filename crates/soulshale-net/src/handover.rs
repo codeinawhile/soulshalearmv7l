@@ -61,6 +61,8 @@ pub(crate) struct Handed {
     pub(crate) info: ClientInfo,
     pub(crate) brand: Option<String>,
     pub(crate) standing: Option<Standing>,
+    /// The client's own protocol number, as a Soulshale proxy told it.
+    pub(crate) client_version: Option<i32>,
     /// Compression threshold (negative: off).
     pub(crate) threshold: i32,
     /// Cipher states ([`soulshale_protocol::cipher::Cfb8::state`]) of reading and writing.
@@ -276,6 +278,10 @@ impl Package {
             out.extend_from_slice(&c.pending);
             write_str(&mut out, c.virtual_host.as_deref().unwrap_or_default());
         }
+        // After everything else: programs that do not know it leave it unread.
+        for c in &self.connections {
+            out.extend_from_slice(&c.client_version.unwrap_or(-1).to_be_bytes());
+        }
         out
     }
 
@@ -320,6 +326,10 @@ impl Package {
             package
                 .connections
                 .push(read_connection(&mut r, stream.into(), v1).map_err(bad)?);
+        }
+        // Missing in packages of versions before 0.1.0-beta.38.
+        for c in &mut package.connections {
+            c.client_version = r.i32().ok().filter(|v| *v >= 0);
         }
         Ok(package)
     }
@@ -372,6 +382,7 @@ fn read_connection(
         info,
         brand: (!brand.is_empty()).then_some(brand),
         standing: (standing != 0xFF).then(|| Standing::from_bits(standing)),
+        client_version: None,
         threshold,
         read_cipher,
         write_cipher,

@@ -357,9 +357,7 @@ impl<'t> Eval<'t, '_> {
             Cond::ThisPresent => {
                 self.ctx.this_present || self.ctx.this_entity.is_some() || self.ctx.entity.is_some()
             }
-            Cond::Entity(target, p, full) => {
-                self.test_entity(game_data, *target, p, full.as_deref())
-            }
+            Cond::Entity(target, p, full) => self.test_entity(*target, p, full.as_deref()),
             Cond::KilledByPlayer => self
                 .ctx
                 .entity
@@ -428,7 +426,7 @@ impl<'t> Eval<'t, '_> {
             Cond::DamageSource(p) => self.ctx.entity.is_some_and(|e| {
                 e.source
                     .as_ref()
-                    .is_some_and(|s| p.test(game_data, s, e.types, e.tags))
+                    .is_some_and(|s| p.test(s, e.types, e.tags, None))
             }),
             Cond::EnchantedChance {
                 enchantment,
@@ -458,7 +456,6 @@ impl<'t> Eval<'t, '_> {
     /// `entity_properties` ([`Cond::Entity`]).
     fn test_entity(
         &self,
-        game_data: Option<&crate::GameData>,
         target: EntityTarget,
         p: &crate::predicate::EntityPredicate,
         full: Option<&crate::advancements::predicate::EntityPredicate>,
@@ -479,7 +476,7 @@ impl<'t> Eval<'t, '_> {
             EntityTarget::AttackingPlayer => e.last_damage_player,
             EntityTarget::TargetEntity | EntityTarget::InteractingEntity => None,
         };
-        p.test(game_data, facts.as_ref(), e.tags)
+        p.test(facts.as_ref(), e.tags, None)
     }
 
     /// `time_check` ([`Cond::Time`]).

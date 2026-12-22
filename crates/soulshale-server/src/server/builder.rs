@@ -289,7 +289,7 @@ impl ServerBuilder {
         // Plugins load first: they register commands, events and slot providers. The Vanilla
         // data pack (downloaded and unpacked on the first start) is prepared meanwhile, once
         // the Open Bukkit Layer and its Java runtime are installed.
-        let (plugins, packet_tap, vanilla) =
+        let (plugins, net_hooks, vanilla) =
             crate::plugins::load(&dir, &config, self.vanilla_pack.server_jar(), || {
                 crate::net::VanillaRoot::start(&self.vanilla_pack, &dir)
             });
@@ -368,7 +368,7 @@ impl ServerBuilder {
             opened_packs: &selected.opened,
             templates,
             plugins,
-            packet_tap,
+            net_hooks,
             harness: self.harness,
             version: &self.version,
             host: &self.host,
@@ -888,7 +888,7 @@ struct GlobalParts<'a> {
     opened_packs: &'a [soulshale_datapack::OpenedPack],
     templates: Arc<soulshale_worldgen::template::StructureTemplateManager>,
     plugins: soulshale_plugin_host::PluginHost,
-    packet_tap: Arc<soulshale_protocol::tap::PacketTap>,
+    net_hooks: crate::plugins::NetHooks,
     harness: bool,
     version: &'a str,
     host: &'a crate::Host,
@@ -953,6 +953,12 @@ fn new_global(
         .collect();
     let operator = crate::operator::OperatorState::load(dir, &extra_worlds);
     let journal = level.writer().journal().cloned();
+    let game_systems = crate::systems::GameSystems::new(
+        level_dir.to_path_buf(),
+        u8::try_from(config.properties.function_permission_level).unwrap_or(2),
+        Arc::clone(&random_sequences),
+    );
+    let tags = game_systems.shared_tags();
     let global = Arc::new_cyclic(|this| Global {
         roster: crate::global::Roster {
             players: PlayerList::new(max_players),
@@ -981,11 +987,7 @@ fn new_global(
             allow_flight: config.properties.allow_flight,
         },
         systems: crate::global::Systems {
-            game: crate::systems::GameSystems::new(
-                level_dir.to_path_buf(),
-                u8::try_from(config.properties.function_permission_level).unwrap_or(2),
-                Arc::clone(&random_sequences),
-            ),
+            game: game_systems,
             packs: parts
                 .data_packs
                 .with_loaded(parts.packs.cloned(), parts.harness),
@@ -1013,8 +1015,9 @@ fn new_global(
         plugin: crate::global::PluginParts::new(
             config.server.proxy.bungeecord || !config.server.proxy.velocity_secret.is_empty(),
             parts.plugins,
-            parts.packet_tap,
+            parts.net_hooks,
             journal,
+            tags,
         ),
         edge: crate::global::Edge {
             bedrock: std::sync::OnceLock::new(),
@@ -1035,6 +1038,8 @@ fn new_global(
             broadcast_rcon_to_ops: config.properties.broadcast_rcon_to_ops,
         },
         host: parts.host.clone(),
+        departures: crate::world::travel::Departures::default(),
+        server_tick: std::sync::atomic::AtomicU64::new(0),
         this: this.clone(),
     });
     phases.lap("global");
@@ -1099,7 +1104,10 @@ fn start_net(
         (network, inherited),
         global.roster.chat.enforce_secure,
         Arc::clone(&global.edge.language),
-        Arc::clone(&global.plugin.packet_tap),
+        (
+            Arc::clone(&global.plugin.packet_tap),
+            Arc::clone(&global.plugin.http),
+        ),
         (
             match config.server.threads.network {
                 0 => budget.limits().default_network_threads(),
