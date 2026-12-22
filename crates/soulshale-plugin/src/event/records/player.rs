@@ -147,6 +147,13 @@ impl<'a> LoginEvent<'a> {
     pub fn set_profile(&mut self, text: &crate::Text) {
         self.lent.set_text(self.raw.profile_out, text);
     }
+
+    ///  Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL:
+    ///  clients since 26.4 append what the player typed when it leads elsewhere
+    ///  (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getHostname`).
+    pub fn handshake_host(&self) -> &'a str {
+        self.lent.str(self.raw.handshake_host)
+    }
 }
 
 ///  `PLAYER_CHAT` and `PLAYER_COMMAND`.

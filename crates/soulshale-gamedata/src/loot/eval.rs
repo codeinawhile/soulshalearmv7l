@@ -423,11 +423,7 @@ impl<'t> Eval<'t, '_> {
                 }
             }
             Cond::Scores(target, scores) => self.test_scores(game_data, *target, scores),
-            Cond::DamageSource(p) => self.ctx.entity.is_some_and(|e| {
-                e.source
-                    .as_ref()
-                    .is_some_and(|s| p.test(s, e.types, e.tags, None))
-            }),
+            Cond::DamageSource(p) => self.test_damage_source(p),
             Cond::EnchantedChance {
                 enchantment,
                 unenchanted,
@@ -477,6 +473,25 @@ impl<'t> Eval<'t, '_> {
             EntityTarget::TargetEntity | EntityTarget::InteractingEntity => None,
         };
         p.test(facts.as_ref(), e.tags, None)
+    }
+
+    /// `damage_source_properties` ([`Cond::DamageSource`]).
+    fn test_damage_source(&self, p: &super::DamageSourceCheck) -> bool {
+        // The light predicate fails for an entity the source lacks (`/loot … kill`: magic
+        // damage without the attackers of the context), so the full ones see those it has.
+        let full = |p: &Option<crate::advancements::predicate::EntityPredicate>, target| {
+            p.as_ref()
+                .is_none_or(|p| match (self.ctx.world, self.ctx.entity_of(target)) {
+                    (Some(world), Some(id)) => world.entity_matches(id, p, self.ctx.origin),
+                    _ => false,
+                })
+        };
+        self.ctx.entity.is_some_and(|e| {
+            e.source
+                .as_ref()
+                .is_some_and(|s| p.light.test(s, e.types, e.tags, None))
+        }) && full(&p.direct, EntityTarget::DirectAttacker)
+            && full(&p.cause, EntityTarget::Attacker)
     }
 
     /// `time_check` ([`Cond::Time`]).

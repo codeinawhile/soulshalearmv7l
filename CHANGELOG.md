@@ -13,6 +13,11 @@ version shows its section.
 
 ### Plugins
 
+- Plugins read the plain address a player connected to again: Minecraft 26.4 clients append what
+  the player typed when it leads to another address (`localhost?_o=127.0.0.1%3A25565`), and that
+  no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
+  The new `handshake_host` has the address as the client sent it (plugin ABI `soulshale.events`
+  1.46, `soulshale.players` 1.23).
 - Plugins can offer a player resource packs while it connects: the client loads them before the
   player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
   (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's
@@ -26,6 +31,9 @@ version shows its section.
 - Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
   instead of the error "not found" (rebuild the plugin with the new SDK).
 - Bundles the Open Bukkit Layer 0.1.46.
+- Plugins can choose where a player respawns, also in another world, before anybody sees the
+  player and before the client gets the place: after a death and out of the End
+  (`PLAYER_RESPAWN_LOCATION`, plugin ABI events 1.45).
 - A menu that opens reports the items the player already carries to plugins
   (`PlayerInventorySlotChangeEvent`), like on Paper.
 - Plugins hear of more: the armour a joining player wears, the lock
@@ -65,11 +73,18 @@ version shows its section.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
+- Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
+  forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
+  relay, moving a server out) works for them.
+- A restart that keeps players no longer loses them when one of them joined with a very long
+  address.
 - Mobs of structures in newly generated chunks start like in Vanilla: cats and other animals get
   their variants, piglins, drowned and illagers their equipment and enchantments, and all of them
   their attributes, the same for the same seed. Existing chunks do not change.
 - A chunk that was saved before its generation finished keeps all its mobs when it is completed
   later.
+- Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
+  Nether's own spawn.
 - The search for strongholds no longer holds up the server: chunks wait only for a stronghold
   right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
   and stopping the server ends the search and keeps what it found so far.
@@ -81,6 +96,10 @@ version shows its section.
   and damage immunity that depend on the attacker or the arrow now work. Breach and other
   enchantments that weaken armour also count for mobs, bows, tridents and attacks between
   players, and post attack enchantments on a bow work.
+- Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
+  loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
+  source, and the warning about `entities/magma_cube` at the start is gone. With `mob_drops` off no
+  froglight drops, and plugins find it in the drops of the death event.
 - Data pack enchantments can check everything about an entity that Vanilla can: effects,
   equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
   players have done. Requirements can also name a predicate of the data pack by its id.

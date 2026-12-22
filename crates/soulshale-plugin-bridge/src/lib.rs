@@ -389,6 +389,8 @@ impl Services {
                 rules.insert(info.key.to_owned(), v.to_string());
             }
         }
+        let stacks = Arc::clone(&frame.plugin().item_stacks);
+        let _ = stacks.frame.set(Arc::downgrade(frame));
         Services {
             frame: Arc::downgrade(frame),
             spawn_background,
@@ -398,7 +400,7 @@ impl Services {
             player_store: player_store.clone(),
             batches: chunk_batch::Queues::default(),
             profiles: soulshale_net::profiles::ProfileLookup::default(),
-            stacks: Arc::clone(&frame.plugin().item_stacks),
+            stacks,
         }
     }
 }
@@ -475,8 +477,7 @@ impl LevelWrite for PluginWorld<'_> {
 
 impl LevelWrite for LevelView<'_> {
     fn break_as_player(&mut self, player: u128, pos: BlockPos) -> Result<bool, i32> {
-        self.play
-            .as_deref_mut()
+        self.play_mut()
             .and_then(|play| play.break_block(player, pos))
             .ok_or(soulshale_abi::status::WRONG_OWNER)
     }
@@ -643,12 +644,28 @@ impl<'a> LevelView<'a> {
         }
     }
 
+    /// The acting player, lent itself or with its open menu.
+    fn play(&self) -> Option<&dyn LentPlay> {
+        match (&self.play, &self.lent) {
+            (Some(play), _) => Some(&**play),
+            (None, Some((_, lent))) => lent.play(),
+            (None, None) => None,
+        }
+    }
+
+    fn play_mut(&mut self) -> Option<&mut dyn LentPlay> {
+        match (&mut self.play, &mut self.lent) {
+            (Some(play), _) => Some(&mut **play),
+            (None, Some((_, lent))) => lent.play_mut(),
+            (None, None) => None,
+        }
+    }
+
     fn acting_player(
         &mut self,
         uuid: u128,
-    ) -> soulshale_plugin_host::api::Result<&mut (dyn LentPlay + 'a)> {
-        self.play
-            .as_deref_mut()
+    ) -> soulshale_plugin_host::api::Result<&mut dyn LentPlay> {
+        self.play_mut()
             .filter(|p| p.world().player.is_some_and(|(id, _)| id == uuid))
             .ok_or_else(soulshale_plugin_host::api::Error::wrong_owner)
     }
@@ -660,8 +677,7 @@ impl<'a> LevelView<'a> {
         let frame = self.packet_frame.ok_or_else(Error::wrong_owner)?;
         let world = WorldId(u16::try_from(self.id).map_err(|_| Error::wrong_owner())?);
         let level = self
-            .play
-            .as_deref_mut()
+            .play_mut()
             .and_then(|p| p.level_mut())
             .ok_or_else(Error::wrong_owner)?;
         Ok((level, world, frame))
@@ -1062,6 +1078,7 @@ impl GameHooks for Hooks<'_> {
             return;
         }
         let mut view = self.view(world).with_lent(player, lent);
+        view.packet_frame = self.packet_frame;
         self.event_in(Some(&mut view), event);
     }
 
