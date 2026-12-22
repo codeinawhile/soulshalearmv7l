@@ -224,6 +224,7 @@ pub fn spawn(
     let network_id = new.network_id.0;
     let id = ents.spawn_with(new, |kinds, id| kinds.minecarts.push(id, data));
     ents.by_network_id.insert(network_id, id);
+    crate::gameplay_actions::added_to_world(ents, id);
     id
 }
 

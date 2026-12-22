@@ -739,8 +739,29 @@ fn checked_velocity(velocity: Vec3) -> Result<[f64; 3]> {
     Ok(v)
 }
 
+/// The packet's relative bits of a teleport's `flags`, whose values they are.
+pub fn teleport_relatives(flags: u32) -> Result<i32> {
+    use soulshale_abi::entities::teleport_flag as f;
+    const ALL: u32 = f::POSITION_X
+        | f::POSITION_Y
+        | f::POSITION_Z
+        | f::VELOCITY_X
+        | f::VELOCITY_Y
+        | f::VELOCITY_Z
+        | f::VELOCITY_ROTATION;
+    i32::try_from(flags)
+        .ok()
+        .filter(|_| flags & !ALL == 0)
+        .ok_or_else(|| Error::invalid("unknown teleport flags"))
+}
+
 impl EntitiesWrite for PluginWorld<'_> {
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
+        self.teleport_with(entity, to, 0)
+    }
+
+    fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
+        let relatives = teleport_relatives(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
             return Err(Error::invalid("the location is out of range"));
@@ -751,7 +772,7 @@ impl EntitiesWrite for PluginWorld<'_> {
             yaw: to.yaw,
             pitch: to.pitch,
         };
-        entity_ops::teleport(self, entity.to_u128(), to).map_err(err)
+        entity_ops::teleport(self, entity.to_u128(), to, relatives).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
@@ -1206,6 +1227,11 @@ impl EntitiesWrite for LevelView<'_> {
     }
 
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
+        self.teleport_with(entity, to, 0)
+    }
+
+    fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
+        let relatives = teleport_relatives(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos)
             || !to.yaw.is_finite()
@@ -1232,9 +1258,14 @@ impl EntitiesWrite for LevelView<'_> {
                 soulshale_base::Vec3::new(pos[0], pos[1], pos[2]),
                 to.yaw,
                 to.pitch,
+                relatives,
             )
             .then_some(())
             .ok_or_else(|| err(soulshale_abi::status::ERROR));
+        }
+        // The acting player's own movement takes no flags: with some, the teleport waits.
+        if relatives != 0 {
+            return Err(Error::wrong_owner());
         }
         self.acting_player(uuid)?
             .teleport(soulshale_game::hooks::Place {
@@ -1397,7 +1428,7 @@ fn plugin_teleports_a_player_to_an_unloaded_chunk() {
     let to = soulshale_base::Vec3::new(10_000.5, -60.0, 0.5);
     assert!(!level.is_loaded(soulshale_base::BlockPos::containing(to.x, to.y, to.z)));
     assert!(soulshale_command_exec::exec::teleport_local_player(
-        &mut level, id, to, 0.0, 0.0
+        &mut level, id, to, 0.0, 0.0, 0
     ));
     assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
 }

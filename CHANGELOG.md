@@ -115,6 +115,10 @@ version shows its section.
   foxes, pandas and sulfur cubes taking, using or giving away items.
 - Foxes always drop the item in their mouth when they die, and keep the empty bottle or bowl
   after eating from one.
+- An entity a plugin teleports stops, as on Paper, unless the plugin asks to keep its velocity.
+  Vehicles take their passengers along, and entities other than players also reach other worlds.
+- An entity that changes worlds through a portal, `/tp` or a plugin no longer counts as a new
+  spawn. A plugin that blocks spawns there made the entity disappear.
 
 ## 0.1.0-beta.35
 

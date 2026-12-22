@@ -117,6 +117,8 @@ mod stored_writes;
 pub mod structure_hook;
 mod structures;
 #[cfg(test)]
+mod teleport_tests;
+#[cfg(test)]
 mod test_level;
 mod trim;
 mod wasm_layer;
@@ -138,6 +140,7 @@ pub use client_events::{
     block_command, connection_close, server_command, spawn_location, unknown_command,
 };
 pub use data::registry_changes;
+pub use entities::teleport_relatives;
 pub use hosting::VanillaJar;
 pub use items::Stacks;
 pub use last_tick::player_values;
