@@ -5,6 +5,12 @@ version shows its section.
 
 ## 0.1.0-beta.36
 
+### Known issue
+
+- In worlds with a generator plugin such as SoulGen, `/locate` for strongholds can make the
+  server hang while it still searches for them. Set `max-tick-time=600000` in
+  `server.properties` to keep it from stopping itself. The fix comes with the next beta.
+
 ### Plugins
 
 - Bundles the Open Bukkit Layer 0.1.49 and the WebAssembly plugin layer 0.1.1.
@@ -137,9 +143,11 @@ version shows its section.
 
 - Players keep the right world when you move back to Paper: a player who had changed worlds on
   Soulshale could end up in the old world there.
-- If you may want to go back to Paper, set `world-format = "anvil"` under `[storage]` in
-  `soulshale.toml` before you create new worlds. Paper cannot read worlds created in Soulshale's
-  own format.
+- A Paper folder taken over with this version keeps new worlds in Anvil, so you can go back to
+  Paper. If you took your folder over with an earlier version, or created worlds in Soulshale's
+  own format: before you start Paper for the first time, set `world-format = "anvil"` and
+  `convert-world = true` under `[storage]` in `soulshale.toml`, then start and stop Soulshale
+  once.
 
 ### Fixes
 
