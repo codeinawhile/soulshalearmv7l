@@ -552,7 +552,7 @@ fn shear_equipment(
     super::animal::hurt_held(ents, env, player, hand, 1);
     let height = ents.store.get(target).map_or(0.0, |e| e.dims().height);
     if let Some(m) = ents.mob_mut(target) {
-        m.equipment.set(slot, ItemStack::default());
+        crate::equip::mob_set_slot(m, slot, ItemStack::default()).emit_to(ents, env.out, target);
     }
     let event = crate::game_events::events().shear;
     super::animal::entity_game_event(ents, env, target, event, Some(player));

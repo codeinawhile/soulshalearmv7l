@@ -1127,6 +1127,19 @@ pub fn close(
             blocks::stop_open(level, pos, who.spectator, menu.opener);
         }
     }
+    // `stopOpen` of a chest minecart or chest boat (hopper minecarts have none); a vehicle
+    // that is gone is heard where its menu was opened.
+    if let Storage::Entity(id) = menu.storage
+        && matches!(menu.kind, MenuKind::Generic { .. })
+        && !who.spectator
+    {
+        let at = level.entities.store.get(id).map(|e| e.pos());
+        level.game_event(
+            crate::game_events::events().container_close,
+            at.unwrap_or_else(|| crate::game_events::center(menu.pos)),
+            crate::level::game_event::GameEventContext::of(menu.opener),
+        );
+    }
     // `CraftingMenu.removed`: the grid goes back; workstations give their inputs back.
     if menu.kind == MenuKind::Crafting {
         for stack in menu.local.drain(..).skip(1) {

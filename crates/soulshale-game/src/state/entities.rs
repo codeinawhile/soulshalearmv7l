@@ -8,10 +8,12 @@ use soulshale_world::entity::{EntityId, EntityStore};
 /// What a passenger that got off while only the entities were at hand leaves for the level.
 #[derive(Debug)]
 pub(crate) enum LeftBehind {
-    /// `entity_dismount` of the passenger, which may be gone by then, where its vehicle was;
-    /// `radius`: how far it reaches, `None` where the plugins have not heard it yet.
-    Dismount {
-        passenger: EntityId,
+    /// A game event of the entity `source`, which may be gone by then: `entity_dismount` of the
+    /// passenger where its vehicle was, `entity_die` of a killed vehicle. `radius`: how far it
+    /// reaches, `None` where the plugins have not heard it yet.
+    Event {
+        event: u16,
+        source: EntityId,
         uuid: u128,
         at: Vec3,
         radius: Option<i32>,

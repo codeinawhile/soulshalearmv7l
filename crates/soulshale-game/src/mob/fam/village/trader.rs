@@ -257,7 +257,7 @@ fn update_drinking(t: &mut Tick<'_, '_>) {
         } else {
             ItemStack::new(soulshale_data::item::ids::GLASS_BOTTLE.0, 1)
         };
-        t.mob().equipment.set(EquipmentSlot::MainHand, rest);
+        crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, rest);
         crate::mob::equipment::broadcast(t);
         crate::mob::projectile::stop_using_item(t);
     }
@@ -477,9 +477,8 @@ impl FamilyHooks for Hooks {
     fn goal_start(t: &mut Tick<'_, '_>, g: &mut Goal) {
         match g {
             Goal::UseItem(drink) => {
-                t.mob()
-                    .equipment
-                    .set(EquipmentSlot::MainHand, drink_stack(*drink));
+                let drink = drink_stack(*drink);
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, drink);
                 crate::mob::equipment::broadcast(t);
                 state_mut(t.mob()).trader.use_remaining = 32;
                 crate::mob::projectile::start_using_item(t);
@@ -496,9 +495,7 @@ impl FamilyHooks for Hooks {
     fn goal_stop(t: &mut Tick<'_, '_>, g: &mut Goal) {
         match g {
             Goal::UseItem(drink) => {
-                t.mob()
-                    .equipment
-                    .set(EquipmentSlot::MainHand, ItemStack::EMPTY);
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, ItemStack::EMPTY);
                 crate::mob::equipment::broadcast(t);
                 state_mut(t.mob()).trader.use_remaining = 0;
                 let sound = match drink {

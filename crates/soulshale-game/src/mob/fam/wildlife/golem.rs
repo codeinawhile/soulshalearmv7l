@@ -715,12 +715,14 @@ fn give_flower(t: &mut Tick<'_, '_>, id: EntityId) {
     {
         return;
     }
-    m.equipment.set(
+    let equipped = crate::equip::mob_set_slot(
+        m,
         crate::item::EquipmentSlot::Saddle,
         crate::mob::equipment::stack(names::item::POPPY),
     );
     m.equipment
         .set_guaranteed_drop(crate::item::EquipmentSlot::Saddle);
+    equipped.emit_to(t.ents, t.env.out, id);
     if let Some(mut e) = t.ents.store.get_mut(id) {
         e.mark_data_dirty();
     }

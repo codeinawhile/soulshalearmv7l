@@ -787,8 +787,9 @@ fn queue_dismount(
             },
             None => None,
         };
-        ents.left_behind.push(LeftBehind::Dismount {
-            passenger,
+        ents.left_behind.push(LeftBehind::Event {
+            event,
+            source: passenger,
             uuid,
             at,
             radius,

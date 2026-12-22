@@ -67,6 +67,22 @@ pub struct SupportingBlock {
     pub no_blocks: bool,
 }
 
+/// `Entity.moveDist` and `nextStep`: the way an entity moved and where its next step is due.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepDistance {
+    pub moved: f32,
+    pub next: f32,
+}
+
+impl Default for StepDistance {
+    fn default() -> Self {
+        StepDistance {
+            moved: 0.0,
+            next: 1.0,
+        }
+    }
+}
+
 /// What holds a leash in entity NBT (`leash`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeashRef {

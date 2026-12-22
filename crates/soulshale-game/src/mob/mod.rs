@@ -38,6 +38,7 @@ pub(crate) use crate::physics;
 pub(crate) mod projectile;
 pub(crate) mod randompos;
 pub(crate) mod spawn;
+pub(crate) mod steps;
 pub(crate) mod structures;
 pub(crate) mod supporting;
 pub use supporting::set_on_ground;
@@ -70,7 +71,9 @@ mod world_action;
 pub use activation::{
     Activation, ActivationSettings, Decision, Dynamic, WakeUp, age as activation_age,
 };
-pub use animal::{Interaction, can_use_slot, held, interact_on, item_picked_up};
+pub use animal::{
+    Interaction, can_use_slot, chest_vehicle_opened, held, interact_on, item_picked_up,
+};
 pub use arrow_pickup::take as arrow_pickup_take;
 pub use attack::{
     PacketAttack, SavedPose, attack_strength_delay, attack_strength_scale,
@@ -661,13 +664,24 @@ impl MobContext {
         level: Option<&crate::state::Level>,
         ents: &mut crate::state::Entities,
     ) {
+        use crate::state::entities::LeftBehind;
         for d in std::mem::take(&mut self.discarded) {
             let cause = self
                 .discard_causes
                 .remove(&d)
                 .unwrap_or(crate::gameplay_actions::remove_cause::DISCARD);
+            let killed = ents.store.get(d).filter(|_| self.killed.contains(&d));
+            let died = killed.map(|e| LeftBehind::Event {
+                event: crate::game_events::events().entity_die,
+                source: d,
+                uuid: e.uuid(),
+                at: e.pos(),
+                radius: None,
+            });
             ents.despawn_in(level, d, cause);
+            ents.left_behind.extend(died);
         }
+        self.killed.clear();
     }
 
     /// `ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed)`.

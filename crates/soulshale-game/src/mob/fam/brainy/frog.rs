@@ -875,6 +875,12 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                         let block = soulshale_data::block::BlockId(id).default_state();
                         t.cx.actions
                             .push(crate::mob::WorldAction::SetBlock(spawn, block, 3));
+                        crate::mob::living::post_game_event(
+                            t,
+                            crate::game_events::events().block_place,
+                            crate::game_events::center(spawn),
+                            Some(block),
+                        );
                         super::entity_sound_at(
                             t,
                             names::sound_event::ENTITY_FROG_LAY_SPAWN,

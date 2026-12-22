@@ -117,24 +117,33 @@ impl Level {
         self.game_event(event, center(pos), context);
     }
 
+    /// `Entity.kill` of an entity that is not living: removed, then `gameEvent(ENTITY_DIE)`.
+    pub fn remove_killed(&mut self, id: EntityId) {
+        let Some(at) = self.entities.store.get(id).map(|e| e.pos()) else {
+            return;
+        };
+        self.despawn(id);
+        self.game_event(events().entity_die, at, GameEventContext::of(Some(id)));
+    }
+
     /// Posts the `entity_dismount` events and plays the sounds of passengers that got off while
     /// only the entities were at hand: they or their vehicle were removed
-    /// ([`crate::riding::leave_removed`]).
+    /// ([`crate::riding::leave_removed`]); so the `entity_die` of a killed vehicle, after them.
     pub fn post_dismounts(&mut self) {
         if self.entities.left_behind.is_empty() {
             return;
         }
-        let event = events().entity_dismount;
         for left in std::mem::take(&mut self.entities.left_behind) {
             match left {
-                LeftBehind::Dismount {
-                    passenger,
+                LeftBehind::Event {
+                    event,
+                    source,
                     uuid,
                     at,
                     radius,
                 } => {
-                    self.entities.event_source = Some((passenger, uuid));
-                    let context = GameEventContext::of(Some(passenger));
+                    self.entities.event_source = Some((source, uuid));
+                    let context = GameEventContext::of(Some(source));
                     match radius {
                         Some(radius) => self.game_event_within(radius, event, at, context),
                         None => self.game_event(event, at, context),

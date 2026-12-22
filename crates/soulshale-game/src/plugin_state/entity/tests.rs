@@ -950,7 +950,7 @@ fn a_removed_passenger_is_heard_getting_off() {
         }
         let heard = level.entities.left_behind.iter().find_map(|l| match l {
             LeftBehind::Sound { sound, .. } => Some(*sound),
-            LeftBehind::Dismount { .. } => None,
+            LeftBehind::Event { .. } => None,
         });
         let expected = expected.map(crate::decoration::hanging::sound_id);
         assert_eq!(heard, expected, "{kind}");

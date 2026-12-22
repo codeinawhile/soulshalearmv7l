@@ -168,6 +168,7 @@ impl MinecartData {
             in_lava: false,
             fluid_tracked: false,
             fall_distance: 0.0,
+            steps: crate::state::motion::StepDistance::default(),
             fire_ticks: 0,
             stuck: Vec3::ZERO,
             custom_name: None,
@@ -807,6 +808,7 @@ fn destroy_minecart(
         && by_player.is_some();
     let drop = m.kind.drop_item();
     let name = m.custom_name.clone();
+    cx.killed.push(id);
     discard_killed(cx, id);
     let mut stack = ItemStack::new(drop.0, 1);
     if let Some(n) = name {

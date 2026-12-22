@@ -245,19 +245,12 @@ pub(super) fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         && !saddled
     {
         if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.equipment
-                .set(EquipmentSlot::Saddle, ix.stack.with_count(1));
+            let saddle = ix.stack.with_count(1);
+            let equipped = crate::equip::mob_set_slot(m, EquipmentSlot::Saddle, saddle);
             m.equipment.set_guaranteed_drop(EquipmentSlot::Saddle);
+            equipped.emit_to(ix.ents, ix.env.out, ix.target);
         }
         use_item(ix.ents, ix.player, ix.hand);
-        crate::mob::animal::sound_at(
-            ix.ents,
-            ix.env,
-            ix.target,
-            names::sound_event::ENTITY_STRIDER_SADDLE,
-            soulshale_protocol::packets::play::clientbound::SoundSource::Neutral,
-            1.0,
-        );
         broadcast_equipment(ix);
         return Interaction::Success;
     }

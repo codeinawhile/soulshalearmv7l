@@ -106,6 +106,7 @@ impl BoatData {
             in_lava: false,
             fire_ticks: 0,
             first_tick: true,
+            steps: crate::state::motion::StepDistance::default(),
         }
     }
 }
@@ -1130,6 +1131,7 @@ fn move_boat(
             Some(id),
         );
     }
+    crate::mob::steps::boat_steps(level, ents, env, id, (new_pos, movement, landed));
 }
 
 /// The fall part of the boat's first `applyEffectsFromBlocks()`: the height moved this tick
@@ -1247,6 +1249,9 @@ pub fn hurt_boat(
         }
         if let Some(mut e) = ents.store.get_mut(id) {
             e.set_flags(EntityFlags::HURT_MARKED, false);
+        }
+        if destroy {
+            cx.killed.push(id);
         }
         // `destroy` ends in `kill`: plugins see it die (also from a creative player's hit, as
         // Paper reports it).
