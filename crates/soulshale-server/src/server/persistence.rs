@@ -106,8 +106,7 @@ impl LentWorlds<'_> {
     }
 
     /// [`LentWorlds::capture_group`] without waiting for the chunk encoding: returns the worlds
-    /// whose rounds [`LentWorlds::finish_group`] must commit and whether the cut is complete
-    /// so far.
+    /// whose rounds [`LentWorlds::finish_group`] must commit and whether the cut is complete.
     pub(crate) fn begin_group(&mut self) -> (Vec<WorldId>, bool) {
         let loaded = self.server.loaded_worlds();
         self.unload_hidden(loaded);
@@ -119,15 +118,13 @@ impl LentWorlds<'_> {
         let mut ok = true;
         let mut begun = Vec::with_capacity(ids.len());
         for id in ids {
-            match self
+            if self
                 .world(id.index())
-                .map(|w| w.begin_group(&global, &compute))
+                .is_some_and(|w| w.begin_group(&global, &compute))
             {
-                Some(Some(ready)) => {
-                    ok &= ready;
-                    begun.push(id);
-                }
-                _ => ok = false,
+                begun.push(id);
+            } else {
+                ok = false;
             }
         }
         (begun, ok)
@@ -209,9 +206,11 @@ impl LentWorlds<'_> {
             .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
         {
             // Its records belong to one cut with those of the world a player went to.
-            if !self.capture_others(id) || !writer.publish_now() {
+            if !self.capture_others(id) {
                 return Err(status::DENIED);
             }
+            // Whether this world's records are in their files is asked below.
+            writer.publish_now();
             settled = writer.settle_world(id.0, name.clone());
         }
         if let Err(e) = settled {
@@ -220,6 +219,10 @@ impl LentWorlds<'_> {
         }
         let world = self.world(id.index()).ok_or(status::NOT_FOUND)?;
         if world.data.writes.pending() || world.level().chunks.outstanding_writes() {
+            log::error!(
+                "Cannot unload {name}, it has unsaved chunks or data:{}",
+                writer.health().unsaved()
+            );
             return Err(status::DENIED);
         }
         self.server.pending_world_saves.remove(&id);
@@ -300,6 +303,7 @@ impl LentWorlds<'_> {
                 log::error!("Unconfirmed chunk commit {round} in {}", world.dimension());
                 ok = false;
             }
+            ok &= world.level().chunks.left_out().is_empty();
         }
         ok &= data_errors == world.data.writes.failures();
         let name = world.dimension().to_owned();

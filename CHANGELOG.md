@@ -7,6 +7,13 @@ version shows its section.
 
 ### Worlds
 
+- Large chunks and players are saved: a chunk, its entities or a player may take up to 1 GiB
+  uncompressed instead of 100 MiB.
+- Saved items keep every value: single item components above 2 MiB and bundles nested up to 17
+  levels deep in a shulker box, as in Vanilla.
+- If something cannot be saved, everything else is. The console says what is missing, since when
+  and what you can do, and repeats it at growing intervals. `stop` lists what is not saved and ends
+  with exit code 1 then. More in [Worlds](docs/worlds.md#saving).
 - Each world can have its own game rules, weather, time and difficulty, like on Paper. The new
   option `separate-values` under `[worlds]` in `soulshale.toml` decides: with `"auto"` (default)
   all worlds share them as in Vanilla, and as soon as there are Java plugins in `plugins/` each

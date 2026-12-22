@@ -226,7 +226,9 @@ impl ServerWorld {
     ) {
         for wait in std::mem::take(&mut self.entity_arrivals) {
             if let Some((center, radius, ticket)) = wait.area {
-                if !self.area_loaded(center, radius) {
+                // A chunk that cannot be read never loads: the entity arrives without it, as
+                // no world can be saved while something waits between worlds.
+                if !self.area_loaded(center, radius) && !self.area_refused(center, radius) {
                     self.entity_arrivals.push(wait);
                     continue;
                 }
@@ -241,6 +243,14 @@ impl ServerWorld {
         (center.x - radius..=center.x + radius).all(|x| {
             (center.z - radius..=center.z + radius)
                 .all(|z| self.level.chunks.chunk(ChunkPos::new(x, z)).is_some())
+        })
+    }
+
+    /// Whether a chunk within `radius` of `center` cannot be read.
+    fn area_refused(&self, center: ChunkPos, radius: i32) -> bool {
+        (center.x - radius..=center.x + radius).any(|x| {
+            (center.z - radius..=center.z + radius)
+                .any(|z| self.level.chunks.blocked_by_refusal(ChunkPos::new(x, z)))
         })
     }
 

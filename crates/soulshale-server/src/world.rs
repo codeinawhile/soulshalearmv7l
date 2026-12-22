@@ -1214,36 +1214,51 @@ impl ServerWorld {
 
     /// All world-save callbacks ran before the cut. Only refresh persistence state here.
     pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
-        self.prepare_group(global, &soulshale_game::level::inline_fork)
-            && self.level.chunks.capture_group()
+        let ready = self.prepare_group(global, &soulshale_game::level::inline_fork);
+        if ready {
+            self.level.chunks.capture_group();
+        }
+        ready
     }
 
     /// [`ServerWorld::capture_group`] whose chunk records are encoded in the background
-    /// ([`soulshale_world::chunks::Chunks::begin_group`]): `None` if nothing was captured,
-    /// else whether the point may be published as far as this world knows now.
+    /// ([`soulshale_world::chunks::Chunks::begin_group`]); `false` if nothing was captured,
+    /// as no point in time exists for this world now.
     /// The block entities and entities are serialized on `compute`'s threads.
-    pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> Option<bool> {
+    pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> bool {
         let fork = |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
-        self.prepare_group(global, &fork)
-            .then(|| self.level.chunks.begin_group(&fork))
+        let ready = self.prepare_group(global, &fork);
+        if ready {
+            self.level.chunks.begin_group(&fork);
+        }
+        ready
     }
 
     /// The players' checkpoints and the live state written into the chunks of a joint cut.
     fn prepare_group(&mut self, global: &Global, fork: &Fork<'_>) -> bool {
         for (id, _) in self.level.entities.all_players() {
-            if !self.players.checkpoint(&self.level, global, id) {
-                return false;
-            }
+            // One player that cannot be saved does not keep the others from it.
+            self.players.checkpoint(&self.level, global, id);
         }
         self.level.save_cut(fork);
         // Pending chunks keep their disk entities. Wait for the normal load before
-        // committing, or a stack moved into such a chunk would be missing.
+        // committing, or a stack moved into such a chunk would be missing. Not for one that
+        // cannot be read, nor for ever: that would cost every other change.
+        if global
+            .world
+            .level
+            .writer()
+            .journal()
+            .is_some_and(|j| j.overdue())
+        {
+            return true;
+        }
         let store = &self.level.entities.store;
         let sections = store.sections();
         if sections.chunks().any(|(x, z)| {
-            !self
-                .level
-                .entities_loaded(soulshale_base::ChunkPos::new(x, z))
+            let pos = soulshale_base::ChunkPos::new(x, z);
+            !self.level.entities_loaded(pos)
+                && !self.level.chunks.blocked_by_refusal(pos)
                 && sections.in_chunk(x, z).any(|id| {
                     store
                         .get(id)

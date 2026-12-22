@@ -346,17 +346,28 @@ at the start) stops the start.
   as in Vanilla.
 - `save-all flush`, `stop`, Ctrl+C and SIGTERM save every world completely before the server
   exits. `session.lock` keeps a second server from opening the same world.
-- **Full disk or read-only file system:** chunks that cannot be written stay in memory, the
-  server keeps running and logs the error, and every save tries them again until the disk takes
-  them. Records written before stay intact.
+- **Something cannot be written** (a full disk, a read-only folder, one broken file): everything
+  else is saved. What is missing stays in memory, the server keeps running and tries it again
+  until it works. The console says at once what is not saved, since when and what you can do, and
+  repeats it after 1, 5, 15, 30 and 60 minutes and then every hour. Records written before stay
+  intact.
+  - `stop` waits up to 30 seconds for it. If something is still not saved then, the console lists
+    it and the server ends with exit code 1.
+  - A record whose file cannot be written waits in `soulshale/transfer.redo` and is written at
+    the next start.
 - **Damaged files** are never saved over without a copy: an unreadable chunk, entity or POI
   record goes to `<dimension>/unreadable/` before the chunk is generated again (a chunk from
   before 1.20 is not generated again at all, see [above](#worlds-from-before-120)), a damaged
   own-format region file is kept as `<file>.damaged-<time>`, and a damaged `level.dat`, player,
   statistics, advancements or saved data file as `<file>.corrupted-<hash>`.
-- **Oversized records:** a chunk, entity or player record above 100 MiB uncompressed is not
-  written (it could not be read back); the last saved version stays on disk, the chunk stays in
-  memory and the server logs an error at every attempt.
+- **Large records:** a chunk, its entities or a player may take up to 1 GiB uncompressed.
+  - Above 100 MiB the server reads a record only if the machine has the memory for it. If not, the
+    record stays on disk as it is and the console says how much memory is missing.
+  - Above 1 GiB the largest containers, entities or items are not in the save any more. Each goes
+    to a file in `<dimension>/set-aside/` or `<level>/players/set-aside/` (gzip-compressed NBT),
+    and the console names it. Everything else is saved.
+  - Older Soulshale versions (up to Beta.36) cannot read a record above 100 MiB. They leave it
+    alone and read the rest of the world.
 - **Symbolic links** inside a world folder are refused at start, like in Vanilla: saves would
   write through them to places outside the world. The world folder itself may be a link.
 

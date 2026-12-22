@@ -51,6 +51,8 @@ mod finished;
 mod guard;
 mod holders;
 mod idle;
+#[cfg(test)]
+mod left_out_tests;
 pub mod levels;
 mod light_change;
 mod order;

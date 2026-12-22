@@ -42,6 +42,7 @@ pub mod player_data;
 pub mod region;
 pub mod saved_data;
 pub mod service;
+mod set_aside;
 pub mod trim;
 pub mod unreadable;
 pub mod upgrade;
@@ -62,7 +63,6 @@ use soulshale_base::ChunkPos;
 use soulshale_chunk::slots::{ChunkCodec, Decoded, RecordMeta, WorldInfo};
 use soulshale_chunk::{ChunkStatus, ProtoChunk};
 use soulshale_data::version::DATA_VERSION;
-use soulshale_nbt::Budget;
 
 pub use crate::chunk_nbt::Codec;
 pub use crate::compression::Compression;
@@ -142,7 +142,7 @@ impl AnvilCodec {
 
 /// The root compound of uncompressed named NBT.
 pub(crate) fn read_root(pos: ChunkPos, nbt: &[u8]) -> io::Result<soulshale_nbt::Compound> {
-    soulshale_nbt::read::read_named(&mut &nbt[..], &mut Budget::record(nbt.len()))
+    soulshale_nbt::read::read_named(&mut &nbt[..], &mut compression::record_budget(nbt)?)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("chunk {pos:?}: {e:?}")))
 }
 
@@ -184,7 +184,7 @@ impl AnvilCodec {
         record.extend_from_slice(&data);
         let meta = RecordMeta {
             data_version: DATA_VERSION as u32,
-            raw_len: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+            raw_len: compression::index_len(bytes.len()),
             checksum: 0,
             status,
             flags: 0,

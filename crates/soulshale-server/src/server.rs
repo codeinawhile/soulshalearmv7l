@@ -394,7 +394,8 @@ impl Server {
     }
 
     /// Runs the tick loop until the server is stopped, then shuts down. Returns the process's
-    /// exit code: 0, or `restart.exit-code` after `/soulshale restart`, 1 after a crash.
+    /// exit code: 0, or `restart.exit-code` after `/soulshale restart`, 1 after a crash or if
+    /// not everything could be saved.
     pub fn run(self) -> u8 {
         match self.run_or_sleep() {
             Ended::Exit(code) | Ended::KeepPlayers(code, _) => code,
@@ -434,7 +435,9 @@ impl Server {
             self.frame.operator.restart.exit_code()
         };
         let handover = self.sleep.handover.take().filter(|_| !crashed);
-        let package = self.shutdown_keeping(!crashed && handover.is_none());
+        let (package, saved) = self.shutdown_keeping(!crashed && handover.is_none());
+        // A restart keeps its own code: the service manager starts the server again on it.
+        let code = if saved { code } else { code.max(1) };
         match (handover, package) {
             (Some(handover), _) => Ended::Sleep(handover),
             (None, Some(package)) => Ended::KeepPlayers(code, package),

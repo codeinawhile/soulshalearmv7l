@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use soulshale_base::ChunkPos;
 use soulshale_base::hash::FxHashMap;
 use soulshale_data::version::DATA_VERSION;
-use soulshale_nbt::{Budget, Compound, List, Tag};
+use soulshale_nbt::{Compound, List, Tag};
 
 use crate::compression::Compression;
 use crate::region::RegionFile;
@@ -65,7 +65,7 @@ impl EntityStorage {
         let bytes = compression.decompress(&data)?;
         let mut root = soulshale_nbt::read::read_named(
             &mut bytes.as_slice(),
-            &mut Budget::record(bytes.len()),
+            &mut crate::compression::record_budget(&bytes)?,
         )
         .map_err(|e| {
             io::Error::new(

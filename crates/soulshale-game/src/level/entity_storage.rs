@@ -160,7 +160,7 @@ impl Level {
             return;
         };
         let mut rest = Vec::new();
-        if soulshale_nbt::write::write_network_compound(&tags, &mut rest).is_err() {
+        if soulshale_nbt::write::write_stored_compound(&tags, &mut rest).is_err() {
             return;
         }
         self.chunks.set_stored_extra(chunk, Some(rest.into()));
@@ -180,7 +180,7 @@ impl Level {
                 continue;
             }
             let mut out = Vec::new();
-            if soulshale_nbt::write::write_network_compound(&nbt, &mut out).is_ok() {
+            if soulshale_nbt::write::write_stored_compound(&nbt, &mut out).is_ok() {
                 stored.push(out.into());
             }
         }
@@ -606,7 +606,7 @@ impl Level {
                 continue;
             };
             let mut bytes = Vec::new();
-            if soulshale_nbt::write::write_network_compound(&nbt, &mut bytes).is_ok() {
+            if soulshale_nbt::write::write_stored_compound(&nbt, &mut bytes).is_ok() {
                 list.push(bytes.into());
             }
         }
@@ -1023,7 +1023,7 @@ impl Level {
         }
         let bytes = self.entities.poi.save_chunk(chunk).and_then(|root| {
             let mut bytes = Vec::new();
-            soulshale_nbt::write::write_network_compound(&root, &mut bytes).ok()?;
+            soulshale_nbt::write::write_stored_compound(&root, &mut bytes).ok()?;
             Some(Arc::<[u8]>::from(bytes))
         });
         self.chunks.set_stored_poi(chunk, bytes);

@@ -149,7 +149,7 @@ pub(super) fn emergency_save(
             let task = Box::new(move |world: &mut crate::world::ServerWorld| {
                 world.save(true, skip_chunks, true);
                 if state.world.level.writer().journal().is_none()
-                    || (!world.in_transit() && !world.level().chunks.outstanding_writes())
+                    || (!world.in_transit() && !world.level().chunks.saves_under_way())
                 {
                     let _ = done.send(id);
                 }

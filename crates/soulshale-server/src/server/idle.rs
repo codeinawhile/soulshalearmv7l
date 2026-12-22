@@ -268,6 +268,8 @@ impl Server {
         if self.tunnel().is_some()
             || self.frame.operator.restart.plan().is_some()
             || self.global.plugin.plugins.holds_awake()
+            // Only memory holds what is not written yet.
+            || self.global.world.level.writer().health().unwritten() > 0
         {
             return;
         }
