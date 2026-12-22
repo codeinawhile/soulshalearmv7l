@@ -543,7 +543,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     let (baby, age, in_love, sitting) =
         (m.baby, m.age, m.in_love, st(m).panda_flags & SITTING != 0);
     let (age_locked, in_water) = (m.age_locked, m.fluids.in_water());
-    if m.target.is_some()
+    if crate::mob::goals::has_target(ix.ents, ix.env.difficulty, ix.target)
         && let Some(m) = ix.ents.mob_mut(ix.target)
     {
         st_mut(m).got_bamboo = true;
