@@ -63,6 +63,34 @@ an option Soulshale does not have).
   (`storage.upgrade-old-worlds`, on by default); the original is kept as a backup. See
   [worlds of older Minecraft versions](worlds.md#worlds-of-older-minecraft-versions).
 
+## World UUIDs
+
+Some plugins remember a world by its UUID (Bukkit's `World.getUID`, `World UID` in `/mv info`), for
+example for homes, claims or warps. The UUID is part of the world's folder, so a world has the same
+one on Paper, on Soulshale and back on Paper:
+
+- a world in `<level>/dimensions/` has it in `data/paper/metadata.dat` of its dimension folder,
+- a world in its own folder (Spigot, older Paper) in `<name>/uid.dat`.
+
+| World | Its UUID on Soulshale |
+|---|---|
+| Taken over from Paper or Spigot | The one in the file. |
+| New | A random one, written to the file. |
+| Ran on Soulshale before it read these files (up to Beta.36), no UUID in its folder | The one it had on Soulshale so far, written to the file. |
+| The same, but the folder also has a UUID from Paper | The one it had on Soulshale so far. Paper's file is not changed. The log names the world at the first start. |
+
+The last row is for servers that already moved from Paper: their plugins have saved data with the
+UUID Soulshale used, and that data keeps working. Which worlds that are is decided once, at the
+first start, and only for worlds that Soulshale saved last. They are listed in
+`soulshale-world-uuids.json` in the world folder, with both UUIDs. **To use Paper's UUID instead**,
+stop the server, remove the world's entry from that file (not the file itself) and start again. On
+Paper such a world has Paper's UUID again.
+
+**Copied worlds:** two loaded worlds cannot have the same UUID. As on Paper, a copied folder is not
+loaded as long as it has the original's file. Remove `data/paper/metadata.dat` and `uid.dat` from the
+copy and it gets its own UUID. Multiverse's `/mv clone` does this itself. A world that is deleted and
+created again is a new world with a new UUID.
+
 ## Back to Paper
 
 Stop Soulshale, put the Paper jar back and start it: worlds, players and plugin data are used where

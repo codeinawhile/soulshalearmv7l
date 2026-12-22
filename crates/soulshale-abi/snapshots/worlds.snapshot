@@ -1,4 +1,4 @@
-abi 1.19
+abi 1.20
 const world_prop::VOID_DAMAGE: u32 = 1
 const world_prop::VOID_DAMAGE_AMOUNT: u32 = 2
 const world_prop::VOID_DAMAGE_OFFSET: u32 = 3
@@ -80,7 +80,7 @@ struct WorldCreate size=112 align=8
   dimension_type: Str @64
   spawn: Vec3 @80
   spawn_yaw: f32 @104
-struct WorldInfo size=104 align=8
+struct WorldInfo size=120 align=8
   size: u32 @0
   world: WorldHandle @4
   environment: u32 @12
@@ -92,6 +92,7 @@ struct WorldInfo size=104 align=8
   height: u32 @68
   dimension_type: Str @72
   dimension_dir: Str @88
+  uid: Uuid @104
 struct WeatherInfo size=28 align=4
   size: u32 @0
   weather: u32 @4

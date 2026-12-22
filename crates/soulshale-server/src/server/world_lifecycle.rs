@@ -408,6 +408,7 @@ impl Server {
             spawn,
         );
         let players = crate::players::WorldPlayers::new(level, self.player_store.clone());
+        self.settle_uid(id, key, &place, &dir, new_world)?;
         let build = crate::worlds::WorldPlace {
             dir,
             seed: world_gen.seed,
@@ -462,6 +463,35 @@ impl Server {
             }),
         };
         Ok((world, prep))
+    }
+
+    /// Gives the extra world `id` its UUID. Refuses one a loaded world has, as Paper does: a
+    /// copied folder that kept the file. Plugins could not tell the two apart.
+    fn settle_uid(
+        &self,
+        id: WorldId,
+        key: &str,
+        place: &crate::worlds::WorldFolder,
+        dimension: &std::path::Path,
+        new: bool,
+    ) -> Result<(), StartError> {
+        let dims = &self.global.world.dimensions;
+        let level_dir = self.dir.join(&self.config.properties.level_name);
+        let uid = crate::worlds::world_uid::of_extra_world(&level_dir, key, place, dimension, new)?;
+        dims.set_uid(id, uid);
+        let other = dims
+            .worlds()
+            .chain(self.preparing.values().copied())
+            .find(|&w| w != id && dims.uid(w) == uid);
+        match other {
+            None => Ok(()),
+            Some(other) => Err(StartError::Io(format!(
+                "{key} is a copy of the world {} with the same UUID: remove \
+                 data/paper/metadata.dat and uid.dat from the copy's folder to load it as a \
+                 world of its own",
+                dims.name_or_overworld(other)
+            ))),
+        }
     }
 
     /// Unloads the extra world `id`, its chunks saved first with `save` (Bukkit's
