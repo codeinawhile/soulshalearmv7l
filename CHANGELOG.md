@@ -231,6 +231,12 @@ version shows its section.
 - Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
   loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
   source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.
+- Lava cauldrons and cacti destroy minecarts and boats, as in Vanilla, so minecart unloaders with a
+  lava cauldron no longer jam. Before, both only stopped them.
+- Burning minecarts, boats, arrows and experience orbs go out in water cauldrons and powder snow and
+  use up a level or melt the snow, boats get stuck in cobwebs and powder snow, and lava hisses when
+  it burns a minecart or boat, all as in Vanilla. A burning experience orb keeps burning when its
+  chunk is saved and loaded.
 - With extra worlds the weather no longer changes faster than it should.
 - A server folder that goes back to Paper keeps its game time, and one that comes from Paper keeps
   the difficulty it had there. Vanilla finds the world's seed and generator again when a folder that

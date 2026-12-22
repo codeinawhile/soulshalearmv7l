@@ -868,15 +868,16 @@ fn in_rain(level: &Level, pos: Vec3) -> bool {
 /// The fire part of an arrow's `applyEffectsFromBlocks` on the way `from` → `to`: fire blocks
 /// (`BaseFireBlock.fireIgnite`) and lava (`lavaIgnite`) set it burning, water and powder snow
 /// (`EXTINGUISH`) and rain put it out with the extinguish sound (from the arrow's random);
-/// behind Paper's `EntityInsideBlockEvent` where `veto` is set.
+/// behind Paper's `EntityInsideBlockEvent`. A burning arrow melts the powder snow and lowers
+/// the cauldron it goes out in where it may (`Projectile.mayInteract`).
 fn fire_effects(
-    level: &Level,
+    (level, ents): (&Level, &Entities),
+    id: EntityId,
     a: &mut ArrowData,
     random: &mut LegacyRandom,
     env: &mut Env<'_>,
     cx: &mut MobContext,
     (start_box, from, to, v): (Aabb, Vec3, Vec3, Vec3),
-    veto: Option<impl Fn(&crate::survival::inside::Cell) -> bool>,
 ) {
     let facts = crate::survival::blocks::fluid_facts();
     let dims = soulshale_world::entity::Dimensions {
@@ -891,7 +892,7 @@ fn fire_effects(
         (dims, false),
         &way,
         None,
-        veto,
+        crate::gameplay_actions::inside_veto_of(level, ents, id),
         |cell| {
             if cell.state.block() == soulshale_data::block::ids::POWDER_SNOW {
                 snowflakes(env.random, cx, to, v, cell.pos.y);
@@ -902,6 +903,13 @@ fn fire_effects(
         return;
     }
     let previous = a.fire;
+    let griefing = env.rules.bool(crate::rules::Rule::MOB_GRIEFING);
+    let owner = a.owner;
+    let may_interact = |pos: BlockPos| match owner {
+        Some(o) if ents.player(o).is_some() => level.may_interact(o, pos),
+        Some(_) => griefing,
+        None => true,
+    };
     for step in inside.steps() {
         if step.fire.is_some() {
             if a.fire < 0 {
@@ -915,6 +923,22 @@ fn fire_effects(
             a.fire = a.fire.max(300);
         }
         if step.extinguish {
+            if a.fire > 0 {
+                if let Some(snow) = step.melt_snow
+                    && griefing
+                    && may_interact(snow)
+                    && crate::hook_events::change_block_of(level, ents, id, snow, BlockState::AIR)
+                {
+                    cx.actions
+                        .push(super::WorldAction::DestroyBlock(snow, false));
+                }
+                if let Some(cauldron) = step.cauldron
+                    && may_interact(cauldron)
+                {
+                    cx.actions
+                        .push(super::WorldAction::BurningInCauldron(cauldron));
+                }
+            }
             a.fire = a.fire.min(0);
         }
     }

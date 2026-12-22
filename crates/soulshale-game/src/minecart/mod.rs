@@ -13,6 +13,7 @@
 pub(crate) mod fire;
 pub(crate) mod hooks;
 mod improved;
+pub(crate) mod inside;
 mod movement;
 
 use crate::actions::{Game, VehicleActions};
@@ -328,17 +329,17 @@ pub fn tick(
     }
     movement::tick(level, ents, env, cx, id);
     hooks::update_and_move(level, ents, env, id, from);
-    if cx.discarded.contains(&id) {
-        return;
-    }
+    // A minecart destroyed on its way still finishes its tick in lava (the burn sound).
     update_fluids(level, ents, env, id);
     if ents.minecart(id).is_some_and(|m| m.in_lava) {
         // `lavaIgnite` (the fire stays: minecarts do not tick it down), `lavaHurt`.
         if let Some(m) = ents.minecart_mut(id) {
             fire::ignite(&mut m.fire_ticks, fire::Ignite::Lava);
         }
-        let source = DamageSource::of(env.types.lava);
-        hurt(ents, env, cx, id, source, 4.0);
+        inside::lava_hurt(ents, env, cx, id);
+    }
+    if cx.discarded.contains(&id) {
+        return;
     }
     if let Some(m) = ents.minecart_mut(id) {
         m.first_tick = false;

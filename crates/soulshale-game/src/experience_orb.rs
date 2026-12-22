@@ -705,6 +705,15 @@ fn move_and_collide(
     (new_pos, below)
 }
 
+/// `EXTINGUISH` on an orb's way, with the first powder snow a burning orb melts and the first
+/// filled cauldron it lowers before it goes out.
+#[derive(Clone, Copy, Default)]
+struct Extinguish {
+    acts: bool,
+    snow: Option<BlockPos>,
+    cauldron: Option<BlockPos>,
+}
+
 /// What the blocks on an orb's way do (`applyEffectsFromBlocks`).
 struct InsideWalk {
     dims: Option<soulshale_world::entity::Dimensions>,
@@ -713,7 +722,7 @@ struct InsideWalk {
     /// extinguishing.
     fire: Option<(f32, u8)>,
     lava: u8,
-    extinguish: bool,
+    extinguish: Extinguish,
     reacting: Vec<BlockPos>,
     bubbles: [Option<(BlockPos, soulshale_data::block::BlockState)>; 4],
     /// `makeStuckInBlock` of cobweb and powder snow (the last one on the way).
@@ -733,7 +742,7 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
     // The `InsideBlockEffectType`s of the walk: fire damage, lava, extinguishing.
     let mut fire: Option<(f32, u8)> = None;
     let mut lava = 0_u8;
-    let mut extinguish = false;
+    let mut extinguish = Extinguish::default();
     let mut reacting = Vec::new();
     let mut bubbles = [None; 4];
     // `makeStuckInBlock` of cobweb and powder snow (the last one on the way).
@@ -756,7 +765,7 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
                 if facts().is_lava(fluid) {
                     lava = lava.saturating_add(1);
                 } else if facts().is_water(fluid) {
-                    extinguish = true;
+                    extinguish.acts = true;
                     water_visited = true;
                 }
             }
@@ -767,11 +776,12 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
                 }
                 if block == ids::LAVA_CAULDRON {
                     lava = lava.saturating_add(1);
-                } else if block == ids::WATER_CAULDRON
-                    || block == ids::POWDER_SNOW_CAULDRON
-                    || block == ids::POWDER_SNOW
-                {
-                    extinguish = true;
+                } else if block == ids::WATER_CAULDRON || block == ids::POWDER_SNOW_CAULDRON {
+                    extinguish.acts = true;
+                    extinguish.cauldron.get_or_insert(cell.pos);
+                } else if block == ids::POWDER_SNOW {
+                    extinguish.acts = true;
+                    extinguish.snow.get_or_insert(cell.pos);
                 }
                 if let Some(m) = crate::block::falling::stuck_multiplier(block) {
                     stuck = Some(m);
@@ -883,7 +893,7 @@ fn burn_effects(
     pos: Vec3,
     fire: Option<(f32, u8)>,
     lava: u8,
-    extinguish: bool,
+    extinguish: Extinguish,
 ) -> bool {
     let Some(d) = level.entities.experience_orb(id).copied() else {
         return false;
@@ -930,7 +940,23 @@ fn burn_effects(
             }
         }
     }
-    if extinguish {
+    if extinguish.acts {
+        if d.fire_ticks > 0 && !removed {
+            if let Some(snow) = extinguish.snow
+                && level.settings.mob_griefing
+                && crate::hook_events::change_block_in(
+                    level,
+                    id,
+                    snow,
+                    soulshale_data::block::BlockState::AIR,
+                )
+            {
+                level.destroy_block(snow, false, None);
+            }
+            if let Some(cauldron) = extinguish.cauldron {
+                crate::block::cauldron::burning_inside(level, cauldron);
+            }
+        }
         d.fire_ticks = d.fire_ticks.min(0);
     }
     for pitch in burn_pitches {
