@@ -99,13 +99,13 @@ step() {
 }
 opt=(--workspace --all-features --locked --config profile.dev.opt-level=1 --no-fail-fast)
 worlds_ready() {
-    # The Vanilla worlds of the light test: generated once per pinned version and script.
+    # The Vanilla world of the light test: generated once per pinned version and script.
     local key dir
     key=$(cat data/vanilla/version.toml scripts/reference-worlds.sh | sha256sum | cut -c1-16)
     dir=$cache/reference-worlds-$key
     if [ ! -f "$dir.env" ]; then
         mkdir -p "$dir" || return 75
-        scripts/reference-worlds.sh "$dir" generated >"$dir.env.tmp" || { rm -f "$dir.env.tmp"; return 75; }
+        scripts/reference-worlds.sh "$dir" light >"$dir.env.tmp" || { rm -f "$dir.env.tmp"; return 75; }
         mv "$dir.env.tmp" "$dir.env"
     fi
     cp "$dir.env" "$logs/worlds.env"

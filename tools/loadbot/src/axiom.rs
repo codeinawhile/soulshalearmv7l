@@ -1,10 +1,12 @@
 //! The Axiom client mod of scripted bots (`--log-chat`): `!axiom` makes the bot answer the
 //! handshake of the server's Axiom plugin as the mod does, after which the plugin takes its other
 //! packets (`!payload axiom:<channel> <hex>`); `!axiom report` prints the channels the plugin
-//! used since then. The plugin's answers are `axiom` lines of the chat log. `!noclip` moves the
-//! bot like the mod's No Clip: through blocks, without a collision of its own.
+//! used since then, `!axiom log` every message it sends from then on, with its data in hex. The
+//! plugin's answers are `axiom` lines of the chat log. `!noclip` moves the bot like the mod's No
+//! Clip: through blocks, without a collision of its own.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use soulshale_protocol::codec::write_varint;
 use soulshale_protocol::packets::play::serverbound::{
@@ -29,6 +31,8 @@ pub(crate) struct Axiom {
     /// The handshake id of the server's `axiom:hello` the bot did not answer yet.
     hello: Option<[u8; 8]>,
     channels: BTreeSet<String>,
+    /// `!axiom log` was said: every message of the plugin is printed.
+    logs: bool,
     flying: bool,
     flight: Option<Flight>,
 }
@@ -40,13 +44,14 @@ struct Flight {
 }
 
 impl Axiom {
-    /// `!axiom [report]`.
+    /// `!axiom [report | log]`.
     pub(crate) fn command(&mut self, what: &str, name: &str, conn: &mut Conn) -> BotResult<()> {
         if what == "report" {
             let channels: Vec<&str> = self.channels.iter().map(String::as_str).collect();
             log(name, &format!("channels {}", channels.join(" ")));
             return Ok(());
         }
+        self.logs |= what == "log";
         self.wanted = true;
         self.answer(conn)
     }
@@ -59,6 +64,13 @@ impl Axiom {
         channel: &str,
         data: &[u8],
     ) -> BotResult<()> {
+        if self.logs && channel != "hello" {
+            let hex = data.iter().fold(String::new(), |mut hex, b| {
+                let _ = write!(hex, "{b:02x}");
+                hex
+            });
+            log(name, &format!("received {channel} {hex}"));
+        }
         match channel {
             "hello" => {
                 self.hello = data.get(..8).and_then(|id| id.try_into().ok());

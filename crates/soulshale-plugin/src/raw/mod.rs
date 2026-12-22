@@ -30,8 +30,9 @@ macro_rules! tables {
         }
 
         impl Tables {
-            /// Fetches every interface from the host; names the first required one it lacks.
-            pub(crate) fn fetch(root: &'static abi::HostRoot, plugin: PluginId) -> Result<Tables, &'static str> {
+            /// Fetches every interface from the host; names the first required one it lacks, with
+            /// the version this SDK needs.
+            pub(crate) fn fetch(root: &'static abi::HostRoot, plugin: PluginId) -> Result<Tables, String> {
                 Ok(Tables {
                     $( $field: tables!(@fetch root plugin $module::$table $($optional)?), )*
                 })
@@ -42,7 +43,7 @@ macro_rules! tables {
     (@ty $module:ident::$table:ident optional) => { Option<&'static abi::$module::$table> };
     (@fetch $root:ident $plugin:ident $module:ident::$table:ident) => {
         interface::<abi::$module::$table>($root, $plugin, abi::$module::$table::NAME, abi::$module::$table::MAJOR, abi::$module::$table::MINOR)
-            .ok_or(abi::$module::$table::NAME)?
+            .ok_or_else(|| format!("{} {}.{}", abi::$module::$table::NAME, abi::$module::$table::MAJOR, abi::$module::$table::MINOR))?
     };
     (@fetch $root:ident $plugin:ident $module:ident::$table:ident optional) => {
         interface::<abi::$module::$table>($root, $plugin, abi::$module::$table::NAME, abi::$module::$table::MAJOR, abi::$module::$table::MINOR)
@@ -161,7 +162,7 @@ static HOST: OnceLock<Host> = OnceLock::new();
 /// Sets the host once, at the start of `load`.
 pub(crate) fn connect(root: &'static abi::HostRoot, id: PluginId) -> Result<(), String> {
     let tables = Tables::fetch(root, id)
-        .map_err(|name| format!("this server lacks the plugin interface {name}"))?;
+        .map_err(|needed| format!("this server lacks the plugin interface {needed} or newer"))?;
     let _ = HOST.set(Host { root, id, tables });
     Ok(())
 }

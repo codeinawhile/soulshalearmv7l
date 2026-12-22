@@ -40,6 +40,9 @@ pub struct DamageSource {
     /// `isCreativePlayer`: the causing entity is a player in creative mode, whose damage the
     /// `Invulnerable` tag does not stop. Set by the callers that have the entities.
     pub cause_creative_player: bool,
+    /// Paper's `eventEntityDamager`: the entity the plugins' damage event shows where Vanilla's
+    /// source has no direct entity (a wither skull or evoker fangs without an owner).
+    pub event_damager: Option<EntityId>,
 }
 
 /// A player in another world that caused damage: its UUID, world number and which player
@@ -76,6 +79,7 @@ impl DamageSource {
             own_blocked_by_item: false,
             remote: None,
             cause_creative_player: false,
+            event_damager: None,
         }
     }
 

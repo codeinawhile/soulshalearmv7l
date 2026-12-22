@@ -698,6 +698,8 @@ fn save_all_reports_level_dat_failure_and_recovery() {
 #[path = "extra_worlds_tests/world_save.rs"]
 mod world_save;
 
+#[path = "extra_worlds_tests/unload_writes.rs"]
+mod unload_writes;
 #[path = "extra_worlds_tests/world_uids.rs"]
 mod world_uids;
 
@@ -744,7 +746,6 @@ fn failed_save_keeps_a_lent_world_and_its_generation() {
         worlds.lend();
         worlds.save_players_now().unwrap();
         worlds.save_now(handle, false).unwrap();
-        assert!(worlds.unload_now(handle, false).is_err());
         worlds.unload_now(handle, true).unwrap();
         assert!(!dims.is_loaded(id));
         assert_ne!(dims.generation(id), Some(generation));
@@ -1236,6 +1237,9 @@ mod travel;
 
 #[path = "extra_worlds_tests/player_ping.rs"]
 mod player_ping;
+
+#[path = "extra_worlds_tests/plugin_reads.rs"]
+mod plugin_reads;
 
 #[path = "extra_worlds_tests/join_placement.rs"]
 mod join_placement;

@@ -745,7 +745,7 @@ fn ram_tick(t: &mut Tick<'_, '_>, direction: Vec3) {
     if let Some(target) = target {
         let damage = t.mob_ref().attrs.attack_damage as f32;
         // `noAggroMobAttack`.
-        let kind = t.env.types.named(names::damage_type::MOB_ATTACK_NO_AGGRO);
+        let kind = t.env.types.mob_attack_no_aggro;
         let source = crate::mob::combat::entity_source(t.ents, kind, t.id, t.id);
         if crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, target, source, damage) {
             crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);

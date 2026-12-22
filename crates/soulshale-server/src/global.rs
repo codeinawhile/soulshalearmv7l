@@ -49,6 +49,51 @@ pub struct ServerDiagnostics {
     pub(crate) own_interventions: std::sync::atomic::AtomicU64,
 }
 
+/// The message of the day: the configured one until a plugin sets another.
+#[derive(Debug)]
+pub struct Motd {
+    /// The current one as a JSON text component, for plugins to read without a lock.
+    json: arc_swap::ArcSwap<String>,
+    /// One a plugin set, for the server list to take over with the next tick.
+    waiting: std::sync::Mutex<Option<soulshale_protocol::text::Component>>,
+}
+
+impl Motd {
+    /// The configured message.
+    pub(crate) fn new(configured: &str) -> Motd {
+        let text = soulshale_protocol::text::Component::text(configured);
+        Motd {
+            json: arc_swap::ArcSwap::from_pointee(text.to_json().to_string()),
+            waiting: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The current message as a JSON text component.
+    pub(crate) fn json(&self) -> Arc<String> {
+        self.json.load_full()
+    }
+
+    /// Replaces the message; the lock keeps what plugins read and what the server list takes
+    /// over the same when two plugins set one at once.
+    pub(crate) fn set(&self, motd: soulshale_protocol::text::Component) {
+        let json = Arc::new(motd.to_json().to_string());
+        let mut waiting = self
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.json.store(json);
+        *waiting = Some(motd);
+    }
+
+    /// The message set since the last call, for the server list.
+    pub(crate) fn take_new(&self) -> Option<soulshale_protocol::text::Component> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
 /// Connections, frontends and what the server tells clients and the console about itself.
 /// Owner: the network layer.
 #[derive(Debug)]
@@ -60,8 +105,8 @@ pub struct Edge {
     pub(crate) connections: OnceLock<soulshale_net::Connections>,
     /// The server's version as `soulshale --version` shows it (`/version`, Query).
     pub(crate) version: String,
-    /// A message of the day a plugin set, for the server list to take over.
-    pub(crate) motd: std::sync::Mutex<Option<soulshale_protocol::text::Component>>,
+    /// The current message of the day.
+    pub(crate) motd: Motd,
     /// `server_data` with the server list's MOTD and icon, sent to joining players
     /// (`ServerPlayer.sendServerStatus`).
     pub(crate) server_data: std::sync::RwLock<Arc<soulshale_protocol::SharedPacket>>,

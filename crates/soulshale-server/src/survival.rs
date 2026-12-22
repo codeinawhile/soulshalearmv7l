@@ -668,11 +668,6 @@ impl WorldSurvival {
             id.and_then(|i| world.entities.store.get(i))
                 .map(|e| e.uuid())
         };
-        // The causing entity's UUID: the player remembers it (`last_hurt_by_mob`).
-        let names = soulshale_game::survival::SourceNames {
-            cause_uuid: uuid_of(source.cause),
-            ..soulshale_game::survival::SourceNames::default()
-        };
         // The causing and direct entities for the plugins' damage and death events.
         let attackers = if global
             .plugin
@@ -683,11 +678,12 @@ impl WorldSurvival {
                 .plugins
                 .wants(soulshale_abi::events::event::PLAYER_DEATH)
         {
-            (names.cause_uuid, uuid_of(source.direct))
+            (uuid_of(source.cause), uuid_of(source.direct))
         } else {
             (None, None)
         };
         Self::on_player(world, global, frame, dimension, id, |uuid| {
+            let names = soulshale_game::survival::SourceNames::default();
             survival::PlayerHurt::new(uuid, source, amount, attackers, names)
         })
     }
@@ -872,6 +868,7 @@ impl WorldSurvival {
         let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
         let game = global.world.game();
         let mut spares = None;
+        let mut named = false;
         let done = loop {
             let mut entities = std::mem::take(&mut world.entities);
             let blocks = WorldBlocks(&world.chunks);
@@ -903,6 +900,10 @@ impl WorldSurvival {
                 ahead: &[],
                 lend: None,
             };
+            if !std::mem::replace(&mut named, true) {
+                let source = *hurt.source();
+                hurt.set_names(soulshale_game::mob::source_names(&entities, &env, &source));
+            }
             let step = soulshale_game::mob::step_player_hurt(
                 world,
                 &mut entities,

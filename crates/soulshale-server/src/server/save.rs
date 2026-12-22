@@ -205,7 +205,7 @@ impl Server {
     /// Starts a save round in every loaded world ahead of the next cut, full chunks first: the
     /// ticks' remaining time captures what changed so far, and the cut captures only what
     /// changed since. Their records join the cut's group like every record written before it.
-    fn start_pre_rounds(&mut self) {
+    pub(super) fn start_pre_rounds(&mut self) {
         for id in self.loaded_worlds() {
             self.run_in_world(
                 id,

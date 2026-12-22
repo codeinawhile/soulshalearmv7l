@@ -411,6 +411,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "position",
             "positions",
             "set_display_name",
+            "display_name",
+            "list_name",
             "profile_properties",
             "known",
             "send_chat",
@@ -443,6 +445,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
         "Server",
         &[
             "stats",
+            "version",
+            "motd",
             "set_motd",
             "broadcast",
             "access_get",

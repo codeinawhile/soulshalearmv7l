@@ -79,7 +79,8 @@
 # 233: + the audio provider (`audio.rs`): its eleven C callbacks with the reads of their
 # records, strings and bytes, the writes to the host's outputs and sink, and its box.
 # 234: + the call of the host's `ResourcePacksOut::add` (`event/packs.rs`).
-"crates/soulshale-plugin" = 234
+# 235: + reading the strings of `server::version`.
+"crates/soulshale-plugin" = 235
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
 "crates/soulshale-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
