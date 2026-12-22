@@ -459,7 +459,8 @@ decl! {
         }
         /// `ENTITY_SHOOT_BOW`. Since 1.3.
         pub struct ShootBowEvent {
-            /// Header; cancellable: no projectile, the ammunition stays.
+            /// Header; cancellable: no projectile and no wear of the weapon, the ammunition is used
+            /// up (a crossbow with all it had loaded). Before 1.49 it stayed.
             pub header: EventHeader,
             /// The shooter.
             pub shooter: Uuid,
@@ -469,7 +470,10 @@ decl! {
             pub bow: ItemStack,
             /// The ammunition shot.
             pub consumable: ItemStack,
-            /// The projectile (not in the world yet).
+            /// The projectile (not in the world yet). Since 1.49 handlers read and write it like
+            /// any entity, and it is changeable: another entity's UUID (or [`Uuid::NIL`]) takes
+            /// its place. It does not fly then, but the shot counts: the ammunition is used up
+            /// and the weapon wears.
             pub projectile: Uuid,
             /// Its type.
             pub projectile_kind: Key,

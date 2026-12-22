@@ -51,13 +51,13 @@ pub fn vehicle_create(
 }
 
 /// `VehicleDamageEvent`: `vehicle` is about to take `damage` of `damage_type` from `attacker`
-/// (0 for none). The damage to apply, `None` when cancelled.
+/// by `direct` (its projectile or itself; 0 for none). The damage to apply, `None` when cancelled.
 pub fn vehicle_damage(
     hooks: &dyn GameHooks,
     world: HookWorld<'_>,
     vehicle: u128,
     vehicle_type: &str,
-    attacker: u128,
+    (attacker, direct): (u128, u128),
     damage_type: &str,
     damage: f32,
 ) -> Option<f32> {
@@ -68,6 +68,7 @@ pub fn vehicle_damage(
         entity: vehicle,
         entity_type: vehicle_type.to_owned(),
         other: attacker,
+        source: direct,
         key: damage_type.to_owned(),
         amount: f64::from(damage),
         ..Event::new(EventKind::VehicleDamage)
@@ -78,13 +79,13 @@ pub fn vehicle_damage(
 }
 
 /// `VehicleDestroyEvent`: `vehicle` is about to break from `damage` of `damage_type` by
-/// `attacker`. `false` cancels it: it stays.
+/// `attacker` and `direct`, as in [`vehicle_damage`]. `false` cancels it: it stays.
 pub fn vehicle_destroy(
     hooks: &dyn GameHooks,
     world: HookWorld<'_>,
     vehicle: u128,
     vehicle_type: &str,
-    attacker: u128,
+    (attacker, direct): (u128, u128),
     damage_type: &str,
     damage: f32,
 ) -> bool {
@@ -97,6 +98,7 @@ pub fn vehicle_destroy(
             entity: vehicle,
             entity_type: vehicle_type.to_owned(),
             other: attacker,
+            source: direct,
             key: damage_type.to_owned(),
             amount: f64::from(damage),
             ..Event::new(EventKind::VehicleDestroy)

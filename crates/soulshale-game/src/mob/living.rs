@@ -595,7 +595,11 @@ fn ai_step(t: &mut Tick<'_, '_>) {
         m.zza = 0.0;
     } else if effective_ai && (!decor || npc) {
         server_ai_step(t);
-        if !t.exists() || t.mob_ref().removed {
+        if !t.exists() {
+            return;
+        }
+        if t.mob_ref().removed {
+            removed_in_ai(t);
             return;
         }
     }
@@ -670,6 +674,21 @@ fn ai_step(t: &mut Tick<'_, '_>) {
         return;
     }
     kinds::ai_step(t);
+}
+
+/// The rest of `aiStep` of a mob its AI removed (a silverfish went into stone, a bee into its
+/// hive): Vanilla goes on, so it still moves and pushes what is around it there. It takes no
+/// damage and picks up nothing any more.
+fn removed_in_ai(t: &mut Tick<'_, '_>) {
+    tick_jumping(t);
+    let m = t.mob_ref();
+    let input = Vec3::new(f64::from(m.xxa), f64::from(m.yya), f64::from(m.zza));
+    t.cx.movements.clear();
+    travel(t, input);
+    t.cx.movements.clear();
+    if t.exists() {
+        push_entities(t);
+    }
 }
 
 /// `tickRidden` of a mob its player `rider` steers: it turns to the rider's view
@@ -1174,14 +1193,14 @@ fn server_ai_step(t: &mut Tick<'_, '_>) {
         goals::tick_running(t, goals::Which::Targets, false);
         goals::tick_running(t, goals::Which::Goals, false);
     }
-    if !t.exists() || t.mob_ref().removed {
+    if !t.exists() {
         return;
     }
     nav::tick(t);
-    if !without_ai {
+    if !without_ai && !t.mob_ref().removed {
         kinds::custom_server_ai_step(t);
     }
-    if !t.exists() || t.mob_ref().removed {
+    if !t.exists() {
         return;
     }
     if !super::boss::move_control(t) {
