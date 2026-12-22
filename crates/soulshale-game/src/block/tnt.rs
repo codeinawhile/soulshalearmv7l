@@ -491,7 +491,8 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
 }
 
 /// `Entity.updateFluidInteraction` of a primed TNT at its current place: in water its fall
-/// distance resets; the currents of water and lava push `velocity`.
+/// distance resets; the currents of water and lava push `velocity`. It never splashes:
+/// `PrimedTnt.tick` calls no `baseTick`, so its `firstTick` stays true.
 fn push_by_fluids(level: &mut Level, id: EntityId, velocity: Vec3) -> Vec3 {
     let Some(entity) = level.entities.store.get(id) else {
         return velocity;

@@ -89,6 +89,13 @@ version shows its section.
   wolf shaking itself, boats and minecarts that move or break, chest boats and chest minecarts
   that are opened and closed, foxes that eat or pick berries, frogs laying spawn, sulfur cubes
   swallowing a block, and vehicles, items and other objects removed with `/kill`.
+- Arrows, tridents, thrown items and potions, fireballs, wither skulls, wind charges, llama
+  spit, shulker bullets, firework rockets, eyes of ender and fishing bobbers splash when they
+  fall into water, as in Vanilla: with sound, and sculk sensors hear it. Those that ignored
+  flowing water and lava now drift with the current. The splash of dropped items follows the
+  "Ambient/Environment" volume.
+- Llama spit no longer vanishes as soon as it brushes a block; as in Vanilla it flies on until
+  it hits something or no air is left around it.
 - Opening the inventory of a chest boat while riding it angers nearby piglins, as in Vanilla.
 - Foxes on their way to a berry bush look for a new path as often as in Vanilla, and the
   berries they pick drop at the bush or vine instead of at the fox.

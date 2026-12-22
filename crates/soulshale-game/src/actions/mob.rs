@@ -318,6 +318,7 @@ pub(crate) trait MobNbt {
 }
 
 pub(crate) trait MobProjectile {
+    fn update_special_fluids(t: &mut crate::state::context::SpecialTick<'_, '_>);
     fn arrow_of(ammo: &ItemStack) -> (EntityTypeId, ItemStack);
     fn bubble_columns(
         level: &Level,

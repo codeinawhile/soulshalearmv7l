@@ -352,18 +352,9 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
     b.fluid_tracked = contact.tracked();
     b.in_lava = contact.in_lava();
     b.first_tick = false;
-    if let Some((volume, pitch)) = splash {
-        crate::output::play_sound(
-            env.out,
-            None,
-            pos,
-            names::sound_event::ENTITY_GENERIC_SPLASH,
-            soulshale_protocol::packets::play::clientbound::SoundSource::Neutral,
-            volume,
-            pitch,
-            crate::output::sound_seed(env.seeds),
-        );
-        crate::output::game_event(env.out, crate::game_events::events().splash, pos, Some(id));
+    if let Some(splash) = splash {
+        let source = soulshale_protocol::packets::play::clientbound::SoundSource::Neutral;
+        crate::mob::living::splash_effects(env.out, env.seeds, id, pos, source, splash);
     }
     let scale = crate::experience_orb::lava_current_scale(level);
     let pushed = currents.apply(

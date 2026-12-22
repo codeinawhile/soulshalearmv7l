@@ -132,7 +132,8 @@ pub fn load_special(
     super::boss::special::SpecialData,
 )> {
     let kind = type_of(tag)?;
-    let data = super::boss::special::load(kind, tag)?;
+    let mut data = super::boss::special::load(kind, tag)?;
+    super::boss::special::seed(&mut data, seed);
     let pos = vec3_of(tag, "Pos")?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
     let rot = entity_nbt::rotation(tag.get("Rotation"))
@@ -749,8 +750,7 @@ pub fn load_arrow(
             random_state: LegacyRandom::new(seed.unwrap_or_else(|| seeds.entity_seed())).state(),
             knockback: 0.0,
             fire: int(tag, "Fire").unwrap_or(0).max(0),
-            touching_water: false,
-            fluid_tracked: false,
+            fluids: crate::state::motion::FluidTracking::default(),
             item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: int(tag, "Duration").unwrap_or(200),

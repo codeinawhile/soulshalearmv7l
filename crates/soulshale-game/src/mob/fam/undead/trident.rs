@@ -205,17 +205,6 @@ fn hit_block(
     pos
 }
 
-/// `isInWater`.
-fn in_water(t: &MissileTick<'_, '_>, aabb: Aabb, pos: Vec3) -> bool {
-    crate::survival::blocks::fluid_contact(
-        &t.level.view(),
-        crate::survival::blocks::fluid_facts(),
-        aabb,
-        pos,
-    )
-    .in_water()
-}
-
 /// The pitch and yaw a flying trident turns to along `movement`; a returning trident comes
 /// back handle first.
 fn flight_rotation(movement: Vec3, returning: bool) -> (f32, f32) {
@@ -295,7 +284,8 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
         d.in_ground = true;
     }
     d.shake = d.shake.saturating_sub(1);
-    if d.in_ground && !no_physics {
+    let rests = d.in_ground && !no_physics;
+    if rests {
         velocity = tick_in_ground(t, &mut d, &mut own, (pos, state), loyalty, velocity);
     } else {
         set_in_ground_time(&mut d, 0);
@@ -303,7 +293,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
         // (`isInWater` of the last `baseTick`: never in the first tick) the inertia comes
         // before the step, else after it.
         let movement = velocity;
-        let in_water = d.life > 1 && in_water(t, aabb, pos);
+        let in_water = d.fluids.in_water;
         if in_water {
             velocity = velocity * f64::from(0.99_f32);
         }
@@ -387,18 +377,33 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     if !d.removed {
         crate::mob::projectile::inside_blocks(t.level, t.cx, id, aabb, start, pos);
     }
-    if let Some(mut e) = t.ents.store.get_mut(id) {
+    d.random_state = own.state();
+    // Only `IN_GROUND` of the synched values changes here; resending it would restart the
+    // client's shake.
+    let dirty = d.in_ground != was_in_ground || (d.ints[2] & RETURNING != 0) != was_returning;
+    store(t, d, (pos, velocity, rot), dirty);
+    // `super.tick()` of the flight: `baseTick` where the trident is now.
+    if !rests {
+        crate::mob::missile::update_fluids(t);
+    }
+}
+
+/// Writes the ticked trident back; `dirty` when one of its synched values changed.
+fn store(
+    t: &mut MissileTick<'_, '_>,
+    d: MissileData,
+    (pos, velocity, rot): (Vec3, Vec3, Rotation),
+    dirty: bool,
+) {
+    if let Some(mut e) = t.ents.store.get_mut(t.id) {
         e.set_pos(pos);
         e.set_velocity(velocity);
-        e.set_rot(Rotation { ..rot });
-        // Only `IN_GROUND` of the synched values changes here; resending it would restart the
-        // client's shake.
-        if d.in_ground != was_in_ground || (d.ints[2] & RETURNING != 0) != was_returning {
+        e.set_rot(rot);
+        if dirty {
             e.mark_data_dirty();
         }
     }
-    d.random_state = own.state();
-    if let Some(m) = t.ents.missile_mut(id) {
+    if let Some(m) = t.data() {
         *m = d;
     }
 }
