@@ -30,7 +30,19 @@ fn day_time(server: &Server, world: WorldId) -> i64 {
 /// clock runs by its own rule.
 #[test]
 fn commands_change_the_world_they_run_in() {
-    let (dir, mut server) = start("own-values", SEPARATE);
+    let (dir, server) = start("own-values", SEPARATE);
+    server.shutdown();
+    // The tests run without Vanilla's data pack, which has the clock.
+    let pack = dir.join("world/datapacks/clock");
+    let clocks = pack.join("data/minecraft/world_clock");
+    fs::create_dir_all(&clocks).unwrap();
+    fs::write(clocks.join("overworld.json"), "{}").unwrap();
+    fs::write(
+        pack.join("pack.mcmeta"),
+        r#"{"pack":{"description":"","min_format":100,"max_format":9999,"pack_format":100}}"#,
+    )
+    .unwrap();
+    let mut server = start_in(&dir, SEPARATE);
     console(
         &mut server,
         &[
@@ -148,6 +160,7 @@ fn the_world_of_the_death_decides_about_the_inventory() {
             let player = entities.player_mut(id).unwrap();
             player.inventory.items[0] = ItemStack::new(OAK_LOG.0, 5);
             player.survival.xp.level = 7;
+            player.connection.movement.mark_client_loaded();
         });
         console(&mut server, &["kill Mortal"]);
         server.step_once();
