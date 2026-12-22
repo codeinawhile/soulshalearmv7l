@@ -146,7 +146,6 @@ pub fn populate_default_armor(
     special_multiplier: f32,
     random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    let random = random;
     if random.next_float() >= 0.15 * special_multiplier {
         return;
     }

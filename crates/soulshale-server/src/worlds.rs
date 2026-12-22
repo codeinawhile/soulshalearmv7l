@@ -343,12 +343,14 @@ impl WorldFactory {
         place: &WorldPlace<'_>,
         dimension: &str,
         rules: &WorldRules,
+        (level, global): (&mut Level, &Global),
     ) -> crate::mobs::WorldMobs {
         let world_gen = place.world_gen;
         let legacy_random = world_gen.legacy_random_source_of(self.packs.as_deref(), dimension);
         let table = self.spawn_table.clone();
         let mut mobs = crate::mobs::WorldMobs::new(table, (place.seed, legacy_random), rules);
         mobs.plugin.bonus_chest = world_gen.bonus_chest;
+        mobs.structure_mobs = structure_mobs(level, global, dimension);
         mobs
     }
 
@@ -484,15 +486,7 @@ impl WorldFactory {
                 soulshale_game::level::STRUCTURE_REFS_SAVED_DATA
             ),
         }
-        let mut mobs = self.world_mobs(place, dimension, &rules);
-        crate::mobs::update_level_facts(&mut level, global, dimension);
-        if let Some(generation) = &level.generation {
-            let rules = soulshale_game::mob::GeneratedMobs::new(&level, dimension);
-            generation
-                .shared
-                .set_structure_mobs(Arc::clone(&rules) as _);
-            mobs.structure_mobs = Some(rules);
-        }
+        let mobs = self.world_mobs(place, dimension, &rules, (&mut level, global));
         let mut world = ServerWorld::new(
             id,
             dimension.to_owned(),
@@ -693,6 +687,20 @@ impl WorldFolder {
             .to_string_lossy()
             .into_owned()
     }
+}
+
+/// Gives the generator of a new world the start values of its structures' mobs, before the first
+/// chunk.
+fn structure_mobs(
+    level: &mut Level,
+    global: &Global,
+    dimension: &str,
+) -> Option<Arc<soulshale_game::mob::GeneratedMobs>> {
+    crate::mobs::update_level_facts(level, global, dimension);
+    let mobs = soulshale_game::mob::GeneratedMobs::new(level, dimension);
+    let shared = &level.generation.as_ref()?.shared;
+    shared.set_structure_mobs(Arc::clone(&mobs) as _);
+    Some(mobs)
 }
 
 /// The folder of a world of a plugin's namespaced key (another namespace than `minecraft`,

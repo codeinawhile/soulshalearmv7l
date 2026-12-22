@@ -37,7 +37,7 @@ impl GeneratedMobs {
     pub fn new(level: &Level, dimension: &str) -> Arc<Self> {
         let mobs = GeneratedMobs {
             data: level.game_data_arc().cloned(),
-            table: INSTALLED.get().map(|t| Arc::clone(&t)),
+            table: INSTALLED.get().map(|t| (*t).clone()),
             dimension: dimension.to_owned(),
             difficulty: AtomicI32::new(0),
             clock_time: AtomicI64::new(0),

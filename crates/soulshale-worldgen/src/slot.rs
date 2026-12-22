@@ -1301,12 +1301,12 @@ impl VanillaChunkGenerator {
             [a0, a1, a2, a3, a4, a5, a6, a7, a8],
             &structures,
             steps,
-            (
-                Some(&far),
-                self.structure_hook.get().map(|h| &**h),
-                self.terrain.0.structure_mobs.get().map(|m| &**m),
+            crate::generator::regions::Surroundings {
+                far: Some(&far),
+                hook: self.structure_hook.get().map(|h| &**h),
+                mobs: self.terrain.0.structure_mobs.get().map(|m| &**m),
                 finished,
-            ),
+            },
         );
         if target.blending.is_some() {
             let area_of = Area {

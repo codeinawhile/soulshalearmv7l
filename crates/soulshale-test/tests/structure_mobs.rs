@@ -25,6 +25,7 @@ use soulshale_test::game_world::{GameWorld, vanilla_packs};
 use soulshale_test::scenario::Scenario;
 use soulshale_worldgen::feature::mobs::StructureMobs;
 use soulshale_worldgen::generator::FeatureSteps;
+use soulshale_worldgen::generator::regions::Surroundings;
 use soulshale_worldgen::{
     DimensionSpec, NeighbourBiomes, NeighbourStarts, ProtoChunk, ReferencedStarts,
     TerrainGenerator, TerrainJob,
@@ -125,8 +126,12 @@ fn decorate(
                 .collect::<Vec<_>>()
                 .try_into()
                 .unwrap();
-            let steps = (None, None, Some(mobs), [false; 9]);
-            generator.generate_features_steps(region, &structures, FeatureSteps::ALL, steps);
+            let surroundings = Surroundings {
+                mobs: Some(mobs),
+                ..Surroundings::default()
+            };
+            let steps = FeatureSteps::ALL;
+            generator.generate_features_steps(region, &structures, steps, surroundings);
             chunks
                 .iter()
                 .zip(before)
