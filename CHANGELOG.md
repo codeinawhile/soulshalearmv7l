@@ -241,6 +241,8 @@ version shows its section.
 - A server folder that goes back to Paper keeps its game time, and one that comes from Paper keeps
   the difficulty it had there. Vanilla finds the world's seed and generator again when a folder that
   was used on Paper goes to Vanilla.
+- A player who had to wait at a Nether portal until the other side was generated is no longer sent
+  back a few seconds after arriving when they stay in the portal.
 
 ## 0.1.0-beta.36
 
