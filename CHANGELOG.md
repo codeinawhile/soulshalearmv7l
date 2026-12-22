@@ -13,6 +13,11 @@ version shows its section.
 
 ### Plugins
 
+- Plugins read the plain address a player connected to again: Minecraft 26.4 clients append what
+  the player typed when it leads to another address (`localhost?_o=127.0.0.1%3A25565`), and that
+  no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
+  The new `handshake_host` has the address as the client sent it (plugin ABI `soulshale.events`
+  1.45, `soulshale.players` 1.23).
 - Plugins can offer a player resource packs while it connects: the client loads them before the
   player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
   (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's
@@ -60,6 +65,11 @@ version shows its section.
 
 ### Fixes
 
+- Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
+  forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
+  relay, moving a server out) works for them.
+- A restart that keeps players no longer loses them when one of them joined with a very long
+  address.
 - Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
   counted as having loaded it without ever getting it.
 - Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes

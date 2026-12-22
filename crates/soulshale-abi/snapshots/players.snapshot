@@ -1,4 +1,4 @@
-abi 1.22
+abi 1.23
 type ClickCallbackFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,player:Uuid,payload:Str,)->Status
 const sound_source::MASTER: u32 = 0
 const sound_source::MUSIC: u32 = 1
@@ -87,7 +87,7 @@ struct PlayerInfo size=24 align=4
   game_mode: u32 @12
   op_level: u32 @16
   ping: i32 @20
-struct ClientInfo size=88 align=8
+struct ClientInfo size=104 align=8
   size: u32 @0
   edition: u32 @4
   protocol: i32 @8
@@ -98,6 +98,7 @@ struct ClientInfo size=88 align=8
   brand: Str @40
   address: Str @56
   virtual_host: Str @72
+  handshake_host: Str @88
 struct PlayerState size=136 align=8
   size: u32 @0
   flags: u32 @4

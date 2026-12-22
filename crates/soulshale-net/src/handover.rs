@@ -70,7 +70,7 @@ pub(crate) struct Handed {
     pub(crate) write_cipher: Option<[u8; 32]>,
     /// Bytes read (decrypted) that were no complete packet yet.
     pub(crate) pending: Vec<u8>,
-    /// The `host:port` the client connected to (its handshake).
+    /// The `host:port` the client connected to, as its handshake sent it.
     pub(crate) virtual_host: Option<String>,
 }
 
@@ -337,6 +337,10 @@ impl Package {
 
 /// One connection of a package after its descriptor.
 #[cfg(target_os = "linux")]
+/// Longest `host:port` of a connection: a client may send a host of 1024 characters, one with
+/// legacy forwarding more.
+const MAX_HOST_PORT: usize = crate::bungee::MAX_HOST + ":65535".len();
+
 fn read_connection(
     r: &mut Reader<'_>,
     stream: soulshale_platform::net::blocking::TcpStream,
@@ -372,7 +376,7 @@ fn read_connection(
     let virtual_host = if v1 {
         String::new()
     } else {
-        String::decode_limited(r, 300)?
+        String::decode_limited(r, MAX_HOST_PORT)?
     };
     Ok(Handed {
         stream,

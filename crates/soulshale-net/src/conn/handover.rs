@@ -201,7 +201,7 @@ impl Conn {
             read_cipher: decoder.cipher_state(),
             write_cipher: written.cipher,
             pending: decoder.pending().to_vec(),
-            virtual_host: self.details.virtual_host().map(str::to_owned),
+            virtual_host: self.details.handshake_host().map(str::to_owned),
         };
         self.shared
             .handed
