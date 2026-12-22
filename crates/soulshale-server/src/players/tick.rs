@@ -1317,26 +1317,39 @@ fn tick_inventory(ctx: &TickShared<'_>, level: &mut Level, player: &mut PlayerDa
         use soulshale_game::menu;
         let in_range = |pos| actor.within_block_range(pos, 4.0);
         let in_entity_range = |b: &soulshale_base::Aabb| actor.within_entity_range(b, 4.0);
-        if !menu::still_valid(
-            &player.inventory,
-            level,
-            actor.entity,
-            &in_range,
-            &in_entity_range,
-        ) {
+        // Bukkit's plugins hear of a dead player's menu now, Vanilla closes it when it respawns.
+        let dead = player.survival.is_dead_or_dying()
+            && level
+                .hooks_for(soulshale_game::hooks::EventKind::InventoryClose)
+                .is_some();
+        if dead
+            || !menu::still_valid(
+                &player.inventory,
+                level,
+                actor.entity,
+                &in_range,
+                &in_entity_range,
+            )
+        {
             let who = menu::Opener {
                 spectator: player.game_mode == GameMode::Spectator,
                 infinite: player.game_mode == GameMode::Creative,
-                disconnected: false,
+                // What a dead player's menu holds drops, as when it respawns.
+                disconnected: dead,
             };
             let mut drops = Vec::new();
-            menu::close(
-                &mut player.inventory,
-                level,
-                who,
-                &mut drops,
-                Some(sink.as_ref()),
-            );
+            let sink = std::sync::Arc::clone(sink);
+            // The handlers of its events read the player.
+            player.acting(level, id, |player, level| {
+                menu::close_as(
+                    &mut player.inventory,
+                    level,
+                    who,
+                    &mut drops,
+                    Some(sink.as_ref()),
+                    soulshale_game::hooks::codes::menu_flag::UNUSABLE,
+                );
+            });
             let mut world = WorldLevel {
                 level: &mut *level,
                 spectators: ctx.spectators,

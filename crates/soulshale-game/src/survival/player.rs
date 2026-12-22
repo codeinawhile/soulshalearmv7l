@@ -688,6 +688,11 @@ impl Survival {
             own_weather: self.own_weather,
             // Paper keeps `getLastDamage`; a new hit sets it before it counts.
             last_hurt: self.last_hurt,
+            // Only plugins set these on a player; Paper keeps them.
+            max_damage_cooldown: self.max_damage_cooldown,
+            max_air: self.max_air,
+            invulnerable: self.invulnerable,
+            silent: self.silent,
             origin: self.origin,
             ..Survival::default()
         };

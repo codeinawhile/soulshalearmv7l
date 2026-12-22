@@ -103,6 +103,12 @@ impl<'a> VehicleDamageEvent<'a> {
     pub fn set_damage(&mut self, value: f64) {
         self.raw.damage = value;
     }
+
+    ///  Since 1.49. The entity that hit it: the arrow of a shot, the attacker itself of a
+    ///  blow (`Uuid::NIL` for none).
+    pub fn direct(&self) -> abi::Uuid {
+        self.raw.direct
+    }
 }
 
 ///  Since 1.5. `VEHICLE_MOVE`.

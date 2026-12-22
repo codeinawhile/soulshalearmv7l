@@ -23,7 +23,7 @@ use soulshale_nbt::{Compound, Tag};
 use soulshale_protocol::codec::Reader;
 use soulshale_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
 use soulshale_protocol::packets::play::serverbound::Hand;
-use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, Rotation};
+use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, NewEntity, Rotation};
 
 use crate::entity_data::DataWriter;
 use crate::item::ItemStack;
@@ -121,11 +121,12 @@ pub fn spawn_rocket(
 
 /// A crossbow's rocket (`CrossbowItem.createProjectile`, `shootProjectile`): the rocket is made
 /// first (its random draws the start motion and lifetime), then `shoot` draws the spread from
-/// it and sets the motion. Returns None if the shot is cancelled.
+/// it and sets the motion.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn crossbow_rocket(
     seeds: &crate::seeds::Seeds,
     ents: &mut Entities,
+    level: Option<&crate::state::Level>,
     network_ids: &NetworkIds,
     owner: EntityId,
     pos: Vec3,
@@ -134,7 +135,7 @@ pub fn crossbow_rocket(
     dir: Vec3,
     power: f32,
     uncertainty: f32,
-) -> Option<EntityId> {
+) -> crate::hook_events::Shot {
     let (mut d, _) = new_rocket(seeds, stack);
     let mut own = LegacyRandom::from_state(d.random_state);
     let (velocity, rot) = crate::mob::projectile::shoot(&mut own, dir, power, uncertainty);
@@ -142,34 +143,21 @@ pub fn crossbow_rocket(
     d.ints[SHOT_AT_ANGLE] = 1;
     d.owner = Some(owner);
     d.owner_uuid = ents.store.get(owner).map(|e| e.uuid());
-    let uuid = crate::seeds::new_uuid(seeds);
-    if !crate::hook_events::shoot_bow_of(
-        ents,
-        owner,
-        weapon,
-        stack,
-        (uuid, entity_ids::FIREWORK_ROCKET.name()),
-        power,
-    ) {
-        return None;
-    }
-    let id = missile::spawn(
-        ents,
-        network_ids,
-        uuid,
+    let mut new = NewEntity::new(
+        entity_ids::FIREWORK_ROCKET,
+        network_ids.next(),
+        crate::seeds::new_uuid(seeds),
         pos,
-        velocity,
-        Rotation {
-            y_head_rot: 0.0,
-            ..rot
-        },
-        d,
     );
+    new.velocity = velocity;
+    new.rot = Rotation {
+        y_head_rot: 0.0,
+        ..rot
+    };
     // `shoot`: `needsSync`.
-    if let Some(mut e) = ents.store.get_mut(id) {
-        e.set_flags(EntityFlags::HAS_IMPULSE, true);
-    }
-    Some(id)
+    new.flags.set(EntityFlags::HAS_IMPULSE, true);
+    let id = ents.make_missile(new, d);
+    crate::mob::projectile::shoot_made(ents, level, id, Some(owner), Some((weapon, power)), stack)
 }
 
 /// `FireworkRocketItem.useOn`: a rocket from the clicked point, 0.15 off the face (gliding

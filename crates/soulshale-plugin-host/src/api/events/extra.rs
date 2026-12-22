@@ -100,7 +100,7 @@ pub(crate) fn fire(
         }
         event::ENTITY_SHOOT_BOW => {
             let (bow, consumable) = (conv.item(e.item), conv.item(e.other_item));
-            record!(
+            let r = record!(
                 h,
                 c,
                 event::ENTITY_SHOOT_BOW,
@@ -115,6 +115,7 @@ pub(crate) fn fire(
                     force: f32_of(e.amount)
                 }
             );
+            e.other = r.projectile.to_u128();
         }
         event::ENTITY_CHANGE_BLOCK => {
             let (world, state) = (conv.world(e.world), conv.state_or(e.block_state, e.state));

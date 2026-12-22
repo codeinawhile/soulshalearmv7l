@@ -19,6 +19,7 @@ use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::{EntityFlags, EntityId, NewEntity, Rotation};
 
 use super::{MobContext, Tick, atan2_deg};
+use crate::hook_events::Shot;
 use crate::output::play_sound;
 use crate::state::Entities;
 use crate::state::Level;
@@ -169,7 +170,8 @@ pub fn shoot(
 /// fire; Power and Punch apply at the hit), with the shooter's `movement` added after the
 /// spread (`shootFromRotation`). Dispensers and other shooters use it too. An `owner` shooting
 /// a `weapon` asks Bukkit's `EntityShootBowEvent` first, with the force that comes with the
-/// weapon (a bow's draw, not the arrow's speed): `None` when a plugin cancelled the shot.
+/// weapon (a bow's draw, not the arrow's speed). `crossbow`: the pierce level of a crossbow's
+/// arrow.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn shoot_arrow(
     seeds: &crate::seeds::Seeds,
@@ -185,7 +187,8 @@ pub fn shoot_arrow(
     ammo: &crate::item::ItemStack,
     crit: bool,
     pickup: u8,
-) -> Option<EntityId> {
+    crossbow: Option<u8>,
+) -> Shot {
     let (weapon, force) = weapon.map_or((None, 0.0), |(w, force)| (Some(w), force));
     // The arrow's own random (its constructor), then `shoot` draws the spread from it.
     let mut own = LegacyRandom::new(crate::seeds::new_entity_seed(seeds));
@@ -196,33 +199,70 @@ pub fn shoot_arrow(
     let mut data = ArrowData::shot(owner, 2.0, pickup, own.state(), item);
     data.crit = crit;
     *data.weapon = weapon.cloned();
-    if let Some(w) = weapon {
-        // Flame (`onProjectileSpawned`); Power and Punch apply at the hit.
-        if super::attack::combat_data(game_data)
-            .enchants
-            .projectile_ignite(w)
-            .is_some()
-        {
-            // `igniteForSeconds(100)`.
-            data.fire = 2000;
-        }
-    }
-    if let (Some(owner), Some(weapon)) = (owner, weapon)
-        && !crate::hook_events::shoot_bow_of(ents, owner, weapon, ammo, (uuid, kind.name()), force)
-    {
-        return None;
+    if let Some(pierce) = crossbow {
+        data.pierce_level = pierce;
+        data.crossbow_sound = true;
     }
     let mut new = NewEntity::new(kind, network_ids.next(), uuid, start);
     new.velocity = velocity;
     new.rot = rot;
     new.flags = EntityFlags::HAS_IMPULSE;
-    if data.fire > 0 {
-        new.flags.set(EntityFlags::ON_FIRE, true);
+    let id = ents.make_arrow(new, data);
+    let shot = shoot_made(ents, level, id, owner, weapon.map(|w| (w, force)), ammo);
+    if shot == Shot::Flies(id) {
+        flame(game_data, ents, id, weapon);
+        queue_projectile_spawned(game_data, ents, id, ammo, weapon);
     }
-    let id = ents.spawn_arrow(new, data);
-    ents.launched(level, id, owner);
-    queue_projectile_spawned(game_data, ents, id, ammo, weapon);
-    Some(id)
+    shot
+}
+
+/// The shot of the projectile `id`, made but not added: Bukkit's `EntityShootBowEvent` of an
+/// `owner` with a `weapon` (and its force), then `Projectile.spawnProjectile`.
+pub(crate) fn shoot_made(
+    ents: &mut Entities,
+    level: Option<&Level>,
+    id: EntityId,
+    owner: Option<EntityId>,
+    weapon: Option<(&crate::item::ItemStack, f32)>,
+    ammo: &crate::item::ItemStack,
+) -> Shot {
+    if let (Some(owner), Some((weapon, force))) = (owner, weapon) {
+        let shot = crate::hook_events::shoot_bow_of(ents, level, owner, weapon, ammo, id, force);
+        if shot != Shot::Flies(id) {
+            return shot;
+        }
+    }
+    crate::gameplay_actions::added_to_world(ents, id);
+    if ents.launched(level, id, owner) {
+        Shot::Flies(id)
+    } else {
+        Shot::Removed
+    }
+}
+
+/// Flame of `weapon` on the arrow `id` just added (`onProjectileSpawned`); Power and Punch
+/// apply at the hit.
+fn flame(
+    game_data: Option<&soulshale_gamedata::GameData>,
+    ents: &mut Entities,
+    id: EntityId,
+    weapon: Option<&crate::item::ItemStack>,
+) {
+    if weapon.is_none_or(|w| {
+        super::attack::combat_data(game_data)
+            .enchants
+            .projectile_ignite(w)
+            .is_none()
+    }) {
+        return;
+    }
+    if let Some(a) = ents.arrow_mut(id) {
+        // `igniteForSeconds(100)`.
+        a.fire = a.fire.max(2000);
+    }
+    if let Some(mut e) = ents.store.get_mut(id) {
+        e.set_flags(EntityFlags::ON_FIRE, true);
+    }
 }
 
 /// `AbstractSkeleton.performRangedAttack` with the bow's draw `power`.
@@ -320,23 +360,7 @@ pub fn skeleton_shoot(t: &mut Tick<'_, '_>, target: EntityId, power: f32) {
     // `igniteForSeconds(100)` of the wither skeleton's arrow.
     data.fire = if fire { 2000 } else { 0 };
     data.pierce_level = u8::try_from(pierce.clamp(0, 127)).unwrap_or(0);
-    if let Some(w) = &weapon {
-        // Flame (`onProjectileSpawned`); Power and Punch apply at the hit.
-        if super::attack::combat_data(t.level.game_data())
-            .enchants
-            .projectile_ignite(w)
-            .is_some()
-        {
-            // `igniteForSeconds(100)`.
-            data.fire = 2000;
-        }
-    }
-    if let Some(w) = &weapon
-        && !crate::hook_events::shoot_bow_of(t.ents, id, w, &ammo, (uuid, kind.name()), power)
-    {
-        return;
-    }
-    *data.weapon = weapon;
+    (*data.weapon).clone_from(&weapon);
     let mut new = NewEntity::new(kind, t.level.network_ids().next(), uuid, start);
     new.velocity = velocity;
     new.rot = rot;
@@ -344,11 +368,23 @@ pub fn skeleton_shoot(t: &mut Tick<'_, '_>, target: EntityId, power: f32) {
     if data.fire > 0 {
         new.flags.set(EntityFlags::ON_FIRE, true);
     }
-    let arrow = t.ents.spawn_arrow(new, data);
-    t.ents.launched(Some(t.level), arrow, Some(id));
-    let weapon = t.ents.arrow(arrow).and_then(|a| a.weapon.clone());
-    queue_projectile_spawned(t.level.game_data(), t.ents, arrow, &ammo, weapon.as_ref());
-    run_projectile_spawned(t.level, t.ents, t.env, t.cx);
+    let arrow = t.ents.make_arrow(new, data);
+    let shot = shoot_made(
+        t.ents,
+        Some(t.level),
+        arrow,
+        Some(id),
+        weapon.as_ref().map(|w| (w, power)),
+        &ammo,
+    );
+    if shot == Shot::Cancelled {
+        return;
+    }
+    if shot == Shot::Flies(arrow) {
+        flame(t.level.game_data(), t.ents, arrow, weapon.as_ref());
+        queue_projectile_spawned(t.level.game_data(), t.ents, arrow, &ammo, weapon.as_ref());
+        run_projectile_spawned(t.level, t.ents, t.env, t.cx);
+    }
     let m = t.mob();
     let pitch = 1.0 / (m.random.next_float() * 0.4 + 0.8);
     super::kinds::play_sound(t, names::sound_event::ENTITY_SKELETON_SHOOT, 1.0, pitch);

@@ -143,10 +143,11 @@ pub struct Entities {
     /// Core columns, tick order and section index.
     pub store: EntityStore,
     pub(crate) ticking_mob: Option<EntityId>,
-    /// The entity a spawn, launch or transform event announces ([`Entities::spawned`],
-    /// [`Entities::transforming_into`]): in the store for its handlers' reads and writes, not
-    /// in the world yet, so the plugins' entity queries leave it out as Paper's do.
-    pub unadded: Option<EntityId>,
+    /// The entities a spawn, launch, transform or block drop event announces
+    /// ([`Entities::spawned`], [`Entities::transforming_into`], the drops of a broken block): in
+    /// the store for its handlers' reads and writes, not in the world yet, so the plugins'
+    /// entity queries leave them out as Paper's do. Empty outside such events.
+    pub unadded: Vec<EntityId>,
     /// The kind data and side state.
     pub(crate) kinds: KindData,
     /// Network id → entity of mobs (attack and interaction packets name their target by it).

@@ -936,6 +936,17 @@ pub(super) fn set_entity_name(
     entity: u128,
     name: Option<Text<'_>>,
 ) -> Result<()> {
+    let entities = w.0.entities_mut();
+    let id = any_entity(entities, entity)?;
+    set_name_of(entities, id, name)
+}
+
+/// [`set_entity_name`] of the entity `id`.
+pub(super) fn set_name_of(
+    entities: &mut Entities,
+    id: EntityId,
+    name: Option<Text<'_>>,
+) -> Result<()> {
     let encoded = match name {
         Some(text) => {
             let tag = super::component(text).to_nbt();
@@ -947,8 +958,6 @@ pub(super) fn set_entity_name(
         }
         None => None,
     };
-    let entities = w.0.entities_mut();
-    let id = any_entity(entities, entity)?;
     let slot = name_slot(entities, id).ok_or(status::UNSUPPORTED)?;
     if *slot != encoded {
         *slot = encoded;

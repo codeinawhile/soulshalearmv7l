@@ -181,7 +181,7 @@ impl PlayerInventory {
         }
     }
 
-    fn has_remaining_space(slot: &ItemStack, new: &ItemStack) -> bool {
+    pub(crate) fn has_remaining_space(slot: &ItemStack, new: &ItemStack) -> bool {
         !slot.is_empty()
             && slot.same_item_same_components(new)
             && item::is_stackable(slot)
