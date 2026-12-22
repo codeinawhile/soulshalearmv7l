@@ -305,14 +305,14 @@ impl WorldPlayers {
                 .map_or_else(|e| Arc::clone(&e.into_inner()), |d| Arc::clone(&d));
             info.sink.send_shared(&data);
         }
-        // The tab list: everyone to the new player (itself included), the new player to everyone else.
-        let entries = global.roster.players.info_entries_for(Uuid(info.uuid));
-        info.sink.send(&player::player_info_add(&entries));
-        if let Some(own) = entries.iter().find(|e| e.uuid == info.uuid) {
-            global
-                .roster
-                .players
-                .broadcast_info(&player::player_info_add([own]), Some(Uuid(info.uuid)));
+        // With join listeners the tab list goes out after them, as on Paper: plugins that watch
+        // a connection's packets from their join listener see every entry (`send_player_list`).
+        let listeners = global
+            .plugin
+            .plugins
+            .wants(soulshale_abi::events::event::PLAYER_JOIN);
+        if !listeners {
+            send_tab_list(global, info.sink.as_ref(), info.uuid);
         }
         player::send_level_info(
             info.sink.as_ref(),
@@ -322,6 +322,9 @@ impl WorldPlayers {
             info.weather,
         );
         crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
+        if !listeners {
+            crate::client_views::listed(&**frame, info.sink.as_ref(), info.uuid);
+        }
         connection
             .chunks
             .update_view(info.center, info.view_distance, info.sink.as_ref());
@@ -1180,6 +1183,28 @@ fn load_saved_extras(
         global.systems.game.waypoints().insert(uuid, icon);
     }
     (previous_game_mode, tags, persistent, motion)
+}
+
+/// The tab list of a joining player: everyone to it (itself included), it to everyone else.
+fn send_tab_list(global: &Global, sink: &dyn PacketSink, uuid: u128) {
+    let entries = global.roster.players.info_entries_for(Uuid(uuid));
+    sink.send(&player::player_info_add(&entries));
+    if let Some(own) = entries.iter().find(|e| e.uuid == uuid) {
+        global
+            .roster
+            .players
+            .broadcast_info(&player::player_info_add([own]), Some(Uuid(uuid)));
+    }
+}
+
+/// [`send_tab_list`] after the join listeners and the join message, with what plugins unlisted;
+/// nothing for a player a listener disconnected.
+pub(crate) fn send_player_list(global: &Global, frame: &crate::frame::Frame, uuid: u128) {
+    let Some((sink, _)) = global.roster.players.connection(Uuid(uuid)) else {
+        return;
+    };
+    send_tab_list(global, sink.as_ref(), uuid);
+    crate::client_views::listed(frame, sink.as_ref(), uuid);
 }
 
 /// Publishes a joining player's values for the plugin callbacks of its join (the permission
