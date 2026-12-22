@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use serde_json::{Value, json};
 use soulshale_net::{StatusAnswer, StatusHook, StatusRequest};
 use soulshale_plugin_host::PingStatus;
+use soulshale_protocol::packets::handshake::{plain_host, sent_host};
 
 use crate::PluginFrame;
 
@@ -57,7 +58,8 @@ fn ping_of(status: &Value, request: &StatusRequest<'_>) -> PingStatus {
     };
     PingStatus {
         address: request.address.ip().to_string(),
-        hostname: format!("{}:{}", request.host, request.port),
+        hostname: format!("{}:{}", plain_host(request.host), request.port),
+        handshake_host: format!("{}:{}", sent_host(request.host), request.port),
         client_protocol: request.protocol,
         motd: status
             .get("description")

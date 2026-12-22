@@ -87,7 +87,7 @@ fn kind_gene(m: &MobData) -> u8 {
 }
 
 /// `Gene.getRandom`.
-pub fn random_gene(r: &mut LegacyRandom) -> u8 {
+pub fn random_gene(r: &mut impl RandomSource) -> u8 {
     match r.next_int_bounded(16) {
         0 => gene::LAZY,
         1 => gene::WORRIED,
@@ -254,14 +254,18 @@ fn set_attributes(m: &mut MobData) {
 }
 
 /// `finalizeSpawn`: random genes.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let main = random_gene(&mut m.random);
-    let hidden = random_gene(&mut m.random);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    let main = random_gene(random);
+    let hidden = random_gene(random);
     let s = st_mut(m);
     s.main_gene = main;
     s.hidden_gene = hidden;
     set_attributes(m);
-    super::ageable_group(m, ctx, true, 0.2);
+    super::ageable_group(m, ctx, true, 0.2, random);
 }
 
 /// `getAmbientSound`.

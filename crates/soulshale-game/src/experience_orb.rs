@@ -1140,15 +1140,20 @@ pub fn repair_player_items(
     amount: i32,
     random: &mut dyn FnMut(i32) -> i32,
 ) -> i32 {
-    repair_player_items_with(inv, enchanting, amount, random, &mut |_, _, repair, _| {
-        Some(repair)
-    })
+    repair_player_items_with(
+        inv,
+        enchanting,
+        amount,
+        random,
+        &mut |_, _, _, repair, _| Some(repair),
+    )
 }
 
-/// What decides a Mending repair (Bukkit's `PlayerItemMendEvent`): it gets the item, its
-/// slot, the repair and the experience used for it and answers the repair, `None` when
+/// What decides a Mending repair (Bukkit's `PlayerItemMendEvent`): it gets the inventory, the
+/// item in it, its slot, the repair and the experience used for it and answers the repair, `None` when
 /// cancelled (the experience then goes to the player).
-pub type MendFn<'a> = dyn FnMut(&ItemStack, EquipmentSlot, i32, i32) -> Option<i32> + 'a;
+pub type MendFn<'a> =
+    dyn FnMut(&PlayerInventory, &ItemStack, EquipmentSlot, i32, i32) -> Option<i32> + 'a;
 
 /// [`repair_player_items`] where `mend` decides each repair.
 pub fn repair_player_items_with(
@@ -1189,9 +1194,7 @@ pub fn repair_player_items_with(
         else {
             return amount;
         };
-        let Some(stack) = inv.get_mut(index) else {
-            return amount;
-        };
+        let stack = inv.get(index);
         // `EnchantmentHelper.modifyDurabilityToRepairFromXp`.
         let to_repair = enchanting.durability_to_repair_from_xp(stack, amount);
         let damage = item::damage(stack);
@@ -1201,11 +1204,13 @@ pub fn repair_player_items_with(
         } else {
             0
         };
-        let Some(repair) = mend(stack, slot, repair, used) else {
+        let Some(repair) = mend(inv, stack, slot, repair, used) else {
             return amount;
         };
         let repair = repair.clamp(0, damage);
-        item::set_damage(stack, damage - repair);
+        if let Some(stack) = inv.get_mut(index) {
+            item::set_damage(stack, damage - repair);
+        }
         if repair <= 0 || to_repair <= 0 {
             return 0;
         }

@@ -51,7 +51,7 @@ mod column;
 mod flat;
 mod memo;
 mod neighbours;
-mod regions;
+pub mod regions;
 pub use column::NoiseColumn;
 pub use flat::FlatSettings;
 use flat::FlatTerrain;

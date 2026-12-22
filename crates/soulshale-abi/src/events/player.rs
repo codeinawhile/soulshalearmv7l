@@ -207,6 +207,10 @@ decl! {
             /// `id` or `name` keeps the player's; a profile with an invalid name or more than
             /// the protocol allows is ignored.
             pub profile_out: *const TextOut,
+            /// Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL:
+            /// clients since 26.4 append what the player typed when it leads elsewhere
+            /// (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getHostname`).
+            pub handshake_host: Str,
         }
         /// Since 1.44. `PLAYER_CONFIGURE`.
         pub struct PlayerConfigureEvent {

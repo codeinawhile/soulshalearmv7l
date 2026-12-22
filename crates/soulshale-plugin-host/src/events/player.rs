@@ -59,7 +59,7 @@ impl PluginHost {
         &self,
         player: u128,
         name: &str,
-        (address, hostname): (&str, &str),
+        (address, hostname, handshake_host): (&str, &str, &str),
         properties: &str,
     ) -> Option<LoginOutcome> {
         let kind = event::PLAYER_PRE_LOGIN;
@@ -86,6 +86,7 @@ impl PluginHost {
                         hostname: abi::Str::new(hostname),
                         properties: abi::Str::new(properties),
                         profile_out: profile.out(),
+                        handshake_host: abi::Str::new(handshake_host),
                     }
                 );
             },
@@ -106,7 +107,7 @@ impl PluginHost {
         &self,
         player: u128,
         name: &str,
-        (address, hostname): (&str, &str),
+        (address, hostname, handshake_host): (&str, &str, &str),
         reason: u32,
         message: &str,
     ) -> Option<LoginOutcome> {
@@ -139,6 +140,7 @@ impl PluginHost {
                         hostname: abi::Str::new(hostname),
                         properties: abi::Str::new(""),
                         profile_out: std::ptr::null(),
+                        handshake_host: abi::Str::new(handshake_host),
                     }
                 );
             },

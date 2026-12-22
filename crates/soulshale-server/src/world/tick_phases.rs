@@ -335,15 +335,14 @@ impl ServerWorld {
                 ctx.global,
                 &self.dimension,
             );
-            self.level.settings.difficulty = ctx.global.world.level.difficulty();
-            self.level.settings.overworld_clock_time =
-                crate::mobs::overworld_clock_time(ctx.global);
-            self.level.settings.moon_brightness =
-                crate::mobs::moon_brightness(ctx.global, &self.dimension);
+            crate::mobs::update_level_facts(&mut self.level, ctx.global, &self.dimension);
             let level = &mut self.level;
             // Not the shared time: with the worlds ticking in parallel, the overworld may not
             // have advanced it yet when another world gets here.
             level.set_game_time(ctx.level_time());
+            if let Some(mobs) = &self.mobs.structure_mobs {
+                mobs.publish(level);
+            }
             if self.id.0 == 0 {
                 ctx.with_other_levels(|others| {
                     crate::commands::tick_scheduled(

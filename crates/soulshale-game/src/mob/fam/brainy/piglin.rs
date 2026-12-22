@@ -149,13 +149,14 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::PiglinBrute {
         // `PiglinBruteAi.initMemories`: home is the spawn position.
-        let dimension = ctx.level.map_or_else(
-            || names::dimension::THE_NETHER.into(),
-            |l| l.chunks.info().dimension.clone().into(),
-        );
+        let dimension = ctx
+            .dimension()
+            .unwrap_or(names::dimension::THE_NETHER)
+            .into();
         if let Some(b) = m.brain.as_deref_mut() {
             b.set(
                 M::Home,
@@ -172,11 +173,11 @@ pub fn finalize_spawn(
         return;
     }
     if ctx.reason != SpawnReason::Structure {
-        if m.random.next_float() < 0.2 {
+        if random.next_float() < 0.2 {
             m.baby = true;
         } else {
             // `createSpawnWeapon` draws from the piglin's own random.
-            let mut own = soulshale_base::random::LegacyRandom::from_state(ctx.own_state);
+            let own = &mut m.random;
             let weapon = if own.next_float() < 0.5 {
                 names::item::CROSSBOW
             } else if own.next_int_bounded(10) == 0 {
@@ -184,13 +185,12 @@ pub fn finalize_spawn(
             } else {
                 names::item::GOLDEN_SWORD
             };
-            ctx.own_state = own.state();
             m.equipment
                 .set(EquipmentSlot::MainHand, equipment::stack(weapon));
         }
     }
     // `PiglinAi.initMemories`.
-    let hunt = m.random.next_int_between_inclusive(600, 2400);
+    let hunt = random.next_int_between_inclusive(600, 2400);
     if let Some(b) = m.brain.as_deref_mut() {
         b.set_with_expiry(M::HuntedRecently, MemValue::Bool(true), i64::from(hunt));
     }
@@ -201,12 +201,12 @@ pub fn finalize_spawn(
             (EquipmentSlot::Legs, names::item::GOLDEN_LEGGINGS),
             (EquipmentSlot::Feet, names::item::GOLDEN_BOOTS),
         ] {
-            if m.random.next_float() < 0.1 {
+            if random.next_float() < 0.1 {
                 m.equipment.set(slot, equipment::stack(item));
             }
         }
     }
-    equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+    equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
     apply_baby_speed(m);
 }
 

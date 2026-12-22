@@ -306,6 +306,7 @@ impl FamilyHooks for Hooks {
         _data: Option<&soulshale_gamedata::GameData>,
         _m: &mut MobData,
         _ctx: &mut SpawnContext<'_>,
+        _random: &mut crate::mob::fam::SpawnRandom,
     ) {
     }
     fn after_base_tick(t: &mut Tick<'_, '_>) {

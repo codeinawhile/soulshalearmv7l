@@ -707,6 +707,13 @@ impl InventoriesRead for LevelView<'_> {
         if let Some(inventory) = self.menu_inventory(player.to_u128()) {
             return self.stacks.insert(inventory.carried().clone());
         }
+        // Events of a player whose data is in its world, some without the level.
+        if let Ok(entities) = self.entities()
+            && let Some(id) = entities.player_by_uuid(player.to_u128())
+            && let Some(data) = entities.player(id)
+        {
+            return self.stacks.insert(data.inventory.carried().clone());
+        }
         cursor_handle(self.stacks, self, player)
     }
 
@@ -867,6 +874,9 @@ impl LevelView<'_> {
 
     // Block picks lend the inventory separately, entity picks lend the entity store.
     fn menu_inventory(&self, player: u128) -> Option<&PlayerInventory> {
+        if self.entities().is_ok_and(Entities::menu_out) {
+            return None;
+        }
         self.player_inventory(player).or_else(|| {
             if self.picker != Some(player) {
                 return None;

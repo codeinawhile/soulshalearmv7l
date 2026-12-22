@@ -983,6 +983,7 @@ fn tick_play(
             &player.connection,
             player.survival.flying,
         )),
+        moved: Vec::new(),
         survival: Some(&mut player.survival),
         recipe_book: Some(&mut player.recipe_book),
         actor,
@@ -1111,15 +1112,7 @@ fn touch(
     let Some(player) = players.get_mut(row) else {
         return;
     };
-    touch_orb(
-        level,
-        id,
-        &mut player.survival,
-        &mut player.inventory,
-        &reach,
-        global,
-        &mut lists.taken_orbs,
-    );
+    touch_orb(level, id, player, &reach, global, &mut lists.taken_orbs);
 }
 
 /// The item entities part of `Player.touch` (and `AbstractArrow.playerTouch`) for a living,

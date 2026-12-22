@@ -24,7 +24,7 @@
 
 use crate::actions::{
     DecorationActions, EffectActions, Game, ItemEntityActions, MinecartActions, MobActions,
-    MobKinds, MobMissile, MobNbt, MobProjectile, RaidActions, Spawn, VehicleActions,
+    MobMissile, MobNbt, MobProjectile, RaidActions, Spawn, VehicleActions,
 };
 
 use std::sync::Arc;
@@ -36,6 +36,7 @@ use soulshale_world::chunks::Visibility;
 use soulshale_world::entity::{EntityFlags, EntityId, NetworkIds, NewEntity, Rotation};
 
 use super::Level;
+use super::detached::{finalize_loaded, save_common};
 use super::tiles::Fork;
 use crate::state::entities::PERSISTENT_DATA;
 use crate::state::entities::{FallingBlockData, PrimedTntData};
@@ -468,31 +469,25 @@ impl Level {
     /// that spawn with it.
     fn finalize_placed(&mut self, id: EntityId, pos: Vec3) -> Vec<crate::spawn_data::ExtraMob> {
         // Armor stands and mannequins are no `Mob`.
-        let Some(mut mob) = self
+        if self
             .entities
             .mob(id)
-            .filter(|m| m.kind.family() != crate::mob_kind::Family::Decor)
-            .cloned()
-        else {
+            .is_none_or(|m| m.kind.family() == crate::mob_kind::Family::Decor)
+        {
             return Vec::new();
-        };
+        }
         let env = self.spawner_env.env;
         let difficulty = self.spawner_env.difficulty;
         let block = BlockPos::containing(pos.x, pos.y, pos.z);
         let reason = crate::spawn_data::SpawnReason::Structure;
-        let extra = Game::with_level_random(self, |level, random| {
-            Game::mob_finalize(
-                level, None, &env, &mut mob, block, difficulty, 0, reason, random,
-            )
+        let mut ents = self.lend_entities();
+        let extra = finalize_loaded(&mut ents, id, |mob| {
+            Game::with_level_random(self, |level, random| {
+                Game::mob_finalize(level, None, &env, mob, block, difficulty, 0, reason, random)
+            })
         });
-        let dims = Game::mob_dimensions(&mob);
-        if let Some(m) = self.entities.mob_mut(id) {
-            *m = mob;
-        }
-        if let Some(mut e) = self.entities.store.get_mut(id) {
-            e.set_dims(dims);
-        }
-        extra
+        self.return_entities(ents);
+        extra.unwrap_or_default()
     }
 
     /// [`Self::load_entity`] of an entity new to the world: the plugins' spawn event fires for
@@ -804,25 +799,7 @@ impl Level {
     /// and kinds that are not saved. Its tags are saved with it.
     pub fn save_entity(&self, id: EntityId) -> Option<Compound> {
         let mut nbt = self.save_entity_kind(id)?;
-        crate::entity_nbt::save_base(&self.entities, id, &mut nbt);
-        match self.entities.tags_nbt(id) {
-            Some(tags) => nbt.insert("Tags", tags),
-            None => {
-                nbt.remove("Tags");
-            }
-        }
-        match self.entities.persistent_data(id) {
-            Some(data) => nbt.insert(PERSISTENT_DATA, data.clone()),
-            None => {
-                nbt.remove(PERSISTENT_DATA);
-            }
-        }
-        if let Some(foreign) = self.entities.foreign_data(id) {
-            for (key, value) in foreign.iter() {
-                nbt.insert(key, value.clone());
-            }
-        }
-        self.entities.save_spawn_info(id, &mut nbt);
+        save_common(&self.entities, id, &mut nbt);
         Some(nbt)
     }
 
@@ -1197,7 +1174,7 @@ impl Base {
     reason = "three outcomes like `EntityType.create`: not modelled, no entity, an entity"
 )]
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
-fn load_one(
+pub(super) fn load_one(
     seeds: &crate::seeds::Seeds,
     data: Option<&soulshale_gamedata::GameData>,
     ents: &mut crate::state::Entities,
@@ -1230,31 +1207,6 @@ fn load_one(
     ents.set_persistent_data(vehicle, persistent);
     ents.set_foreign_data(vehicle, foreign);
     Some(Some(vehicle))
-}
-
-/// `EntityType.create` + `Entity.load` of a new entity from `nbt` (without passengers) straight
-/// into `ents`, for callers that hold the entities without their level (spawn eggs of any
-/// type). Its constructor takes the next entity seed. `None` when the kind is not modelled or
-/// the data makes no entity.
-pub fn load_detached(
-    seeds: &crate::seeds::Seeds,
-    data: Option<&soulshale_gamedata::GameData>,
-    ents: &mut crate::state::Entities,
-    network_ids: &NetworkIds,
-    nbt: Compound,
-) -> Option<EntityId> {
-    let seed = crate::seeds::new_entity_seed(seeds);
-    load_one(
-        seeds,
-        data,
-        ents,
-        network_ids,
-        nbt,
-        seed,
-        Some(seed),
-        &mut None,
-    )
-    .flatten()
 }
 
 /// `EntityType.create` of a stored entity: `None` for kinds the game does not model,

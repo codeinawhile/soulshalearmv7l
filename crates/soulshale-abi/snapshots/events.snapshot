@@ -619,7 +619,7 @@ struct PlayerJoinEvent size=80 align=8
   world: WorldHandle @48
   message: Str @56
   message_out: *constTextOut @72
-struct LoginEvent size=136 align=8
+struct LoginEvent size=152 align=8
   header: EventHeader @0
   player: Uuid @16
   name: Str @32
@@ -630,6 +630,7 @@ struct LoginEvent size=136 align=8
   hostname: Str @96
   properties: Str @112
   profile_out: *constTextOut @128
+  handshake_host: Str @136
 struct PlayerConfigureEvent size=120 align=8
   header: EventHeader @0
   player: Uuid @16
@@ -1874,7 +1875,7 @@ struct PregenEvent size=48 align=8
   radius: i32 @28
   chunks: u64 @32
   finished: Bool @40
-struct ServerListPingEvent size=176 align=8
+struct ServerListPingEvent size=192 align=8
   header: EventHeader @0
   address: Str @16
   hostname: Str @32
@@ -1891,6 +1892,7 @@ struct ServerListPingEvent size=176 align=8
   version: Str @144
   version_out: *constTextOut @160
   protocol: i32 @168
+  handshake_host: Str @176
 struct TickEvent size=40 align=8
   header: EventHeader @0
   tick: u64 @16

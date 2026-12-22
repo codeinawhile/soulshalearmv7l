@@ -17,6 +17,11 @@ fn pair() -> (TcpListener, TcpStream, TcpStream) {
     (listener, server, client)
 }
 
+/// The longest host a client may send, with the query clients since 26.4 append.
+fn long_host() -> String {
+    format!("{:a<1024}:25565", "mc.example.org.?_o=")
+}
+
 fn handed(stream: TcpStream, write_cipher: Option<[u8; 32]>, threshold: i32) -> Handed {
     Handed {
         stream,
@@ -35,7 +40,7 @@ fn handed(stream: TcpStream, write_cipher: Option<[u8; 32]>, threshold: i32) -> 
         read_cipher: Some([7; 32]),
         write_cipher,
         pending: vec![1, 2, 3],
-        virtual_host: Some("play.example.org:25565".to_owned()),
+        virtual_host: Some(long_host()),
     }
 }
 
@@ -115,7 +120,7 @@ fn package_survives_encoding() {
     assert_eq!(c.read_cipher, Some([7; 32]));
     assert_eq!(c.write_cipher, Some([9; 32]));
     assert_eq!(c.pending, vec![1, 2, 3]);
-    assert_eq!(c.virtual_host.as_deref(), Some("play.example.org:25565"));
+    assert_eq!(c.virtual_host, Some(long_host()));
 }
 
 #[test]

@@ -7,7 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use soulshale_base::random::{LegacyRandom, RandomSource};
+use soulshale_base::random::RandomSource;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::names;
 use soulshale_nbt::Compound;
@@ -144,7 +144,7 @@ pub fn register_goals(m: &mut MobData) {
 pub fn variant_for(
     data: Option<&soulshale_gamedata::GameData>,
     ctx: &SpawnContext<'_>,
-    random: &mut LegacyRandom,
+    random: &mut impl RandomSource,
 ) -> i32 {
     variants::pick(data, variants::Variant::Wolf, ctx, random).unwrap_or(VARIANT_PALE)
 }
@@ -152,7 +152,7 @@ pub fn variant_for(
 /// `WolfSoundVariants.pickRandomSoundVariant`.
 pub fn random_sound_variant(
     data: Option<&soulshale_gamedata::GameData>,
-    r: &mut LegacyRandom,
+    r: &mut impl RandomSource,
 ) -> u8 {
     variants::random_sound(data, variants::SoundVariant::Wolf, r, SOUND_NAMES.len())
 }
@@ -163,15 +163,16 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.variant = if let GroupData::Wolf(v) = ctx.group {
         v
     } else {
-        let v = variant_for(data, ctx, &mut m.random);
+        let v = variant_for(data, ctx, random);
         ctx.group = GroupData::Wolf(v);
         v
     };
-    st_mut(m).sound_variant = random_sound_variant(data, &mut m.random);
+    st_mut(m).sound_variant = random_sound_variant(data, random);
 }
 
 /// `applyTamingSideEffects`: 40 health when tame, 8 wild. `setBaseValue` marks the max health

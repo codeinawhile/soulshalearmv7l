@@ -56,12 +56,12 @@ fn run(waiting: &Mutex<Receiver<LoginCheck>>, passed: &Sender<LoginCheck>, plugi
             return;
         };
         let address = check.address.ip().to_string();
-        let host = crate::plugins::virtual_host(&check);
+        let (host, sent) = crate::plugins::virtual_host(&check);
         let properties = soulshale_net::properties_json(&check.profile.properties);
         let outcome = plugins.player_pre_login(
             check.profile.id.0,
             &check.profile.name,
-            (&address, &host),
+            (&address, &host, &sent),
             &properties,
         );
         if let Some(json) = outcome.as_ref().and_then(|o| o.profile.as_deref()) {
@@ -157,9 +157,15 @@ impl Server {
             .wants(soulshale_abi::events::event::PLAYER_LOGIN)
         {
             let name = check.profile.name.clone();
-            let host = crate::plugins::virtual_host(&check);
+            let (host, sent) = crate::plugins::virtual_host(&check);
             let who = (uuid, name.as_str());
-            crate::plugins::login(&*self.frame, who, (&ip, &host), reason, refusal.clone())
+            crate::plugins::login(
+                &*self.frame,
+                who,
+                (&ip, &host, &sent),
+                reason,
+                refusal.clone(),
+            )
         } else {
             refusal.clone()
         };

@@ -266,10 +266,15 @@ decl! {
             /// Its address (`ip:port`, an IPv6 address in brackets; behind a forwarding proxy
             /// the forwarded one).
             pub address: Str,
-            /// Since 1.8. The host and port the client connected to as its handshake named
-            /// them (`host:port`, Paper's `getVirtualHost`), empty when unknown; present when
-            /// `size` covers it.
+            /// Since 1.8. The host and port the client connected to, from its handshake
+            /// (`host:port`, e.g. `mc.example.org:25565`; the target of an `SRV` record), empty
+            /// when unknown; present when `size` covers it.
             pub virtual_host: Str,
+            /// Since 1.23. `virtual_host` with the host exactly as the client sent it, up to a
+            /// NUL: clients since 26.4 append what the player typed when it leads elsewhere
+            /// (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getVirtualHost`);
+            /// present when `size` covers it.
+            pub handshake_host: Str,
         }
         /// A player's movement state as the server holds it (`state`). Fields marked
         /// "detailed" are only filled with [`player_flag::DETAILED`].
@@ -419,7 +424,7 @@ output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "soulshale.players" (1, 22), export soulshale_players {
+    pub interface Players = "soulshale.players" (1, 23), export soulshale_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for

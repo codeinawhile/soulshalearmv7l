@@ -222,18 +222,18 @@ pub fn register_goals(m: &mut MobData) {
 }
 
 /// `AbstractHorse.generateMaxHealth`.
-fn gen_health(r: &mut LegacyRandom) -> f64 {
+fn gen_health(r: &mut impl RandomSource) -> f64 {
     15.0 + f64::from(r.next_int_bounded(8)) + f64::from(r.next_int_bounded(9))
 }
 
 /// `generateSpeed` with a random.
-fn rand_speed(r: &mut LegacyRandom) -> f64 {
+fn rand_speed(r: &mut impl RandomSource) -> f64 {
     let (a, b, c) = (r.next_double(), r.next_double(), r.next_double());
     (f64::from(0.45_f32) + a * 0.3 + b * 0.3 + c * 0.3) * 0.25
 }
 
 /// `generateJumpStrength` with a random.
-fn rand_jump(r: &mut LegacyRandom) -> f64 {
+fn rand_jump(r: &mut impl RandomSource) -> f64 {
     let (a, b, c) = (r.next_double(), r.next_double(), r.next_double());
     f64::from(0.4_f32) + a * 0.2 + b * 0.2 + c * 0.2
 }
@@ -245,21 +245,21 @@ fn set_max_health(m: &mut MobData, v: f64) {
 }
 
 /// `randomizeAttributes` of the kind.
-pub fn randomize_attributes(m: &mut MobData) {
+pub fn randomize_attributes(m: &mut MobData, random: &mut crate::mob::fam::SpawnRandom) {
     match m.kind {
         Kind::Horse => {
-            let h = gen_health(&mut m.random);
+            let h = gen_health(random);
             set_max_health(m, h);
-            m.attrs.movement_speed = rand_speed(&mut m.random);
-            m.attrs.jump_strength = rand_jump(&mut m.random);
+            m.attrs.movement_speed = rand_speed(random);
+            m.attrs.jump_strength = rand_jump(random);
         }
         Kind::Donkey | Kind::Mule | Kind::Llama | Kind::TraderLlama => {
-            let h = gen_health(&mut m.random);
+            let h = gen_health(random);
             set_max_health(m, h);
         }
-        Kind::SkeletonHorse => m.attrs.jump_strength = rand_jump(&mut m.random),
+        Kind::SkeletonHorse => m.attrs.jump_strength = rand_jump(random),
         Kind::ZombieHorse => {
-            let r = &mut m.random;
+            let r = random;
             let (a, b, c) = (r.next_double(), r.next_double(), r.next_double());
             m.attrs.jump_strength = 0.5
                 + a * 0.066_666_666_666_666_67
@@ -277,6 +277,7 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let chance = match m.kind {
         Kind::Horse => {
@@ -284,11 +285,11 @@ pub fn finalize_spawn(
             let variant = if let GroupData::Horse(v) = ctx.group {
                 v
             } else {
-                let v = m.random.next_int_bounded(7);
+                let v = random.next_int_bounded(7);
                 ctx.group = GroupData::Horse(v);
                 v
             };
-            let markings = m.random.next_int_bounded(5);
+            let markings = random.next_int_bounded(5);
             m.variant = (variant & 0xFF) | ((markings << 8) & 0xFF00);
             0.05
         }
@@ -304,7 +305,7 @@ pub fn finalize_spawn(
                     ride: None,
                     ..*ctx
                 };
-                crate::mob::kinds::finalize_spawn(data, &mut zombie, &mut inner, &mut m.random);
+                crate::mob::kinds::finalize_spawn_with(data, &mut zombie, &mut inner, random);
                 zombie.equipment.set(
                     EquipmentSlot::MainHand,
                     equipment::stack(names::item::IRON_SPEAR),
@@ -319,8 +320,8 @@ pub fn finalize_spawn(
         }
         _ => 0.2,
     };
-    randomize_attributes(m);
-    super::ageable_group(m, ctx, true, chance);
+    randomize_attributes(m, random);
+    super::ageable_group(m, ctx, true, chance, random);
 }
 
 /// `AbstractHorse.tick`: `standAnim` follows `isStanding` (after the stand counter of this

@@ -132,18 +132,19 @@ pub fn finalize(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::ZombieNautilus
         && let Some(v) = crate::mob::variants::pick(
             data,
             crate::mob::variants::Variant::ZombieNautilus,
             ctx,
-            &mut m.random,
+            random,
         )
     {
         nautilus_mut(m).variant = v;
     }
-    super::ai::nautilus_init_memories(m);
+    super::ai::nautilus_init_memories(m, random);
 }
 
 /// Wears a saddle.

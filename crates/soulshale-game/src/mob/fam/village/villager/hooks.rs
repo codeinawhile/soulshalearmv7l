@@ -93,6 +93,7 @@ impl FamilyHooks for Hooks {
         _data: Option<&soulshale_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        _random: &mut crate::mob::fam::SpawnRandom,
     ) {
         if ctx.reason == SpawnReason::Breeding {
             set_profession(m, profession::NONE);

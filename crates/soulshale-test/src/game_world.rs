@@ -308,6 +308,12 @@ pub(crate) fn install() {
     });
 }
 
+/// The Vanilla data pack with everything the server installs from it.
+pub fn vanilla_packs() -> &'static soulshale_datapack::LoadedPacks {
+    install();
+    PACKS.get().expect("installed")
+}
+
 /// Loot tables and item tags (block drops) of the Vanilla data pack, as the server installs
 /// them. Not part of [`install`]: the first game data of a process also sets the registry names
 /// of saved items, which a server with a data pack must do itself.

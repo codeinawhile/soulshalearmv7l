@@ -395,6 +395,13 @@ fn read_player(
         };
         return Ok(int(i64::from(distance)));
     }
+    if let Some(lent) = w.lent_attributes(uuid) {
+        match p {
+            prop::PLAYER_EXP_COOLDOWN => return Ok(int(i64::from(lent.survival.take_xp_delay))),
+            prop::PLAYER_DEATH_SCORE => return Ok(int(i64::from(lent.survival.score))),
+            _ => {}
+        }
+    }
     let player = ents.player(id).ok_or(status::INVALID_ARGUMENT)?;
     let paper = &player.connection.paper;
     Ok(match p {
