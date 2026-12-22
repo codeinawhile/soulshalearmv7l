@@ -19,6 +19,9 @@ version shows its section.
 - Bundles the Open Bukkit Layer 0.1.46.
 - A menu that opens reports the items the player already carries to plugins
   (`PlayerInventorySlotChangeEvent`), like on Paper.
+- Plugins hear of more: the armour a joining player wears, the lock
+  of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
+  what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
 - Plugins can play audio to the players of the voice chat: from a point, an entity or only to
   chosen players, as Opus or PCM, with volume categories players set in their voice chat
   (`soulshale.audio` 1.0, served by the voice chat plugin).
@@ -48,6 +51,8 @@ version shows its section.
 
 ### Fixes
 
+- Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes
+  them, instead of losing the items.
 - Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
   and damage immunity that depend on the attacker or the arrow now work. Breach and other
   enchantments that weaken armour also count for mobs, bows, tridents and attacks between

@@ -285,6 +285,8 @@ pub fn kill_crystal(ents: &mut Entities, env: &Env<'_>, cx: &mut MobContext, id:
         pos: BlockPos::containing(pos.x, pos.y, pos.z),
         source: DamageSource::of(env.types.generic),
     });
+    cx.discard_causes
+        .insert(id, crate::gameplay_actions::remove_cause::DEATH);
     cx.discarded.push(id);
     cx.actions.push(WorldAction::Level(
         crate::mob::boss::warden::LevelAction::GameEvent {

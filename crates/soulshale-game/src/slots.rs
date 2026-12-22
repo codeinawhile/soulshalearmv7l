@@ -575,23 +575,25 @@ pub fn craft_prepare_event(
     result: &ItemStack,
     grid: (&[ItemStack], usize, usize),
 ) -> Option<ItemStack> {
-    let mut ev = craft_prepare(data, hooks, player, result, grid)?;
+    let mut ev = craft_prepare(data, hooks, player, result, grid, 0)?;
     hooks.event(world, &mut ev);
     ev.item_out.as_deref().and_then(crate::hooks::parse_item)
 }
 
 /// [`craft_prepare_event`] of an open container's crafting grid: `parts` reads the result and
 /// grid of `lent`, which the handlers get lent ([`crate::hooks::LentMenu`]) so that they read
-/// the grid as it is now (Bukkit's `CraftingInventory.getMatrix`).
+/// the grid as it is now (Bukkit's `CraftingInventory.getMatrix`). `flags`:
+/// `crate::hooks::codes::craft_prepare`.
 pub fn craft_prepare_event_lent<L: crate::hooks::LentMenu>(
     data: Option<&soulshale_gamedata::GameData>,
     hooks: &dyn crate::hooks::GameHooks,
     player: u128,
     lent: &mut L,
+    flags: u32,
     parts: impl for<'a> FnOnce(&'a L) -> (&'a ItemStack, (&'a [ItemStack], usize, usize)),
 ) -> Option<ItemStack> {
     let (result, grid) = parts(lent);
-    let mut ev = craft_prepare(data, hooks, player, result, grid)?;
+    let mut ev = craft_prepare(data, hooks, player, result, grid, flags)?;
     hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, lent);
     ev.item_out.as_deref().and_then(crate::hooks::parse_item)
 }
@@ -603,6 +605,7 @@ fn craft_prepare(
     player: u128,
     result: &ItemStack,
     grid: (&[ItemStack], usize, usize),
+    flags: u32,
 ) -> Option<crate::hooks::Event> {
     if !hooks.wants(crate::hooks::EventKind::CraftPrepare) {
         return None;
@@ -611,6 +614,7 @@ fn craft_prepare(
         entity: player,
         key: crafting_recipe_id(data, grid.0, grid.1, grid.2),
         item: crate::hooks::item_snbt(result),
+        flags,
         ..crate::hooks::Event::new(crate::hooks::EventKind::CraftPrepare)
     })
 }
@@ -1154,6 +1158,7 @@ pub fn broadcast_slot_changes<S: MenuSlots + ?Sized>(
     sink: &dyn PacketSink,
     pick: impl Fn(usize) -> bool,
 ) {
+    s.trigger_slot_listeners();
     if s.state_ref().suppress_remote {
         return;
     }
@@ -1167,6 +1172,7 @@ pub fn broadcast_changes_of<S: MenuSlots + ?Sized>(
     sink: &dyn PacketSink,
     pick: impl Fn(usize) -> bool,
 ) {
+    s.trigger_slot_listeners();
     if s.state_ref().suppress_remote {
         return;
     }

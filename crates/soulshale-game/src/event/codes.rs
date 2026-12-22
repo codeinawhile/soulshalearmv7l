@@ -556,6 +556,22 @@ codes! {
         PHYSICS = 4,
     }
 
+    /// Which menu prepares its result (`CraftPrepareEvent::flags`).
+    pub mod craft_prepare {
+        /// A crafter's.
+        CRAFTER = 1,
+        /// The crafter's menu is being built.
+        OPENING = 2,
+    }
+
+    /// Whether a block's menu opens (`MenuLockEvent`).
+    pub mod menu_lock {
+        /// It opens.
+        ALLOWED = 1,
+        /// The server tells the player that it stays shut.
+        NOTIFY = 2,
+    }
+
     /// Which container a hopper looks for (`HopperSearchEvent::flags`).
     pub mod hopper_search {
         /// The container it pushes into (else the one it pulls from).

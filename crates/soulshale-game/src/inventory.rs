@@ -84,6 +84,7 @@ impl Default for PlayerInventory {
             menu: MenuState::new(0, MENU_SLOTS, 0),
             container: None,
             container_counter: 0,
+            prepared: None,
             result_updates: Vec::new(),
             inventory_updates: Vec::new(),
             crafted: Vec::new(),

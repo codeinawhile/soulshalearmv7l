@@ -6087,6 +6087,36 @@ static SoulStatus conf_call_MenuTargets_close_remote(ConfCall *c, const void *ta
     return conf_done(c, t->close_remote(conf_ctx(c), a1, a2, out));
 }
 
+static SoulStatus conf_call_MenuTargets_prepare_target(ConfCall *c, const void *table) {
+    const SoulMenuTargets *t = (const SoulMenuTargets *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    const SoulMenuTarget *a2;
+    { SoulMenuTarget *p3 = (SoulMenuTarget *)conf_alloc(c, sizeof *p3);
+    conf_fill_MenuTarget(c, &(*p3));
+    a2 = p3; }
+    SoulStr a3;
+    a3 = conf_str(c);
+    struct { SoulBool v; uint8_t canary[CONF_CANARY]; } o;
+    SoulBool *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->prepare_target(conf_ctx(c), a1, a2, a3, out));
+}
+
+static SoulStatus conf_call_MenuTargets_unlocks(ConfCall *c, const void *table) {
+    const SoulMenuTargets *t = (const SoulMenuTargets *)table;
+    SoulWorldHandle a1;
+    a1 = conf_world(c);
+    SoulBlockPos a2;
+    a2 = conf_pos(c);
+    SoulItemStack a3;
+    a3 = conf_stack(c);
+    struct { SoulBool v; uint8_t canary[CONF_CANARY]; } o;
+    SoulBool *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->unlocks(conf_ctx(c), a1, a2, a3, out));
+}
+
 static SoulStatus conf_call_MenuStorage_track(ConfCall *c, const void *table) {
     const SoulMenuStorage *t = (const SoulMenuStorage *)table;
     uint64_t a1;
@@ -8100,7 +8130,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.translations", SOUL_TRANSLATIONS_MAJOR, SOUL_TRANSLATIONS_MINOR, sizeof(SoulTranslations), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 627
+#define CONF_FUNCTIONS 629
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8539,6 +8569,8 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {15, "close_target", offsetof(SoulMenuTargets, close_target), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_MenuTargets_close_target},
     {15, "open_remote", offsetof(SoulMenuTargets, open_remote), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX | CONF_F_STR_IN, conf_call_MenuTargets_open_remote},
     {15, "close_remote", offsetof(SoulMenuTargets, close_remote), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_CTX, conf_call_MenuTargets_close_remote},
+    {15, "prepare_target", offsetof(SoulMenuTargets, prepare_target), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX | CONF_F_STR_IN, conf_call_MenuTargets_prepare_target},
+    {15, "unlocks", offsetof(SoulMenuTargets, unlocks), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX | CONF_F_WORLD_IN | CONF_F_STACK_IN | CONF_F_SUBJECT_WORLD, conf_call_MenuTargets_unlocks},
     {16, "track", offsetof(SoulMenuStorage, track), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, 0, conf_call_MenuStorage_track},
     {16, "deposits", offsetof(SoulMenuStorage, deposits), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_OUT, conf_call_MenuStorage_deposits},
     {16, "attach", offsetof(SoulMenuStorage, attach), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_MenuStorage_attach},

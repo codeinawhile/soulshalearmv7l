@@ -506,6 +506,8 @@ event_kinds! {
     LecternPage = 0x627,
     /// Since 1.39. A merchant menu computed its result.
     TradeResultUpdate = 0x628,
+    /// Since 1.43. A player is about to open the menu of a block that can be locked.
+    MenuLock = 0x629,
     /// A chunk was loaded.
     ChunkLoad = 0x701,
     /// A chunk is about to be unloaded.

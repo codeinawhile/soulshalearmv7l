@@ -50,6 +50,14 @@ decl! {
             /// The smoker.
             SMOKER = 3,
         }
+        /// Since 1.43. Which menu prepares its result ([`CraftPrepareEvent::flags`]).
+        pub mod craft_prepare: u32 {
+            /// A crafter's: one event for every slot that changed, its result in slot 45.
+            CRAFTER = 1,
+            /// The crafter's menu is being built, ahead of its `INVENTORY_OPEN`: the player
+            /// does not have it open yet.
+            OPENING = 2,
+        }
         /// Which container a hopper looks for ([`HopperSearchEvent::flags`]).
         pub mod hopper_search: u32 {
             /// The container it pushes into (else the one it pulls from).
@@ -64,6 +72,23 @@ decl! {
         }
     }
     structs {
+        /// Since 1.43. `MENU_LOCK`.
+        pub struct MenuLockEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player.
+            pub player: Uuid,
+            /// The world.
+            pub world: WorldHandle,
+            /// The block.
+            pub pos: BlockPos,
+            /// Whether the menu opens: the block has no lock, the main-hand item unlocks it or
+            /// the player is a spectator; changeable.
+            pub allowed: Bool,
+            /// Whether a menu that stays shut sends the player the locked message and sound;
+            /// changeable, for handlers that tell the player themselves.
+            pub notify: Bool,
+        }
         /// `INVENTORY_OPEN` and `INVENTORY_CLOSE`.
         pub struct MenuEvent {
             /// Header; cancellable for opening.
@@ -132,6 +157,8 @@ decl! {
             /// The result; changeable (write another stack, which the host copies, or change
             /// this one).
             pub result: ItemStack,
+            /// Since 1.43. Bits of [`craft_prepare`].
+            pub flags: u32,
         }
         /// `CRAFT_ITEM`.
         pub struct CraftEvent {
