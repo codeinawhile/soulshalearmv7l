@@ -5,14 +5,14 @@
   },
   "trim": {
     "repo": "https://github.com/hthoene/soulshale-trim",
-    "rev": "b9816fda86222c88e4dec2ffbd329bac42c8d84c"
+    "rev": "7017fd2d869afd8accafd4baee4833a1b4d53e9a"
   },
   "tablist": {
     "repo": "https://github.com/hthoene/soulshale-tablist",
-    "rev": "ee82470736fbfa2735afa470d87c8ebe9bc5c778"
+    "rev": "69c348288df2b19e9e95895afe91ab97eb977c70"
   },
   "distant": {
     "repo": "https://github.com/hthoene/soulshale-distant",
-    "rev": "8201011d491a2ec19afd3a069a3350b71c77be5f"
+    "rev": "5449ca4f1127f9be39964b3c03f42f9d31df9f97"
   }
 }
