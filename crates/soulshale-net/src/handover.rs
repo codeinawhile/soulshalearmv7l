@@ -335,12 +335,13 @@ impl Package {
     }
 }
 
-/// One connection of a package after its descriptor.
-#[cfg(target_os = "linux")]
 /// Longest `host:port` of a connection: a client may send a host of 1024 characters, one with
 /// legacy forwarding more.
+#[cfg(target_os = "linux")]
 const MAX_HOST_PORT: usize = crate::bungee::MAX_HOST + ":65535".len();
 
+/// One connection of a package after its descriptor.
+#[cfg(target_os = "linux")]
 fn read_connection(
     r: &mut Reader<'_>,
     stream: soulshale_platform::net::blocking::TcpStream,
