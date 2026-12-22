@@ -1058,6 +1058,46 @@ fn write_status(root: &mut Compound, chunk: &ProtoChunk) {
     }
 }
 
+/// The status of a chunk ([`soulshale_chunk::store::ChunkCodec::stored_status`]) from its NBT
+/// where the status tag alone tells it, without decoding the chunk: in a chunk of the current
+/// version (but not at `noise_biomes` with a `retrogen`, see [`biome_retrogen`]), and in a full
+/// one of an older version without a retrogen, which stays full when it is upgraded. `None`: the
+/// chunk must be decoded.
+pub(crate) fn stored_status(nbt: &[u8]) -> Option<ChunkStatus> {
+    let mut budget = Budget::record(nbt.len());
+    let mut c = Cursor::new(nbt, &mut budget);
+    let (mut version, mut status, mut retrogen) = (None, None, false);
+    c.named_root().ok()?;
+    while let Some((ty, name)) = c.entry().ok()? {
+        match name {
+            b"DataVersion" => version = c.int(ty).ok()?,
+            b"status" | b"Status" => {
+                status = c.str(ty).ok()?.and_then(|name| ChunkStatus::by_name(&name));
+            }
+            b"retrogen" | b"below_zero_retrogen" => {
+                retrogen = true;
+                c.skip(ty).ok()?;
+            }
+            _ => {
+                c.skip(ty).ok()?;
+            }
+        }
+        if version == Some(i64::from(DATA_VERSION))
+            && status.is_some_and(|status| status != ChunkStatus::Biomes)
+        {
+            return status;
+        }
+    }
+    let plain = match version? {
+        v if v == i64::from(DATA_VERSION) => true,
+        v if v < i64::from(DATA_VERSION) => {
+            v >= i64::from(OLDEST_DATA_VERSION) && status == Some(ChunkStatus::Full)
+        }
+        _ => false,
+    };
+    status.filter(|_| plain && !retrogen)
+}
+
 /// [`biome_retrogen`], with the rest of `retrogen` kept in `extra`.
 fn retrogen_status(
     status: ChunkStatus,

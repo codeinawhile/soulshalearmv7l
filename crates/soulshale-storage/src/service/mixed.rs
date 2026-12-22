@@ -6,7 +6,7 @@ use crate::{AnvilCodec, Compression, KeepUnreadable, OwnCodec, WorldFormat, upgr
 use soulshale_base::{ChunkPos, hash::FxHashMap};
 use soulshale_chunk::store::{ChunkStoreProvider, DimensionId};
 use soulshale_chunk::{
-    ProtoChunk,
+    ChunkStatus, ProtoChunk,
     slots::WorldInfo,
     store::{ChunkCodec, ChunkStore, Decoded, RecordMeta},
 };
@@ -269,6 +269,14 @@ impl ChunkCodec for MixedCodec {
         record: &[u8],
     ) -> io::Result<Decoded<ProtoChunk>> {
         self.at(pos)?.decode(pos, meta, record)
+    }
+    fn stored_status(
+        &self,
+        pos: ChunkPos,
+        meta: &RecordMeta,
+        record: &[u8],
+    ) -> io::Result<ChunkStatus> {
+        self.at(pos)?.stored_status(pos, meta, record)
     }
     fn encode(&self, chunk: &ProtoChunk) -> io::Result<(RecordMeta, Arc<[u8]>)> {
         self.at(chunk.pos)?.encode(chunk)
