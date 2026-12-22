@@ -29,6 +29,8 @@ version shows its section.
   1.46, `soulshale.players` 1.23).
 - When a player leaves with a menu open, plugins get the close event of that menu, before the quit
   event, as on Paper. What the plugin changes in the player's inventory there is saved.
+- Plugins can read and write the persistent data of a player or an entity on their own threads. The
+  server refused every key there, so HuskSync could not save a player who had such data.
 - An entity a plugin teleports keeps the yaw it was given (180 stays 180 instead of -180), and an
   item frame keeps the sign of a stored item rotation, like in Vanilla.
 - Plugins can offer a player resource packs while it connects: the client loads them before the

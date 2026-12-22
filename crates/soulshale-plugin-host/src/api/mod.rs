@@ -536,7 +536,7 @@ pub(crate) fn with_context(
         return f(&mut ctx);
     }
     let plugin = crate::context::thread_plugin(raw).ok_or_else(Error::wrong_phase)?;
-    f(&mut CallCtx::thread(&plugin))
+    crate::context::calling_from_thread(&plugin, f)
 }
 
 /// A string field of a record a plugin passed; refused unless UTF-8.
