@@ -1038,6 +1038,7 @@ impl WorldMobs {
                 &names,
                 &teams,
             );
+            env.level = Some(level);
             soulshale_game::mob::land_after(level, &mut ents, &mut env, &mut self.cx, pearl);
         }
         level.restore_random(random);
@@ -1086,6 +1087,7 @@ impl WorldMobs {
                 &teams,
             );
             let mut ents = std::mem::take(&mut level.entities);
+            env.level = Some(level);
             if !falling.is_empty() {
                 soulshale_game::block::apply_falling_hurts(
                     level,
@@ -1240,6 +1242,7 @@ impl WorldMobs {
                 &names,
                 &teams,
             );
+            env.level = Some(level);
             soulshale_game::spear::tick_players(level, &mut ents, &mut env, &mut self.cx);
         }
         level.restore_random(random);
@@ -1287,6 +1290,7 @@ impl WorldMobs {
             &teams,
         );
         let mut ents = std::mem::take(&mut level.entities);
+        env.level = Some(level);
         for (target, amount) in hurts {
             let source = DamageSource::of(env.types.magic);
             mob::combat_hurt(
@@ -1359,6 +1363,7 @@ impl WorldMobs {
                     &names,
                     &teams,
                 );
+                env.level = Some(level);
                 for &target in &hits {
                     lightning::thunder_hit(level, &mut ents, &mut env, &mut self.cx, target, id);
                 }

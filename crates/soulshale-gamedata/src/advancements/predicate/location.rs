@@ -353,7 +353,7 @@ impl LocationPredicate {
     }
 
     /// Whether every part is evaluated.
-    pub(super) fn is_supported(&self) -> bool {
+    pub(crate) fn is_supported(&self) -> bool {
         self.block.as_ref().is_none_or(|b| b.supported)
     }
 

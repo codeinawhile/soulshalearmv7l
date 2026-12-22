@@ -578,6 +578,7 @@ impl GameWorld {
             let mut env = Env {
                 types,
                 data: level.game_data(),
+                level: Some(level),
                 seeds: &level.seeds,
                 facts,
                 blocks: &blocks,

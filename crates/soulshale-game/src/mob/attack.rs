@@ -170,6 +170,7 @@ pub fn facts(
 /// `Enchantment.damageContext(victim, source)`.
 pub fn damage_context<'a>(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&'a Level>,
     ents: &Entities,
     types: &'a crate::state::damage::DamageTypes,
     tags: &'a dyn EntityTags,
@@ -195,12 +196,21 @@ pub fn damage_context<'a>(
             direct,
             cause: attacker,
         }),
-        raining: false,
-        thundering: false,
-        location: None,
+        raining: level.is_some_and(Level::is_raining),
+        thundering: level.is_some_and(Level::is_thundering),
+        location: origin(level, ents, victim),
         enchantment_active: None,
         block_state: None,
     }
+}
+
+/// The origin of an enchantment context: the entity's position in its level.
+pub(crate) fn origin<'a>(
+    level: Option<&'a Level>,
+    ents: &Entities,
+    id: EntityId,
+) -> Option<(Vec3, &'a dyn soulshale_gamedata::enchant::LocationWorld)> {
+    Some((ents.store.get(id)?.pos(), level?))
 }
 
 /// A player's attribute value from the base, the modifiers of its equipment and those of
@@ -506,7 +516,7 @@ fn prepare_attack(
         item::weapon(&weapon).map_or(0.0, |w| w.disable_blocking_for_seconds);
     let scale = attack_strength_scale(ents, attacker, 0.5);
     let enchanted = {
-        let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
+        let ecx = damage_context(env.data, env.level, ents, env.types, tags, target, &source);
         enchants.modify_damage(env.data, &weapon, &ecx, env.random, base_damage)
     };
     let magic_boost = scale * (enchanted - base_damage);
@@ -581,9 +591,9 @@ pub fn post_piercing_attack(
             direct_attacker: None,
             attacking_player: None,
             source: None,
-            raining: false,
-            thundering: false,
-            location: None,
+            raining: level.is_raining(),
+            thundering: level.is_thundering(),
+            location: origin(Some(level), ents, user),
             enchantment_active: None,
             block_state: None,
         };
@@ -790,7 +800,7 @@ fn finish_hit(
         5.0,
     );
     let kb = {
-        let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
+        let ecx = damage_context(env.data, env.level, ents, env.types, tags, target, &source);
         enchants.modify_knockback(env.data, weapon, &ecx, env.random, kb_base as f32) / 2.0
     };
     let kb = kb + if knockback_attack { 0.5 } else { 0.0 };
@@ -1075,7 +1085,7 @@ fn sweep_attack(
             continue;
         }
         let damage = {
-            let ecx = damage_context(env.data, ents, env.types, tags, id, source);
+            let ecx = damage_context(env.data, env.level, ents, env.types, tags, id, source);
             enchants.modify_damage(env.data, &weapon, &ecx, env.random, sweep_damage) * scale
         };
         if combat::hurt(level, ents, env, cx, id, *source, damage) {
@@ -1126,7 +1136,8 @@ pub fn post_attack(
     // `runIterationOnEquipment` of the victim (`EquipmentSlot` order).
     for (slot, stack) in equipment(ents, victim) {
         let effects = {
-            let mut ecx = damage_context(env.data, ents, env.types, tags, victim, source);
+            let mut ecx =
+                damage_context(env.data, env.level, ents, env.types, tags, victim, source);
             with_world(&mut ecx, level, ents, victim, source);
             enchants.post_attack_effects(
                 env.data,
@@ -1164,7 +1175,7 @@ pub fn post_attack(
         return;
     };
     let effects = {
-        let mut ecx = damage_context(env.data, ents, env.types, tags, victim, source);
+        let mut ecx = damage_context(env.data, env.level, ents, env.types, tags, victim, source);
         with_world(&mut ecx, level, ents, victim, source);
         enchants.post_attack_effects(
             env.data,
@@ -1202,8 +1213,7 @@ pub(crate) fn static_sound(sound: &str) -> &'static str {
     }
 }
 
-/// The world facts of an enchantment context: the weather and whether the entities of the
-/// context see the sky.
+/// Whether the entities of an enchantment context see the sky.
 pub fn with_world(
     ecx: &mut soulshale_gamedata::enchant::EnchantContext<'_>,
     level: &Level,
@@ -1211,8 +1221,6 @@ pub fn with_world(
     victim: EntityId,
     source: &DamageSource,
 ) {
-    ecx.raining = level.is_raining();
-    ecx.thundering = level.is_thundering();
     let sky = |id: Option<EntityId>| {
         id.and_then(|i| ents.store.get(i)).is_some_and(|e| {
             let p = e.pos();
@@ -1279,6 +1287,7 @@ pub(crate) fn inventory_slot(selected: usize, index: usize) -> EquipmentSlot {
 pub fn armor_effectiveness<'t>(
     seeds: &'t crate::seeds::Seeds,
     data: Option<&'t soulshale_gamedata::GameData>,
+    level: Option<&'t Level>,
     ents: &Entities,
     types: &'t crate::state::damage::DamageTypes,
     victim: EntityId,
@@ -1298,7 +1307,7 @@ pub fn armor_effectiveness<'t>(
     {
         return None;
     }
-    let ecx = damage_context(data, ents, types, tags, victim, source);
+    let ecx = damage_context(data, level, ents, types, tags, victim, source);
     let facts = (
         ecx.this,
         ecx.attacker,
@@ -1306,6 +1315,7 @@ pub fn armor_effectiveness<'t>(
         ecx.attacking_player,
         ecx.source,
     );
+    let (raining, thundering, location) = (ecx.raining, ecx.thundering, ecx.location);
     Some(Box::new(move |fraction| {
         let (this, attacker, direct_attacker, attacking_player, source) = facts;
         let ecx = soulshale_gamedata::enchant::EnchantContext {
@@ -1316,9 +1326,9 @@ pub fn armor_effectiveness<'t>(
             direct_attacker,
             attacking_player,
             source,
-            raining: false,
-            thundering: false,
-            location: None,
+            raining,
+            thundering,
+            location,
             enchantment_active: None,
             block_state: None,
         };

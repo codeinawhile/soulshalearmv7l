@@ -873,6 +873,7 @@ mod tests {
                 random: &mut random,
                 out: &mut out,
                 hooks: &hooks,
+                level: None,
                 hook_world: crate::hooks::HookWorld::NONE,
                 ahead: &[],
                 lend: None,

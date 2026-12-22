@@ -144,6 +144,7 @@ fn with_tick<R>(
     let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
     let mut env = Env {
         hooks: &crate::hooks::NoHooks,
+        level: None,
         hook_world: crate::hooks::HookWorld::NONE,
         types: &types,
         data: None,
@@ -251,6 +252,7 @@ fn skull_hit_withers_by_difficulty() {
         let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types: &types,
             data: None,
@@ -364,6 +366,7 @@ fn powered_wither_ignores_arrows() {
         let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types: &types,
             data: None,

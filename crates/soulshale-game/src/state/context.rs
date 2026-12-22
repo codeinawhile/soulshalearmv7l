@@ -21,6 +21,8 @@ use soulshale_world::entity::{EntityId, EntityMut};
 pub struct Env<'a> {
     /// The server's game data (loot tables, recipes, tags); `None` without data packs.
     pub data: Option<&'a soulshale_gamedata::GameData>,
+    /// The level (its blocks; its entities may be out). `None`: nothing of it is known.
+    pub level: Option<&'a crate::state::Level>,
     /// The level's seeds of new entities and sounds.
     pub seeds: &'a crate::seeds::Seeds,
     pub types: &'a DamageTypes,

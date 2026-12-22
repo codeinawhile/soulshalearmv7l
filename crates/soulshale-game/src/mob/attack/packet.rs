@@ -126,8 +126,15 @@ impl PacketAttack {
                 {
                     return;
                 }
-                let armor =
-                    armor_effectiveness(env.seeds, env.data, ents, env.types, target, &hit.source);
+                let armor = armor_effectiveness(
+                    env.seeds,
+                    env.data,
+                    env.level,
+                    ents,
+                    env.types,
+                    target,
+                    &hit.source,
+                );
                 let Some((taken, died)) = lend_player(
                     Some(level),
                     ents,
