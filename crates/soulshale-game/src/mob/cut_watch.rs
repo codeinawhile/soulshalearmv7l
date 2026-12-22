@@ -52,6 +52,8 @@ pub(crate) fn action_changes_items(action: &crate::state::mob::world_action::Wor
         | WorldAction::SpawnerMinecart(_)
         | WorldAction::MinecartCommand(_)
         | WorldAction::BoneMeal(_)
+        | WorldAction::PopResource(..)
+        | WorldAction::PickGlowBerries(..)
         | WorldAction::EnterHive { .. }
         | WorldAction::BreakDecoration(_)
         | WorldAction::ContainerSlots(..)

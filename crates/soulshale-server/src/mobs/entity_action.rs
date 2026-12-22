@@ -226,6 +226,7 @@ fn entity_action(
             if let Some(v) = ents.vehicle_of(player) {
                 if ents.boat(v).is_some_and(|b| b.kind.chest) {
                     minecart::open_container(ents, env, cx, player, v);
+                    soulshale_game::mob::chest_vehicle_opened(level, ents, env, cx, player, v);
                 } else if let Some(request) = soulshale_game::menu::mount_request(ents, v, player) {
                     cx.menus.push(request);
                 }

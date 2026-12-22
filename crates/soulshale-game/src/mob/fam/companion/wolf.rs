@@ -293,6 +293,8 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
                 (r.next_float() - r.next_float()) * 0.2 + 1.0
             };
             crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_WOLF_SHAKE, 0.4, pitch);
+            let (event, at) = (crate::game_events::events().entity_action, t.pos());
+            crate::mob::living::post_game_event(t, event, at, None);
         }
         let s = st_mut(t.mob());
         let old = s.shake_anim;

@@ -162,6 +162,15 @@ impl WorldAction {
             WorldAction::RingBell(pos, entity) => {
                 crate::block::bell::attempt_to_ring(level, entity, pos, None);
             }
+            WorldAction::PopResource(pos, ref stack) => {
+                crate::block::drops::pop_resource(level, pos, stack.clone());
+            }
+            WorldAction::PickGlowBerries(pos, by) => {
+                let state = level.block(pos);
+                if state.get(soulshale_data::block::property::BERRIES) == Some(true) {
+                    crate::block::interact::cave_vines_use(level, Some(by), 0, state, pos);
+                }
+            }
             WorldAction::EnterHive {
                 hive,
                 bee,
