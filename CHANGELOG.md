@@ -127,6 +127,8 @@ version shows its section.
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
 - Item names and lore whose hover texts show further items are read once, with one limit for the
   whole item, and packets count against the rate limits before they are read.
+- Players on a slow connection are no longer set back when they get into a boat, a minecart or onto
+  a mount: like in Vanilla, the vehicle places them.
 - An item's `max_stack_size` is always 1 to 99 as in Vanilla, also inside containers and bundles.
   Items saved with another value get the nearest one when they are loaded.
 - Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`
