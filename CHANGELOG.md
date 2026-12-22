@@ -91,6 +91,9 @@ version shows its section.
   maximum air and the maximum of the ticks without damage.
 - The items of a block drop event are entities a plugin can change and remove before they join the
   world (`BlockDropEvent::entities`, plugin ABI events 1.48).
+- A listener reaches every world also when a plugin's own call into another world caused its event,
+  such as an entity removed there or a chunk loaded. Its calls into the remaining worlds failed
+  until now, also after a `/kill` that hit entities of another world and during a save.
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 
