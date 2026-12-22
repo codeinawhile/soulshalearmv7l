@@ -198,3 +198,17 @@ fn an_emptied_chest_of_an_unloaded_chunk_stays_empty_without_a_save() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+/// A child process that is just starting has a copy of every open file until it runs its program:
+/// it must not keep the folder of an unloaded world locked.
+#[test]
+fn a_world_lock_ends_although_a_starting_child_has_a_copy_of_the_file() {
+    let dir = std::env::temp_dir().join(format!("soulshale-world-lock-{}", std::process::id()));
+    let lock = lock_world(&dir).unwrap();
+    let copy = lock.0.try_clone().unwrap();
+    assert!(lock_world(&dir).is_err(), "a held world is locked");
+    drop(lock);
+    drop(lock_world(&dir).expect("the folder is free at once"));
+    drop(copy);
+    let _ = fs::remove_dir_all(&dir);
+}

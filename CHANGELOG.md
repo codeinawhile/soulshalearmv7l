@@ -89,6 +89,8 @@ version shows its section.
 - Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`
   was often refused with "Bukkit failed to unload world" while chunks of the world were still
   being written.
+- A world opens again right after it was unloaded, also while a plugin starts another program.
+  Before, this rarely failed because the world folder still counted as in use.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).

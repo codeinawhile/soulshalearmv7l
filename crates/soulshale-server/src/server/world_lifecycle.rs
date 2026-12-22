@@ -245,7 +245,7 @@ impl Server {
         &mut self,
         id: WorldId,
         key: &str,
-        lock: File,
+        lock: WorldLock,
         prepared: Result<ServerWorld, StartError>,
     ) -> Result<WorldId, StartError> {
         self.preparing.remove(key);

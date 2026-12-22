@@ -1335,7 +1335,7 @@ struct ServerParts {
     factory: crate::worlds::WorldFactory,
     world_gen: crate::world_setup::WorldGen,
     io: IoPool,
-    session_lock: soulshale_platform::fs::File,
+    session_lock: WorldLock,
     events: crate::events::Events,
     configure: Option<fn(&mut Config)>,
 }
