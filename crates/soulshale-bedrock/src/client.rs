@@ -134,6 +134,7 @@ impl Client {
         if status != bp::play_status(bp::status::LOGIN_SUCCESS) {
             return err("login failed");
         }
+        client.rak.logged_in();
         client.recv(id::RESOURCE_PACKS_INFO).await?;
         client
             .send(id::RESOURCE_PACK_CLIENT_RESPONSE, &pack_response(2))
