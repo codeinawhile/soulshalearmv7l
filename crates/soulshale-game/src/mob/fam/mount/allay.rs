@@ -409,7 +409,7 @@ pub fn wants_to_pick_up(m: &MobData, rules: bool, stack: &ItemStack) -> bool {
     }
     let inv = &allay(m).inventory;
     inv.is_empty()
-        || (crate::item::matches(inv, stack) && inv.count < crate::item::max_stack_size(inv))
+        || (inv.same_item_same_components(stack) && inv.count < crate::item::max_stack_size(inv))
 }
 
 /// `Mob.aiStep`'s looting with `Allay.canPickUpLoot` (no pickup cooldown, an item in hand),

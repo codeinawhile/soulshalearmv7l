@@ -8,7 +8,8 @@ use crate::item::ItemStack;
 use crate::level::Level;
 use crate::level::mob_env::with_mob_env;
 use crate::level::tests::flat_level;
-use crate::mob::{Tick, fam};
+use crate::mob::equipment::{self, PickupRules};
+use crate::mob::{Family, Kind, Tick, fam};
 use crate::state::Entities;
 use crate::state::damage::DamageSource;
 
@@ -26,21 +27,34 @@ struct Case {
     event: bool,
 }
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 10] = [
     Case::new("zombie", "iron_sword", 1, 0),
+    Case::new("zombie", "carved_pumpkin", 3, 2),
     Case::new("skeleton", "iron_sword", 1, 0),
     Case::new("piglin", "gold_nugget", 5, 0),
     Case::new("piglin", "gold_ingot", 5, 4),
+    // Room for two more: it takes all and throws the rest back out.
+    Case {
+        total: 67,
+        ..Case::new(
+            "piglin\",equipment:{mainhand:{id:golden_sword}},Inventory:[{id:gold_nugget,count:62},\
+             {id:dirt,count:64},{id:stone,count:64},{id:sand,count:64},{id:clay,count:64},\
+             {id:gravel,count:64},{id:ice,count:64},{id:obsidian,count:64}],x:\"",
+            "gold_nugget",
+            5,
+            3,
+        )
+    },
     Case::new("fox", "bread", 5, 4),
-    Case::new("dolphin", "cod", 5, 0),
-    Case::new("pillager", "white_banner", 2, 1),
+    Case::new("dolphin", "bread", 5, 0),
+    Case::new("pillager", "white_banner", 2, 0),
     Case {
         drops: false,
         total: 70,
         ..Case::new(
             "villager\",Inventory:[{id:bread,count:60},{id:dirt,count:64},{id:stone,count:64},\
              {id:sand,count:64},{id:clay,count:64},{id:gravel,count:64},{id:ice,count:64},\
-             {id:obsidian,count:64}],Tags:[\"",
+             {id:obsidian,count:64}],x:\"",
             "bread",
             10,
             6,
@@ -53,7 +67,7 @@ const ALLAY: Case = Case {
     total: 70,
     event: false,
     ..Case::new(
-        "allay\",equipment:{mainhand:{id:stone}},Inventory:[{id:stone,count:59}],Tags:[\"",
+        "allay\",equipment:{mainhand:{id:stone}},Inventory:[{id:stone,count:59}],x:\"",
         "stone",
         10,
         5,
@@ -80,6 +94,7 @@ impl Case {
     /// The mob (and `more` of its kind without anything) on the item.
     fn level(&self) -> (Level, EntityId, EntityId) {
         let mut level = flat_level();
+        level.set_game_data(Some(soulshale_gamedata::test_support::vanilla_data()));
         let mob = load(
             &mut level,
             &format!(
@@ -137,6 +152,18 @@ fn load(level: &mut Level, snbt: &str) -> EntityId {
     ids.find(|id| !before.contains(id)).expect("loaded")
 }
 
+/// The looting of `Mob.aiStep`, as the mob's tick runs it.
+fn pick_up(t: &mut Tick<'_, '_>) {
+    let kind = t.mob_ref().kind;
+    if kind == Kind::Skeleton {
+        fam::undead::skeletons::pick_up_items(t);
+    } else if kind.family() == Family::Classic {
+        equipment::pick_up_items(t, &PickupRules::default(), None, (1.0, 0.0, 1.0));
+    } else {
+        fam::pick_up_items(t);
+    }
+}
+
 /// Runs `steps` in one tick: each mob picks up what it reaches, or dies.
 fn run(level: &mut Level, steps: &[(EntityId, bool)]) {
     with_mob_env(level, |level, ents, env, cx| {
@@ -145,12 +172,14 @@ fn run(level: &mut Level, steps: &[(EntityId, bool)]) {
                 let source = DamageSource::of(env.types.generic);
                 super::blame_and_die(level, ents, env, cx, id, source);
             } else {
-                fam::pick_up_items(&mut Tick {
-                    level,
-                    ents,
-                    env,
-                    cx,
-                    id,
+                ents.with_ticking_mob(id, |ents| {
+                    pick_up(&mut Tick {
+                        level,
+                        ents,
+                        env,
+                        cx,
+                        id,
+                    });
                 });
             }
         }
@@ -188,11 +217,14 @@ fn a_death_in_the_tick_of_a_pickup_keeps_the_count() {
         // Dying, it takes nothing any more, in this tick and the next ones.
         run(&mut level, &[(mob, false)]);
         assert_eq!(case.on_ground(&level), after, "{} is dead", case.mob);
+        // Nothing stays in the mob that also dropped.
+        assert_eq!(case.counted(&level), case.total, "{} is dead", case.mob);
 
         let (mut level, mob, _) = case.level();
         run(&mut level, &[(mob, true), (mob, false)]);
         let before = if case.drops { case.total } else { case.count };
         assert_eq!(case.on_ground(&level), before, "{} dies before", case.mob);
+        assert_eq!(case.counted(&level), case.total, "{} dies before", case.mob);
     }
 }
 

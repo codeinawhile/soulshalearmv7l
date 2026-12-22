@@ -135,6 +135,9 @@ version shows its section.
 
 ### Fixes
 
+- Allays and piglins put items they pick up onto a stack they already carry, as in Vanilla. Before,
+  they did so only when both stacks had the same size: an allay soon collected nothing more, and a
+  piglin filled its inventory with small stacks.
 - Plugins see the connection of a player close right after its quit, before another player logs in or
   quits (`PLAYER_CONNECTION_CLOSE`, Paper's `PlayerConnectionCloseEvent`). It came at the end of the
   tick.
