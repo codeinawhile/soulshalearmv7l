@@ -33,7 +33,8 @@ pub use player::{
     AheadWorld, Env, KillCredit, LendSpares, MAX_AIR, PlayerAhead, PlayerHurt, PlayerLend,
     PlayerTime, RespawnConfig, Survival, TickResult, apply_moves, base_tick_after_portal,
     do_tick_ai, do_tick_base, do_tick_end, event_world, forget_last_hurt_by_mob, kill_credit,
-    kill_credit_at, kill_credit_name, lend_player, start_swing, tick_entity, with_player,
+    kill_credit_at, kill_credit_name, lend_player, main_hand_changed, start_swing, tick_entity,
+    with_player,
 };
 pub use respawn::{
     find_respawn, find_respawn_and_use_spawn_block, find_spawn, respawn_block,

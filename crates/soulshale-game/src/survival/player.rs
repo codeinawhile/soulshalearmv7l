@@ -97,8 +97,8 @@ mod death;
 use death::{DeathDrops, DeathStart, combat_packets, die_drops, die_end, die_start};
 mod tick;
 pub use tick::{
-    TickResult, base_tick_after_portal, do_tick_ai, do_tick_base, do_tick_end, start_swing,
-    tick_entity,
+    TickResult, base_tick_after_portal, do_tick_ai, do_tick_base, do_tick_end, main_hand_changed,
+    start_swing, tick_entity,
 };
 mod surroundings;
 pub use surroundings::thunder_hit;

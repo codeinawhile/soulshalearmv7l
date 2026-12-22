@@ -1113,6 +1113,8 @@ fn touch(
         return;
     };
     touch_orb(level, id, player, &reach, global, &mut lists.taken_orbs);
+    // An item picked up into the main hand resets the attack strength in this tick.
+    soulshale_game::survival::main_hand_changed(player);
 }
 
 /// The item entities part of `Player.touch` (and `AbstractArrow.playerTouch`) for a living,

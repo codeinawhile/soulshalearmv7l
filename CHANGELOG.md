@@ -147,6 +147,10 @@ version shows its section.
   and stopping the server ends the search and keeps what it found so far.
 - Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
   counted as having loaded it without ever getting it.
+- Picking up an item into an empty main hand resets the attack strength in the same tick, as in
+  Vanilla: the next hit did slightly too little damage before.
+- A mob that leaves the world while it moves (a silverfish going into stone, a bee entering its
+  hive) still pushes the mobs around it in that tick, as in Vanilla.
 - Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
   loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
   source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.
