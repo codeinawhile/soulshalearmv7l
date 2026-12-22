@@ -643,6 +643,8 @@ fn is_living(ents: &Entities, id: EntityId) -> bool {
 /// blocks of `level`: the passengers get off first, as off a removed vehicle
 /// (`Entity.setRemoved`), then it goes at once. A passenger whose exit event is running stays
 /// where it is, as on Paper: its `stopRiding` finds the vehicle no longer valid.
+/// Every passenger's `entity_dismount` waits for [`crate::level::Level::post_dismounts`]; the
+/// step that fired the event finds the passenger off already and posts none.
 pub fn remove_in_event(
     ents: &mut Entities,
     level: Option<&crate::state::Level>,
@@ -663,7 +665,20 @@ pub fn remove_in_event(
             leave_removed(ents, level, p, id);
         }
     }
-    !removable(ents) || ents.remove_by_plugin(id)
+    if !removable(ents) {
+        return true;
+    }
+    for p in ents.passengers_of(id).to_vec() {
+        queue_dismount(ents, p, id);
+    }
+    ents.remove_by_plugin(id)
+}
+
+/// `removeVehicle`'s `entity_dismount` at the vehicle, for when the level is at hand again.
+fn queue_dismount(ents: &mut Entities, passenger: EntityId, vehicle: EntityId) {
+    if let Some(at) = ents.store.get(vehicle).map(|e| e.pos()) {
+        ents.dismounts.push((passenger, at));
+    }
 }
 
 /// [`dismount_from`] a `vehicle` that goes next, with only the entities and blocks at hand: the
@@ -676,6 +691,7 @@ fn leave_removed(
 ) {
     ents.remove_passenger(passenger);
     passenger_removed(ents, passenger);
+    queue_dismount(ents, passenger, vehicle);
     crate::effect::living::send_vehicle_effects(ents, passenger, vehicle, false);
     tell_off(ents, passenger, vehicle);
     let blocks = level.map(|l| l as &dyn crate::mob::physics::Blocks);

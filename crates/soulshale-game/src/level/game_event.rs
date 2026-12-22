@@ -116,6 +116,18 @@ impl Level {
         self.game_event(event, center(pos), context);
     }
 
+    /// Posts the `entity_dismount` events of passengers whose vehicle a plugin removed while
+    /// only the entities were lent ([`crate::riding::remove_in_event`]).
+    pub fn post_dismounts(&mut self) {
+        if self.entities.dismounts.is_empty() {
+            return;
+        }
+        let event = events().entity_dismount;
+        for (passenger, at) in std::mem::take(&mut self.entities.dismounts) {
+            self.game_event(event, at, GameEventContext::of(Some(passenger)));
+        }
+    }
+
     /// `ServerLevel.gameEvent(event, position, context)` (`GameEventDispatcher.post`).
     pub fn game_event(&mut self, event: u16, position: Vec3, context: GameEventContext) {
         let mut radius = notification_radius(event);
