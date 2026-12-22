@@ -391,6 +391,18 @@ impl ServerWorld {
         Some(rider)
     }
 
+    /// Whether `entity`, or what comes along with it, left another world and waits here for the
+    /// chunks of its destination.
+    pub(crate) fn awaits_entity(&self, entity: u128) -> bool {
+        self.entity_arrivals.iter().any(|wait| {
+            let t = &wait.traveller;
+            std::iter::once(&t.nbt)
+                .chain(t.passengers.iter().map(|(nbt, _)| nbt))
+                .any(|nbt| soulshale_game::mob::uuid_of(nbt) == Some(entity))
+                || t.riders.iter().any(|r| r.uuid == entity)
+        })
+    }
+
     /// An entity reached this world through a portal: it waits here until the chunks its
     /// destination needs are loaded.
     pub(crate) fn arrive_entity(&mut self, global: &Global, mut traveller: EntityTraveller) {

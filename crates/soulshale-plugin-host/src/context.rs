@@ -103,7 +103,8 @@ impl<'w, 'p> CallCtx<'w, 'p> {
     /// check ([`ctx`]).
     pub(crate) fn as_raw(&mut self) -> *mut abi::Context {
         let raw = std::ptr::from_mut(self);
-        LIVE.with_borrow_mut(|live| live.push(raw.addr()));
+        let world = self.world.as_deref().map(crate::api::Owned::handle);
+        LIVE.with_borrow_mut(|live| live.push((raw.addr(), world)));
         raw.cast()
     }
 }
@@ -112,7 +113,7 @@ impl Drop for CallCtx<'_, '_> {
     fn drop(&mut self) {
         let addr = std::ptr::from_mut(self).addr();
         LIVE.with_borrow_mut(|live| {
-            if let Some(i) = live.iter().rposition(|&a| a == addr) {
+            if let Some(i) = live.iter().rposition(|&(a, _)| a == addr) {
                 live.swap_remove(i);
             }
         });
@@ -157,7 +158,7 @@ pub(crate) fn forget_live(addr: Option<usize>) {
         return;
     };
     LIVE.with_borrow_mut(|live| {
-        if let Some(i) = live.iter().rposition(|&a| a == addr) {
+        if let Some(i) = live.iter().rposition(|&(a, _)| a == addr) {
             live.swap_remove(i);
         }
     });
@@ -220,8 +221,10 @@ pub(crate) fn thread_plugin(raw: *mut abi::Context) -> Option<Arc<Plugin>> {
 }
 
 thread_local! {
-    /// The contexts handed to callbacks of this thread that are still running ([`ctx`]).
-    static LIVE: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// The contexts handed to callbacks of this thread that are still running ([`ctx`]), each
+    /// with its world.
+    static LIVE: RefCell<Vec<(usize, Option<abi::WorldHandle>)>> =
+        const { RefCell::new(Vec::new()) };
     /// The contexts host functions of this thread hold right now ([`ctx`]), with the plugin
     /// and the callback each belongs to.
     static IN_USE: RefCell<Vec<(usize, abi::PluginId, u64)>> = const { RefCell::new(Vec::new()) };
@@ -238,6 +241,12 @@ fn next_serial() -> u64 {
         s.set(next);
         next
     })
+}
+
+/// The world of the innermost callback running on this thread; `None` outside every callback
+/// and for one without a world of its own.
+pub(crate) fn callback_world() -> Option<abi::WorldHandle> {
+    LIVE.with_borrow(|live| live.last().and_then(|&(_, world)| world))
 }
 
 /// The plugin whose context the innermost host function of this thread holds: the caller of
@@ -317,7 +326,7 @@ impl Drop for CtxRef<'_> {
 pub(crate) unsafe fn ctx<'a>(raw: *mut abi::Context) -> Option<CtxRef<'a>> {
     let addr = raw.addr();
     if raw.is_null()
-        || !LIVE.with_borrow(|live| live.contains(&addr))
+        || !LIVE.with_borrow(|live| live.iter().any(|&(a, _)| a == addr))
         || IN_USE.with_borrow(|held| held.iter().any(|&(a, _, _)| a == addr))
     {
         return None;
