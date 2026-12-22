@@ -20,8 +20,8 @@ use soulshale_world::entity::{EntityFlags, EntityId};
 
 use super::MobContext;
 use super::combat::{self, entity_source};
-use crate::enchant::EnchantWorld;
 use crate::item::{self, EquipmentSlot, ItemStack};
+use crate::loot::EnchantWorld;
 use crate::state::Entities;
 use crate::state::Level;
 use crate::state::damage::DamageSource;
@@ -547,7 +547,7 @@ fn prepare_attack(
         item::weapon(&weapon).map_or(0.0, |w| w.disable_blocking_for_seconds);
     let scale = attack_strength_scale(ents, attacker, 0.5);
     let enchanted = {
-        let world = crate::enchant::EnchantWorld::new(env.level, ents);
+        let world = crate::loot::EnchantWorld::new(env.level, ents);
         let ecx = damage_context(&world, env.data, env.types, tags, target, &source);
         enchants.modify_damage(env.data, &weapon, &ecx, env.random, base_damage)
     };
@@ -820,7 +820,7 @@ fn finish_hit(
         5.0,
     );
     let kb = {
-        let world = crate::enchant::EnchantWorld::new(env.level, ents);
+        let world = crate::loot::EnchantWorld::new(env.level, ents);
         let ecx = damage_context(&world, env.data, env.types, tags, target, &source);
         enchants.modify_knockback(env.data, weapon, &ecx, env.random, kb_base as f32) / 2.0
     };
@@ -1106,7 +1106,7 @@ fn sweep_attack(
             continue;
         }
         let damage = {
-            let world = crate::enchant::EnchantWorld::new(env.level, ents);
+            let world = crate::loot::EnchantWorld::new(env.level, ents);
             let ecx = damage_context(&world, env.data, env.types, tags, id, source);
             enchants.modify_damage(env.data, &weapon, &ecx, env.random, sweep_damage) * scale
         };
@@ -1158,7 +1158,7 @@ pub fn post_attack(
     // `runIterationOnEquipment` of the victim (`EquipmentSlot` order).
     for (slot, stack) in equipment(ents, victim) {
         let effects = {
-            let world = crate::enchant::EnchantWorld::new(env.level, ents);
+            let world = crate::loot::EnchantWorld::new(env.level, ents);
             let ecx = damage_context(&world, env.data, env.types, tags, victim, source);
             enchants.post_attack_effects(
                 env.data,
@@ -1196,7 +1196,7 @@ pub fn post_attack(
         return;
     };
     let effects = {
-        let world = crate::enchant::EnchantWorld::new(env.level, ents);
+        let world = crate::loot::EnchantWorld::new(env.level, ents);
         let ecx = damage_context(&world, env.data, env.types, tags, victim, source);
         enchants.post_attack_effects(
             env.data,

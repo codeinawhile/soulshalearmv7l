@@ -1,45 +1,14 @@
-//! The level and its entities as the predicates of enchantment requirements read them.
+//! The level as the predicates of enchantment requirements read them.
 
-use crate::loot::{LevelLootWorld, LootWorld as _};
 use crate::mob::StructureIndex;
-use crate::state::{Entities, Level};
+use crate::state::Level;
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::block::BlockState;
 use soulshale_data::names;
-use soulshale_gamedata::advancements::predicate::EntityPredicate;
 use soulshale_gamedata::advancements::predicate::{
     IdSet, LocationPredicate, LockWorld, World, on_pos,
 };
-use soulshale_gamedata::enchant::{ContextWorld, LocationWorld};
-use soulshale_world::entity::EntityId;
-
-/// The entities of an enchantment context, for the parts of `entity_properties` its facts do
-/// not answer: the complete predicate, tested where the loot conditions test it.
-#[derive(Clone, Copy, Debug)]
-pub struct EnchantWorld<'a> {
-    pub level: Option<&'a Level>,
-    /// The level's entities (they may be taken out of it), with every entity of the context.
-    pub ents: &'a Entities,
-}
-
-impl<'a> EnchantWorld<'a> {
-    pub fn new(level: Option<&'a Level>, ents: &'a Entities) -> EnchantWorld<'a> {
-        EnchantWorld { level, ents }
-    }
-}
-
-impl ContextWorld for EnchantWorld<'_> {
-    fn entity_matches(
-        &self,
-        entity: EntityId,
-        predicate: &EntityPredicate,
-        origin: Option<Vec3>,
-    ) -> bool {
-        self.level
-            .and_then(|level| LevelLootWorld::of(level, self.ents, Some(entity)))
-            .is_some_and(|w| w.entity_matches(entity, predicate, origin))
-    }
-}
+use soulshale_gamedata::enchant::LocationWorld;
 
 impl LocationWorld for Level {
     fn location_matches(&self, predicate: &LocationPredicate, at: Vec3) -> bool {

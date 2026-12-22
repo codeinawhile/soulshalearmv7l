@@ -50,7 +50,7 @@ pub fn run_projectile_spawned(
             continue;
         }
         let effects = {
-            let world = crate::enchant::EnchantWorld::new(Some(level), ents);
+            let world = crate::loot::EnchantWorld::new(Some(level), ents);
             let ecx =
                 crate::mob::attack::entity_context(&world, env.data, env.types, combat, projectile);
             combat

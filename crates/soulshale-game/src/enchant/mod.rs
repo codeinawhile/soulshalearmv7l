@@ -5,7 +5,7 @@ pub use soulshale_gamedata::enchant::*;
 
 pub(crate) mod location;
 mod predicate_world;
-pub use predicate_world::{EnchantWorld, block_components};
+pub use predicate_world::block_components;
 #[allow(
     hidden_glob_reexports,
     reason = "extends the data crate's `world` module; callers use the re-exports below"

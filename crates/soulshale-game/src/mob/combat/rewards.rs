@@ -38,7 +38,7 @@ pub(super) fn mob_experience(
         .collect();
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
     // `Enchantment.entityContext`: only the killed mob and its position.
-    let world = crate::enchant::EnchantWorld::new(level, ents);
+    let world = crate::loot::EnchantWorld::new(level, ents);
     let cx = super::super::attack::entity_context(&world, data, types, tags, killed);
     let Some(m) = ents.mob(killed) else {
         return amount;
@@ -91,7 +91,7 @@ pub(super) fn equipment_drop_chances(
         .collect();
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
     // `Enchantment.damageContext` with the killer as the entity (as Vanilla passes it).
-    let world = crate::enchant::EnchantWorld::new(level, ents);
+    let world = crate::loot::EnchantWorld::new(level, ents);
     let cx = super::super::attack::damage_context(&world, data, types, tags, killer, source);
     let random = ents
         .player(killer)

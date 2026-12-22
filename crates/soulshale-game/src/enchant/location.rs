@@ -20,13 +20,14 @@ use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::EntityMut;
 
 use super::{
-    ContextEntities, EnchantContext, EnchantWorld, Enchantment, Enchantments, EntityEffect,
-    LocationWorld, Requirement,
+    ContextEntities, EnchantContext, Enchantment, Enchantments, EntityEffect, LocationWorld,
+    Requirement,
 };
 use crate::effect::Operation;
 use crate::effect::attribute::Attribute;
 use crate::hooks::DamageWorld;
 use crate::item::{EquipmentSlot, ItemStack};
+use crate::loot::EnchantWorld;
 use crate::mob::attack::entity_context;
 use crate::state::Level;
 use crate::state::PlayerData;

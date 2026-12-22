@@ -498,7 +498,7 @@ fn hit_entity(
             &soulshale_gamedata::enchant::Enchantments,
             &dyn soulshale_gamedata::predicate::EntityTags,
         ) = (&combat.enchants, combat);
-        let world = crate::enchant::EnchantWorld::new(Some(t.level), t.ents);
+        let world = crate::loot::EnchantWorld::new(Some(t.level), t.ents);
         let mut cx = crate::mob::attack::damage_context(
             &world,
             t.level.game_data(),

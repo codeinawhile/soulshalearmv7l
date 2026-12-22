@@ -889,7 +889,7 @@ fn protection_with(
     }
     let combat = super::attack::combat_data(data);
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
-    let world = crate::enchant::EnchantWorld::new(level, ents);
+    let world = crate::loot::EnchantWorld::new(level, ents);
     let cx = super::attack::damage_context(&world, data, types, tags, target, source);
     combat
         .enchants
@@ -916,7 +916,7 @@ fn immune_to_damage(
     }
     let combat = super::attack::combat_data(env.data);
     let tags: &dyn soulshale_gamedata::predicate::EntityTags = combat;
-    let world = crate::enchant::EnchantWorld::new(env.level, ents);
+    let world = crate::loot::EnchantWorld::new(env.level, ents);
     let cx = super::attack::damage_context(&world, env.data, env.types, tags, target, source);
     combat
         .enchants
@@ -1161,7 +1161,7 @@ pub fn base_mob_attack(
     let damage = if weapon.is_empty() {
         damage
     } else {
-        let world = crate::enchant::EnchantWorld::new(Some(t.level), t.ents);
+        let world = crate::loot::EnchantWorld::new(Some(t.level), t.ents);
         let ecx = super::attack::damage_context(&world, data, t.env.types, tags, target, &source);
         combat
             .enchants
@@ -1174,7 +1174,7 @@ pub fn base_mob_attack(
         let kb = if weapon.is_empty() {
             base
         } else {
-            let world = crate::enchant::EnchantWorld::new(Some(t.level), t.ents);
+            let world = crate::loot::EnchantWorld::new(Some(t.level), t.ents);
             let ecx =
                 super::attack::damage_context(&world, data, t.env.types, tags, target, &source);
             combat

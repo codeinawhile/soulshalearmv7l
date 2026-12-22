@@ -10,6 +10,7 @@ use soulshale_data::block::BlockState;
 use crate::item::ItemStack;
 use crate::state::Level;
 
+pub use crate::state::context::EnchantWorld;
 pub use crate::state::loot::LootAccess;
 
 /// A [`LootWorld`] of a level that builds the server's world only when a condition asks it
@@ -214,5 +215,18 @@ impl RollLoot for LootTables {
             }
             None => self.table_drops(level.game_data(), table, ctx, fallback, out),
         }
+    }
+}
+
+impl soulshale_gamedata::enchant::ContextWorld for EnchantWorld<'_> {
+    fn entity_matches(
+        &self,
+        entity: soulshale_world::entity::EntityId,
+        predicate: &soulshale_gamedata::advancements::predicate::EntityPredicate,
+        origin: Option<Vec3>,
+    ) -> bool {
+        self.level
+            .and_then(|level| LevelLootWorld::of(level, self.ents, Some(entity)))
+            .is_some_and(|w| w.entity_matches(entity, predicate, origin))
     }
 }

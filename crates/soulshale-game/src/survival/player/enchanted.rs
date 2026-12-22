@@ -6,11 +6,12 @@ use soulshale_world::entity::{EntityId, EntityMut};
 
 use super::Env;
 use super::lend::{is_lent, lend_world};
-use crate::enchant::{ContextEntities, EnchantWorld};
+use crate::actions::{Game, MobActions};
 use crate::hooks::DamageWorld;
-use crate::mob::attack::damage_context;
+use crate::loot::EnchantWorld;
 use crate::state::PlayerData;
 use crate::state::damage::{Attackers, DamageSource, tag};
+use soulshale_gamedata::enchant::ContextEntities;
 
 /// What the hurt of a player reads of the entities behind its damage source.
 #[derive(Clone, Copy, Default)]
@@ -149,7 +150,7 @@ fn with_damage_context<R>(
             };
             let world = EnchantWorld::new(level, ents);
             let equipment = worn(ents.player(own)?);
-            let cx = damage_context(&world, Some(data), types, data, own, source);
+            let cx = Game::damage_context(&world, Some(data), types, data, own, source);
             Some(f(&data.enchants, &equipment, &cx, &mut random))
         });
         *env.random = random;
