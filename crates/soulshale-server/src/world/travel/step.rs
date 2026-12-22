@@ -15,7 +15,7 @@ use soulshale_config::GameMode;
 use soulshale_world::chunks::{FULL_LEVEL, TicketId};
 use soulshale_world::entity::EntityId;
 
-use super::landing::Landing;
+use super::landing::{Landing, respawn_dimension};
 use super::{Route, arrival_area, placement};
 use crate::global::Global;
 use crate::player_list::Uuid;
@@ -69,6 +69,8 @@ pub(crate) struct Departure {
     vehicle: bool,
     /// The motion is dropped (`TeleportCommand.performTeleport`, plugin teleports).
     still: bool,
+    /// The bed or anchor in another world is gone: `target` is the world of the default spawn.
+    missing: bool,
     /// The plugins were asked where the player respawns ([`ServerWorld::respawn_place`]).
     asked: bool,
     /// Where they send it, once `target` is the world of it.
@@ -178,6 +180,7 @@ impl ServerWorld {
             route,
             vehicle: false,
             still: false,
+            missing: false,
             asked: false,
             chosen: None,
             _pending: Pending::new(&self.frame.global.departures),
@@ -290,7 +293,7 @@ impl ServerWorld {
             Some(departure)
         };
         match waiting {
-            // The plugins sent the respawn to another world: its step runs with that one.
+            // The respawn goes to another world: its step runs with that one.
             Some(departure) if departure.target != target => self.depart_now(ctx, departure),
             Some(departure) => self.add_departure(departure),
             None => {}
@@ -438,7 +441,8 @@ impl ServerWorld {
 
 /// The hand-over step of `departure` with its worlds at hand: `Some` while it waits for the
 /// target's chunks or goes on to another world ([`Departure::target`] changed: a plugin sent
-/// the respawn there), `None` once it is done, aborted (the player stays untouched) or stale.
+/// the respawn there, or the bed or anchor in this one is gone), `None` once it is done, aborted
+/// (the player stays untouched) or stale.
 pub(crate) fn step(
     global: &Global,
     mut pair: Pair<'_>,
@@ -473,13 +477,22 @@ pub(crate) fn step(
     let mut landing = if let Some(landing) = departure.chosen.take() {
         landing
     } else {
-        departure.asked = departure.route.respawn_reason().is_some()
+        let ask = departure.route.respawn_reason().is_some()
             && global.plugin.plugins.wants(event::PLAYER_RESPAWN_LOCATION);
-        let consume = !departure.asked;
-        let landing = pair.in_target(global, |t| {
-            t.landing(global, &departure.route, &leaver, consume)
+        let mut landing = pair.in_target(global, |t| {
+            t.landing(global, &departure.route, &leaver, !ask)
         })?;
-        if departure.asked {
+        // `TeleportTransition.missingRespawnBlock` is in `findRespawnDimension`.
+        let fallback = respawn_dimension(global).0;
+        if landing.missing && fallback != target {
+            departure.missing = true;
+            departure.target = fallback;
+            departure.generation = global.world.dimensions.generation(fallback);
+            return Some(departure);
+        }
+        landing.missing |= departure.missing;
+        departure.asked = ask;
+        if ask {
             ask_respawn(global, &mut pair, &mut departure, &leaver, landing)?
         } else {
             landing
@@ -522,8 +535,7 @@ pub(crate) fn step(
 
 /// Asks the plugins where the player respawns and points `departure` to the world they chose;
 /// the landing there. An anchor that gives the place uses its charge only when nobody moved the
-/// player (Paper's `consumeAnchorCharge`). `None` when the player left meanwhile: it stays as it
-/// was, dead or in the End.
+/// player (Paper's `consumeAnchorCharge`). `None` when the player is not here any more.
 fn ask_respawn(
     global: &Global,
     pair: &mut Pair<'_>,

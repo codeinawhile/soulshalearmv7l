@@ -221,6 +221,14 @@ fn a_plugin_decides_where_a_player_respawns() {
         let (world, _, asked) = die(&mut server, &dir, end);
         assert_eq!((world, &*asked), (nether, "2 010 1\n"), "{name}");
         assert_eq!(charges(&mut server), Some(1), "{name}");
+
+        // The anchor is gone: around the default spawn, not in the anchor's world.
+        on(&mut server, nether, |w| {
+            w.level_mut()
+                .set_block(anchor, ids::AIR.default_state(), update::ALL)
+        });
+        let (world, _, asked) = die(&mut server, &dir, nether);
+        assert_eq!((world, &*asked), (WorldId(0), "2 001 0\n"), "{name}");
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }

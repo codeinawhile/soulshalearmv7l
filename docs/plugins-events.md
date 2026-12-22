@@ -112,9 +112,9 @@ Items they give it stay with it; health, food, effects and experience are reset 
 set those in `event::PlayerRespawn`, which reports the final place. A respawn anchor keeps its
 charge when a handler moves the player. A place that is not finite, lies outside the world's
 limits or in a world that is not loaded is ignored with a warning in the log: the player respawns
-at its usual place. A player that disconnects meanwhile stays dead and respawns after it joins
-again. Leaving the End through the exit portal without the credits is no respawn for the client:
-`event::PlayerTeleport` and `event::PlayerChangeWorld` follow instead of `event::PlayerRespawn`.
+at its usual place. A player that a handler kicks respawns first and leaves then. Leaving the End
+through the exit portal without the credits is no respawn for the client: `event::PlayerTeleport`
+and `event::PlayerChangeWorld` follow instead of `event::PlayerRespawn`.
 
 ## Click callbacks
 

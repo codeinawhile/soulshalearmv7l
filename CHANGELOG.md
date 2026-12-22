@@ -54,6 +54,8 @@ version shows its section.
 
 ### Fixes
 
+- Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
+  Nether's own spawn.
 - Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes
   them, instead of losing the items.
 - Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection

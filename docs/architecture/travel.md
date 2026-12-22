@@ -50,7 +50,9 @@ world) reaches the world it is in, like any other player's.
      charge is used only when nobody moved the player; what a death does not leave the player goes
      before the handlers, so it keeps what they give it. An unusable place counts as unchanged; a
      world that goes between the choice and the step makes the player ask again
-     (`ServerWorld::target_gone`). Nobody listening costs one mask check.
+     (`ServerWorld::target_gone`). A bed or anchor that is gone in another world than the default
+     spawn's sends the departure to that one the same way, before the plugins are asked. Nobody
+     listening costs one mask check.
    - *`PlayerTeleportEvent`* of portals fires against the source (the player is there), the
      target held. Cancelled: aborted as above.
    - *Take and place:* `take_player` in the source (menu close, bed, untrack events while it is

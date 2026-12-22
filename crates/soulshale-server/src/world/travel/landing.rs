@@ -179,10 +179,11 @@ impl ServerWorld {
     }
 
     /// `PLAYER_RESPAWN_LOCATION` (Paper's `PlayerRespawnEvent`) of the player `id` of this
-    /// world: `None` when it is not here or not connected any more, `Some(None)` when it
-    /// respawns at `place`, else where a handler sends it. An unusable choice (not finite,
-    /// outside the limits, a world that is not loaded) counts as none. What a death does not
-    /// leave the player goes before the handlers, so it keeps the items they give it.
+    /// world: `None` when it is not here any more, `Some(None)` when it respawns at `place`,
+    /// else where a handler sends it. One that a handler kicked respawns before it leaves. An
+    /// unusable choice (not finite, outside the limits, a world that is not loaded) counts as
+    /// none. What a death does not leave the player goes before the handlers, so it keeps the
+    /// items they give it.
     #[allow(clippy::option_option, reason = "gone, unchanged or moved")]
     pub(super) fn ask_respawn_place(
         &mut self,
@@ -208,9 +209,6 @@ impl ServerWorld {
         let chosen =
             plugins.respawn_location(&mut crate::plugins::PluginWorld(self, &*frame), uuid, place);
         let player = self.level.entities.player(id)?;
-        if player.connection.sink.is_closed() {
-            return None;
-        }
         let Some(to) = chosen else {
             return Some(None);
         };
