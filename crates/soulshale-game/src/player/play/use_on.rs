@@ -176,9 +176,10 @@ impl Digging {
         if ctx.actor.game_mode == GameMode::Spectator {
             // Spectators open the menus of blocks that have one, nothing else.
             if let Some(level) = ctx.level.level_mut()
-                && let Some(request) =
+                && let Some(mut request) =
                     crate::block::container::spectator_menu_provider(level, state, pos)
             {
+                request.player = ctx.actor.entity;
                 open_menu(ctx, request, sink);
             }
             return false;

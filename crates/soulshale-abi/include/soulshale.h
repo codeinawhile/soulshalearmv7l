@@ -158,6 +158,7 @@ typedef struct SoulTargetHitEvent SoulTargetHitEvent;
 typedef struct SoulBlockDestroyEvent SoulBlockDestroyEvent;
 typedef struct SoulCompostEvent SoulCompostEvent;
 typedef struct SoulBlockGameEvent SoulBlockGameEvent;
+typedef struct SoulMenuLockEvent SoulMenuLockEvent;
 typedef struct SoulMenuEvent SoulMenuEvent;
 typedef struct SoulClickEvent SoulClickEvent;
 typedef struct SoulDragEvent SoulDragEvent;
@@ -5400,6 +5401,38 @@ struct SoulBlockGameEvent {
 };
 
 /**
+ * Since 1.43. `MENU_LOCK`.
+ */
+struct SoulMenuLockEvent {
+    /**
+     * Header (not cancellable).
+     */
+    SoulEventHeader header;
+    /**
+     * The player.
+     */
+    SoulUuid player;
+    /**
+     * The world.
+     */
+    SoulWorldHandle world;
+    /**
+     * The block.
+     */
+    SoulBlockPos pos;
+    /**
+     * Whether the menu opens: the block has no lock, the main-hand item unlocks it or
+     * the player is a spectator; changeable.
+     */
+    SoulBool allowed;
+    /**
+     * Whether a menu that stays shut sends the player the locked message and sound;
+     * changeable, for handlers that tell the player themselves.
+     */
+    SoulBool notify;
+};
+
+/**
  * `INVENTORY_OPEN` and `INVENTORY_CLOSE`.
  */
 struct SoulMenuEvent {
@@ -5534,6 +5567,10 @@ struct SoulCraftPrepareEvent {
      * this one).
      */
     SoulItemStack result;
+    /**
+     * Since 1.43. Bits of `craft_prepare`.
+     */
+    uint32_t flags;
 };
 
 /**
@@ -12648,7 +12685,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 42
+#define SOUL_EVENTS_MINOR 43
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -14990,7 +15027,7 @@ struct SoulInventories {
 /* Tier: common. */
 #define SOUL_MENU_TARGETS_NAME "soulshale.menu_targets"
 #define SOUL_MENU_TARGETS_MAJOR 1
-#define SOUL_MENU_TARGETS_MINOR 1
+#define SOUL_MENU_TARGETS_MINOR 2
 struct SoulMenuTargets {
     uint32_t size;
     uint16_t major;
@@ -15015,6 +15052,19 @@ struct SoulMenuTargets {
      * Closes a cross-world session while the worlds are lent, releasing its owner immediately.
      */
     SoulStatus (*close_remote)(SoulContext *ctx, SoulUuid player, uint64_t session, SoulBool *out);
+    /**
+     * Since 1.2. What a block's menu does before a player sees it, ahead of
+     * `MenuTargets::open_target` with the same target and session, which then does
+     * not do it again: asks the block's lock (`MENU_LOCK`) and prepares a crafter's
+     * result (`CRAFT_PREPARE`). The menu open now stays open. `false` when the block
+     * stays locked; the player was told.
+     */
+    SoulStatus (*prepare_target)(SoulContext *ctx, SoulUuid player, const SoulMenuTarget *target, SoulStr name, SoulBool *out);
+    /**
+     * Since 1.2. Whether `item` unlocks the block at `pos`; also `true` for a block
+     * without a lock.
+     */
+    SoulStatus (*unlocks)(SoulContext *ctx, SoulWorldHandle world, SoulBlockPos pos, SoulItemStack item, SoulBool *out);
 };
 
 /**
@@ -16742,6 +16792,7 @@ struct SoulTranslations {
 #define SOUL_EVENT_LECTERN_INSERT 1574u
 #define SOUL_EVENT_LECTERN_PAGE 1575u
 #define SOUL_EVENT_TRADE_RESULT_UPDATE 1576u
+#define SOUL_EVENT_MENU_LOCK 1577u
 #define SOUL_EVENT_CHUNK_LOAD 1793u
 #define SOUL_EVENT_CHUNK_UNLOAD 1794u
 #define SOUL_EVENT_WORLD_SAVE 1795u
@@ -17231,6 +17282,12 @@ struct SoulTranslations {
 #define SOUL_RECIPE_BOOK_FURNACE 1u
 #define SOUL_RECIPE_BOOK_BLAST_FURNACE 2u
 #define SOUL_RECIPE_BOOK_SMOKER 3u
+
+/**
+ * Since 1.43. Which menu prepares its result (`CraftPrepareEvent::flags`).
+ */
+#define SOUL_CRAFT_PREPARE_CRAFTER 1u
+#define SOUL_CRAFT_PREPARE_OPENING 2u
 
 /**
  * Which container a hopper looks for (`HopperSearchEvent::flags`).

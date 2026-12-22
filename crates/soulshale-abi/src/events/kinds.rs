@@ -638,6 +638,11 @@ decl! {
             /// ([`ResultPrepareEvent`](crate::events::ResultPrepareEvent), `menu_type`
             /// `minecraft:merchant`; the result is only to read).
             TRADE_RESULT_UPDATE = 0x628,
+            /// Since 1.43. A player is about to open the menu of a block that can be locked,
+            /// or a plugin opens it for them
+            /// ([`MenuLockEvent`](crate::events::MenuLockEvent)): once for each half of a
+            /// chest, the second only when the first may open.
+            MENU_LOCK = 0x629,
             /// A chunk was loaded ([`ChunkEvent`](crate::events::ChunkEvent)).
             CHUNK_LOAD = 0x701,
             /// A chunk is about to be unloaded ([`ChunkEvent`](crate::events::ChunkEvent)).

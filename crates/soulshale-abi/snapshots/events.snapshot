@@ -1,4 +1,4 @@
-abi 1.42
+abi 1.43
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -211,6 +211,7 @@ const event::LECTERN_TAKE: u32 = 1573
 const event::LECTERN_INSERT: u32 = 1574
 const event::LECTERN_PAGE: u32 = 1575
 const event::TRADE_RESULT_UPDATE: u32 = 1576
+const event::MENU_LOCK: u32 = 1577
 const event::CHUNK_LOAD: u32 = 1793
 const event::CHUNK_UNLOAD: u32 = 1794
 const event::WORLD_SAVE: u32 = 1795
@@ -1397,6 +1398,13 @@ struct BlockGameEvent size=56 align=8
   pos: BlockPos @20
   event: Key @32
   source: Uuid @40
+struct MenuLockEvent size=64 align=8
+  header: EventHeader @0
+  player: Uuid @16
+  world: WorldHandle @32
+  pos: BlockPos @40
+  allowed: Bool @52
+  notify: Bool @56
 struct MenuEvent size=96 align=8
   header: EventHeader @0
   player: Uuid @16

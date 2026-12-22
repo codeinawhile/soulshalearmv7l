@@ -779,7 +779,7 @@ impl Level {
 
     /// The block entity part of `LevelChunk.setBlockState` after `onPlace`: a block with a
     /// block entity gets a fresh one unless a fitting one is there.
-    pub(super) fn block_entity_placed(&mut self, state: BlockState, pos: BlockPos) {
+    pub(crate) fn block_entity_placed(&mut self, state: BlockState, pos: BlockPos) {
         if state.block().info().block_entity == u16::MAX {
             return;
         }

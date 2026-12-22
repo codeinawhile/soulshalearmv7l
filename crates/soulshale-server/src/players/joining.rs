@@ -341,8 +341,15 @@ impl WorldPlayers {
         info.sink.send(&settings);
         info.sink.send(&book);
         player.inventory.send_all(info.sink.as_ref());
-        for (last, slot) in player.last_equipment.iter_mut().zip(EQUIPMENT_SLOTS) {
-            *last = player.inventory.equipment(slot).clone();
+        // `lastEquipmentItems` starts empty: the first tick finds what the player wears
+        // changed, which plugins hear of. Without them its packets would only repeat this one's.
+        let plugins = &global.plugin.plugins;
+        if !plugins.wants(soulshale_abi::events::event::ARMOR_CHANGE)
+            && !plugins.wants(soulshale_abi::events::event::EQUIPMENT_CHANGE)
+        {
+            for (last, slot) in player.last_equipment.iter_mut().zip(EQUIPMENT_SLOTS) {
+                *last = player.inventory.equipment(slot).clone();
+            }
         }
         // The first `collectEquipmentChanges`: the equipment's attribute modifiers.
         player.survival.equipment_modifiers =

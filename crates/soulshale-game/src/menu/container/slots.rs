@@ -60,6 +60,12 @@ impl MenuSlots for ContainerView<'_> {
         self.menu.slot_count()
     }
 
+    fn trigger_slot_listeners(&mut self) {
+        if self.menu.kind == MenuKind::Crafter {
+            self.crafter_slots_changed();
+        }
+    }
+
     fn item(&self, slot: usize) -> &ItemStack {
         slot_item(self.menu, self.inv, self.level, slot)
     }
@@ -127,7 +133,16 @@ impl MenuSlots for ContainerView<'_> {
                 }
             }
             Some(Source::Inv(i)) => self.inv.set(i, stack),
-            Some(Source::CrafterResult) | None => {}
+            // `ResultContainer.setItem`: the next broadcast finds it changed and computes the
+            // result again, which nobody hears of without listening plugins.
+            Some(Source::CrafterResult) => {
+                if !self.menu.crafter_seen.is_empty()
+                    && let Some(result) = self.menu.local.first_mut()
+                {
+                    *result = stack;
+                }
+            }
+            None => {}
         }
     }
 

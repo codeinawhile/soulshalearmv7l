@@ -47,6 +47,17 @@ pub struct MenuRequest {
     pub block: BlockId,
 }
 
+/// What a plugin's [`crate::menu::prepare_block`] did for the menu it opens next.
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedMenu {
+    /// The caller's session: only that opening uses it.
+    pub session: u64,
+    /// The block's storage, whose lock let the player in.
+    pub storage: Storage,
+    /// A crafter's result and [`ContainerMenu::crafter_seen`] after its `CRAFT_PREPARE`.
+    pub crafter: Option<(ItemStack, Vec<ItemStack>)>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum PendingAction {
     Click(Box<PendingClick>),
@@ -106,6 +117,9 @@ pub struct ContainerMenu {
     pub recipes: Vec<usize>,
     /// The crafter grid the result display was computed for.
     pub(crate) crafter_grid: Vec<ItemStack>,
+    /// `lastSlots`: the slots as `CrafterMenu.slotChanged` heard of them last, while plugins
+    /// listen to `CRAFT_PREPARE` (else empty).
+    pub(crate) crafter_seen: Vec<ItemStack>,
     /// `player.mayBuild()` of the last button click (the lectern's take button).
     pub may_build: bool,
     /// `StonecutterMenu.lastSoundTime`.

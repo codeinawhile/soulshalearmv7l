@@ -983,7 +983,8 @@ fn inventory(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'
                 ev::CraftPrepareEvent {
                     player,
                     recipe: e2_str(e.key),
-                    result
+                    result,
+                    flags: e.flags
                 }
             );
             take_item(e, conv, before.as_deref(), r.result);
