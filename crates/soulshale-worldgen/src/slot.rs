@@ -347,6 +347,12 @@ impl SharedTerrain {
         self.save_memo(&memo);
     }
 
+    /// Gives the mobs of structures in new chunks their start values by the game's rules, once
+    /// before the first chunk.
+    pub fn set_structure_mobs(&self, mobs: Arc<dyn StructureMobs>) {
+        let _ = self.0.structure_mobs.set(mobs);
+    }
+
     /// Keeps what the generator searched for (stronghold rings, spawn origin) in `path` across
     /// starts, for the generator identified by `key` (it must change with anything that changes
     /// the searches' results: seed, packs, dimension, this code). Takes the file's memo over now

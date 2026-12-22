@@ -62,6 +62,11 @@ version shows its section.
 
 ### Fixes
 
+- Mobs of structures in newly generated chunks start like in Vanilla: cats and other animals get
+  their variants, piglins, drowned and illagers their equipment and enchantments, and all of them
+  their attributes, the same for the same seed. Existing chunks do not change.
+- A chunk that was saved before its generation finished keeps all its mobs when it is completed
+  later.
 - The search for strongholds no longer holds up the server: chunks wait only for a stronghold
   right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
   and stopping the server ends the search and keeps what it found so far.
