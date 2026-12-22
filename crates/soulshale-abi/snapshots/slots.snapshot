@@ -1,4 +1,4 @@
-abi 1.14
+abi 1.15
 type GeneratorCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,instance:*mut*mutc_void,)->Status
 type GeneratorDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type GeneratorStepsFn = unsafeextern"C"fn(instance:*mutc_void,out:*mutGenStepMask)->Status
@@ -42,7 +42,7 @@ const density_axis::X: u32 = 1
 const density_axis::Y: u32 = 2
 const density_axis::Z: u32 = 4
 const density_flag::WRAP: u32 = 1
-struct GenWorld size=88 align=8
+struct GenWorld size=104 align=8
   size: u32 @0
   dimension: Str @8
   min_y: i32 @24
@@ -51,6 +51,7 @@ struct GenWorld size=88 align=8
   name: Str @40
   generator_id: Str @56
   biomes: Items<Str> @72
+  uid: Uuid @88
 struct GenStepMask size=12 align=4
   size: u32 @0
   built_in: u32 @4

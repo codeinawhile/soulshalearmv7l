@@ -113,6 +113,7 @@ impl SpawnProtection {
 impl Default for LevelSettings {
     fn default() -> Self {
         LevelSettings {
+            uid: 0,
             max_block_ticks: 65536,
             max_fluid_ticks: 65536,
             max_chained_neighbor_updates: 1_000_000,

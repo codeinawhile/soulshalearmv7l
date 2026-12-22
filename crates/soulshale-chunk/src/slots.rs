@@ -734,7 +734,7 @@ pub trait ChunkGenerator: Send + Sync {
     }
 
     /// Whether plugins write blocks in the steps (a plugin's generator, chunk populators).
-    /// Builds before 0.1.0-beta.36 stored the chunks of such a world with heightmaps that miss
+    /// Builds up to 0.1.0-beta.36 stored the chunks of such a world with heightmaps that miss
     /// some of those blocks: they are made anew when a chunk is loaded.
     fn plugins_write_blocks(&self) -> bool {
         self.runs_plugin_code()

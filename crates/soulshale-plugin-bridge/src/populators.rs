@@ -158,7 +158,7 @@ impl Populating {
                 ([t.pos.x, t.pos.z], blocks)
             })
             .collect();
-        let world = super::chunk_generator::generator_world(&self.world, "", "");
+        let world = super::chunk_generator::generator_world(&self.world, ("", 0), "");
         for populator in self.populators.iter().filter(|p| p.stage() == stage) {
             populator.populate(&world, &mut chunks);
         }

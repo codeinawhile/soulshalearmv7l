@@ -1340,6 +1340,7 @@ mod tests {
             name: Str::new("world"),
             generator_id: Str::new("calm"),
             biomes: Items::EMPTY,
+            uid: Uuid::NIL,
         };
         let mut instance = std::ptr::null_mut();
         // SAFETY: the records live for the calls; `instance` is destroyed at the end.

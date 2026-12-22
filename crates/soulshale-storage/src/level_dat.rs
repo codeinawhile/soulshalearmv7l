@@ -221,6 +221,11 @@ impl LevelData {
         self.other.insert(SOULSHALE, own);
     }
 
+    /// Whether Soulshale was the last to save it: other servers drop `Data.soulshale`.
+    pub fn saved_by_soulshale(&self) -> bool {
+        self.other.get(SOULSHALE).is_some()
+    }
+
     /// Records that `brand` saved the world (`setModdedInfo`).
     pub fn add_brand(&mut self, brand: &str, modded: bool) {
         if !self.server_brands.iter().any(|b| b == brand) {

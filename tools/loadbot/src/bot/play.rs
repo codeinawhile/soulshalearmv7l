@@ -83,6 +83,8 @@ pub(super) struct PlayState {
     pub(super) pattern: super::pattern::Pattern,
     /// The voice listeners (`!voice`).
     pub(super) voice: crate::voice::Voice,
+    /// The Axiom client mod (`!axiom`, `!noclip`).
+    pub(super) axiom: crate::axiom::Axiom,
 }
 
 /// Answers one packet `action` of the server.
@@ -153,6 +155,9 @@ pub(super) async fn handle_action(
             crate::control::log_text(bot.name, kind, &json, name.as_deref());
         }
         Action::Payload(channel, data) => {
+            if let Some(channel) = channel.strip_prefix("axiom:") {
+                return st.axiom.payload(bot.name, conn, channel, &data);
+            }
             st.voice.payload(
                 bot.name,
                 (&bot.config.host, bot.config.port),
@@ -409,6 +414,12 @@ pub(super) async fn tick_moves(
                 conn.view.print_names(bot.name);
             } else if let Some(what) = text.strip_prefix("!voice ") {
                 st.voice.command(what.trim(), bot.name, conn)?;
+            } else if let Some(what) = text.strip_prefix("!axiom") {
+                st.axiom.command(what.trim(), bot.name, conn)?;
+            } else if text == "!fly" || text == "!unfly" {
+                st.axiom.fly(text == "!fly", conn)?;
+            } else if let Some(way) = text.strip_prefix("!noclip ") {
+                st.axiom.no_clip(way);
             } else if text == "!pickentity" {
                 // A middle click on the nearest mob the bot sees.
                 if let Some((id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
@@ -449,6 +460,11 @@ pub(super) async fn tick_moves(
         st.cheat
             .get_or_insert_with(|| CheatState::new(here, st.yaw))
             .tick(kind, conn, &st.seen, &st.ground, (x, y, z))?;
+        conn.queue(&ClientTickEnd)?;
+        conn.flush().await?;
+        return Ok(());
+    }
+    if st.axiom.step(conn, (&mut *x, &mut *y, &mut *z))? {
         conn.queue(&ClientTickEnd)?;
         conn.flush().await?;
         return Ok(());

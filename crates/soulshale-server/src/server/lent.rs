@@ -26,8 +26,9 @@ pub(super) struct LentWorld {
     /// Taken on unload or when returning the world.
     world: Option<Box<ServerWorld>>,
     id: WorldId,
-    back: Sender<Box<ServerWorld>>,
-    /// Wakes the world's thread, which waits for it.
+    /// `None` once dropped: the thread ends when the world does not come back.
+    back: Option<Sender<Box<ServerWorld>>>,
+    /// Wakes the world's thread, which waits for the world or the end of `back`.
     owner: Waker,
 }
 
@@ -39,11 +40,15 @@ impl LentWorld {
 
 impl Drop for LentWorld {
     fn drop(&mut self) {
-        if let Some(world) = self.world.take() {
+        let back = self.back.take();
+        if let (Some(world), Some(back)) = (self.world.take(), &back) {
             // The thread waits for it; it is gone only when that thread is.
-            let _ = self.back.send(world);
-            self.owner.wake();
+            let _ = back.send(world);
         }
+        // Also without the world (unloaded): the thread would notice only at its next poll, a
+        // second later, while the unload joins it.
+        drop(back);
+        self.owner.wake();
     }
 }
 
@@ -59,7 +64,7 @@ pub(super) fn lend(
     let lent = LentWorld {
         id: world.id(),
         world: Some(world),
-        back,
+        back: Some(back),
         owner: soulshale_handover::waker(),
     };
     match reply.send(lent) {

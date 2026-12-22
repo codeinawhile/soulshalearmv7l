@@ -13,8 +13,8 @@ pregen`, default) and chunky (the same areas with the Bukkit plugin Chunky, `Chu
 this script, through the Open Bukkit Layer the server sets up itself; its RSS includes the JVM),
 chunky<n> the same with n chunks in flight (Chunky's chunky.maxWorkingCount). With <layer dir>
 the Chunky runs install that layer build into plugins/openbukkit/ instead of the released one.
-With PREGEN_AB_GENERATOR=<name> the worlds use the generator `plugin:<name>` of the native plugin
-`Generator.soul` next to this script.
+With PREGEN_AB_GENERATOR=<name> the overworld uses the generator `plugin:<name>` of the native
+plugin `Generator.soul` next to this script.
 With PREGEN_AB_TRACE=1 each line also has "trace": one sample a second (`soulshale memory` and
 `soulshale status`: RSS, the memory parts, loaded chunks and entities, the chunk work counters,
 and in Chunky runs the JVM heap after the last collection and its committed size).
@@ -141,6 +141,8 @@ def setup(folder, mode):
     if GENERATOR:
         os.makedirs(plugins, exist_ok=True)
         shutil.copy(os.path.join(os.path.dirname(CHUNKY), "Generator.soul"), plugins)
+        with open(os.path.join(folder, "soulshale.toml"), "w") as f:
+            f.write(f'[worlds."minecraft:overworld".generation]\ngenerator = "plugin:{GENERATOR}"\n')
     with open(os.path.join(folder, "server.properties"), "w") as f:
         f.write(f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={PORT}\nlevel-seed={SEED}\n"
                 "view-distance=10\nsimulation-distance=10\nmotd=bench\npause-when-empty-seconds=-1\n")
@@ -160,8 +162,6 @@ def run(folder, cpus, threads, radius, mode):
     setup(folder, mode)
     env = dict(os.environ, SOULSHALE_EULA="true", SOULSHALE_COLOR="never",
                SOULSHALE_PERFORMANCE__THREADS__COMPUTE=str(threads))
-    if GENERATOR:
-        env["SOULSHALE_GENERATION__GENERATOR"] = f"plugin:{GENERATOR}"
     jvm = []
     if mode.startswith("chunky") and mode != "chunky":
         jvm.append(f"-Dchunky.maxWorkingCount={int(mode[6:])}")

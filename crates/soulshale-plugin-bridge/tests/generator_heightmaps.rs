@@ -111,7 +111,8 @@ fn change_columns(chunk: &mut GenChunkView<'_>, salt: u32) {
         if !inside.contains(&(column % w)) || !inside.contains(&(column / w)) {
             continue;
         }
-        let hash = (column as u32 + seed).wrapping_mul(0x9E37_79B1) >> 16;
+        let place = u32::try_from(column).unwrap() + seed;
+        let hash = place.wrapping_mul(0x9E37_79B1) >> 16;
         if !hash.is_multiple_of(7) {
             continue;
         }
@@ -373,7 +374,7 @@ fn heightmaps_match_the_blocks_plugins_write_while_chunks_generate() {
             .flat_map(|run| run.join().unwrap())
             .collect()
     });
-    assert!(host.generator_failures().is_empty());
+    assert_eq!(host.generator_failures().len(), 0);
     // The SDK's panic hook writes to the plugin log: the list goes to the test's output.
     println!("{}", wrong.join("\n"));
     assert!(wrong.is_empty(), "wrong heightmaps, see above");

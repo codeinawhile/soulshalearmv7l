@@ -8,7 +8,7 @@
 //! `--chunky-working <n,...>` also with that many chunks in flight (Chunky's
 //! `chunky.maxWorkingCount`). `--b-layer <dir>` gives side B's Chunky runs a layer build of its
 //! own (the files of `plugins/openbukkit/`) instead of the released one, for layer changes.
-//! `--generator <name>=<file.soul>` generates the worlds with the generator `plugin:<name>` of
+//! `--generator <name>=<file.soul>` generates the overworld with the generator `plugin:<name>` of
 //! that native plugin on both sides (not with Chunky).
 //! `--trace` adds each run's memory over time to its line (one sample a second; the samples'
 //! commands cost the server a little, so compare traced runs only with traced runs).

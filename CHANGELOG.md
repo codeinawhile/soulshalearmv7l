@@ -5,12 +5,6 @@ version shows its section.
 
 ## Unreleased
 
-### Clients
-
-- Send each Minecraft version its own resource pack, or none: add the versions to
-  `multiversion-resource-packs.toml` next to `soulshale.toml`. All other players keep getting the
-  pack from `server.properties`. It also works behind the Soulshale proxy once both are updated.
-
 ### Plugins
 
 - Plugins read the plain address a player connected to again: Minecraft 26.4 clients append what
@@ -22,23 +16,77 @@ version shows its section.
   player is in the world, like with Paper's `AsyncPlayerConnectionConfigureEvent`
   (`event::PlayerConfigure`, plugin ABI `soulshale.events` 1.44). The server waits for the client's
   answer with a time limit and disconnects players who decline a required pack.
-- Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
-  translations: the server shows their own text keys to each player in the player's language,
-  like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
 - Native and WebAssembly plugins can schedule tasks on any entity: a task on a mob, display or
   item runs in the world the entity is in, also after a portal, and ends when the entity is gone.
   Before, only players worked and every other entity was "not found".
 - Rust SDK: `vehicle()` and `target()` answer `None` for an entity that rides or targets nothing
   instead of the error "not found" (rebuild the plugin with the new SDK).
-- Bundles the Open Bukkit Layer 0.1.46.
+- Flying through blocks works with Axiom (No Clip): a plugin that lets a failed move through
+  (`PlayerFailMoveEvent`) can read the player and its world in the event. Before, it failed with
+  "the context does not own the subject" and the player was set back at the wall.
+- `PlayerFailMoveEvent` has Paper's reasons `CLIPPED_INTO_BLOCK` and `MOVED_INTO_UNLOADED_CHUNK`
+  and the player's yaw and pitch (`fail_move_flag`, plugin ABI `soulshale.events` 1.47). Moves
+  that only end in a block no longer log "moved wrongly", like on Paper.
 - Plugins can choose where a player respawns, also in another world, before anybody sees the
   player and before the client gets the place: after a death and out of the End
   (`PLAYER_RESPAWN_LOCATION`, plugin ABI events 1.45).
-- A menu that opens reports the items the player already carries to plugins
-  (`PlayerInventorySlotChangeEvent`), like on Paper.
 - Plugins hear of more: the armour a joining player wears, the lock
   of a container before it opens (also when a plugin opens it), the results of a crafter's menu,
   what hopper minecarts search, every removed beacon, and the cause of entities removed by `/kill`.
+- World generators can name the settings their density functions depend on: the server then keeps
+  the stronghold positions it searched with them for the next start (plugin ABI 1.14).
+
+### Fixes
+
+- Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
+  plants, leaves and other blocks a plugin writes while a chunk is generated count in the
+  heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
+  plugin shaped. Chunks saved with wrong heightmaps are corrected when they are loaded.
+- Mobs and container contents a generator plugin adds to a chunk no longer disappear or change
+  back when the chunk next to it is generated.
+- Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
+- Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
+  remember places by world UUID (`World.getUID`) find them again. A server that already ran on
+  Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
+- Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
+  forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
+  relay, moving a server out) works for them.
+- A restart that keeps players no longer loses them when one of them joined with a very long
+  address.
+- Mobs of structures in newly generated chunks start like in Vanilla: cats and other animals get
+  their variants, piglins, drowned and illagers their equipment and enchantments, and all of them
+  their attributes, the same for the same seed. Existing chunks do not change.
+- A chunk that was saved before its generation finished keeps all its mobs when it is completed
+  later.
+- Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
+  Nether's own spawn.
+- The search for strongholds no longer holds up the server: chunks wait only for a stronghold
+  right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
+  and stopping the server ends the search and keeps what it found so far.
+- Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
+  counted as having loaded it without ever getting it.
+- Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
+  loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
+  source. With `mob_drops` off no froglight drops, and plugins find it in the drops of the death event.
+
+## 0.1.0-beta.36
+
+### Known issue
+
+- In worlds with a generator plugin such as SoulGen, `/locate` for strongholds can make the
+  server hang while it still searches for them. Set `max-tick-time=600000` in
+  `server.properties` to keep it from stopping itself. The fix comes with the next beta.
+
+### Plugins
+
+- Bundles the Open Bukkit Layer 0.1.49 and the WebAssembly plugin layer 0.1.1.
+- `plugins.wasm.auto-setup` installs the WebAssembly plugin layer by itself, like the Open
+  Bukkit Layer.
+- Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
+  translations: the server shows their own text keys to each player in the player's language,
+  like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
+- A menu that opens reports the items the player already carries to plugins
+  (`PlayerInventorySlotChangeEvent`), like on Paper.
 - Plugins can play audio to the players of the voice chat: from a point, an entity or only to
   chosen players, as Opus or PCM, with volume categories players set in their voice chat
   (`soulshale.audio` 1.0, served by the voice chat plugin).
@@ -57,8 +105,6 @@ version shows its section.
 - World generators see the structure pieces of a chunk already in the terrain steps, so caves
   and riverbeds they shape there can keep clear of villages, trial chambers and ancient cities
   (plugin ABI 1.13).
-- World generators can name the settings their density functions depend on: the server then keeps
-  the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 - World generators can make the server's caves and ravines carvers start more or less often,
   everywhere or per region (plugin ABI 1.13).
 - Plugins can answer HTTP requests on the game port, as Paper plugins do that serve their
@@ -67,60 +113,57 @@ version shows its section.
 - Packet listeners can name bytes a packet must contain (`soulshale.network` 1.6): the server
   only calls them for those packets, so listeners on frequent packets such as entity data cost
   nothing for the others.
+- The voice chat plugin also works for players with the Plasmo Voice mod, next to Simple Voice
+  Chat: players of both mods hear each other.
+- Bukkit plugins made for Simple Voice Chat's plugin API, such as custom music discs, play
+  through the server's own voice chat plugin.
+- Plugins can place players without a client, as bot plugins do (`soulshale.fakeplayers` 1.1).
+  Bukkit bot plugins spawn, move, hurt and remove their bots as on Paper.
+- Bukkit plugins that use spark's API without the spark plugin load, and get the server's own
+  TPS, MSPT and CPU figures. The spark plugin's profiler can stop and open its results again.
+- Plugins can read the outline shape of a block (plugin ABI blocks 1.14).
+- Plugins can read the server's tick windows (TPS, mean, median, percentiles, minimum and
+  maximum of the last ticks), the figures `/tps` and `/mspt` show.
+- Plugins can read other worlds, network-thread data such as which players see an entity, and
+  players travelling through a portal from inside events, where Paper answers too.
+- Plugins can read which players see an entity from network threads, so emote plugins
+  reach the other players again.
+- Plugins can change entities while they load, and read villager trades when a villager dies.
+- Age lock and breeding answer for every ageable entity as on Paper.
+- Sit plugins seat players by right-click as on Paper; anti-cheat plugins no longer set
+  players back on every move after joining; login plugins see one address per connection.
+- Command blocks, trade results and portals fire their Bukkit events, and stuck arrows fire
+  ArrowBodyCountChangeEvent.
+- Plugins can open container entity and mount menus, also across worlds; mount chest slots
+  are numbered from 500 as in `/item`.
+- Damage events report the armor, resistance and absorption reductions they apply, and event
+  subscriptions without a Bukkit listener cost nothing.
+- Containers keep the items stored next to a loot table, as on Paper.
 
-### Fixes
+### Gameplay
 
-- Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
-  plants, leaves and other blocks a plugin writes while a chunk is generated count in the
-  heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
-  plugin shaped. Chunks saved with wrong heightmaps are corrected when they are loaded.
-- Mobs and container contents a generator plugin adds to a chunk no longer disappear or change
-  back when the chunk next to it is generated.
-- Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
-  forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
-  relay, moving a server out) works for them.
-- A restart that keeps players no longer loses them when one of them joined with a very long
-  address.
-- Mobs of structures in newly generated chunks start like in Vanilla: cats and other animals get
-  their variants, piglins, drowned and illagers their equipment and enchantments, and all of them
-  their attributes, the same for the same seed. Existing chunks do not change.
-- A chunk that was saved before its generation finished keeps all its mobs when it is completed
-  later.
-- Players whose respawn anchor in the Nether is gone respawn in the overworld again, not at the
-  Nether's own spawn.
-- The search for strongholds no longer holds up the server: chunks wait only for a stronghold
-  right next to them, `/locate` and eyes of ender never wait for a slow world generator plugin,
-  and stopping the server ends the search and keeps what it found so far.
-- Players on 1.20 and 1.20.1 get the server's resource pack, right after they join. They were
-  counted as having loaded it without ever getting it.
-- Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin removes
-  them, instead of losing the items.
-- Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
-  and damage immunity that depend on the attacker or the arrow now work. Breach and other
-  enchantments that weaken armour also count for mobs, bows, tridents and attacks between
-  players, and post attack enchantments on a bow work.
-- Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
-  loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
-  source, and the warning about `entities/magma_cube` at the start is gone. With `mob_drops` off no
-  froglight drops, and plugins find it in the drops of the death event.
-- Data pack enchantments can check everything about an entity that Vanilla can: effects,
-  equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
-  players have done. Requirements can also name a predicate of the data pack by its id.
-- A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
-  being set back.
-- Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
-  mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
-  with "not loaded or not found", for the mining player and for everyone else.
-- Players on older Minecraft versions see how custom items look: item models and tooltip
-  styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
-  textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
-  pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
-- Items a player on an older Minecraft version moves in the creative inventory keep these
-  looks, and containers they move this way keep the right items inside.
+- Pushed and moving mobs, players and vehicles keep Vanilla's vertical motion exactly.
+- Thrown items falling onto powder snow land on it as in Vanilla, and items land and touch
+  blocks before they merge or age out.
+- Blocks that slow players down also slow a client-moved player's motion on the server, and
+  ender pearls spawn endermites only while `spawn_mobs` is on, as in Vanilla.
+
+### Bedrock and older clients
+
+- Send each Minecraft version its own resource pack, or none: add the versions to
+  `multiversion-resource-packs.toml` next to `soulshale.toml`. All other players keep getting the
+  pack from `server.properties`. It also works behind the Soulshale proxy once both are updated.
+- Bedrock players see sitting, variant and collar of tamed pets, and consoles list the server
+  under LAN games.
+- Older clients get data-pack and plugin registry entries translated to their version.
+- Clients before 26.2 see beds again instead of an invisible outline.
+- `multiversion-blocks.toml` next to `soulshale.toml` lets server owners choose the stand-in
+  block older clients see for single blocks; `/soulshale multiversion blocks` shows them.
+- Bedrock players see the attack cooldown in the action bar (`bedrock.attack-indicator` picks the
+  action bar, a title or nothing), and Bedrock recipes accept planks, coal, wool and similar
+  alternatives, also from the creative inventory.
 - Bedrock: sprinting makes players faster and keeps the wider view, also with Speed,
   after a sprint hit and while swimming.
-- A Speed or Slowness effect that starts or ends while a player sprints no longer takes away
-  the sprint speed (Java and Bedrock).
 - Bedrock: blocks show cracks while they are mined, by the player or by others, at the speed
   they really break.
 - Bedrock: beds that are already in the world have their real colour. Food put on a campfire and
@@ -161,6 +204,39 @@ version shows its section.
   and a shield or an ender eye used with a click no longer stays in use.
 - Bedrock: a menu a plugin opens for a click on a block or an entity without a container (the
   ground, a shop's villager) shows as a form. Before, nothing appeared.
+
+### Worlds
+
+- Players keep the right world when you move back to Paper: a player who had changed worlds on
+  Soulshale could end up in the old world there.
+- A Paper folder taken over with this version keeps new worlds in Anvil, so you can go back to
+  Paper. If you took your folder over with an earlier version, or created worlds in Soulshale's
+  own format: before you start Paper for the first time, set `world-format = "anvil"` and
+  `convert-world = true` under `[storage]` in `soulshale.toml`, then start and stop Soulshale
+  once.
+
+### Fixes
+
+- Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
+  and damage immunity that depend on the attacker or the arrow now work. Breach and other
+  enchantments that weaken armour also count for mobs, bows, tridents and attacks between
+  players, and post attack enchantments on a bow work.
+- Data pack enchantments can check everything about an entity that Vanilla can: effects,
+  equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
+  players have done. Requirements can also name a predicate of the data pack by its id.
+- A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
+  being set back.
+- Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
+  mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
+  with "not loaded or not found", for the mining player and for everyone else.
+- Players on older Minecraft versions see how custom items look: item models and tooltip
+  styles of the server's resource pack and worn custom equipment (1.21.2 and newer), and
+  textured player heads, banner and shield patterns, fireworks, loaded crossbows, decorated
+  pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
+- Items a player on an older Minecraft version moves in the creative inventory keep these
+  looks, and containers they move this way keep the right items inside.
+- A Speed or Slowness effect that starts or ends while a player sprints no longer takes away
+  the sprint speed (Java and Bedrock).
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
@@ -212,6 +288,52 @@ version shows its section.
   Vehicles take their passengers along, and entities other than players also reach other worlds.
 - An entity that changes worlds through a portal, `/tp` or a plugin no longer counts as a new
   spawn. A plugin that blocks spawns there made the entity disappear.
+- Saving farms with many animals no longer makes single ticks take several milliseconds longer.
+- Players who change worlds stay in their old world until the new one has loaded their
+  destination, then switch in one step. Plugins reach them all the time, and a cancelled or
+  failed change leaves them where they are.
+- Tab list plugins keep updating prefixes, order, header and groups after players leave and
+  join again.
+- Plugins that sync player data between servers can save and apply the plugin data stored on
+  players again.
+- Anti-cheat plugins that run next to a packet plugin no longer see the packets of a client in
+  a burst after a slow tick, so they no longer flag normal movement for it.
+- Sit plugins seat players at the right height on snow and other thin blocks, and on other
+  players when you click them.
+- Chest and hopper minecarts and chest boats drop their contents when `/kill` or a plugin
+  removes them. Until now the items were lost.
+- Players get off a vehicle or seat that a plugin or `/kill` removes at the place Vanilla
+  chooses, instead of staying at the height of the seat.
+- Menus that a plugin opens or closes directly in a click event (a click in the air, on a block
+  or on an entity such as an NPC) appear. Until now only menus opened a tick later did.
+- Items on the cursor stay correct with plugin menus: opening and closing the menus of certain
+  plugins no longer changes the number of items a player holds there.
+- `Player.isCollidable` works in move events.
+- Creating a world with a plugin generator (such as a plot plugin's world setup) no longer
+  hangs and crashes the server, and an emergency save after a hang still writes `level.dat`.
+- Joining players and teleports into plugin worlds (world managers, random teleport) no longer have
+  their permission checks refused with "reentrant", so anti-cheat plugins no longer flag them.
+- A plugin waiting on the server thread for its own threads (such as a tab list plugin's reload) no
+  longer stalls the server while those threads read players, also in the Nether and End.
+- Chunk loads and biome searches from plugin threads no longer hold their world while the chunk
+  generates; the world keeps ticking as on Paper.
+- Event handlers can change entity properties that need the whole world (view distance, a
+  piglin's dance, a sniffer's state) instead of failing, and `setKiller` in a death event
+  gives the kill credit as on Paper.
+- Item durability events of attacking players, the launch event of summoned projectiles and
+  the `HIT` removal cause of projectiles that hit fire as on Paper; a respawning player gets
+  one command tree.
+- A Nether created at runtime puts its spawn below the bedrock roof, and travel into
+  plugin-created Nether and End worlds counts for advancements.
+- Custom boss bars are saved as in Vanilla, and a new world no longer warns about a missing
+  `level.dat`.
+- Long waits under load log at debug level and warn only after 10 seconds, as Paper's
+  watchdog does.
+- Mobs that a plugin spawns while a block is placed can be read, teleported and mounted in the
+  same event handler, so mob-catching plugins place a mob once and use up the item.
+- A falling block that lands sends its packets only to the players tracking it, as in Vanilla.
+- Nether portals light, End gateways lead out and pearls count in plugin-created normal and
+  nether worlds, decided by the world's environment as on Paper.
 
 ## 0.1.0-beta.35
 
