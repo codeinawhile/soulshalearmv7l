@@ -41,7 +41,8 @@ version shows its section.
 - Plugins and the game find the real surface in worlds made by generator plugins such as SoulGen:
   plants, leaves and other blocks a plugin writes while a chunk is generated count in the
   heightmaps again, and Vanilla's own trees and plants placed afterwards stand on the ground a
-  plugin shaped. Chunks saved with wrong heightmaps are corrected when they are loaded.
+  plugin shaped. Chunks saved with wrong heightmaps are corrected when they are loaded, as long
+  as the world still uses the plugin.
 - Mobs and container contents a generator plugin adds to a chunk no longer disappear or change
   back when the chunk next to it is generated.
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).

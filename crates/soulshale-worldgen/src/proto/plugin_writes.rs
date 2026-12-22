@@ -13,8 +13,10 @@ impl ProtoChunk {
     /// it ends here as in [`Self::finish_terrain`], the world generation heightmaps are copies
     /// of the final ones. Later writes leave those alone, as Vanilla's do.
     pub fn follow_heightmaps(&mut self, maps: &Heightmaps, terrain: bool) {
+        let mut complete = true;
         for kind in FINAL {
             let Some(map) = maps.get(kind) else {
+                complete = false;
                 continue;
             };
             let heights = &mut self.heightmaps[usize::from(kind.id())];
@@ -22,7 +24,7 @@ impl ProtoChunk {
                 *height = self.min_y + map.get(column & 15, column >> 4).cast_signed();
             }
         }
-        self.final_heightmaps_exact = true;
+        self.final_heightmaps_exact = complete;
         if terrain {
             self.terrain_done = true;
             self.lazy_wg = None;

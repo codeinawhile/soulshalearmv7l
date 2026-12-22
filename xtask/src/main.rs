@@ -555,7 +555,7 @@ pub const USAGE: &str = "usage:
       requests through the Open Bukkit Layer the server sets up itself, so the machine needs
       internet; its peak RSS includes the JVM); --chunky-working <n,...> adds Chunky runs with
       that many chunks in flight (Chunky's chunky.maxWorkingCount, default 64 here);
-      --generator <name>=<file.soul> generates both sides' worlds with that native plugin's
+      --generator <name>=<file.soul> generates both sides' overworld with that native plugin's
       generator plugin:<name>; --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
       Chunky runs instead of the released layer; --trace adds each run's memory over time
       (a sample a second: RSS, memory parts, loaded chunks, entities, chunk work, JVM heap).

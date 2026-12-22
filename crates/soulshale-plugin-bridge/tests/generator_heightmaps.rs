@@ -351,7 +351,7 @@ fn heightmaps_match_the_blocks_plugins_write_while_chunks_generate() {
         for (name, ..) in GENERATORS {
             let named = host.named_generator(name).expect("registered");
             let built_in = BuiltIn(terrain.clone());
-            let generator = create_named(&named, &info, "world", "", &built_in).unwrap();
+            let generator = create_named(&named, &info, ("world", 1), "", &built_in).unwrap();
             generators.push((format!("{world} {name}"), generator));
         }
         let populators = host.chunk_populators();
