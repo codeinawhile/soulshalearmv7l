@@ -1046,3 +1046,68 @@ fn remote_container_entity_menu_ends_with_its_owner() {
     let inv = &home.entities.player(viewer).expect("viewer").inventory;
     assert_eq!(inv.items.iter().map(|s| s.count).sum::<i32>(), 2);
 }
+
+/// Records the slots of `INVENTORY_SLOT_CHANGE` and whether the old stack was empty.
+#[derive(Default)]
+struct SlotEvents(std::sync::Mutex<Vec<(i64, bool)>>);
+
+impl GameHooks for SlotEvents {
+    fn wants(&self, kind: EventKind) -> bool {
+        kind == EventKind::InventorySlotChange
+    }
+
+    fn event(&self, _: HookWorld<'_>, ev: &mut Event) {
+        let empty = ev.other_item == crate::hooks::item_snbt(&crate::item::ItemStack::EMPTY);
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((ev.value, empty));
+    }
+}
+
+/// A menu that opens reports the filled slots of the inventory it shows once, storage before
+/// hotbar; the menus that broadcast while they are built report none, a lectern hides the
+/// inventory until it closes (Paper's `PlayerInventorySlotChangeEvent`).
+#[test]
+fn an_opened_menu_reports_the_filled_slots() {
+    install_data();
+    let hooks = SlotEvents::default();
+    let mut level = level_with(CHEST, blocks::CHEST.default_state());
+    let mut inv = PlayerInventory::default();
+    inv.items[0] = stack("stone", 5);
+    inv.items[9] = stack("dirt", 3);
+    inv.armor[0] = stack("iron_boots", 1);
+    let mut player = crate::advancements::PlayerAdvancements::load(
+        std::sync::Arc::new(crate::advancements::Advancements::default()),
+        None,
+    );
+    let mut check = |inv: &PlayerInventory| {
+        player.check_inventory(inv, Some((&hooks, 1, HookWorld::NONE)));
+        // The checks of the player's tick, without events, take nothing away from them.
+        player.check_inventory(inv, None);
+        std::mem::take(
+            &mut *hooks
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    };
+    assert_eq!(check(&inv), [(8, true), (9, true), (36, true)]);
+    let mut show = |inv: &mut PlayerInventory, kind, block| {
+        open(inv, &mut level, request(kind, Storage::Local, CHEST, block));
+    };
+    for _ in 0..2 {
+        show(&mut inv, MenuKind::Crafting, blocks::CRAFTING_TABLE);
+        assert_eq!(check(&inv), [(9, true), (36, true)]);
+        assert_eq!(check(&inv), []);
+    }
+    inv.items[0] = stack("stone", 6);
+    assert_eq!(check(&inv), [(36, false)]);
+    show(&mut inv, MenuKind::Anvil, blocks::ANVIL);
+    assert_eq!(check(&inv), []);
+    show(&mut inv, MenuKind::Lectern, blocks::LECTERN);
+    inv.items[1] = stack("stone", 1);
+    assert_eq!(check(&inv), []);
+    inv.container = None;
+    assert_eq!(check(&inv), [(37, true)]);
+}

@@ -95,6 +95,8 @@ pub struct PlayerAdvancements {
     pub(crate) completed: Vec<Completed>,
     /// The inventory as the listener last saw it (`lastSlots` of its slots).
     pub(crate) seen_inventory: Vec<ItemStack>,
+    /// The container id of the menu that was open then.
+    pub(crate) seen_menu: Option<i32>,
     /// Damage and deaths of the player whose triggers need the world's entities
     /// ([`super::view::resolve_combat`]).
     pub combat: Vec<crate::state::advancements::view::PendingCombat>,

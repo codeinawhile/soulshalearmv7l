@@ -385,7 +385,7 @@ impl<'a> PlayContext<'a> {
     }
 
     /// Paper's `PlayerInventorySlotChangeEvent` of the inventory's changes at once (the
-    /// container listener of a menu closed by the client).
+    /// container listener of a menu that opened or the client closed).
     pub fn slot_changes(&mut self) {
         let kind = crate::hooks::EventKind::InventorySlotChange;
         if self.advancements.is_some() && self.hooks.wants(kind) {
@@ -880,6 +880,9 @@ fn open_menu(
     // Spectators open menus without using the block, so without its statistic.
     let stat = open_stat(request.block).filter(|_| !who.spectator);
     crate::menu::container::open(ctx.inventory, level, request, who, ctx.drops, sink);
+    if ctx.inventory.container.is_some() {
+        ctx.slot_changes();
+    }
     // As Paper: a menu a plugin kept shut awards nothing.
     if let Some(stat) = stat.filter(|_| ctx.inventory.container.is_some()) {
         ctx.award_stat(stat, 1);

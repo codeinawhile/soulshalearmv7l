@@ -19,6 +19,7 @@ use soulshale_protocol::text::Component;
 use soulshale_world::entity::EntityId;
 
 use super::{ClickContext, MenuState};
+use crate::actions::{Game, PlayerActions};
 use crate::advancements::award::Award;
 use crate::block::container as blocks;
 use crate::inventory::{Drop, PlayerInventory};
@@ -923,6 +924,7 @@ pub fn open_requests(level: &mut Level, requests: Vec<MenuRequest>) {
     }
     let mut players = level.entities.lend_players();
     let mut drops: Vec<(Vec3, Drop)> = Vec::new();
+    let mut opened = Vec::new();
     for request in requests {
         let Some(player) = request.player else {
             continue;
@@ -954,8 +956,19 @@ pub fn open_requests(level: &mut Level, requests: Vec<MenuRequest>) {
             sink.as_ref(),
         );
         drops.extend(out.into_iter().map(|d| (pos, d)));
+        opened.push(player);
     }
     level.entities.restore_players(players);
+    // The menu's slots reach the inventory's listener as it opens.
+    if level
+        .entities
+        .hooks_for(crate::hooks::EventKind::InventorySlotChange)
+        .is_some()
+    {
+        for player in opened {
+            Game::check_inventory_in(level, player);
+        }
+    }
     for (pos, drop) in drops {
         crate::block::drops::spawn_item(level, pos, drop.stack, Vec3::default(), 40, None);
     }
