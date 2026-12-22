@@ -385,6 +385,7 @@ impl Session {
         if w.dead || w.me.pose == entity::POSE_DYING {
             // The new Java player stands; Java does not send the default pose.
             w.me.pose = 0;
+            w.sprinting = false;
         }
         w.dead = false;
         w.breaking = None;

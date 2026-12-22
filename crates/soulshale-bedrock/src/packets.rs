@@ -247,6 +247,8 @@ pub mod actor_event {
     pub const STOP_ATTACKING: u8 = 5;
     pub const USE_ITEM: u8 = 9;
     pub const ELDER_GUARDIAN_CURSE: u8 = 35;
+    /// The crossbow in use is loaded: the client ends its use.
+    pub const FINISHED_CHARGING_ITEM: u8 = 74;
     pub const VIBRATION_DETECTED: u8 = 77;
     pub const SHAKE_WETNESS_STOP: u8 = 79;
     pub const KINETIC_DAMAGE_DEALT: u8 = 80;

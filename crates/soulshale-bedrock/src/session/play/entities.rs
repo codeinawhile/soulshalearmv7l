@@ -562,6 +562,9 @@ impl Session {
         }
         if player && let Some(u) = data.living_flags {
             next.using = u;
+            if own {
+                self.own_use(u);
+            }
         }
         let bed_changed = next.bed != e.bed;
         let look_changed = next.look != e.look || next.baby != e.baby;
@@ -579,6 +582,8 @@ impl Session {
                 *ent = next.clone();
             } else if own {
                 w.me = next.clone();
+                let sprint = entity::shared::SPRINTING;
+                w.sprint_stopped |= e.flags & sprint != 0 && next.flags & sprint == 0;
             }
         }
         self.update_properties(d.entity_id);

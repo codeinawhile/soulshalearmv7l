@@ -185,6 +185,8 @@ impl Session {
                 hotbar,
                 click,
                 block,
+                repeat,
+                held,
             } => {
                 if action == 2 {
                     self.predictions.reported(pos, block);
@@ -192,7 +194,6 @@ impl Session {
                 if let Ok(h) = u8::try_from(hotbar) {
                     self.select_hotbar(h);
                 }
-                let (yaw, pitch) = self.world.as_ref().map_or((0.0, 0.0), |w| (w.yaw, w.pitch));
                 let frame = self
                     .world
                     .as_ref()
@@ -229,14 +230,7 @@ impl Session {
                     }
                     0 | 1 => {
                         self.interacted = true;
-                        let sequence = self.next_sequence();
-                        self.java_send(&psb::UseItem {
-                            hand: Hand::MainHand,
-                            sequence,
-                            y_rot: yaw,
-                            x_rot: pitch,
-                        });
-                        self.offhand_after_use(yaw, pitch);
+                        self.use_in_air(repeat, &held);
                     }
                     2 => {
                         let creative = self
@@ -278,9 +272,7 @@ impl Session {
             }
             // Action 1 (consume) only says the client finished eating or drinking: the Java
             // server finishes on its own, and a release would cancel it.
-            Transaction::Release { action: 0 } => {
-                self.dig(DigAction::ReleaseUseItem, [0; 3], 0);
-            }
+            Transaction::Release { action: 0 } => self.release_use(),
             Transaction::Release { .. } => {}
             Transaction::Other => {}
         }

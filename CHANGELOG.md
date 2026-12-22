@@ -52,6 +52,15 @@ version shows its section.
   pots, lodestone compasses and hidden tooltip lines (1.20.5 and newer).
 - Items a player on an older Minecraft version moves in the creative inventory keep these
   looks, and containers they move this way keep the right items inside.
+- Bedrock: sprinting makes players faster and keeps the wider view, also with Speed,
+  after a sprint hit and while swimming.
+- A Speed or Slowness effect that starts or ends while a player sprints no longer takes away
+  the sprint speed (Java and Bedrock).
+- Bedrock: blocks show cracks while they are mined, by the player or by others, at the speed
+  they really break.
+- Bedrock: beds that are already in the world have their real colour. Food put on a campfire and
+  other changes to banners, heads, decorated pots, beacons and spawners show at once, also when
+  the block was there before the player came.
 - Bedrock: wolves no longer shake all the time while it rains; they shake the water off once
   they are out of the rain, as Java players see it.
 - Bedrock: iron golems hold out their poppy to villagers. Bedrock players also see and hear
@@ -76,6 +85,11 @@ version shows its section.
   now really show.
 - Bedrock: a lit sulfur cube with TNT flashes and swells before it explodes, as Java players
   see it.
+- Bedrock: holding the button is one use, as for Java players: a crossbow loads once and fires
+  with the next click instead of while it loads, a plugin's menu no longer opens again and again,
+  and a shield or an ender eye used with a click no longer stays in use.
+- Bedrock: a menu a plugin opens for a click on a block or an entity without a container (the
+  ground, a shop's villager) shows as a form. Before, nothing appeared.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
