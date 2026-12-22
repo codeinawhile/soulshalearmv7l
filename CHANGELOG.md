@@ -5,6 +5,12 @@ version shows its section.
 
 ## Unreleased
 
+### Clients
+
+- Send each Minecraft version its own resource pack, or none: add the versions to
+  `multiversion-resource-packs.toml` next to `soulshale.toml`. All other players keep getting the
+  pack from `server.properties`. It also works behind the Soulshale proxy once both are updated.
+
 ### Plugins
 
 - Native and WebAssembly plugins can ship language files (`lang/<locale>.json`) or register
@@ -40,6 +46,15 @@ version shows its section.
 
 ### Fixes
 
+- Data pack enchantments on a player's armour can check who attacked, as in Vanilla: protection
+  and damage immunity that depend on the attacker or the arrow now work. Breach and other
+  enchantments that weaken armour also count for mobs, bows, tridents and attacks between
+  players, and post attack enchantments on a bow work.
+- Data pack enchantments can check everything about an entity that Vanilla can: effects,
+  equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
+  players have done. Requirements can also name a predicate of the data pack by its id.
+- A player whose box reaches a tiny bit into a full block may walk on as in Vanilla instead of
+  being set back.
 - Tree-felling and vein-mining plugins work again: `Block.getBreakSpeed` answers while a player
   mines (`BlockDamageEvent`, `BlockBreakEvent` and the events around them) instead of failing
   with "not loaded or not found", for the mining player and for everyone else.
@@ -65,6 +80,9 @@ version shows its section.
   tendrils, primed TNT minecarts, guardian beams, spear charge hits, ocelots that start to
   trust, dolphins that show the way and mobs that drown. A fishing rod pulls a hooked Bedrock
   player, and a ravager's roar pushes them away.
+- Bedrock: Java players without a skin of their own show the default skin Java players see,
+  instead of a plain figure. Skins that plugins set reach Bedrock players reliably: at the join,
+  for NPCs that leave the player list, and for the Bedrock player's own figure.
 - Bedrock: wardens emerge from the ground, sniff, roar and dig back in, as Java players see it.
 - Bedrock: armadillos roll up, peek out and unroll, as Java players see it. Bedrock players also
   see bees with nectar, the warm and cold cows, pigs, chickens and eggs, coral zombie nautiluses,
@@ -77,6 +95,8 @@ version shows its section.
   slimes, phantoms, salmon and pufferfish look as in Java, too, as do charged creepers, angry
   wolves and bees, cracked iron golems and sheared snow golems. The warden's and ravager's poses
   now really show.
+- Bedrock: a lit sulfur cube with TNT flashes and swells before it explodes, as Java players
+  see it.
 - Bedrock: mobs show their gestures. Camels sit down and dash, pandas sit, lie, roll, sneeze and
   eat, frogs croak, leap and catch with their tongue, sniffers sniff, search and dig, foxes stalk
   and get stuck in the snow, polar bears rear up, horses graze, turtles dig their nest, and
@@ -112,6 +132,13 @@ version shows its section.
   wolf shaking itself, boats and minecarts that move or break, chest boats and chest minecarts
   that are opened and closed, foxes that eat or pick berries, frogs laying spawn, sulfur cubes
   swallowing a block, and vehicles, items and other objects removed with `/kill`.
+- Arrows, tridents, thrown items and potions, fireballs, wither skulls, wind charges, llama
+  spit, shulker bullets, firework rockets, eyes of ender and fishing bobbers splash when they
+  fall into water, as in Vanilla: with sound, and sculk sensors hear it. Those that ignored
+  flowing water and lava now drift with the current. The splash of dropped items follows the
+  "Ambient/Environment" volume.
+- Llama spit no longer vanishes as soon as it brushes a block; as in Vanilla it flies on until
+  it hits something or no air is left around it.
 - Opening the inventory of a chest boat while riding it angers nearby piglins, as in Vanilla.
 - Foxes on their way to a berry bush look for a new path as often as in Vanilla, and the
   berries they pick drop at the bush or vine instead of at the fox.
@@ -121,6 +148,13 @@ version shows its section.
   foxes, pandas and sulfur cubes taking, using or giving away items.
 - Foxes always drop the item in their mouth when they die, and keep the empty bottle or bowl
   after eating from one.
+- Foxes eat like in Vanilla: they make the sounds of the food and get its effects (a golden
+  apple's regeneration, the poison of a spider eye, the teleport of a chorus fruit) and are no
+  longer healed by it.
+- Plugins get `EntityPotionEffectEvent` for the effects of what foxes eat and wandering traders
+  drink, and `EntityTeleportEvent` when a chorus fruit, a death protection item or a cat's
+  morning gift teleports a mob; cancelled, it stays. Suspicious stew and ominous bottles name
+  the cause `UNKNOWN`, as on Paper.
 - An entity a plugin teleports stops, as on Paper, unless the plugin asks to keep its velocity.
   Vehicles take their passengers along, and entities other than players also reach other worlds.
 - An entity that changes worlds through a portal, `/tp` or a plugin no longer counts as a new

@@ -68,7 +68,7 @@ mod freeze;
 use client_travel::{handle_on_climbable, server_step, travel_motion};
 pub(crate) use freeze::freeze_for_ticks;
 use freeze::{player_can_freeze, tick_freezing};
-mod lend;
+pub(crate) mod lend;
 pub use lend::{
     LendSpares, PlayerLend, event_world, forget_last_hurt_by_mob, left_world, lend_player, regain,
     with_player,
@@ -82,6 +82,7 @@ use body::update_swimming;
 mod direct_death;
 use direct_death::player_sound;
 mod enchanted;
+pub use enchanted::HitFacts;
 use enchanted::{immune_to_damage, protection, protection_preview};
 mod hurt;
 mod kept;

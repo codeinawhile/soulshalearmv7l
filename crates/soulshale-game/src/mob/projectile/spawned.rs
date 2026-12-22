@@ -46,24 +46,13 @@ pub fn run_projectile_spawned(
     }
     let combat = crate::mob::attack::combat_data(env.data);
     for (projectile, stack) in std::mem::take(&mut ents.projectile_spawned) {
-        let Some(pos) = ents.store.get(projectile).map(|e| e.pos()) else {
+        if !ents.store.contains(projectile) {
             continue;
-        };
+        }
         let effects = {
-            let ecx = soulshale_gamedata::enchant::EnchantContext {
-                types: env.types,
-                tags: combat,
-                this: crate::mob::attack::facts(env.data, ents, projectile),
-                attacker: None,
-                direct_attacker: None,
-                attacking_player: None,
-                source: None,
-                raining: level.is_raining(),
-                thundering: level.is_thundering(),
-                location: Some((pos, level)),
-                enchantment_active: None,
-                block_state: None,
-            };
+            let world = crate::loot::EnchantWorld::new(Some(level), ents);
+            let ecx =
+                crate::mob::attack::entity_context(&world, env.data, env.types, combat, projectile);
             combat
                 .enchants
                 .projectile_spawned_effects(env.data, &stack, &ecx, env.random)

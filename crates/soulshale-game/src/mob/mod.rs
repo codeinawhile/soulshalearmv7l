@@ -15,6 +15,7 @@ pub(crate) mod boss;
 pub(crate) mod brain;
 pub(crate) mod combat;
 pub(crate) mod common;
+pub(crate) mod consume;
 pub(crate) mod conversion;
 mod cut_watch;
 pub(crate) mod entity_nbt;
@@ -78,7 +79,7 @@ pub use arrow_pickup::take as arrow_pickup_take;
 pub use attack::{
     PacketAttack, SavedPose, attack_strength_delay, attack_strength_scale,
     equipment as attack_equipment, facts as attack_facts, hit_block_effects, player_attack,
-    survival_attack_strength, with_attack_pose,
+    step_player_hurt, survival_attack_strength, with_attack_pose,
 };
 pub use boss::dragon::crystal::kill_crystal;
 pub use boss::dragon::fight::{DragonFight, PluginAct, use_end_crystal};
@@ -155,14 +156,15 @@ pub use fam::wildlife::{st as wildlife_st, st_mut as wildlife_st_mut};
 pub use fam::{FamGoal, SpawnContext, SpawnReason, perform_ranged_attack};
 pub use goals::plugin as plugin_goals;
 pub use goals::{Goal, MeleeKind, Slot};
-pub use item_components::entity_component;
+pub use item_components::{class_components, entity_component};
 pub use kinds::{
     FarmClimate, experience_reward, explode_creeper, finalize_spawn, max_head_x_rot,
     mob_dimensions, teleport_randomly, teleport_towards,
 };
 pub use living::sun_burn::is_sun_burn_tick;
 pub use living::{
-    check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end, player_touch_area,
+    FluidTracking, check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end,
+    player_touch_area,
 };
 pub use missile::{
     MissileData, MissileKind, apply as missile_apply, is_missile_kind, resolve_owner,

@@ -612,6 +612,8 @@ impl ScenarioWorld for GameWorld {
                 tick_count: 0,
                 has_been_shot: false,
                 fall_distance: 0.0,
+                fluids: soulshale_game::mob::FluidTracking::default(),
+                random_state: 0,
             })),
         );
         Ok(())

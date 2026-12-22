@@ -185,7 +185,10 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
             self.env,
             source,
             amount,
-            None,
+            player::HitFacts {
+                attackers: self.attackers,
+                ..player::HitFacts::default()
+            },
             attackers,
             names,
         )
@@ -418,6 +421,7 @@ pub fn tick_player(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
             env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         active::tick(env_data, &mut host);
         sync_player(host.entity, host.player, host.env);
@@ -1166,6 +1170,7 @@ pub fn with_host_from<R>(
             }
         }
     }
+    let attackers = Game::attackers(env.data, ents, target, &source_of(env, source));
     // The plugins' effect and damage events see the player in the world.
     let spares = &mut cx.lend_spares;
     player::lend_player(
@@ -1182,6 +1187,7 @@ pub fn with_host_from<R>(
                     env: &mut *env,
                     players: &players,
                     names: &names,
+                    attackers: attackers.as_deref(),
                 };
                 f(&mut host)
             };

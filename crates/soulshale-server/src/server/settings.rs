@@ -83,11 +83,19 @@ impl super::Server {
         }
     }
 
-    /// Reads `multiversion-blocks.toml` again (`/soulshale reload config`): whether the network
-    /// runs, and the warnings about skipped entries.
-    pub(crate) fn reload_stand_ins(&self) -> Option<Vec<String>> {
-        let net = self.net.as_ref()?;
-        Some(crate::net::load_stand_ins(&self.dir, &net.stand_ins))
+    /// Reads `multiversion-blocks.toml` and `multiversion-resource-packs.toml` again
+    /// (`/soulshale reload config`), if the network runs; the warnings about their entries.
+    pub(crate) fn reload_multiversion(&self) -> Vec<String> {
+        let Some(net) = &self.net else {
+            return Vec::new();
+        };
+        let mut warnings = crate::net::load_stand_ins(&self.dir, &net.stand_ins);
+        warnings.extend(crate::admin::load_resource_packs(
+            &self.dir,
+            &self.config.properties,
+            &net.resource_packs,
+        ));
+        warnings
     }
 
     /// The server owner's stand-in blocks for older clients, while the network runs.

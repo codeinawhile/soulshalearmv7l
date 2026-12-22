@@ -197,8 +197,13 @@ impl WorldSurvival {
             // The plugins' damage and death events of a ticking player see the world.
             let mut spares = self.lend_spares.take();
             {
-                let mut lend =
-                    survival::PlayerLend::new(Some(world), &mut ents, &hooks, &mut spares);
+                let mut lend = survival::PlayerLend::new(
+                    world.game_data(),
+                    Some(world),
+                    &mut ents,
+                    &hooks,
+                    &mut spares,
+                );
                 let mut env = self.env(
                     world_mut.game_data(),
                     &world_mut.seeds,

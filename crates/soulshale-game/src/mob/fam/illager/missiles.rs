@@ -11,7 +11,6 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{ExperienceOrbActions, Game};
 use soulshale_data::names;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
@@ -257,11 +256,9 @@ fn fireball_tick(t: &mut MissileTick<'_, '_>) {
     let Some(e) = t.ents.store.get(me) else {
         return;
     };
-    let (pos, mut v, aabb) = (e.pos(), e.velocity(), e.aabb());
-    // `applyInertia`; `isInWater()`: water reaches into the box (where the last tick's
-    // `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
-    v = fireball_inertia(v, d.acceleration, in_water);
+    let (pos, mut v) = (e.pos(), e.velocity());
+    // `applyInertia`; `isInWater()`: what the last tick's `baseTick` saw.
+    v = fireball_inertia(v, d.acceleration, d.fluids.in_water);
     // `(owner == null || !owner.isRemoved()) && hasChunkAt`: `getOwner` never returns a
     // removed entity, so only an unloaded chunk discards it.
     if !t.level.is_loaded(BlockPos::containing(pos.x, pos.y, pos.z)) {
@@ -276,6 +273,7 @@ fn fireball_tick(t: &mut MissileTick<'_, '_>) {
         *slot = d.clone();
     }
     crate::mob::missile::shoot_after_move(t);
+    crate::mob::missile::update_fluids(t);
     // `shouldBurn`: the fireball itself burns.
     if let Some(mut e) = t.ents.store.get_mut(me) {
         e.set_flags(EntityFlags::ON_FIRE, true);
@@ -810,12 +808,11 @@ fn potion_tick(t: &mut MissileTick<'_, '_>) {
     let Some(e) = t.ents.store.get(me) else {
         return;
     };
-    let (pos, aabb) = (e.pos(), e.aabb());
+    let pos = e.pos();
     let mut v = e.velocity();
     v = v + Vec3::new(0.0, -0.05, 0.0);
-    // `isInWater()`: water reaches into the box (where the last tick's `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
-    v = v * f64::from(if in_water { 0.8_f32 } else { 0.99_f32 });
+    // `isInWater()`: what the last tick's `baseTick` saw.
+    v = v * f64::from(if d.fluids.in_water { 0.8_f32 } else { 0.99_f32 });
     let hit = hit_on_move(t.level, t.ents, me, &d, pos, v);
     let new_pos = hit.location().unwrap_or(pos + v);
     place(t.ents, me, new_pos, v);
@@ -824,6 +821,7 @@ fn potion_tick(t: &mut MissileTick<'_, '_>) {
         *slot = d.clone();
     }
     crate::mob::missile::shoot_after_move(t);
+    crate::mob::missile::update_fluids(t);
     if hit != Hit::Miss && !deflected(t, hit, false) {
         potion_hit(t, &d, hit, new_pos);
     }

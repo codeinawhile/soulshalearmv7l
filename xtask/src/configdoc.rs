@@ -70,6 +70,50 @@ const STAND_IN_BLOCKS: &str = "\n\
          lacks the stand-in too (its clients keep the built-in one). Items keep their built-in \
          stand-ins.\n";
 
+/// The section on `multiversion-resource-packs.toml`, after the stand-in blocks.
+const VERSION_PACKS: &str = "\n\
+         ### Resource packs per Minecraft version\n\n\
+         By default every player gets the same resource pack: `resource-pack` in \
+         `server.properties`. If that pack does not work in some Minecraft versions, you can \
+         give those versions their own pack, or none.\n\n\
+         **Do you need this?** Often one pack is enough: from Minecraft 1.20.2 on, a pack can \
+         contain [overlays](https://minecraft.wiki/w/Pack.mcmeta), folders that only some \
+         versions use. Use this file when one pack cannot cover all your players, for example \
+         for 1.20 and 1.20.1.\n\n\
+         1. Create the file `multiversion-resource-packs.toml` next to `soulshale.toml`.\n\
+         2. Add an entry for each version that needs something else than the normal pack. \
+         Write the version in quotes:\n\n\
+         ```toml\n\
+         # Players on 1.21.4 get this pack.\n\
+         [\"1.21.4\"]\n\
+         url = \"https://example.com/pack-1.21.4.zip\"\n\
+         sha1 = \"0123456789abcdef0123456789abcdef01234567\"\n\n\
+         # Players on 1.20.1 get no pack.\n\
+         [\"1.20.1\"]\n\
+         send = false\n\
+         ```\n\n\
+         3. Run `/soulshale reload config` or restart the server. Players get the new pack when \
+         they join again.\n\n\
+         | Key | Description |\n\
+         |---|---|\n\
+         | `url` | Where players download the pack (`https://` or `http://`). |\n\
+         | `sha1` | The SHA-1 of the zip file, 40 characters (`sha1sum pack.zip`). Optional, but \
+         without it players keep an old copy when you change the file under the same URL. |\n\
+         | `send` | `false`: these players get no pack and can join even with \
+         `require-resource-pack=true`. |\n\n\
+         - Versions without an entry get the normal pack from `server.properties`.\n\
+         - `require-resource-pack` and `resource-pack-prompt` count for the packs of this file \
+         too.\n\
+         - Some releases look the same to the server, such as 1.21 and 1.21.1. One entry covers \
+         both.\n\
+         - An entry with a mistake is skipped, and its players get the normal pack. The log and \
+         the answer of the reload name the entry and the mistake.\n\
+         - It also works behind the [Soulshale proxy](proxy.md) (update the proxy too) and \
+         behind other proxies. Only if another proxy translates older versions itself, the \
+         server sees every player on the proxy's version.\n\
+         - Packs that plugins send are not changed, and neither are Bedrock players. Soulshale \
+         does not convert packs between versions.\n";
+
 /// The reference as Markdown.
 pub fn render() -> String {
     let mut out = String::from(
@@ -219,6 +263,7 @@ pub fn render() -> String {
          | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |\n",
     );
     out.push_str(STAND_IN_BLOCKS);
+    out.push_str(VERSION_PACKS);
     out
 }
 

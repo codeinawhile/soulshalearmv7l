@@ -59,7 +59,6 @@ fn game_data_of<'scope, 'env>(
         )
     });
     tools.set_block_tags(std::sync::Arc::clone(&tags.blocks));
-    let enchants = enchantments_of(packs);
     install_registry_info(packs);
     let block_transformers = block_transformers(packs);
     let trial_spawner_configs = trial_spawner_configs(packs);
@@ -111,6 +110,7 @@ fn game_data_of<'scope, 'env>(
     let mut loot = loot.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
     log::info!("Loaded {} loot tables", loot.len());
     loot.set_block_tags(std::sync::Arc::clone(&tags.blocks));
+    let enchants = enchantments_of(packs, &loot);
     let trades = trades(packs, &loot);
     log::info!(
         "Loaded {} villager trades in {} trade sets",
@@ -163,22 +163,27 @@ fn tag_map(packs: &LoadedPacks, registry: &str) -> HashMap<String, Vec<u16>> {
         .unwrap_or_default()
 }
 
-/// The parsed enchantments, in registry order.
-fn enchantments_of(packs: &LoadedPacks) -> soulshale_game::enchant::Enchantments {
-    soulshale_game::enchant::Enchantments {
-        list: packs
+/// The parsed enchantments, in registry order; `loot` has the predicates they refer to.
+fn enchantments_of(
+    packs: &LoadedPacks,
+    loot: &LootTables,
+) -> soulshale_game::enchant::Enchantments {
+    soulshale_game::enchant::Enchantments::new(
+        packs
             .registry(names::registry::ENCHANTMENT)
             .map(|r| {
                 r.entries()
                     .iter()
                     .map(|e| {
                         let json = serde_json::from_str(e.json.get()).unwrap_or_default();
-                        soulshale_game::enchant::Enchantment::parse(&e.id, &json)
+                        soulshale_game::enchant::Enchantment::parse(&e.id, &json, &|id| {
+                            loot.predicate_json(id)
+                        })
                     })
                     .collect()
             })
             .unwrap_or_default(),
-    }
+    )
 }
 
 /// Installs the registry sizes, names and tags the protocol validates client item stacks with.

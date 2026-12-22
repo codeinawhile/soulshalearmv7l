@@ -478,7 +478,7 @@ fn splash_effects(level: &mut crate::state::Level, id: EntityId, splash: Splash)
         pos.y,
         pos.z,
         crate::block::sound_id(names::sound_event::ENTITY_GENERIC_SPLASH),
-        crate::output::SOUND_NEUTRAL,
+        crate::output::SOUND_AMBIENT,
         splash.volume,
         splash.pitch,
     );

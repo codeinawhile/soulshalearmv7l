@@ -65,7 +65,7 @@ pub fn tick_arrow(
         a.shake -= 1;
     }
     // `isInWaterOrRain`: `clearFire`.
-    if a.fire > 0 && (a.touching_water || in_rain(level, pos)) {
+    if a.fire > 0 && (a.fluids.in_water || in_rain(level, pos)) {
         a.fire = 0;
     }
     let mut discard = false;
@@ -84,7 +84,7 @@ pub fn tick_arrow(
         a.in_ground_time = 0;
         // The step and the rotation use the motion from the start of the tick.
         let movement = velocity;
-        let in_water = a.touching_water;
+        let in_water = a.fluids.in_water;
         if in_water {
             velocity = velocity * f64::from(0.6_f32);
         }
@@ -529,12 +529,14 @@ fn after_step(
     // `baseTick`: the water contact (`updateFluidInteraction`), then the
     // fire burns down while the arrow flies.
     let moved_box = start_box.offset(pos.x - start.x, pos.y - start.y, pos.z - start.z);
-    (a.touching_water, a.fluid_tracked) = super::flight_fluids(
+    super::flight_fluids(
         level,
-        moved_box,
-        pos,
+        env,
+        (h.id, h.kind),
+        (pos, moved_box),
         velocity,
-        a.fluid_tracked,
+        &mut a.fluids,
+        h.random,
         !a.in_ground,
     );
     if a.fire > 0 {
@@ -670,12 +672,22 @@ fn hit_entity(
     super::super::attack::aim_deflect(ents, target, h.a.owner, h.a.owner);
     // `onHit` posts `PROJECTILE_LAND` at the hit location after `onHitEntity`.
     super::super::missile::land_event(env.out, level, id, h.a.owner, None, hit);
-    // `onHitEntity`: the weapon's `modifyDamage` (Power) against this target.
     let velocity = *h.velocity;
     let pow = velocity.length_sqr().sqrt();
     let owner = h.a.owner.filter(|o| ents.store.contains(*o)).unwrap_or(id);
+    let mut source = combat::entity_source(ents, env.types.arrow, owner, id);
+    source.position = Some(pos);
+    // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
+    if h.a.owner.is_none()
+        && let Some(remote) = ents.elsewhere.cause(h.a.owner_uuid)
+    {
+        source.cause = None;
+        source.remote = Some(remote);
+    }
+    source.projectile_motion = Some(velocity);
+    // `onHitEntity`: the weapon's `modifyDamage` (Power) against this target.
     let (arrow_damage, knockback) = match &*h.a.weapon {
-        Some(w) => weapon_hit_values(ents, env, w, (kind, pos), owner, target, h.a.base_damage),
+        Some(w) => weapon_hit_values(ents, env, w, &source, pos, target, h.a.base_damage),
         None => (h.a.base_damage, h.a.knockback),
     };
     let mut damage = ceil((pow * arrow_damage).clamp(0.0, 2.147_483_647e9));
@@ -689,16 +701,6 @@ fn hit_entity(
         let inc = h.random.next_int_bounded(damage / 2 + 2);
         damage = damage.saturating_add(inc);
     }
-    let mut source = combat::entity_source(ents, env.types.arrow, owner, id);
-    source.position = Some(pos);
-    // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
-    if h.a.owner.is_none()
-        && let Some(remote) = ents.elsewhere.cause(h.a.owner_uuid)
-    {
-        source.cause = None;
-        source.remote = Some(remote);
-    }
-    source.projectile_motion = Some(velocity);
     // A dragon part passes the hit on (`EnderDragonPart.hurtServer`).
     if let Some(i) = part
         && let Some(s) = ents.mob_mut(target).and_then(|m| m.boss.dragon_mut())
@@ -818,9 +820,11 @@ fn hit_living(
             }
         }
     }
-    // `doPostAttackEffectsWithItemSource` (the victim's equipment), then
+    // `doPostAttackEffectsWithItemSource` (the victim's equipment, the
+    // weapon), then
     // `doPostHurtEffects`: the potion of an arrow, the glowing of a spectral one.
-    super::super::attack::post_attack(level, ents, env, cx, target, source, None);
+    let weapon = h.a.weapon.as_ref();
+    super::super::attack::post_attack(level, ents, env, cx, target, source, weapon);
     if h.kind == entity_ids::SPECTRAL_ARROW {
         let glowing = soulshale_item::effect::EffectInstance::new(
             soulshale_item::effect::MobEffect::GLOWING,

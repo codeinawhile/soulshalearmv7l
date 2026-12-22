@@ -1,4 +1,4 @@
-//! The level as the location predicates of enchantment requirements read it.
+//! The level as the predicates of enchantment requirements read them.
 
 use crate::mob::StructureIndex;
 use crate::state::Level;

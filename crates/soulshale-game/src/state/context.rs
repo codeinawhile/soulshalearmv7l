@@ -290,4 +290,24 @@ pub struct PlayerHost<'a, 'b, 'c> {
     pub players: &'a [(EntityId, u128, bool)],
     /// Names and positions for death messages and knockback, resolved before borrowing the player.
     pub names: &'a [(EntityId, AttackerName, Vec3)],
+    /// The entities that may cause the damage, for the player's enchantments.
+    pub attackers: Option<&'a crate::state::damage::Attackers>,
+}
+
+/// The entities of an enchantment context, for the parts of `entity_properties` its facts do
+/// not answer: the complete predicate, tested where the loot conditions test it.
+#[derive(Clone, Copy, Debug)]
+pub struct EnchantWorld<'a> {
+    pub level: Option<&'a crate::state::Level>,
+    /// The level's entities (they may be taken out of it), with every entity of the context.
+    pub ents: &'a crate::state::Entities,
+}
+
+impl<'a> EnchantWorld<'a> {
+    pub fn new(
+        level: Option<&'a crate::state::Level>,
+        ents: &'a crate::state::Entities,
+    ) -> EnchantWorld<'a> {
+        EnchantWorld { level, ents }
+    }
 }

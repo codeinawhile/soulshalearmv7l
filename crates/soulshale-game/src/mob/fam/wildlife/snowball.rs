@@ -70,7 +70,7 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
     };
     let (owner, mut left, life) = (d.owner, d.left_owner, d.life);
     let kind = d.kind;
-    let (in_water, tracked) = (d.touching_water, d.fluid_tracked);
+    let in_water = d.fluids.in_water;
     let Some(core) = t.core() else {
         return Flight::Gone;
     };
@@ -195,7 +195,7 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
     if Game::tick_portal(t.level, t.ents, t.id, in_end, &mut t.cx.travel) {
         return Flight::Away;
     }
-    update_fluids(t, tracked);
+    crate::mob::missile::update_fluids(t);
     if t.core()
         .is_some_and(|e| e.pos().y < f64::from(t.level.min_y() - 64))
     {
@@ -220,25 +220,6 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
         }
         (None, Some((block, at))) => Flight::Hit(None, Some(block), at),
         (None, None) => Flight::Miss,
-    }
-}
-
-fn update_fluids(t: &mut MissileTick<'_, '_>, tracked: bool) {
-    let Some(mut e) = t.ents.store.get_mut(t.id) else {
-        return;
-    };
-    let mut velocity = e.as_ref().velocity();
-    let fluids = crate::mob::projectile::flight_fluids(
-        t.level,
-        e.as_ref().aabb(),
-        e.as_ref().pos(),
-        &mut velocity,
-        tracked,
-        true,
-    );
-    e.set_velocity(velocity);
-    if let Some(d) = t.data() {
-        (d.touching_water, d.fluid_tracked) = fluids;
     }
 }
 

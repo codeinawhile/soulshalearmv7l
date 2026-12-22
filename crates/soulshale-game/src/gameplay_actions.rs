@@ -555,6 +555,7 @@ pub fn explosion_prime(
 /// Bukkit's `EntityTeleportEvent` of the entity `id` about to teleport to `to`: where it goes,
 /// `None` when cancelled.
 pub fn teleport(
+    level: &crate::state::Level,
     entities: &crate::state::Entities,
     id: soulshale_world::entity::EntityId,
     to: Vec3,
@@ -562,7 +563,7 @@ pub fn teleport(
     let e = entities.store.get(id)?;
     let (from, rot) = (e.pos(), e.rot());
     let (yaw, pitch) = (rot.y_rot, rot.x_rot);
-    let Some(f) = fire(entities, action::ENTITY_TELEPORT, id, |a| {
+    let Some(f) = fire_split(level, entities, action::ENTITY_TELEPORT, id, |a| {
         a.from(from, yaw, pitch).to(to, yaw, pitch)
     }) else {
         return Some(to);

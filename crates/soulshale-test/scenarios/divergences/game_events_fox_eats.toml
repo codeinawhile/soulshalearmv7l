@@ -1,3 +1,0 @@
-tick = 601
-cause = "A fox eats the item in its mouth: every block and sculk sensor reaction stays equal, but from tick 601 on the fox's own random differs. Vanilla runs the whole Consumable.onConsume there (eating sounds, the draws of its particles, the item's effects) and does not heal the fox; Soulshale heals it by the item's nutrition and skips the sounds, draws and effects. Delete this entry once the fox consumes its item like Vanilla"
-owner = "gameplay-developer (fox eating)"

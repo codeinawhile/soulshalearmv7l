@@ -27,7 +27,7 @@ pub use tracking::tick as tracking_tick;
 pub use trigger::{Event, Snapshot, TriggerContext, TriggerKind, WithProgress};
 pub use view::{
     RemoteAward, RemoteKill, award_remote_kill, fire, killed_by_remote, listens, looked_at,
-    resolve_combat, snapshot, snapshot_with, take_remote_kills,
+    resolve_combat, snapshot, snapshot_with, snapshots, take_remote_kills,
 };
 
 use std::collections::BTreeMap;

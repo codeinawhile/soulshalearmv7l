@@ -1,22 +1,12 @@
-//! The remaining Java play packets, particles, explosions and skins.
+//! The remaining Java play packets, particles and explosions.
 
 use super::super::{EYE, Session, f3, rid};
 use crate::entity;
 use crate::num::f32_of;
 use crate::packets::{self as bp, id, move_mode};
-use soulshale_platform::time::Duration;
 use soulshale_protocol::codec::{Decode, Reader as JReader};
 use soulshale_protocol::packets::play::clientbound::{self as pcb};
 use soulshale_protocol::packets::play::serverbound::{self as psb};
-use std::sync::Arc;
-
-/// Java skins kept; failed loads are retried after [`SKIN_RETRY`].
-const MAX_SKINS_KEPT: usize = 4096;
-const SKIN_RETRY: Duration = Duration::from_secs(600);
-/// Skin loads waiting or running at most; further skins stay plain until seen again.
-const MAX_SKINS_QUEUED: usize = 256;
-/// Time a load holds one of the [`crate::session::SKIN_FETCHES`] slots at least.
-const SKIN_FETCH_SLOT: Duration = Duration::from_millis(200);
 
 impl Session {
     /// Titles, boss bars and effects.
@@ -422,101 +412,6 @@ impl Session {
             id::PLAY_SOUND,
             &bp::play_sound(name, f3(pos), volume, pitch, self.version),
         );
-    }
-
-    // ---- Skins ------------------------------------------------------------------------
-
-    /// Loads the Java skin of a listed player in the background (once per texture).
-    pub(crate) fn fetch_java_skin(
-        &mut self,
-        uuid: u128,
-        properties: &[soulshale_protocol::types::Property],
-    ) {
-        let Some((url, slim)) = crate::skin::java_texture(properties) else {
-            return;
-        };
-        self.fetch_skin(uuid, url, slim);
-    }
-
-    /// Loads a Java skin in the background (once per texture) for `uuid`.
-    pub(crate) fn fetch_skin(&mut self, uuid: u128, url: String, slim: bool) {
-        use crate::skin::JavaSkin;
-        use std::sync::atomic::Ordering;
-        let now = soulshale_platform::time::now();
-        let tx = self.events_tx.clone();
-        let shared = Arc::clone(&self.shared);
-        {
-            let Ok(mut cache) = shared.java_skins.lock() else {
-                return;
-            };
-            match cache.get(&url) {
-                Some(JavaSkin::Loaded(skin)) => {
-                    let _ = tx.try_send(super::super::Event::Skin(uuid, Arc::clone(skin)));
-                    return;
-                }
-                // Being loaded for another player, or failed a short while ago: this one keeps
-                // the plain skin.
-                Some(JavaSkin::Loading) => return,
-                Some(JavaSkin::Failed(at)) if now.saturating_duration_since(*at) < SKIN_RETRY => {
-                    return;
-                }
-                _ => {}
-            }
-            if shared.skin_queue.load(Ordering::Acquire) >= MAX_SKINS_QUEUED {
-                return;
-            }
-            if cache.len() >= MAX_SKINS_KEPT {
-                cache.retain(|_, s| !matches!(s, JavaSkin::Failed(_)));
-                if cache.len() >= MAX_SKINS_KEPT {
-                    cache.clear();
-                }
-            }
-            cache.insert(url.clone(), JavaSkin::Loading);
-            shared.skin_queue.fetch_add(1, Ordering::AcqRel);
-        }
-        tokio::spawn(async move {
-            // A few loads at a time, each holding its slot for a while: a player who places
-            // heads with ever new textures cannot make the server hammer the texture host.
-            let permit = shared.skin_fetches.acquire().await;
-            let started = soulshale_platform::time::now();
-            let skin = tokio::task::spawn_blocking(move || {
-                crate::skin::fetch_java(&url, slim)
-                    .map(Arc::new)
-                    .map_or(Err(url.clone()), |s| Ok((url, s)))
-            })
-            .await;
-            if let Ok(skin) = &skin
-                && let Ok(mut cache) = shared.java_skins.lock()
-            {
-                match skin {
-                    Ok((url, s)) => cache.insert(url.clone(), JavaSkin::Loaded(Arc::clone(s))),
-                    Err(url) => cache.insert(
-                        url.clone(),
-                        JavaSkin::Failed(soulshale_platform::time::now()),
-                    ),
-                };
-            }
-            if let Ok(Ok((_, skin))) = skin {
-                let _ = tx.try_send(super::super::Event::Skin(uuid, skin));
-            }
-            tokio::time::sleep(SKIN_FETCH_SLOT.saturating_sub(started.elapsed())).await;
-            drop(permit);
-            shared.skin_queue.fetch_sub(1, Ordering::AcqRel);
-        });
-    }
-
-    /// A loaded Java skin.
-    pub(crate) fn apply_skin(&mut self, uuid: u128, skin: &crate::skin::Skin) {
-        if self.head_skin(uuid, skin) {
-            return;
-        }
-        if self
-            .world
-            .as_ref()
-            .is_some_and(|w| w.listed.contains(&uuid))
-        {
-            self.send(id::PLAYER_SKIN, &bp::player_skin(uuid, skin, self.version));
-        }
     }
 
     /// Sends the own player's teleport after a respawn or dimension change.

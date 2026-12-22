@@ -97,7 +97,7 @@ pub struct Data {
     pub item: Option<ItemStack>,
     /// The baby flag of a mob ([`crate::looks::Mob::baby_index`]).
     pub baby: Option<bool>,
-    /// Fuse of primed TNT (index 8, an int on TNT).
+    /// Fuse of primed TNT (index 8) or a sulfur cube (index 19, -1: not lit).
     pub fuse: Option<i32>,
     /// `FishingHook.DATA_HOOKED_ENTITY` (index 8): the hooked entity's id + 1 (0: none).
     pub hooked: Option<i32>,
@@ -309,6 +309,7 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
     use soulshale_protocol::codec::Decode;
     let is_item = kind == "minecraft:item";
     let is_tnt = kind == "minecraft:tnt";
+    let is_sulfur = kind == "minecraft:sulfur_cube";
     let is_hook = kind == "minecraft:fishing_bobber";
     let is_frame = kind == "minecraft:item_frame" || kind == "minecraft:glow_item_frame";
     let is_text = kind == "minecraft:text_display";
@@ -353,7 +354,7 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 if index == 7 {
                     d.frozen = Some(v);
                 }
-                if index == 8 && is_tnt {
+                if index == 8 && is_tnt || index == 19 && is_sulfur {
                     d.fuse = Some(v);
                 }
                 if index == 8 && is_hook {

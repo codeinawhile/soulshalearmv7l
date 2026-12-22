@@ -64,7 +64,8 @@ impl Session {
     /// The mannequin part of [`Self::add_entity`]: a player model, a nameless list entry for
     /// the skin, then the player.
     fn add_mannequin(&mut self, e: &pcb::AddEntity, entity: &Entity, pos: [f64; 3]) {
-        let skin = std::sync::Arc::clone(&self.shared.plain);
+        // `ClientMannequin.DEFAULT_SKIN`: the default skin of the nil UUID.
+        let skin = self.skin_of(e.uuid.0, Some(crate::skin::Texture::default_of(0)));
         let entry = bp::ListEntry {
             uuid: e.uuid.0,
             entity_id: uid(e.entity_id),
@@ -164,6 +165,7 @@ impl Session {
             "minecraft:mannequin" => {
                 // A player model: a nameless list entry for the skin, then the player.
                 entity.kind = Kind::Player;
+                entity.uuid = e.uuid.0;
                 w.entities.insert(e.entity_id, entity.clone());
                 self.add_mannequin(e, &entity, pos);
                 return;
@@ -378,6 +380,9 @@ impl Session {
                 let air = bedrock_block(self.version.palette.blocks(), 0);
                 self.send(id::UPDATE_BLOCK, &bp::update_block(frame.block, air, 0));
             }
+            if let Some(player) = removed.as_ref().filter(|r| r.kind == Kind::Player) {
+                self.forget_skin(player.uuid);
+            }
             let known = removed.is_some_and(|r| {
                 !matches!(
                     r.kind,
@@ -519,6 +524,16 @@ impl Session {
         (fl, fl2, frozen)
     }
 
+    /// An item frame is a block on Bedrock: a map in it changes the block's look.
+    fn frame_item(&mut self, e: &Entity, data: &entity::Data, java_name: &str) {
+        if let Some(item) = &data.frame_item {
+            let glow = java_name == "minecraft:glow_item_frame";
+            let map = item.item == soulshale_data::item::ids::FILLED_MAP.0;
+            let rid = self.version.palette.frame_block(glow, map, e.direction);
+            self.send(id::UPDATE_BLOCK, &bp::update_block(e.block, rid, 0));
+        }
+    }
+
     pub(crate) fn java_entity_data(&mut self, d: &pcb::SetEntityData) {
         let own = self
             .world
@@ -556,12 +571,7 @@ impl Session {
             return;
         }
         if e.kind == Kind::Frame {
-            if let Some(item) = &data.frame_item {
-                let glow = java_name == "minecraft:glow_item_frame";
-                let map = item.item == soulshale_data::item::ids::FILLED_MAP.0;
-                let rid = self.version.palette.frame_block(glow, map, e.direction);
-                self.send(id::UPDATE_BLOCK, &bp::update_block(e.block, rid, 0));
-            }
+            self.frame_item(&e, &data, java_name);
             return;
         }
         if matches!(
@@ -628,6 +638,9 @@ impl Session {
             }
         }
         self.update_properties(d.entity_id);
+        if let Some(ticks) = data.fuse.filter(|_| !tnt) {
+            self.burn_fuse(d.entity_id, ticks);
+        }
         if !changed && data.fuse.is_none() && data.effect_color.is_none() && data.frozen.is_none() {
             return;
         }

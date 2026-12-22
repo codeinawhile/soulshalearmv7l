@@ -58,6 +58,7 @@ mod raknet;
 mod recipes;
 mod session;
 mod skin;
+mod skin_cache;
 mod text;
 pub mod version;
 
@@ -395,9 +396,7 @@ impl Frontend {
             status,
             guid: i64::from_ne_bytes(soulshale_net::rand_bytes()),
             entity_types,
-            java_skins: Mutex::new(FxHashMap::default()),
-            skin_fetches: tokio::sync::Semaphore::new(session::SKIN_FETCHES),
-            skin_queue: std::sync::atomic::AtomicUsize::new(0),
+            java_skins: Arc::default(),
             forms: Arc::clone(&forms),
             tags: Mutex::default(),
             names: names::Names::default(),

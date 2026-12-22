@@ -655,19 +655,7 @@ fn emit(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, c: &Consumable
         return;
     };
     let drawn = random(ents, player, |r| {
-        if c.has_consume_particles {
-            for _ in 0..particles.saturating_mul(4) {
-                r.next_float();
-            }
-        }
-        if c.sound.is_empty() {
-            None
-        } else if c.drink {
-            Some((0.5, r.next_float() * (1.0 - 0.9) + 0.9))
-        } else {
-            let volume = if r.next_boolean() { 0.5 } else { 1.0 };
-            Some((volume, 1.0 + 0.2 * (r.next_float() - r.next_float())))
-        }
+        crate::effect::consume::emit_draws(r, c, &c.sound, particles)
     });
     let Some(Some((volume, pitch))) = drawn else {
         return;
@@ -698,6 +686,7 @@ fn with_host(
             env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         f(&mut host);
     });

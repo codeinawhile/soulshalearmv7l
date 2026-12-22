@@ -49,6 +49,15 @@ pub(crate) struct Rx {
 }
 
 impl Rx {
+    /// The client's own protocol number, 0 for a Bedrock player (a virtual connection).
+    pub(crate) fn client_version(&self) -> i32 {
+        match (&self.adapter, &self.read) {
+            (Some(adapter), _) => adapter.version().protocol,
+            (None, Source::Virtual(_)) => 0,
+            (None, Source::Socket(_)) => soulshale_protocol::PROTOCOL_VERSION,
+        }
+    }
+
     /// The next complete packet body, translated for an older client; `None` if none is
     /// buffered. Packets the translation drops are skipped.
     pub(crate) fn next_frame(&mut self) -> soulshale_protocol::Result<Option<&[u8]>> {

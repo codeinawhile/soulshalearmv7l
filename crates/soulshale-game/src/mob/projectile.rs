@@ -23,6 +23,7 @@ use crate::output::play_sound;
 use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
+use crate::state::motion::FluidTracking;
 
 mod spawned;
 use spawned::queue_projectile_spawned;
@@ -77,8 +78,7 @@ impl ArrowData {
             random_state,
             knockback: 0.0,
             fire: 0,
-            touching_water: false,
-            fluid_tracked: false,
+            fluids: FluidTracking::default(),
             item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: 200,
@@ -570,17 +570,32 @@ pub fn inside_blocks(
     });
 }
 
-/// `Entity.baseTick` updates fluid contact and applies currents after flight.
-pub(super) fn flight_fluids(
+/// `Entity.updateFluidInteraction` of a projectile whose box is `aabb`: falling into water
+/// splashes (`doWaterSplashEffect`, with draws from its own random), then flowing water and
+/// lava push it unless it is not `pushed` (`isPushedByFluid`: an arrow in the ground).
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
+pub fn flight_fluids(
     level: &Level,
-    aabb: Aabb,
-    pos: Vec3,
+    env: &mut Env<'_>,
+    (id, kind): (EntityId, soulshale_data::entity::EntityTypeId),
+    (pos, aabb): (Vec3, Aabb),
     velocity: &mut Vec3,
-    was_tracked: bool,
+    fluids: &mut FluidTracking,
+    random: &mut LegacyRandom,
     pushed: bool,
-) -> (bool, bool) {
+) {
     let (contact, currents) =
         super::living::fluid_currents(level, crate::survival::blocks::fluid_facts(), aabb, pos);
+    let was_tracked = fluids.tracked;
+    if fluids.update(&contact) {
+        let splash = super::living::water_splash_draws(random, *velocity, kind.info().width, 0.2);
+        let source = if kind == entity_ids::SHULKER_BULLET {
+            SoundSource::Hostile
+        } else {
+            SoundSource::Neutral
+        };
+        super::living::splash_effects(env.out, env.seeds, id, pos, source, splash);
+    }
     if pushed {
         *velocity = currents.apply(
             *velocity,
@@ -589,7 +604,45 @@ pub(super) fn flight_fluids(
             Game::lava_current_scale(level),
         );
     }
-    (contact.in_water(), contact.tracked())
+}
+
+/// [`flight_fluids`] of a projectile where it is now in the store, with the state of its own
+/// random.
+pub fn stored_flight_fluids(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    id: EntityId,
+    (mut fluids, random_state): (FluidTracking, i64),
+    pushed: bool,
+) -> (FluidTracking, i64) {
+    let Some(e) = ents.store.get(id) else {
+        return (fluids, random_state);
+    };
+    let (kind, pos, old) = (e.kind(), e.pos(), e.velocity());
+    let mut aabb = e.aabb();
+    if kind == entity_ids::WIND_CHARGE || kind == entity_ids::BREEZE_WIND_CHARGE {
+        // `AbstractWindCharge.makeBoundingBox`: around the charge, not on top of its position.
+        aabb = aabb.offset(0.0, -f64::from(0.15_f32), 0.0);
+    }
+    let mut velocity = old;
+    let mut random = LegacyRandom::from_state(random_state);
+    flight_fluids(
+        level,
+        env,
+        (id, kind),
+        (pos, aabb),
+        &mut velocity,
+        &mut fluids,
+        &mut random,
+        pushed,
+    );
+    if velocity != old
+        && let Some(mut e) = ents.store.get_mut(id)
+    {
+        e.set_velocity(velocity);
+    }
+    (fluids, random.state())
 }
 
 pub use crate::state::mob::projectile::BubbleDrag;
@@ -691,13 +744,7 @@ pub fn bubble_columns(
     {
         entity.set_velocity(v);
     }
-    update_fall(
-        level,
-        ents,
-        id,
-        from.map(|from| (from, pos.y - from.y)),
-        fall_reset,
-    );
+    update_fall(ents, id, from.map(|from| pos.y - from.y), fall_reset);
 }
 
 /// `fallDistance` of a throwable (a missile or a thrown potion).
@@ -715,22 +762,13 @@ fn fall_distance(ents: &mut Entities, id: EntityId) -> Option<&mut f64> {
 /// `from` by `fall_y` (`None`: it did not move): a reset on the way ends the fall before this
 /// move adds to it; water the last `baseTick` saw ends it (`getFallDistanceMultiplier`).
 /// Throwables never stand on the ground, so they never land.
-fn update_fall(
-    level: &Level,
-    ents: &mut Entities,
-    id: EntityId,
-    moved: Option<(Vec3, f64)>,
-    reset: bool,
-) {
+fn update_fall(ents: &mut Entities, id: EntityId, moved: Option<f64>, reset: bool) {
     let water = match ents.missile(id) {
-        Some(d) => d.touching_water,
-        None => moved.is_some_and(|(from, _)| {
-            ents.store.get(id).is_some_and(|e| {
-                let p = e.pos();
-                let start = e.aabb().offset(from.x - p.x, from.y - p.y, from.z - p.z);
-                Game::touching_water(level, &start)
-            })
-        }),
+        Some(d) => d.fluids.in_water,
+        None => matches!(
+            ents.special(id),
+            Some(crate::mob::boss::special::SpecialData::ThrownPotion(p)) if p.fluids.in_water
+        ),
     };
     let Some(fall) = fall_distance(ents, id) else {
         return;
@@ -738,7 +776,7 @@ fn update_fall(
     if reset {
         *fall = 0.0;
     }
-    if let Some((_, y)) = moved
+    if let Some(y) = moved
         && y < 0.0
     {
         *fall -= y;
@@ -934,8 +972,8 @@ fn weapon_hit_values(
     ents: &crate::state::Entities,
     env: &mut crate::state::context::Env<'_>,
     weapon: &crate::item::ItemStack,
-    (kind, pos): (soulshale_data::entity::EntityTypeId, Vec3),
-    owner: EntityId,
+    source: &crate::state::damage::DamageSource,
+    pos: Vec3,
     target: EntityId,
     base_damage: f64,
 ) -> (f64, f32) {
@@ -944,25 +982,18 @@ fn weapon_hit_values(
         &soulshale_gamedata::enchant::Enchantments,
         &dyn soulshale_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
-    let arrow = soulshale_gamedata::predicate::EntityFacts {
-        kind: Some(kind),
-        pos: Some(pos),
-        ..soulshale_gamedata::predicate::EntityFacts::default()
-    };
-    let cx = soulshale_gamedata::enchant::EnchantContext {
-        types: env.types,
-        tags,
-        this: super::attack::facts(env.data, ents, target),
-        attacker: super::attack::facts(env.data, ents, owner),
-        direct_attacker: Some(arrow),
-        attacking_player: None,
-        source: None,
-        raining: env.level.is_some_and(crate::state::Level::is_raining),
-        thundering: env.level.is_some_and(crate::state::Level::is_thundering),
-        location: super::attack::origin(env.level, ents, target),
-        enchantment_active: None,
-        block_state: None,
-    };
+    if enchants.of(weapon).next().is_none() {
+        return (f64::from(base_damage as f32), 0.0);
+    }
+    let world = crate::loot::EnchantWorld::new(env.level, ents);
+    let mut cx = super::attack::damage_context(&world, env.data, env.types, tags, target, source);
+    // The arrow is at the hit, its stored position still at the start of the tick.
+    if let Some(arrow) = &mut cx.direct_attacker {
+        arrow.pos = Some(pos);
+    }
+    if let Some(s) = &mut cx.source {
+        s.direct = cx.direct_attacker;
+    }
     let damage = enchants.modify_damage(env.data, weapon, &cx, env.random, base_damage as f32);
     let knockback = enchants.modify_knockback(env.data, weapon, &cx, env.random, 0.0);
     (f64::from(damage), knockback)
