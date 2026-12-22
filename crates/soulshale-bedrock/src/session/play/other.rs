@@ -282,13 +282,19 @@ impl Session {
         else {
             return;
         };
+        let dist = [p.x_dist, p.y_dist, p.z_dist];
+        self.spawn_particles(name, [p.x, p.y, p.z], p.count, dist);
+    }
+
+    /// At most 8 of the Bedrock particle effect `name` spread over the box `dist` around `at`.
+    pub(super) fn spawn_particles(&mut self, name: &str, at: [f64; 3], count: i32, dist: [f32; 3]) {
         let dimension = self.dimension();
-        let n = p.count.clamp(1, 8);
-        let dist = [p.x_dist, p.y_dist, p.z_dist].map(|d| d.clamp(0.0, 16.0));
-        let mut seed = u32::try_from((p.x.to_bits() ^ p.z.to_bits()) & 0xffff_ffff).unwrap_or(0);
-        for i in 0..n {
-            let mut pos = [p.x, p.y, p.z].map(f32_of);
-            if p.count > 0 && i > 0 {
+        let dist = dist.map(|d| d.clamp(0.0, 16.0));
+        let mut seed =
+            u32::try_from((at[0].to_bits() ^ at[2].to_bits()) & 0xffff_ffff).unwrap_or(0);
+        for i in 0..count.clamp(1, 8) {
+            let mut pos = at.map(f32_of);
+            if i > 0 {
                 for (v, d) in pos.iter_mut().zip(dist) {
                     seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                     let unit = f32_of(f64::from(seed >> 8) / f64::from(1u32 << 24)) * 2.0 - 1.0;
@@ -359,26 +365,27 @@ impl Session {
     /// `add_entity_motion`: an impulse the Java client adds to what it moves itself (explosion
     /// knockback of the own player or of the vehicle it steers).
     fn java_add_motion(&mut self, r: &mut JReader<'_>) {
-        let Ok(m) = pcb::AddEntityMotion::decode(r) else {
-            return;
-        };
+        if let Ok(m) = pcb::AddEntityMotion::decode(r) {
+            let k = m.impulse.0;
+            self.add_motion(m.entity_id, [k.x, k.y, k.z]);
+        }
+    }
+
+    /// Adds `impulse` to the motion of a known entity or the own player.
+    pub(super) fn add_motion(&mut self, java: i32, impulse: [f64; 3]) {
         let Some(w) = &self.world else {
             return;
         };
-        let base = if m.entity_id == w.java_id {
+        let base = if java == w.java_id {
             self.combat.motion
-        } else if w.entities.contains_key(&m.entity_id) {
+        } else if w.entities.contains_key(&java) {
             [0.0; 3]
         } else {
             return;
         };
-        let k = m.impulse.0;
-        let v = [
-            base[0] + f32_of(k.x),
-            base[1] + f32_of(k.y),
-            base[2] + f32_of(k.z),
-        ];
-        let runtime = self.actor(m.entity_id);
+        let k = impulse.map(f32_of);
+        let v = [base[0] + k[0], base[1] + k[1], base[2] + k[2]];
+        let runtime = self.actor(java);
         self.send(id::SET_ACTOR_MOTION, &bp::set_actor_motion(runtime, v));
     }
 
