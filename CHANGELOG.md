@@ -39,6 +39,9 @@ version shows its section.
 ### Fixes
 
 - Unloading or deleting a world no longer stops every world for a second (since 0.1.0-beta.36).
+- Unloading a world without saving works on the first try: `/mv delete` right after `/mv create`
+  was often refused with "Bukkit failed to unload world" while chunks of the world were still
+  being written.
 - Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
   remember places by world UUID (`World.getUID`) find them again. A server that already ran on
   Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
