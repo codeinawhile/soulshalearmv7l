@@ -9265,6 +9265,12 @@ struct SoulWorldInfo {
      * was first loaded.
      */
     SoulStr dimension_dir;
+    /**
+     * Since 1.20, present when `size` covers it. The UUID plugins know the world by
+     * (Bukkit's `World.getUID`): the one Paper keeps in its folder. It stays the same
+     * over restarts. Nil before the world was first loaded.
+     */
+    SoulUuid uid;
 };
 
 /**
@@ -10758,6 +10764,11 @@ struct SoulGenWorld {
      * The world's biome keys by numeric biome id (registry order).
      */
     SoulItems_Str biomes;
+    /**
+     * Since 1.15, present when `size` covers it. The UUID of the world
+     * (`WorldInfo::uid`); nil where `name` is empty.
+     */
+    SoulUuid uid;
 };
 
 /**
@@ -14127,7 +14138,7 @@ struct SoulAi {
 /* Tier: core. */
 #define SOUL_WORLDS_NAME "soulshale.worlds"
 #define SOUL_WORLDS_MAJOR 1
-#define SOUL_WORLDS_MINOR 19
+#define SOUL_WORLDS_MINOR 20
 struct SoulWorlds {
     uint32_t size;
     uint16_t major;
@@ -15587,7 +15598,7 @@ struct SoulNetwork {
 /* Tier: common. */
 #define SOUL_SLOTS_NAME "soulshale.slots"
 #define SOUL_SLOTS_MAJOR 1
-#define SOUL_SLOTS_MINOR 14
+#define SOUL_SLOTS_MINOR 15
 struct SoulSlots {
     uint32_t size;
     uint16_t major;

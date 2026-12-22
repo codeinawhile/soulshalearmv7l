@@ -76,6 +76,9 @@ version shows its section.
 
 - `Player.loadData` of Bukkit plugins no longer teleports the player to the saved position; it
   behaves like on Paper.
+- Worlds keep their UUID when a server moves from Paper to Soulshale and back, so plugins that
+  remember places by world UUID (`World.getUID`) find them again. A server that already ran on
+  Soulshale keeps the UUIDs its plugins know, see [World UUIDs](docs/migration.md#world-uuids).
 - Players whose Minecraft 26.4 client resolves the typed address to another one reach the proxy's
   forced hosts again, and a transfer to the address they joined with (a tunnel moving to another
   relay, moving a server out) works for them.

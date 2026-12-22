@@ -262,6 +262,9 @@ decl! {
             pub generator_id: Str,
             /// The world's biome keys by numeric biome id (registry order).
             pub biomes: Items<Str>,
+            /// Since 1.15, present when `size` covers it. The UUID of the world
+            /// (`WorldInfo::uid`); nil where `name` is empty.
+            pub uid: Uuid,
         }
         /// The steps of a generator instance: [`gen_step`] flags.
         pub struct GenStepMask {
@@ -541,7 +544,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 14), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 15), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

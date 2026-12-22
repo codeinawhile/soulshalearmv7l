@@ -259,6 +259,7 @@ impl WorldsGlobal for Services {
             height,
             dimension_type: Str::new(kind),
             dimension_dir: Str::new(&dimension_dir),
+            uid: Uuid::from_u128(dims.uid(id)),
         });
         Ok(())
     }
