@@ -707,7 +707,15 @@ impl Server {
             if joint {
                 worlds.input(&mut outboxes);
             }
-            global.plugin.plugins.run_global_tasks(tick, &mut worlds);
+            if global
+                .plugin
+                .paused
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                global.plugin.plugins.run_paused_tasks(tick, &mut worlds);
+            } else {
+                global.plugin.plugins.run_global_tasks(tick, &mut worlds);
+            }
         }
         crate::plugins::permission_grants::expire(&*self.frame, tick);
         self.plugin_reload_tick();

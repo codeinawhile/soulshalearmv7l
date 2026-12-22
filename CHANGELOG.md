@@ -102,6 +102,9 @@ version shows its section.
 - Plugins see the connection of a player close right after its quit, before another player logs in or
   quits (`PLAYER_CONNECTION_CLOSE`, Paper's `PlayerConnectionCloseEvent`). It came at the end of the
   tick.
+- Delayed and repeating tasks of plugins go on while an empty server is paused
+  (`pause-when-empty-seconds`), like on Paper: a plugin's backup, restart or save timer no longer
+  stands still until a player joins. Tasks on a world or an entity still wait for it.
 - On servers with Java plugins a player takes no damage after a change of world until its client has
   loaded the new world, at most 60 ticks, like on Paper. Before, the protection ended with the
   teleport, so a player a plugin sent into another world could be hurt while still loading. Without

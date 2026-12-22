@@ -1257,6 +1257,14 @@ impl PluginHost {
         self.inner.tasks.run_global(&self.inner, tick, worlds);
     }
 
+    /// [`Self::run_global_tasks`] in a tick of a paused server, where the game's `tick` stands:
+    /// the delays of the global and exclusive tasks go on, as in Paper's scheduler. Tasks of
+    /// worlds and entities wait for their world's next tick.
+    pub fn run_paused_tasks(&self, tick: u64, worlds: &mut dyn GlobalWorlds) {
+        self.inner.tasks.count_paused_tick();
+        self.run_global_tasks(tick, worlds);
+    }
+
     /// How many tasks due at once the calling thread has put on world queues so far: a value
     /// that changed while a player's packet was handled means a plugin deferred a change to
     /// the end of the packets, so the player's next packets wait for it (as on Paper, where
