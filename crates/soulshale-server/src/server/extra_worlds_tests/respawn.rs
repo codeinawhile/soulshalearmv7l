@@ -229,6 +229,30 @@ fn a_plugin_decides_where_a_player_respawns() {
         });
         let (world, _, asked) = die(&mut server, &dir, nether);
         assert_eq!((world, &*asked), (WorldId(0), "2 001 0\n"), "{name}");
+
+        // Back from the End's credits: asked as well, and it keeps what it carries.
+        to(&place(handle.generation, "1000.5"));
+        let _ = fs::remove_file(dir.join("asked.txt"));
+        on(&mut server, WorldId(0), |w| {
+            let entities = w.entities_mut();
+            let id = entities.player_by_uuid(UUID).unwrap();
+            let player = entities.player_mut(id).unwrap();
+            player.survival.portal.won_game = true;
+            player.survival.xp.level = 7;
+            w.players.request_respawn(id, false);
+        });
+        let deadline = Instant::now() + WAIT;
+        while server.world_of(UUID) != Some(end) && Instant::now() < deadline {
+            server.step_once();
+        }
+        let level = on(&mut server, end, |w| {
+            let id = w.entities().player_by_uuid(UUID).unwrap();
+            let survival = &w.entities().player(id).unwrap().survival;
+            assert!(!survival.portal.won_game, "{name}");
+            survival.xp.level
+        });
+        let asked = fs::read_to_string(dir.join("asked.txt")).unwrap();
+        assert_eq!((level, &*asked), (7, "1 000 0\n"), "{name}");
         server.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }

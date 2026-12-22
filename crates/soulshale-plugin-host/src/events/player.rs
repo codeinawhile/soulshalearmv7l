@@ -283,7 +283,7 @@ impl PluginHost {
     /// `u32::MAX` when the handler named one that is gone. Without a handler one mask check.
     pub fn respawn_location(
         &self,
-        world: &mut dyn crate::api::World,
+        world: Option<&mut dyn crate::api::World>,
         player: u128,
         respawn: &super::RespawnPlace,
     ) -> Option<crate::Location> {
@@ -294,7 +294,7 @@ impl PluginHost {
         let mut chosen = None;
         self.inner.fire_kind(
             kind,
-            Some(world),
+            world,
             false,
             &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
                 let location = conv.location(respawn.location);

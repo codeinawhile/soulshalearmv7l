@@ -206,8 +206,11 @@ impl ServerWorld {
         }
         let plugins = global.plugin.plugins.clone();
         let frame = Arc::clone(&self.frame);
-        let chosen =
-            plugins.respawn_location(&mut crate::plugins::PluginWorld(self, &*frame), uuid, place);
+        let chosen = plugins.respawn_location(
+            Some(&mut crate::plugins::PluginWorld(self, &*frame)),
+            uuid,
+            place,
+        );
         let player = self.level.entities.player(id)?;
         let Some(to) = chosen else {
             return Some(None);
