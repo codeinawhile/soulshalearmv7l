@@ -1170,6 +1170,9 @@ mod console;
 #[path = "extra_worlds_tests/tracking.rs"]
 mod tracking;
 
+#[path = "extra_worlds_tests/respawn.rs"]
+mod respawn;
+
 #[path = "extra_worlds_tests/travel.rs"]
 mod travel;
 

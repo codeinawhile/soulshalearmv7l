@@ -68,6 +68,7 @@ typedef struct SoulFishEvent SoulFishEvent;
 typedef struct SoulPlayerBlockEvent SoulPlayerBlockEvent;
 typedef struct SoulPlayerDeathEvent SoulPlayerDeathEvent;
 typedef struct SoulPlayerWorldEvent SoulPlayerWorldEvent;
+typedef struct SoulRespawnLocationEvent SoulRespawnLocationEvent;
 typedef struct SoulGameModeEvent SoulGameModeEvent;
 typedef struct SoulAdvancementEvent SoulAdvancementEvent;
 typedef struct SoulPluginMessageEvent SoulPluginMessageEvent;
@@ -2631,6 +2632,47 @@ struct SoulPlayerWorldEvent {
      * Where it is now.
      */
     SoulLocation to;
+};
+
+/**
+ * `PLAYER_RESPAWN_LOCATION`. Since 1.45. The handlers run with the world the player is
+ * still in; items they give the player stay with it, the rest of what a respawn resets
+ * (health, food, effects, experience) does not.
+ */
+struct SoulRespawnLocationEvent {
+    /**
+     * Header (not cancellable).
+     */
+    SoulEventHeader header;
+    /**
+     * The player.
+     */
+    SoulUuid player;
+    /**
+     * One of `respawn_reason`.
+     */
+    uint32_t reason;
+    /**
+     * Whether its bed gives the place.
+     */
+    SoulBool bed;
+    /**
+     * Whether its respawn anchor gives the place. The anchor loses a charge after a
+     * death unless a handler changes `location`.
+     */
+    SoulBool anchor;
+    /**
+     * Whether its bed or anchor is gone or blocked: the world spawn stands in, the
+     * player is told and loses its respawn point, also when a handler changes
+     * `location`.
+     */
+    SoulBool missing;
+    /**
+     * Where the player respawns; changeable, also to another world. A place that is not
+     * finite, outside the world's limits or in a world that is not loaded is ignored:
+     * the player respawns where it would have without the change.
+     */
+    SoulLocation location;
 };
 
 /**
@@ -12685,7 +12727,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 43
+#define SOUL_EVENTS_MINOR 45
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -16622,6 +16664,7 @@ struct SoulTranslations {
 #define SOUL_EVENT_PLAYER_TRACK_ENTITY 323u
 #define SOUL_EVENT_PLAYER_UNTRACK_ENTITY 324u
 #define SOUL_EVENT_BLOCK_COMMAND 325u
+#define SOUL_EVENT_PLAYER_RESPAWN_LOCATION 326u
 #define SOUL_EVENT_PLAYER_FOOD_LEVEL_CHANGE 291u
 #define SOUL_EVENT_PLAYER_BUCKET 292u
 #define SOUL_EVENT_PLAYER_LOCALE_CHANGE 293u
@@ -16907,6 +16950,13 @@ struct SoulTranslations {
 #define SOUL_TELEPORT_CAUSE_DISMOUNT 7u
 #define SOUL_TELEPORT_CAUSE_NETHER_PORTAL 8u
 #define SOUL_TELEPORT_CAUSE_END_PORTAL 9u
+
+/**
+ * Why a player respawns (`RespawnLocationEvent::reason`). Since 1.45.
+ */
+#define SOUL_RESPAWN_REASON_DEATH 0u
+#define SOUL_RESPAWN_REASON_END_PORTAL 1u
+#define SOUL_RESPAWN_REASON_PLUGIN 2u
 
 /**
  * Resource pack statuses (`ResourcePackEvent::status`), Vanilla's action ids.

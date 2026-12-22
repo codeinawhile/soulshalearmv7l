@@ -239,6 +239,7 @@ pub const EVENT_RECORDS: &[EventRecord] = &[
     record(event::PLAYER_DEATH, "PlayerDeathEvent"),
     record(event::PLAYER_RESPAWN, "PlayerWorldEvent"),
     record(event::PLAYER_CHANGE_WORLD, "PlayerWorldEvent"),
+    record(event::PLAYER_RESPAWN_LOCATION, "RespawnLocationEvent"),
     record(event::PLAYER_GAME_MODE_CHANGE, "GameModeEvent"),
     record(event::PLAYER_ADVANCEMENT_DONE, "AdvancementEvent"),
     record(event::PLAYER_PLUGIN_MESSAGE, "PluginMessageEvent"),

@@ -32,7 +32,7 @@ impl GameHooks for Teleports {
 const UUID: u128 = 0x1885;
 
 /// Runs `f` on the world `id`, lent between ticks.
-fn on<R>(server: &mut Server, id: WorldId, f: impl FnOnce(&mut ServerWorld) -> R) -> R {
+pub(super) fn on<R>(server: &mut Server, id: WorldId, f: impl FnOnce(&mut ServerWorld) -> R) -> R {
     let mut worlds = lent::LentWorlds::new(server);
     worlds.lend();
     f(worlds.world(id.index()).unwrap())

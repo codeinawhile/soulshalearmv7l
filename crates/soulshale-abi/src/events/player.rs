@@ -99,6 +99,15 @@ decl! {
             /// Since 1.39. An end portal.
             END_PORTAL = 9,
         }
+        /// Why a player respawns ([`RespawnLocationEvent::reason`]). Since 1.45.
+        pub mod respawn_reason: u32 {
+            /// It died and asked to respawn.
+            DEATH = 0,
+            /// It leaves the End through the exit portal, at once or after the credits.
+            END_PORTAL = 1,
+            /// It died and a plugin asked (`players.request_respawn`).
+            PLUGIN = 2,
+        }
         /// Resource pack statuses ([`ResourcePackEvent::status`]), Vanilla's action ids.
         pub mod resource_pack_status: u32 {
             /// Loaded.
@@ -500,6 +509,30 @@ decl! {
             pub from: WorldHandle,
             /// Where it is now.
             pub to: Location,
+        }
+        /// `PLAYER_RESPAWN_LOCATION`. Since 1.45. The handlers run with the world the player is
+        /// still in; items they give the player stay with it, the rest of what a respawn resets
+        /// (health, food, effects, experience) does not.
+        pub struct RespawnLocationEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player.
+            pub player: Uuid,
+            /// One of [`respawn_reason`].
+            pub reason: u32,
+            /// Whether its bed gives the place.
+            pub bed: Bool,
+            /// Whether its respawn anchor gives the place. The anchor loses a charge after a
+            /// death unless a handler changes `location`.
+            pub anchor: Bool,
+            /// Whether its bed or anchor is gone or blocked: the world spawn stands in, the
+            /// player is told and loses its respawn point, also when a handler changes
+            /// `location`.
+            pub missing: Bool,
+            /// Where the player respawns; changeable, also to another world. A place that is not
+            /// finite, outside the world's limits or in a world that is not loaded is ignored:
+            /// the player respawns where it would have without the change.
+            pub location: Location,
         }
         /// `PLAYER_GAME_MODE_CHANGE`.
         pub struct GameModeEvent {

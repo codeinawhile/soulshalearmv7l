@@ -85,6 +85,37 @@ load.on::<event::PlayerChat>().handle(|_, ctx, e| {
 })?;
 ```
 
+## Where players appear
+
+Two events decide where a player appears before anybody sees it there and before its client gets
+a chunk of the place, so nothing has to be teleported afterwards:
+
+- `event::PlayerSpawnLocation` for a player that joins (`e.location()`, `e.set_location(..)`).
+- `event::PlayerRespawnLocation` (events 1.45) for a player that respawns: `e.reason()`
+  (`respawn_reason`: death, the End's exit portal, a plugin), whether its bed (`e.bed()`) or
+  respawn anchor (`e.anchor()`) gives the place or is gone (`e.missing()`), and `e.location()`,
+  which `e.set_location(..)` changes, also to another loaded world.
+
+```rust
+load.on::<event::PlayerRespawnLocation>().handle(|this, _, e| {
+    if e.reason() != respawn_reason::END_PORTAL
+        && let Some(base) = this.base_of(e.player())
+    {
+        e.set_location(base);
+    }
+    Ok(())
+})?;
+```
+
+While the handlers run, the player is still dead and in the world it died in (or in the End).
+Items they give it stay with it; health, food, effects and experience are reset afterwards, so
+set those in `event::PlayerRespawn`, which reports the final place. A respawn anchor keeps its
+charge when a handler moves the player. A place that is not finite, lies outside the world's
+limits or in a world that is not loaded is ignored with a warning in the log: the player respawns
+at its usual place. A player that disconnects meanwhile stays dead and respawns after it joins
+again. Leaving the End through the exit portal without the credits is no respawn for the client:
+`event::PlayerTeleport` and `event::PlayerChangeWorld` follow instead of `event::PlayerRespawn`.
+
 ## Click callbacks
 
 `soulshale_plugin::click_callback(uses, ttl_seconds, player, f)` (players 1.22, Paper's

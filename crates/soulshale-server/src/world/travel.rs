@@ -108,6 +108,9 @@ pub(crate) struct Traveller {
     x_rot: f32,
     sprinting: bool,
     route: Route,
+    /// The plugins chose where it respawns ([`landing`]): what it does not keep of its
+    /// inventory is gone already, what it holds now stays.
+    asked: bool,
     /// Its entity tags (`entityTags`), kept like `PlayerList.respawn` and `teleport` do.
     tags: Vec<String>,
     /// The plugins' persistent data.
@@ -142,8 +145,9 @@ enum Route {
     EndPlatform,
     /// Through the End's exit portal (`findRespawnPositionAndUseSpawnBlock`): the world spawn.
     Spawn,
-    /// `PlayerList.respawn` after death, or after the end credits (`keep_all`).
-    Respawn { keep_all: bool },
+    /// `PlayerList.respawn` after death, or after the end credits (`keep_all`); `by_plugin`: a
+    /// plugin asked for it.
+    Respawn { keep_all: bool, by_plugin: bool },
     /// To where its ender pearl landed (`ThrownEnderpearl.onHit` across worlds).
     Pearl(PearlArrival),
     /// `/tp` and `/teleport` into this world (`TeleportCommand.performTeleport`): to an exact

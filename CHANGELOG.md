@@ -17,6 +17,9 @@ version shows its section.
   translations: the server shows their own text keys to each player in the player's language,
   like Paper does for plugin translations (plugin ABI `soulshale.translations` 1.0).
 - Bundles the Open Bukkit Layer 0.1.46.
+- Plugins can choose where a player respawns, also in another world, before anybody sees the
+  player and before the client gets the place: after a death and out of the End
+  (`PLAYER_RESPAWN_LOCATION`, plugin ABI events 1.45).
 - A menu that opens reports the items the player already carries to plugins
   (`PlayerInventorySlotChangeEvent`), like on Paper.
 - Plugins hear of more: the armour a joining player wears, the lock

@@ -74,7 +74,7 @@ pub use density::PluginDensity;
 pub use entity_views::EntityView;
 pub use events::{
     ChatLine, ChatRenderer, DamageReductions, EventWorlds, GameEvent, InteractTarget, LoginOutcome,
-    NewText, PingStatus, PlaceFacts, PlayerDeath, TextDecision,
+    NewText, PingStatus, PlaceFacts, PlayerDeath, RespawnPlace, TextDecision,
 };
 pub use generator::{
     GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,

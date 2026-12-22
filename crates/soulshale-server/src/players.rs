@@ -502,8 +502,8 @@ pub(crate) struct WorldPlayers {
     joint: joint::JointQueue,
     /// This tick's packets began ([`WorldPlayers::begin_input`]).
     began: bool,
-    /// Dead players that asked to respawn this tick.
-    respawns: Vec<EntityId>,
+    /// Dead players that asked to respawn this tick; `true`: a plugin asked for them.
+    respawns: Vec<(EntityId, bool)>,
     /// Players with packets that wait for their queued entity actions
     /// (`Connection::resume_packets`).
     waiting: bool,
@@ -556,15 +556,16 @@ impl WorldPlayers {
         self.waypoints.interval = interval;
     }
 
-    /// A plugin requests the same respawn as the client.
-    pub(crate) fn request_respawn(&mut self, id: EntityId) {
-        if !self.respawns.contains(&id) {
-            self.respawns.push(id);
+    /// Requests the same respawn as the client, for a plugin (`by_plugin`) or again after the
+    /// world it was to happen in went.
+    pub(crate) fn request_respawn(&mut self, id: EntityId, by_plugin: bool) {
+        if !self.respawns.iter().any(|&(r, _)| r == id) {
+            self.respawns.push((id, by_plugin));
         }
     }
 
     /// The players that asked to respawn since the last call.
-    pub(crate) fn take_respawns(&mut self) -> Vec<EntityId> {
+    pub(crate) fn take_respawns(&mut self) -> Vec<(EntityId, bool)> {
         std::mem::take(&mut self.respawns)
     }
 

@@ -43,6 +43,14 @@ world) reaches the world it is in, like any other player's.
      or build (`PortalCreateEvent`), End platform, respawn anchor charge, using the player's
      data read in the source. `None` (no space, spectator without exit): **aborted**, the
      player stays where it is, nothing taken.
+   - *`PLAYER_RESPAWN_LOCATION`* (Paper's `PlayerRespawnEvent`) of a respawn, also out of the
+     End's exit portal, fires against the source once the landing is known, before the player is
+     taken. A handler may send it elsewhere: within the target it lands there, into another world
+     the departure's target changes and the step runs again at once with that world. An anchor's
+     charge is used only when nobody moved the player; what a death does not leave the player goes
+     before the handlers, so it keeps what they give it. An unusable place counts as unchanged; a
+     world that goes between the choice and the step makes the player ask again
+     (`ServerWorld::target_gone`). Nobody listening costs one mask check.
    - *`PlayerTeleportEvent`* of portals fires against the source (the player is there), the
      target held. Cancelled: aborted as above.
    - *Take and place:* `take_player` in the source (menu close, bed, untrack events while it is

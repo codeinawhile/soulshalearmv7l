@@ -376,6 +376,18 @@ impl EventKind for BlockCommand {
     type Event<'a> = BlockCommandEvent<'a>;
 }
 
+///  Since 1.45. Where a player respawns is decided: after its death, or on its way out
+///  of the End (`RespawnLocationEvent`). The
+///  player is still where it died, nothing is sent and nobody sees it at the new place
+///  yet; `PLAYER_RESPAWN` reports where it ended up.
+#[derive(Debug)]
+pub enum PlayerRespawnLocation {}
+
+impl EventKind for PlayerRespawnLocation {
+    const KIND: u32 = abi::events::event::PLAYER_RESPAWN_LOCATION;
+    type Event<'a> = RespawnLocationEvent<'a>;
+}
+
 ///  Since 1.3. A player's food level is about to change: eating, exhaustion, the
 ///  Saturation effect, cake (`FoodLevelEvent`); cancellable.
 #[derive(Debug)]
