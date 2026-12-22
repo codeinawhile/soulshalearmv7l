@@ -256,6 +256,7 @@ impl WorldMobs {
                 &names,
                 &teams,
             );
+            env.level = Some(level);
             let level_ref: &Level = level;
             if think {
                 mob::think(level_ref, &mut *ents, &mut env, &mut self.cx, id);

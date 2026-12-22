@@ -1,8 +1,10 @@
 //! Enchantment effect requirements (`LootItemCondition`s of effect components).
 
-use super::{EnchantContext, FloatRandom, LevelBased, Target};
+use super::{EnchantContext, FloatRandom, LevelBased, Report, Target};
+use crate::advancements::predicate::{LocationPredicate, StateMatcher};
 use crate::predicate::{DamageSourcePredicate, EntityPredicate};
 use serde_json::Value;
+use soulshale_base::Vec3;
 use soulshale_data::names;
 use soulshale_data::registry::{HolderSetRef, qualify, qualify_entry};
 use soulshale_item::item::ItemStack;
@@ -24,16 +26,13 @@ pub enum Requirement {
         raining: Option<bool>,
         thundering: Option<bool>,
     },
-    /// `location_check` with a block tag or id (`block.blocks`) and `can_see_sky`.
-    LocationCheck {
-        blocks: Option<String>,
-        can_see_sky: Option<bool>,
-    },
+    /// `location_check`: the predicate at the origin moved by the offset.
+    LocationCheck(Option<Box<LocationPredicate>>, [i32; 3]),
     /// `enchantment_active_check` (location based effects only).
     EnchantmentActive(bool),
     /// `match_block` on the hit block (`hit_block` only): the block holder set entries (any
-    /// block without) and the property values (an exact value or integer bounds).
-    MatchBlock(Option<Vec<String>>, Vec<(String, PropertyMatch)>),
+    /// block without) and the property values.
+    MatchBlock(Option<Vec<String>>, StateMatcher),
     /// A predicate of the data packs by id (a `Holder<LootItemCondition>` reference), read
     /// when tested.
     Reference(String),
@@ -44,37 +43,9 @@ pub enum Requirement {
     Unsupported,
 }
 
-/// A value matcher of `StatePropertiesPredicate`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PropertyMatch {
-    Exact(String),
-    /// `{min, max}` of an integer property (or a string compared as text).
-    Range(Option<String>, Option<String>),
-}
-
-impl PropertyMatch {
-    fn matches(&self, value: &str) -> bool {
-        match self {
-            PropertyMatch::Exact(v) => v == value,
-            PropertyMatch::Range(min, max) => {
-                let Ok(v) = value.parse::<i64>() else {
-                    return false;
-                };
-                let bound = |b: &Option<String>| b.as_ref().map(|b| b.parse::<i64>());
-                match (bound(min), bound(max)) {
-                    (Some(Err(_)), _) | (_, Some(Err(_))) => false,
-                    (lo, hi) => {
-                        lo.is_none_or(|l| l.is_ok_and(|l| l <= v))
-                            && hi.is_none_or(|h| h.is_ok_and(|h| v <= h))
-                    }
-                }
-            }
-        }
-    }
-}
-
 impl Requirement {
-    pub(super) fn parse(v: &Value) -> Requirement {
+    /// `report` gets every part that is not supported; such a requirement never holds.
+    pub(super) fn parse(v: &Value, report: Report<'_>) -> Requirement {
         if let Some(id) = v.as_str() {
             return Requirement::Reference(qualify(id).into_owned());
         }
@@ -84,7 +55,7 @@ impl Requirement {
         let list = |k: &str| {
             o.get(k)
                 .and_then(Value::as_array)
-                .map(|a| a.iter().map(Requirement::parse).collect())
+                .map(|a| a.iter().map(|r| Requirement::parse(r, report)).collect())
         };
         let kind = o
             .get("type")
@@ -110,10 +81,11 @@ impl Requirement {
             )),
             "all_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AllOf),
             "any_of" => list("terms").map_or(Requirement::Unsupported, Requirement::AnyOf),
-            "inverted" => Requirement::Inverted(Box::new(
-                o.get("term")
-                    .map_or(Requirement::Unsupported, Requirement::parse),
-            )),
+            // The inversion of a term that is not understood does not hold either.
+            "inverted" => match o.get("term").map(|r| Requirement::parse(r, report)) {
+                Some(term) if term.is_supported() => Requirement::Inverted(Box::new(term)),
+                _ => Requirement::Unsupported,
+            },
             // `random_chance` with a number or an `enchantment_level` number provider.
             "random_chance" => {
                 o.get("chance")
@@ -133,7 +105,7 @@ impl Requirement {
                 raining: o.get("raining").and_then(Value::as_bool),
                 thundering: o.get("thundering").and_then(Value::as_bool),
             },
-            "location_check" => Self::parse_location_check(o),
+            "location_check" => Self::parse_location_check(o, report),
             "enchantment_active_check" => o
                 .get("active")
                 .and_then(Value::as_bool)
@@ -141,34 +113,58 @@ impl Requirement {
             "match_block" => Self::parse_match_block(o),
             "table_bonus" => Self::parse_table_bonus(o),
             "match_tool" => Self::parse_match_tool(o),
-            _ => Requirement::Unsupported,
+            _ => {
+                report(&format!("the condition `{kind}`"));
+                Requirement::Unsupported
+            }
         }
     }
 
-    fn parse_location_check(o: &serde_json::Map<String, Value>) -> Requirement {
-        let p = o.get("predicate").and_then(Value::as_object);
-        let known = p.is_some_and(|p| {
-            p.keys().all(|k| k == "block" || k == "can_see_sky")
-                && p.get("block").is_none_or(|b| {
-                    b.as_object()
-                        .is_some_and(|b| b.keys().all(|k| k == "blocks"))
-                })
-        }) && o.get("offsetX").is_none()
-            && o.get("offsetY").is_none()
-            && o.get("offsetZ").is_none();
-        if known {
-            Requirement::LocationCheck {
-                blocks: p
-                    .and_then(|p| p.get("block"))
-                    .and_then(|b| b.get("blocks"))
-                    .and_then(Value::as_str)
-                    .map(|b| qualify_entry(b).into_owned()),
-                can_see_sky: p
-                    .and_then(|p| p.get("can_see_sky"))
-                    .and_then(Value::as_bool),
+    fn is_supported(&self) -> bool {
+        match self {
+            Requirement::Unsupported => false,
+            Requirement::AllOf(l) | Requirement::AnyOf(l) => l.iter().all(Self::is_supported),
+            Requirement::Inverted(r) => r.is_supported(),
+            _ => true,
+        }
+    }
+
+    /// `location_check`: the whole `LocationPredicate` and the offset.
+    fn parse_location_check(o: &serde_json::Map<String, Value>, report: Report<'_>) -> Requirement {
+        let mut offset = [0; 3];
+        for (k, axis) in ["offsetX", "offsetY", "offsetZ"]
+            .into_iter()
+            .zip(&mut offset)
+        {
+            match o.get(k).map(|v| v.as_i64().map(i32::try_from)) {
+                None => {}
+                Some(Some(Ok(v))) => *axis = v,
+                Some(_) => {
+                    report(&format!("`{k}` of location_check"));
+                    return Requirement::Unsupported;
+                }
             }
-        } else {
-            Requirement::Unsupported
+        }
+        let Some(p) = o.get("predicate") else {
+            return Requirement::LocationCheck(None, offset);
+        };
+        match LocationPredicate::parse(p) {
+            Ok(p) if p.is_supported() => Requirement::LocationCheck(Some(Box::new(p)), offset),
+            _ => {
+                let fields = p.as_object().into_iter().flatten().filter(|(k, v)| {
+                    let field = std::iter::once(((*k).clone(), (*v).clone())).collect();
+                    !LocationPredicate::parse(&Value::Object(field)).is_ok_and(|p| p.is_supported())
+                });
+                let mut named = false;
+                for (k, v) in fields {
+                    named = true;
+                    report(&format!("`{k}` of location_check ({v})"));
+                }
+                if !named {
+                    report(&format!("the predicate of location_check ({p})"));
+                }
+                Requirement::Unsupported
+            }
         }
     }
 
@@ -181,27 +177,8 @@ impl Requirement {
             Some(b) => super::super::world::holder_entries(b).map(Some),
         };
         let properties = match o.get("state") {
-            None => Some(Vec::new()),
-            Some(Value::Object(p)) => p
-                .iter()
-                .map(|(k, v)| {
-                    let text = |v: &Value| match v {
-                        Value::String(s) => Some(s.clone()),
-                        Value::Number(n) => Some(n.to_string()),
-                        Value::Bool(b) => Some(b.to_string()),
-                        _ => None,
-                    };
-                    let m = match v {
-                        Value::Object(r) => PropertyMatch::Range(
-                            r.get("min").and_then(text),
-                            r.get("max").and_then(text),
-                        ),
-                        other => PropertyMatch::Exact(text(other)?),
-                    };
-                    Some((k.clone(), m))
-                })
-                .collect(),
-            Some(_) => None,
+            None => Some(StateMatcher::default()),
+            Some(state) => StateMatcher::parse(state).ok(),
         };
         match (known, blocks, properties) {
             (true, Some(b), Some(p)) => Requirement::MatchBlock(b, p),
@@ -273,19 +250,11 @@ impl Requirement {
                 raining.is_none_or(|r| r == cx.raining)
                     && thundering.is_none_or(|t| t == cx.thundering)
             }
-            Requirement::LocationCheck {
-                blocks,
-                can_see_sky,
-            } => cx.location.is_some_and(|(block, sky)| {
-                can_see_sky.is_none_or(|s| s == sky)
-                    && blocks
-                        .as_deref()
-                        .is_none_or(|b| match HolderSetRef::parse(b) {
-                            HolderSetRef::Tag(tag) => {
-                                game_data.is_some_and(|d| d.block_in_tag(block.block().0, &tag))
-                            }
-                            HolderSetRef::Id(id) => block.block().name() == id,
-                        })
+            Requirement::LocationCheck(p, [x, y, z]) => cx.location.is_some_and(|(at, world)| {
+                p.as_ref().is_none_or(|p| {
+                    let offset = Vec3::new(f64::from(*x), f64::from(*y), f64::from(*z));
+                    world.location_matches(p, at + offset)
+                })
             }),
             Requirement::EnchantmentActive(active) => cx.enchantment_active == Some(*active),
             Requirement::MatchBlock(blocks, properties) => cx.block_state.is_some_and(|s| {
@@ -296,9 +265,7 @@ impl Requirement {
                                 .contains(&u32::from(s.block().0))
                         })
                     })
-                }) && properties
-                    .iter()
-                    .all(|(k, m)| s.value_by_name(k).is_some_and(|v| m.matches(v)))
+                }) && properties.matches(s)
             }),
             Requirement::Reference(id) => Self::referenced(game_data, id)
                 .is_some_and(|r| r.test(game_data, cx, level, random)),
@@ -333,8 +300,12 @@ impl Requirement {
         let json = data.loot.predicate_json(id)?;
         DEPTH.set(DEPTH.get().saturating_add(1));
         let r = match json {
-            Value::Array(list) => Requirement::AllOf(list.iter().map(Requirement::parse).collect()),
-            v => Requirement::parse(v),
+            Value::Array(list) => Requirement::AllOf(
+                list.iter()
+                    .map(|r| Requirement::parse(r, &|_| {}))
+                    .collect(),
+            ),
+            v => Requirement::parse(v, &|_| {}),
         };
         DEPTH.set(DEPTH.get().saturating_sub(1));
         Some(r)
@@ -373,7 +344,7 @@ impl Requirement {
             Requirement::Entity(..)
             | Requirement::DamageSource(_)
             | Requirement::WeatherCheck { .. }
-            | Requirement::LocationCheck { .. }
+            | Requirement::LocationCheck(..)
             | Requirement::EnchantmentActive(_)
             | Requirement::MatchBlock(..)
             | Requirement::Unsupported => false,

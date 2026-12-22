@@ -1420,6 +1420,12 @@ pub fn is_water(state: BlockState) -> bool {
     !f.is_empty() && f.info().fluid == *ID.get_or_init(|| fluid_id(names::fluid::WATER))
 }
 
+/// Whether a block holds a water source (`isSourceOfType(FluidTags.WATER)`).
+#[inline]
+pub fn is_water_source(state: BlockState) -> bool {
+    state.fluid_state().info().source && is_water(state)
+}
+
 /// Whether a block holds lava (`FluidTags.LAVA`).
 pub fn is_lava(state: BlockState) -> bool {
     static ID: std::sync::OnceLock<u16> = std::sync::OnceLock::new();

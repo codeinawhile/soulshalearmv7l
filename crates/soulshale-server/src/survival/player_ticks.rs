@@ -213,6 +213,7 @@ impl WorldSurvival {
                     &names,
                     &teams,
                 );
+                env.level = Some(world);
                 env.border = Some(&world.border);
                 env.ahead = &ahead;
                 env.lend = Some(&mut lend);

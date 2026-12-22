@@ -19,7 +19,7 @@ use soulshale_data::block::BlockState;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::{EntityFlags, EntityMut};
 
-use super::{EnchantContext, Enchantment, Enchantments, EntityEffect};
+use super::{EnchantContext, Enchantment, Enchantments, EntityEffect, LocationWorld};
 use crate::effect::Operation;
 use crate::effect::attribute::Attribute;
 use crate::item::{EquipmentSlot, ItemStack};
@@ -312,8 +312,7 @@ impl Living for PlayerLiving<'_, '_, '_> {
         tags: &'a dyn soulshale_gamedata::predicate::EntityTags,
         this: Option<EntityFacts>,
     ) -> EnchantContext<'a> {
-        let pos = self.pos();
-        let at = block_pos(pos);
+        let level = self.env.level;
         EnchantContext {
             types: self.env.types,
             tags,
@@ -322,10 +321,9 @@ impl Living for PlayerLiving<'_, '_, '_> {
             direct_attacker: None,
             attacking_player: None,
             source: None,
-            // The level's weather is not known here; rain at the position stands in.
-            raining: (self.env.raining_at)(at),
-            thundering: false,
-            location: self.env.blocks.block_state(at).map(|s| (s, false)),
+            raining: level.is_some_and(Level::is_raining),
+            thundering: level.is_some_and(Level::is_thundering),
+            location: level.map(|l| (self.pos(), l as &dyn LocationWorld)),
             enchantment_active: None,
             block_state: None,
         }
@@ -651,7 +649,6 @@ impl Living for MobLiving<'_, '_, '_> {
         tags: &'a dyn soulshale_gamedata::predicate::EntityTags,
         this: Option<EntityFacts>,
     ) -> EnchantContext<'a> {
-        let at = block_pos(self.pos());
         let level = self.t.level;
         EnchantContext {
             types: self.t.env.types,
@@ -663,7 +660,7 @@ impl Living for MobLiving<'_, '_, '_> {
             source: None,
             raining: level.is_raining(),
             thundering: level.is_thundering(),
-            location: Some((level.block(at), crate::mob::can_see_sky(level, at))),
+            location: Some((self.pos(), level)),
             enchantment_active: None,
             block_state: None,
         }

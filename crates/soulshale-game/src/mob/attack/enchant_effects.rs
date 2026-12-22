@@ -69,7 +69,14 @@ pub fn hit_block_effects(
     {
         return;
     }
-    let sees_sky = super::super::can_see_sky(level, block);
+    // `BlockPos.clampLocationWithin`: inside the block, so that `location_check` tests it.
+    let inset = f64::from(1.0E-5_f32);
+    let clamp = |v: f64, b: i32| v.clamp(f64::from(b) + inset, f64::from(b) + 1.0 - inset);
+    let pos = Vec3::new(
+        clamp(at.x, block.x),
+        clamp(at.y, block.y),
+        clamp(at.z, block.z),
+    );
     // `blockHitContext`: the projectile, the hit position and the hit block.
     let effects = {
         let ecx = EnchantContext {
@@ -82,7 +89,7 @@ pub fn hit_block_effects(
             source: None,
             raining: level.is_raining(),
             thundering: level.is_thundering(),
-            location: Some((state, sees_sky)),
+            location: Some((pos, level)),
             enchantment_active: None,
             block_state: Some(state),
         };
@@ -90,12 +97,6 @@ pub fn hit_block_effects(
             .enchants
             .hit_block_effects(env.data, weapon, &ecx, env.random)
     };
-    let clamp = |v: f64, b: i32| v.clamp(f64::from(b), f64::from(b) + 1.0);
-    let pos = Vec3::new(
-        clamp(at.x, block.x),
-        clamp(at.y, block.y),
-        clamp(at.z, block.z),
-    );
     // `EnchantedItemInUse(weapon, null, owner)`: a living owner.
     let owner = owner.filter(|&o| ents.mob(o).is_some() || ents.player(o).is_some());
     for (effect, ench_level) in effects {

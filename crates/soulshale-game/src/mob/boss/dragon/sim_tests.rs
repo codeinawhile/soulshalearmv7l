@@ -76,6 +76,7 @@ impl World {
         let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types: &self.types,
             data: None,
@@ -280,6 +281,7 @@ fn respawn_stages_take_604_ticks() {
         let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types,
             data: None,
@@ -344,6 +346,7 @@ impl World {
         let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types,
             data: None,
@@ -474,6 +477,7 @@ fn kill_removes_the_fight_dragon_at_once_and_ends_the_fight() {
     let names = |name: &str, _| soulshale_protocol::text::Component::text(name);
     let mut env = Env {
         hooks: &crate::hooks::NoHooks,
+        level: None,
         hook_world: crate::hooks::HookWorld::NONE,
         types,
         data: None,

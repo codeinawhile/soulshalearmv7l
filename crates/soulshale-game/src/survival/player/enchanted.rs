@@ -122,9 +122,12 @@ fn with_damage_context<R>(
             direct: None,
             cause: None,
         }),
-        raining: false,
-        thundering: false,
-        location: None,
+        raining: env.level.is_some_and(crate::state::Level::is_raining),
+        thundering: env.level.is_some_and(crate::state::Level::is_thundering),
+        location: env.level.map(|l| {
+            let level: &dyn soulshale_gamedata::enchant::LocationWorld = l;
+            (entity.as_ref().pos(), level)
+        }),
         enchantment_active: None,
         block_state: None,
     };

@@ -6,6 +6,7 @@ use super::{DamageSource, Entities, EntityId, mob_armor_values, protection_with,
 /// helmet of `apply_hit`), as it is now; none for other entities.
 pub(super) fn of(
     data: Option<&soulshale_gamedata::GameData>,
+    level: Option<&crate::state::Level>,
     ents: &Entities,
     types: &crate::state::damage::DamageTypes,
     target: EntityId,
@@ -22,6 +23,7 @@ pub(super) fn of(
     } else {
         protection_with(
             data,
+            level,
             ents,
             types,
             target,

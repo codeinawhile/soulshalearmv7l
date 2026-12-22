@@ -2090,6 +2090,7 @@ dependencies = [
  "serde_json",
  "soulshale-base",
  "soulshale-block",
+ "soulshale-chunk",
  "soulshale-command",
  "soulshale-config",
  "soulshale-data",
