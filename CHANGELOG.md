@@ -78,6 +78,10 @@ version shows its section.
   and damage immunity that depend on the attacker or the arrow now work. Breach and other
   enchantments that weaken armour also count for mobs, bows, tridents and attacks between
   players, and post attack enchantments on a bow work.
+- Data packs can change what a frog's kill of a magma cube drops: the froglight comes from the
+  loot table, as in Vanilla. Loot tables can check everything about the attacker of a damage
+  source, and the warning about `entities/magma_cube` at the start is gone. With `mob_drops` off no
+  froglight drops, and plugins find it in the drops of the death event.
 - Data pack enchantments can check everything about an entity that Vanilla can: effects,
   equipment, team, vehicle, passengers, target, NBT, entity tags, slots, components and what
   players have done. Requirements can also name a predicate of the data pack by its id.
