@@ -36,6 +36,8 @@ pub trait Files {
     fn lock(file: &File) -> io::Result<()>;
     /// Takes the exclusive lock of `file` for this process without waiting.
     fn try_lock(file: &File) -> Result<(), TryLockError>;
+    /// Releases the lock of `file` at once.
+    fn unlock(file: &File) -> io::Result<()>;
     /// The archive whose files the target serves as the read-only folder `dir`, where it has
     /// such folders ([`folder_archive`]).
     fn folder_archive(_dir: &Path) -> Option<PathBuf> {
@@ -95,6 +97,12 @@ pub fn lock(file: &File) -> io::Result<()> {
 /// the target has no file locks, the host gives the folder to one server and this succeeds.
 pub fn try_lock(file: &File) -> Result<(), TryLockError> {
     <Current as Files>::try_lock(file)
+}
+
+/// Releases the lock of `file` at once. Closing the file alone keeps it locked as long as a
+/// child process that is just starting still has its copy of the open file.
+pub fn unlock(file: &File) -> io::Result<()> {
+    <Current as Files>::unlock(file)
 }
 
 /// Where the target serves folders straight from a ZIP archive of stored (uncompressed) entries:

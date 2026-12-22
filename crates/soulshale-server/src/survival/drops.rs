@@ -24,10 +24,9 @@ pub(super) fn spawn_drops(
 ) {
     for effect in effects {
         if let Effect::PearlsVanish(uuid) = *effect
-            && global
-                .world
-                .level
-                .rules()
+            && level
+                .map_or_else(|| global.world.level.values(), |level| &level.values)
+                .rules
                 .bool(soulshale_game::survival::Rule::ENDER_PEARLS_VANISH_ON_DEATH)
         {
             for index in global.world.dimensions.worlds().map(|w| w.0) {

@@ -1,4 +1,4 @@
-abi 1.24
+abi 1.25
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -367,7 +367,7 @@ struct ActionSpec size=64 align=8
   target: Uuid @16
   pos: BlockPos @32
   data: Str @48
-struct Entities size=448 align=8
+struct Entities size=456 align=8
   location(ctx:Ctx,entity:Uuid)->Location [read(entity)] @8
   kind(ctx:Ctx,entity:Uuid)->Key [read(entity)] @16
   teleport(ctx:Ctx,entity:Uuid,to:In<Location>) [write(entity)] @24
@@ -423,3 +423,4 @@ struct Entities size=448 align=8
   watch_removal(plugin:PluginId,entity:Uuid,watch:Bool) [host] @424
   teleport_with(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [write(entity)] @432
   move_now(ctx:Ctx,entity:Uuid,to:In<Location>,flags:u32) [host] @440
+  load_nbt_bytes(ctx:Ctx,entity:Uuid,nbt:Bytes) [write(entity)] @448

@@ -159,6 +159,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
                 let jar = crate::robustness::chunky_jar(root)?;
                 p.chunky = Some(run_dir.stage(&jar, "Chunky.jar")?);
             }
+            if let Some((_, plugin)) = &mut p.generator {
+                *plugin = run_dir.stage(plugin, "Generator.soul")?;
+            }
             if let Some(dir) = &p.b_layer {
                 let tar = run_dir.dir.join("B-layer.tar");
                 pregen::pack_layer(dir, &tar)?;

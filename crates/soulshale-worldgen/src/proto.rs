@@ -21,6 +21,8 @@ use soulshale_nbt::Compound;
 use crate::structure::start::ChunkStarts;
 use crate::structure::{LongOpenHashSet, StructureId, StructureStart};
 
+mod plugin_writes;
+
 /// A world generation heightmap (`Heightmap.Types.*_WG`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WgHeightmap {
@@ -843,13 +845,7 @@ impl ProtoChunk {
         self.terrain_done = true;
         self.prime(&FINAL);
         self.final_heightmaps_exact = true;
-        // `Heightmap.copyHeightmap` into the world generation heightmaps.
-        for (from, to) in [
-            (HeightmapKind::WorldSurface, HeightmapKind::WorldSurfaceWg),
-            (HeightmapKind::OceanFloor, HeightmapKind::OceanFloorWg),
-        ] {
-            self.heightmaps[to.id() as usize] = self.heightmaps[from.id() as usize];
-        }
+        self.copy_wg_heightmaps();
     }
 
     /// Forgets the post-processing marks (to record them again in another order).

@@ -271,8 +271,9 @@ pub struct Survival {
     /// ground state (the client's moves, the server's own vertical moves), read by
     /// `getOnPos` (step sounds, sprint particles, fall damage, friction).
     pub supporting: crate::state::motion::SupportingBlock,
-    /// A plugin decided at the last death whether the inventory stays (else the game rule at
-    /// the respawn decides, as in Vanilla).
+    /// Decided at the last death whether the inventory stays: by a plugin, or by the world's
+    /// rule where each world has its own (else the game rule at the respawn decides, as in
+    /// Vanilla).
     pub keep_inventory_override: Option<bool>,
     /// `Entity.invulnerable` (the `Invulnerable` tag a plugin or command set); a new player
     /// after a death starts without it.

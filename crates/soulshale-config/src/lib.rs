@@ -279,7 +279,9 @@ fn rewrite_renamed_tables(path: &Path, mut text: String) -> String {
     let sections = std::iter::once(Vec::new()).chain(
         worlds
             .into_iter()
-            .flat_map(|w| w.keys().map(|d| vec!["worlds".to_owned(), d.clone()])),
+            .flatten()
+            .filter(|(_, section)| section.is_table())
+            .map(|(d, _)| vec!["worlds".to_owned(), d.clone()]),
     );
     let mut changed = false;
     for section in sections {
@@ -337,7 +339,9 @@ fn drop_retired_keys(path: &Path, mut text: String) -> String {
     let sections = std::iter::once(Vec::new()).chain(
         worlds
             .into_iter()
-            .flat_map(|w| w.keys().map(|d| vec!["worlds".to_owned(), d.clone()])),
+            .flatten()
+            .filter(|(_, section)| section.is_table())
+            .map(|(d, _)| vec!["worlds".to_owned(), d.clone()]),
     );
     let mut changed = false;
     for section in sections {
@@ -674,7 +678,16 @@ impl Config {
             std::sync::Arc::new(schedule::Schedule::from_toml(table.remove("schedule"))?);
         rename_tables(&mut table);
         let world_sections = match table.remove("worlds") {
-            Some(toml::Value::Table(worlds)) => worlds,
+            Some(toml::Value::Table(worlds)) => {
+                // `worlds.separate-values` and the like are server rules beside the sections.
+                let (sections, keys): (toml::Table, toml::Table) = worlds
+                    .into_iter()
+                    .partition(|(key, value)| value.is_table() || !is_worlds_rule(key));
+                if !keys.is_empty() {
+                    table.insert("worlds".to_owned(), toml::Value::Table(keys));
+                }
+                sections
+            }
             Some(other) => return Err(format!("worlds: expected a table, found {other}")),
             None => toml::Table::new(),
         };
@@ -847,6 +860,13 @@ impl Config {
             .unwrap_or(&self.world_defaults)
             .clone()
     }
+}
+
+/// Whether `worlds.<key>` is a server rule and not a world's section.
+fn is_worlds_rule(key: &str) -> bool {
+    ServerRules::RULES
+        .iter()
+        .any(|r| r.key.strip_prefix("worlds.") == Some(key))
 }
 
 /// Keys that were replaced by several rules: the old key sets each of them.

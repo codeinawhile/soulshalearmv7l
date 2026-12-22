@@ -578,6 +578,19 @@ fn take(chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         proto.set_sections(sections);
         proto.set_dense(dense);
         proto.set_noise_biome_sections(noise_biomes(chunk));
+        if chunk.plugin_writes.blocks {
+            proto.follow_heightmaps(chunk.chunk.heightmaps(), chunk.plugin_writes.terrain);
+            proto.follow_block_entities(chunk.block_entities.iter().filter_map(|stored| {
+                let tag =
+                    soulshale_nbt::read::read_network(&mut &stored.nbt[..], &mut Budget::file());
+                match tag {
+                    Ok(Some(Tag::Compound(data))) if data.get("id").is_some() => {
+                        Some((stored.pos, data))
+                    }
+                    _ => None,
+                }
+            }));
+        }
         // `put` left the chunk's marks equal to the state's; a plugin generator's parts
         // appended theirs since.
         for pos in chunk
@@ -598,7 +611,8 @@ fn take(chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         );
         if chunk.biome_retrogen {
             proto.prime_wg_heightmaps();
-        } else {
+        } else if !chunk.plugin_writes.terrain {
+            // Not a plugin's terrain of this run: its heightmaps are the ones just primed.
             proto.defer_wg_heightmaps();
         }
         proto.set_noise_biome_sections(noise_biomes(chunk));
@@ -756,6 +770,7 @@ fn put(chunk: &mut slots::ProtoChunk, mut proto: ProtoChunk) {
         heap_bytes: proto.state_heap_bytes(),
         state: Arc::new(proto),
     });
+    chunk.plugin_writes = slots::PluginWrites::default();
 }
 
 /// `packStructureData`: the chunk's `structures` tag.
@@ -807,15 +822,18 @@ impl VanillaChunkGenerator {
     /// [`take`] plus the starts and references of a chunk from storage.
     fn take(&self, chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         let mut proto = take(chunk, job);
-        if state(chunk).is_none() && chunk.status >= ChunkStatus::StructureStarts {
-            // [`Self::put`] writes the whole list again.
-            if let Some(Tag::List(List(entities))) = extra(chunk).remove("entities") {
-                for entity in entities {
-                    if let Tag::Compound(entity) = entity {
-                        proto.add_entity(entity);
-                    }
-                }
-            }
+        let stored = state(chunk).is_none() && chunk.status >= ChunkStatus::StructureStarts;
+        // [`Self::put`] writes the whole list again.
+        if (stored || chunk.plugin_writes.entities)
+            && let Some(Tag::List(List(entities))) = extra(chunk).remove("entities")
+        {
+            let compound = |entity| match entity {
+                Tag::Compound(entity) => Some(entity),
+                _ => None,
+            };
+            proto.set_entities(entities.into_iter().filter_map(compound).collect());
+        }
+        if stored {
             for (structure, start) in self.starts_of(chunk) {
                 proto.set_start_for_structure(structure, start);
             }

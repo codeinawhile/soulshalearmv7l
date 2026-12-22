@@ -119,7 +119,7 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         &dir,
         PAPER_GLOBAL,
         "_version: 31\nproxies:\n  velocity:\n    enabled: true\n    online-mode: true\n    secret: s3cret\n\
-         misc:\n  max-joins-per-tick: 5\n",
+         misc:\n  max-joins-per-tick: 5\ntime:\n  affects-all-worlds: true\n",
     );
     write(
         &dir,
@@ -172,6 +172,7 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         vec!["minecraft:copper_ore".to_owned()]
     );
     assert_eq!(config.server.proxy.velocity_secret, "s3cret");
+    assert_eq!(config.server.worlds.separate_time.get(), Some(false));
     let worlds: Vec<(&str, &str, &str)> = config
         .extra_worlds
         .iter()

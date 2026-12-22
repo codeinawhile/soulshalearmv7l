@@ -142,6 +142,13 @@ These apply to the whole server.
 | `after` | setting | yes | `1800` | `1800` | `1800` | `1800` | `1800` | Seconds without players after which the server sleeps (default 30 minutes); disabled never. Only a server that is paused (`pause-when-empty-seconds` of `server.properties` above 0) sleeps, at the earliest when it pauses, so no game time is lost: a paused server runs no ticks either. It stays awake while RCON, Query or the Bedrock frontend are on, and while plugins are loaded unless `with-plugins` is set (plugins whose `plugin.toml` says `sleep-safe = true`, such as the bundled trim, voice chat, tab-list and distant-terrain plugins, do not count; Paper/Spigot plugins always do). A running backup, pregeneration or a plugin's running job (a trim) holds the sleep back until it ended. The startup log says whether and when it sleeps. Integer from 1 to 86400. Also accepts `"disabled"`. Environment: `SOULSHALE_PERFORMANCE__SLEEP__AFTER`. |
 | `with-plugins` | setting | yes | `false` | `false` | `false` | `false` | `false` | Sleeps with plugins loaded too: for them a sleep is a stop and the wake a start (they are disabled and enabled again, as in a restart). Plugins that must run while nobody is online (web maps, chat bridges, timed tasks) stop meanwhile. Environment: `SOULSHALE_PERFORMANCE__SLEEP__WITH_PLUGINS`. |
 
+#### `[worlds]`
+
+| Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
+|---|---|---|---|---|---|---|---|---|
+| `separate-values` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | Whether each world has its own game rules, weather, time and difficulty, like on Paper, or all worlds share those of the main world, like in Vanilla. `"auto"`: shared, but separate once the server runs Java plugins (Paper or Spigot plugins in `plugins/`); it stays separate when they are removed later. When the worlds become separate, each starts with the values used until then. With separate values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change the world they run in: the console changes the main world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the Nether. Also accepts `"auto"`. Environment: `SOULSHALE_WORLDS__SEPARATE_VALUES`. |
+| `separate-time` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | With separate values: whether each world also has its own time. `false`: all worlds share the time of the main world (Paper's `time.affects-all-worlds`). `"auto"` is `true`. Also accepts `"auto"`. Environment: `SOULSHALE_WORLDS__SEPARATE_TIME`. |
+
 #### `[performance.autosave]`
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |

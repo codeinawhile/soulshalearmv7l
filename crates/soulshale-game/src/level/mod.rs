@@ -81,6 +81,7 @@ use crate::block::weather::Climate;
 use crate::block::{self, Behaviours};
 use crate::state::Entities;
 
+pub use crate::state::level::values::WorldValues;
 pub use crate::state::level::{EntitySession, OwnSpawn};
 pub use block_entity::{BlockEntities, BlockEntity};
 pub use neighbors::NeighborUpdater;
@@ -323,6 +324,7 @@ impl Level {
             tracking_effects: Vec::new(),
             updater: NeighborUpdater::new(settings.max_chained_neighbor_updates),
             settings,
+            values: Arc::default(),
             behaviours,
             game_data: None,
             seeds: crate::seeds::Seeds::default(),

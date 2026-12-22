@@ -610,8 +610,8 @@ pub struct LevelView<'a> {
     spawn: Option<&'a SpawnReader>,
     /// The world's own spawn, for a view without the level.
     own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
-    /// The server's weather, when the hook site has it.
-    weather: Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>>,
+    /// The world's weather and difficulty, when the hook site has them.
+    values: Option<&'a soulshale_game::level::WorldValues>,
     /// The registry tags, when the hook site has them.
     tags: Option<&'a soulshale_command_exec::systems::SharedTags>,
     /// The world's queue of plugin writes the view cannot make at once (write-behind).
@@ -638,7 +638,7 @@ impl<'a> LevelView<'a> {
             writes: LentWrites::World,
             spawn: None,
             own_spawn: None,
-            weather: None,
+            values: None,
             tags: None,
             behind: None,
         }
@@ -683,9 +683,9 @@ impl<'a> LevelView<'a> {
         Ok((level, world, frame))
     }
 
-    /// The server's weather, set through this view.
-    pub fn weather(&self) -> Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>> {
-        self.weather
+    /// The world's weather and difficulty, set through this view.
+    pub fn values(&self) -> Option<&'a soulshale_game::level::WorldValues> {
+        self.values
     }
 
     /// The view of a player's own click, with its inventory and open menu lent.
@@ -785,8 +785,8 @@ pub struct Hooks<'a> {
     spawn: &'a SpawnReader,
     /// The world's own spawn, for views without the level; `None` outside its world's hooks.
     own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
-    /// The server's weather.
-    pub weather: &'a std::sync::Mutex<soulshale_game::survival::WeatherData>,
+    /// The world's game rules, weather, clocks and difficulty.
+    pub values: &'a soulshale_game::level::WorldValues,
     /// The world's slot (its queued plugin writes); `None` for no loaded world.
     slot: world_slots::SlotRef<'a>,
     /// The registry tags.
@@ -799,7 +799,7 @@ impl<'a> Hooks<'a> {
         let mut view = LevelView::new(world, self.world, self.generation, self.stacks);
         view.spawn = Some(self.spawn);
         view.own_spawn = self.own_spawn;
-        view.weather = Some(self.weather);
+        view.values = Some(self.values);
         view.tags = Some(self.tags);
         view.behind = self.slot.get().map(|s| &s.writes);
         view

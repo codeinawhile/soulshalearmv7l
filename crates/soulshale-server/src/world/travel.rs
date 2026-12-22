@@ -442,7 +442,7 @@ impl ServerWorld {
         from: (Vec3, f32),
     ) {
         let state = &global.world.level;
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&self.level.values);
         let hooks = crate::plugins::hooks(global, &self.dimension);
         let mut random = self.level.lend_random();
         let chunks = &self.level.chunks;
@@ -460,7 +460,7 @@ impl ServerWorld {
             &self.level.seeds,
             &mut random,
             state,
-            &rules,
+            &values,
             &blocks,
             &raining,
             &dimension,

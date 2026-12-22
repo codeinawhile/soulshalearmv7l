@@ -17,7 +17,7 @@ use soulshale_game::level::SavedTickets;
 use soulshale_game::mob;
 use soulshale_game::player::{self, Body, ChunkView, PacketSink, effective_view_distance};
 use soulshale_game::portal::{self, EntryPortal};
-use soulshale_game::survival::Rule;
+use soulshale_game::survival::{GameRules, Rule};
 use soulshale_protocol::packets::play::clientbound::{
     RemoveEntities, Respawn, SetChunkCacheRadius, SetExperience, SetHeldSlot,
     SetSimulationDistance, relative,
@@ -359,6 +359,9 @@ impl ServerWorld {
             view,
             traveller_uuid,
         );
+        if from_world != self.id {
+            send_world_rules(sink.as_ref(), &self.level.values.rules, network_id.0);
+        }
         let Some(player) = self.level.entities.player_mut(id) else {
             return;
         };
@@ -509,7 +512,6 @@ impl ServerWorld {
     /// `teleport(TeleportTransition)`'s dimension change triggers and a respawn's `restoreFrom`:
     /// the traveller's data before it is placed.
     fn arrival_data(&self, global: &Global, traveller: &mut Traveller, keep_all: Option<bool>) {
-        let rules = global.world.level.rules();
         let data = &mut traveller.data;
         // `teleport(TeleportTransition)`: `enteredNetherPosition` and
         // `triggerDimensionChangeTriggers` (`changed_dimension`, `nether_travel`) from the world
@@ -563,7 +565,9 @@ impl ServerWorld {
                         names::dimension::OVERWORLD.to_owned(),
                     ));
             } else {
-                let keep = rules.bool(Rule::KEEP_INVENTORY);
+                // The world of the death decides, not this one: `keep_inventory` may differ.
+                let died_in = global.world.values(traveller.from);
+                let keep = died_in.rules.bool(Rule::KEEP_INVENTORY);
                 if traveller.asked {
                     data.restore_all_but_inventory(keep);
                 } else {
@@ -580,7 +584,6 @@ impl ServerWorld {
             data.survival.random = soulshale_base::random::LegacyRandom::new(seed);
             soulshale_base::random::RandomSource::next_float(&mut data.survival.random);
         }
-        drop(rules);
     }
 
     /// The packets of the new client player (`PlayerList.respawn`) or of the dimension change
@@ -616,7 +619,7 @@ impl ServerWorld {
             spawn: player::spawn_info(info, data),
             data_to_keep: keep_all.map_or(KEEP_ALL_DATA, u8::from),
         };
-        let difficulty = crate::survival::change_difficulty(&global.world.level);
+        let difficulty = crate::survival::change_difficulty(&global.world, self.id);
         let missing = soulshale_protocol::packets::play::clientbound::GameEvent {
             event: soulshale_protocol::packets::play::clientbound::GameEvent::NO_RESPAWN_BLOCK_AVAILABLE,
             param: 0.0,
@@ -886,10 +889,10 @@ impl ServerWorld {
                 // spawn (`adjustSpawnLocation`).
                 let (spawn, yaw) =
                     super::super::effective_spawn(&self.level, self.players.level.spawn);
-                let radius = global
-                    .world
+                let radius = self
                     .level
-                    .rules()
+                    .values
+                    .rules
                     .get(soulshale_game::survival::Rule::RESPAWN_RADIUS);
                 let pos = soulshale_game::survival::find_spawn(
                     &mut self.level,
@@ -1146,5 +1149,37 @@ fn send_arrival_sounds(sink: &Arc<dyn PacketSink>, anchor: Option<(BlockPos, i64
             0,
             false,
         )));
+    }
+}
+
+/// What the client learned of the last world's game rules with its login, for a world with its
+/// own (Paper's `PlayerList.sendAllPlayerInfo`): the reduced debug screen and no death screen.
+fn send_world_rules(sink: &dyn PacketSink, rules: &GameRules, network_id: i32) {
+    use soulshale_protocol::packets::play::clientbound::{EntityEvent, GameEvent};
+    if !rules.of_one_world() {
+        return;
+    }
+    sink.send(&EntityEvent {
+        entity_id: network_id,
+        event: if rules.bool(Rule::REDUCED_DEBUG_INFO) {
+            22
+        } else {
+            23
+        },
+    });
+    for (event, rule) in [
+        (
+            soulshale_game::survival::IMMEDIATE_RESPAWN,
+            Rule::IMMEDIATE_RESPAWN,
+        ),
+        (
+            soulshale_game::survival::LIMITED_CRAFTING,
+            Rule::LIMITED_CRAFTING,
+        ),
+    ] {
+        sink.send(&GameEvent {
+            event,
+            param: if rules.bool(rule) { 1.0 } else { 0.0 },
+        });
     }
 }

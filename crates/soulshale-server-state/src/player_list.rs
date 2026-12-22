@@ -251,20 +251,42 @@ impl PlayerList {
         )
     }
 
-    /// Sends a clock packet to every player; players with their own time get it with their
-    /// time on their world's default clock (`clock_of`).
-    pub fn broadcast_time(&self, packet: &SetTime, clock_of: impl Fn(WorldId) -> Option<usize>) {
-        if !self.has_own_views() {
-            self.broadcast(packet, None);
-            return;
-        }
-        let shared = SharedPacket::of(packet);
-        let sinks: Vec<_> = self
+    /// The connections of the players in the worlds that pass `to`, with what `of` tells of
+    /// each. `to` runs without the lock.
+    fn sinks_in<T>(
+        &self,
+        to: impl Fn(WorldId) -> bool,
+        of: impl Fn(&PlayerEntry) -> Option<T>,
+    ) -> Vec<(Arc<dyn PacketSink>, T)> {
+        let all: Vec<_> = self
             .lock()
             .iter()
-            .map(|p| (Arc::clone(&p.sink), p.own_time.map(|t| (t, p.world))))
+            .filter_map(|p| Some((p.world, (Arc::clone(&p.sink), of(p)?))))
             .collect();
-        for (sink, own) in sinks {
+        all.into_iter()
+            .filter(|(world, _)| to(*world))
+            .map(|(_, sink)| sink)
+            .collect()
+    }
+
+    /// Sends a packet to the players in the worlds that pass `to`.
+    pub fn broadcast_in<P: Packet>(&self, packet: &P, to: impl Fn(WorldId) -> bool) {
+        let shared = SharedPacket::of(packet);
+        for (sink, ()) in self.sinks_in(to, |_| Some(())) {
+            sink.send_shared(&shared);
+        }
+    }
+
+    /// Sends a clock packet to the players in the worlds that pass `to`; players with their
+    /// own time get it with their time on their world's default clock (`clock_of`).
+    pub fn broadcast_time(
+        &self,
+        packet: &SetTime,
+        to: impl Fn(WorldId) -> bool,
+        clock_of: impl Fn(WorldId) -> Option<usize>,
+    ) {
+        let shared = SharedPacket::of(packet);
+        for (sink, own) in self.sinks_in(to, |p| Some(p.own_time.map(|t| (t, p.world)))) {
             match own {
                 None => {
                     sink.send_shared(&shared);
@@ -276,20 +298,11 @@ impl PlayerList {
         }
     }
 
-    /// Sends a weather game event to every player without its own weather.
-    pub fn broadcast_weather(&self, event: &GameEvent) {
-        if !self.has_own_views() {
-            self.broadcast(event, None);
-            return;
-        }
+    /// Sends a weather game event to the players in the worlds that pass `to`, but not to
+    /// those with their own weather.
+    pub fn broadcast_weather(&self, event: &GameEvent, to: impl Fn(WorldId) -> bool) {
         let shared = SharedPacket::of(event);
-        let sinks: Vec<_> = self
-            .lock()
-            .iter()
-            .filter(|p| p.own_weather.is_none())
-            .map(|p| Arc::clone(&p.sink))
-            .collect();
-        for sink in sinks {
+        for (sink, ()) in self.sinks_in(to, |p| p.own_weather.is_none().then_some(())) {
             sink.send_shared(&shared);
         }
     }

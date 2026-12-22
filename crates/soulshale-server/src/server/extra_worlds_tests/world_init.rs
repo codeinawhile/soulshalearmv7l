@@ -28,6 +28,8 @@ static SoulStatus on_init(void *user, SoulContext *ctx, SoulEventHeader *header)
     fprintf(seen, " %d", worlds->set_view_distance(self, world, 7));
     fprintf(seen, " %d", worlds->view_distance(self, world, &view));
     fprintf(seen, " %d", worlds->set_spawn(ctx, world, &spawn));
+    fprintf(seen, " %d", worlds->set_game_rule(self, world, str("keep_inventory"), str("true")));
+    fprintf(seen, " %d", worlds->set_weather(self, world, SOUL_WEATHER_RAIN, 5000));
     fprintf(seen, " %d %d\n", limit, view);
     fclose(seen);
     return SOUL_STATUS_OK;
@@ -68,7 +70,8 @@ const SoulPluginInfo *soulshale_plugin_abi(void) {
 "#;
 
 /// The settings hold once the world is loaded. A new world's spawn is searched afterwards; one
-/// that has a spawn takes the plugin's and keeps it.
+/// that has a spawn takes the plugin's and keeps it. With values per world the game rules and the
+/// weather are the new world's alone.
 #[test]
 fn a_plugin_sets_up_a_world_before_its_first_chunk() {
     let dir = std::env::temp_dir().join(format!("soulshale-world-init-{}", std::process::id()));
@@ -76,7 +79,7 @@ fn a_plugin_sets_up_a_world_before_its_first_chunk() {
     if !respawn::install(&dir, PLUGIN) {
         return;
     }
-    let mut server = start_in(&dir, "");
+    let mut server = start_in(&dir, "[worlds]\nseparate-values = true\n");
     let services = server.services();
     let seen = || fs::read_to_string(dir.join("seen.txt")).unwrap_or_default();
     for (flags, times) in [
@@ -86,8 +89,18 @@ fn a_plugin_sets_up_a_world_before_its_first_chunk() {
         let arena = open(&services, "Arena", flags).unwrap();
         let arena = WorldId(u16::try_from(arena.index).unwrap());
         server.step_until_loaded(arena);
-        assert_eq!(seen(), "0 0 0 0 0 3 7\n".repeat(times));
+        assert_eq!(seen(), "0 0 0 0 0 0 0 3 7\n".repeat(times));
         assert_eq!(on(&mut server, arena, |w| w.rule_distances().0), 7);
+        for (world, set) in [(arena, true), (WorldId(0), false)] {
+            let values = server.global.world.values(world);
+            let keep = soulshale_game::survival::Rule::KEEP_INVENTORY;
+            assert_eq!(values.rules.bool(keep), set, "only the new world's rule");
+            assert_eq!(
+                values.weather().raining,
+                set,
+                "only the new world's weather"
+            );
+        }
         if times == 2 {
             check_extra_spawn(&mut server, arena, 31, false);
         } else {
