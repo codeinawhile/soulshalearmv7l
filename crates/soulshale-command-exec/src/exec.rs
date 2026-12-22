@@ -396,11 +396,19 @@ fn apply_teleport(
                 x_rot,
                 y_head_rot: y_rot,
             });
+            // `PositionMoveRotation.calculateAbsolute`: the motion stays along relative axes.
+            let v = entity.as_ref().velocity();
+            let kept = |axis: i32, v: f64| if relatives & axis != 0 { v } else { 0.0 };
+            let mut v = Vec3::new(
+                kept(relative::DELTA_X, v.x),
+                kept(relative::DELTA_Y, v.y),
+                kept(relative::DELTA_Z, v.z),
+            );
             if !flags.contains(EntityFlags::FALL_FLYING) {
-                let v = entity.as_ref().velocity();
-                entity.set_velocity(Vec3::new(v.x, 0.0, v.z));
+                v.y = 0.0;
                 entity.set_flags(EntityFlags::ON_GROUND, true);
             }
+            entity.set_velocity(v);
         }
         if let Some(mob) = entities.mob_mut(id) {
             mob.nav.stop();

@@ -9,6 +9,7 @@
 
 use super::ReadWorld;
 use super::entities::PersistentData;
+use soulshale_protocol::packets::play::clientbound::relative;
 
 use soulshale_abi::{entities::effect_flag, status};
 use soulshale_data::entity::EntityTypeId;
@@ -79,13 +80,14 @@ pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> R
                 .then_some(())
                 .ok_or(status::ERROR);
         }
+        // Plugins move an entity without taking its horizontal motion.
         return exec::teleport_local(
             w_level,
             &w.1.parts(),
             w_frame,
             &target,
             pos,
-            0,
+            relative::DELTA_X | relative::DELTA_Z,
             to.yaw,
             to.pitch,
             soulshale_abi::events::teleport_cause::PLUGIN,

@@ -106,18 +106,7 @@ impl World for LevelWorld<'_> {
     }
 
     fn block_components(&self, pos: BlockPos) -> Option<Vec<(u16, Box<[u8]>)>> {
-        self.level.chunks.block(pos)?;
-        let entity = self.level.block_entities.get(pos)?;
-        let kept = self.level.block_entities.kept_components(pos);
-        let types =
-            u16::try_from(soulshale_data::registry::DATA_COMPONENT_TYPE.len()).unwrap_or(u16::MAX);
-        Some(
-            (0..types)
-                .filter_map(|t| {
-                    soulshale_game::level::collect_component_with(entity, kept, t).map(|v| (t, v))
-                })
-                .collect(),
-        )
+        soulshale_game::enchant::block_components(self.level, pos)
     }
 
     fn can_see_sky(&self, pos: BlockPos) -> bool {

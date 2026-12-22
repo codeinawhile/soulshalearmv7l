@@ -65,7 +65,7 @@ pub fn run_projectile_spawned(
                 source: None,
                 raining: level.is_raining(),
                 thundering: level.is_thundering(),
-                location: Some((level.block(block), crate::mob::can_see_sky(level, block))),
+                location: Some((pos, level)),
                 enchantment_active: None,
                 block_state: None,
             };

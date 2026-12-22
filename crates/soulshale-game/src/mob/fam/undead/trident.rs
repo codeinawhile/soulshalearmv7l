@@ -506,9 +506,9 @@ fn hit_entity(
             direct_attacker: None,
             attacking_player: None,
             source: None,
-            raining: false,
-            thundering: false,
-            location: None,
+            raining: t.level.is_raining(),
+            thundering: t.level.is_thundering(),
+            location: crate::mob::attack::origin(Some(t.level), t.ents, target),
             enchantment_active: None,
             block_state: None,
         };

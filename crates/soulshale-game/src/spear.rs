@@ -611,7 +611,7 @@ fn knockback_amount(
         &soulshale_gamedata::enchant::Enchantments,
         &dyn soulshale_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
-    let ecx = damage_context(env.data, ents, env.types, tags, target, source);
+    let ecx = damage_context(env.data, env.level, ents, env.types, tags, target, source);
     enchants.modify_knockback(env.data, weapon, &ecx, env.random, base) / 2.0
 }
 
@@ -696,7 +696,7 @@ pub fn stab_attack(
         &dyn soulshale_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
     let damage = {
-        let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
+        let ecx = damage_context(env.data, env.level, ents, env.types, tags, target, &source);
         enchants.modify_damage(env.data, weapon, &ecx, env.random, base_damage)
     };
     let old_movement = ents.store.get(target).map(|e| e.velocity());
@@ -777,7 +777,7 @@ fn player_stab_attack(
         &dyn soulshale_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
     let mut magic_boost = {
-        let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
+        let ecx = damage_context(env.data, env.level, ents, env.types, tags, target, &source);
         enchants.modify_damage(env.data, &main, &ecx, env.random, base_damage) - base_damage
     };
     let mut base_damage = base_damage;

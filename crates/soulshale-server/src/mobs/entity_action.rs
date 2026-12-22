@@ -765,6 +765,7 @@ impl WorldMobs {
                     &names,
                     &teams,
                 );
+                env.level = Some(level);
                 // The actions of the packets run on the packets' time (the level's, see
                 // `TickContext::packet_time`), not on the time the overworld advanced meanwhile.
                 env.game_time = level.game_time();

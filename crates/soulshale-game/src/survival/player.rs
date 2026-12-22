@@ -368,6 +368,7 @@ impl Env<'_> {
         Env {
             types: self.types,
             data: self.data,
+            level: self.level,
             seeds: self.seeds,
             facts: self.facts,
             blocks: self.blocks,

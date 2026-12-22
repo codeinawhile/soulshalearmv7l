@@ -2,9 +2,9 @@
 
 use super::super::living::event;
 use super::super::{Kind, MobContext, kinds};
+use super::rewards::{equipment_drop_chances, mob_experience};
 use super::{
-    attacker_name, blame, entity_source, equipment_drop_chances, mob_experience, named_table_loot,
-    names, source_names, table_loot,
+    attacker_name, blame, entity_source, named_table_loot, names, source_names, table_loot,
 };
 use crate::advancements::trigger::{Event, TriggerKind};
 use crate::advancements::view;
@@ -187,7 +187,7 @@ pub(super) fn die(
         if baby {
             0
         } else {
-            mob_experience(data, ents, types, target, killer, reward)
+            mob_experience(data, Some(level), ents, types, target, killer, reward)
         }
     };
     if let Some(cause) = source.cause
@@ -456,7 +456,7 @@ fn death_loot(
         .mob(target)
         .filter(|m| m.kind.family() != super::super::Family::Decor)
         .map(|m| m.equipment.drop_chances)
-        .map(|c| equipment_drop_chances(env.data, ents, env.types, source, c));
+        .map(|c| equipment_drop_chances(env.data, Some(level), ents, env.types, source, c));
     let pos = ents.store.get(target).map(|e| e.pos());
     if let Some(chances) = chances
         && let Some(m) = ents.mob_mut(target)

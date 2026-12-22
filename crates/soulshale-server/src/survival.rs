@@ -472,6 +472,7 @@ impl WorldSurvival {
         Env {
             types: &level.damage_types,
             data,
+            level: None,
             seeds,
             facts: &level.block_facts,
             blocks,
@@ -556,6 +557,7 @@ impl WorldSurvival {
                     &names,
                     &teams,
                 );
+                env.level = Some(world);
                 env.lend = Some(&mut lend);
                 // The moves run on their packets' time (the level's, see
                 // `TickContext::packet_time`).
@@ -711,6 +713,7 @@ impl WorldSurvival {
             let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
             let mut env = Env {
                 data: level.game_data(),
+                level: Some(level),
                 seeds: &level.seeds,
                 hooks,
                 // The entities are lent to `f`: plugins read only the level's blocks here
@@ -850,6 +853,7 @@ impl WorldSurvival {
             let blocks = WorldBlocks(&world.chunks);
             let mut env = Env {
                 data: Some(&*game),
+                level: Some(world),
                 seeds: &world.seeds,
                 hooks,
                 hook_world: soulshale_game::hooks::HookWorld::NONE,

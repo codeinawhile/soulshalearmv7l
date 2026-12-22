@@ -722,21 +722,60 @@ const SLOT_GROUPS: [&str; 11] = [
     "saddle",
 ];
 
-fn conditionals<T>(v: Option<&Value>, parse: impl Fn(&Value) -> Option<T>) -> Vec<Conditional<T>> {
+fn conditionals<T>(
+    v: Option<&Value>,
+    report: Report<'_>,
+    parse: impl Fn(&Value) -> Option<T>,
+) -> Vec<Conditional<T>> {
     v.and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|e| {
             Some(Conditional {
                 effect: parse(e.get("effect")?)?,
-                requirements: e.get("requirements").map(Requirement::parse),
+                requirements: requirements(e, report),
+            })
+        })
+        .collect()
+}
+
+/// Takes what a requirement does not support.
+type Report<'a> = &'a dyn Fn(&str);
+
+fn requirements(effect: &Value, report: Report<'_>) -> Option<Requirement> {
+    effect
+        .get("requirements")
+        .map(|r| Requirement::parse(r, report))
+}
+
+/// The `minecraft:attributes` effects.
+fn attribute_effects(v: Option<&Value>) -> Vec<AttributeEffect> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.get("attribute")?.as_str()?;
+            let attribute = soulshale_data::entity::ATTRIBUTES
+                .iter()
+                .find(|a| a.name == name)?
+                .name;
+            let op = e.get("operation")?.as_str()?;
+            let operation = ["add_value", "add_multiplied_base", "add_multiplied_total"]
+                .iter()
+                .position(|x| *x == op)?;
+            Some(AttributeEffect {
+                id: e.get("id")?.as_str()?.to_owned(),
+                attribute,
+                amount: LevelBased::parse(e.get("amount")?)?,
+                operation: u8::try_from(operation).ok()?,
             })
         })
         .collect()
 }
 
 impl Enchantment {
-    /// Parses an enchantment definition.
+    /// Parses an enchantment definition; a requirement with a part that is not supported never
+    /// holds and logs a warning.
     pub fn parse(id: &str, v: &Value) -> Enchantment {
         let slots = match v.get("slots") {
             Some(Value::String(s)) => vec![s.as_str()],
@@ -750,7 +789,10 @@ impl Enchantment {
         let empty = Value::Null;
         let effects = v.get("effects").unwrap_or(&empty);
         let get = |k: &str| effects.get(k);
-        let values = |k: &str| conditionals(get(k), ValueEffect::parse);
+        let report: Report<'_> = &|what| {
+            log::warn!("enchantment {id}: {what} is not supported, the requirement never holds");
+        };
+        let values = |k: &str| conditionals(get(k), report, ValueEffect::parse);
         let post_attack = get(names::enchantment_effect_component_type::POST_ATTACK)
             .and_then(Value::as_array)
             .into_iter()
@@ -760,7 +802,7 @@ impl Enchantment {
                     enchanted: Party::parse(e.get("enchanted"))?,
                     affected: Party::parse(e.get("affected"))?,
                     effect: EntityEffect::parse(e.get("effect")?),
-                    requirements: e.get("requirements").map(Requirement::parse),
+                    requirements: requirements(e, report),
                 })
             })
             .collect();
@@ -773,29 +815,7 @@ impl Enchantment {
                     enchanted: Party::parse(e.get("enchanted"))
                         .filter(|p| *p != Party::DamagingEntity)?,
                     effect: ValueEffect::parse(e.get("effect")?)?,
-                    requirements: e.get("requirements").map(Requirement::parse),
-                })
-            })
-            .collect();
-        let attributes = get(names::enchantment_effect_component_type::ATTRIBUTES)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| {
-                let name = e.get("attribute")?.as_str()?;
-                let attribute = soulshale_data::entity::ATTRIBUTES
-                    .iter()
-                    .find(|a| a.name == name)?
-                    .name;
-                let op = e.get("operation")?.as_str()?;
-                let operation = ["add_value", "add_multiplied_base", "add_multiplied_total"]
-                    .iter()
-                    .position(|x| *x == op)?;
-                Some(AttributeEffect {
-                    id: e.get("id")?.as_str()?.to_owned(),
-                    attribute,
-                    amount: LevelBased::parse(e.get("amount")?)?,
-                    operation: u8::try_from(operation).ok()?,
+                    requirements: requirements(e, report),
                 })
             })
             .collect();
@@ -807,6 +827,7 @@ impl Enchantment {
             damage_protection: values(names::enchantment_effect_component_type::DAMAGE_PROTECTION),
             damage_immunity: conditionals(
                 get(names::enchantment_effect_component_type::DAMAGE_IMMUNITY),
+                report,
                 |_| Some(()),
             ),
             armor_effectiveness: values(
@@ -818,9 +839,12 @@ impl Enchantment {
             post_attack,
             projectile_spawned: conditionals(
                 get(names::enchantment_effect_component_type::PROJECTILE_SPAWNED),
+                report,
                 |e| Some(EntityEffect::parse(e)),
             ),
-            attributes,
+            attributes: attribute_effects(get(
+                names::enchantment_effect_component_type::ATTRIBUTES,
+            )),
             crossbow_charge_time: get(
                 names::enchantment_effect_component_type::CROSSBOW_CHARGE_TIME,
             )
@@ -862,10 +886,12 @@ impl Enchantment {
             ),
             hit_block: conditionals(
                 get(names::enchantment_effect_component_type::HIT_BLOCK),
+                report,
                 |e| Some(EntityEffect::parse(e)),
             ),
             post_piercing_attack: conditionals(
                 get(names::enchantment_effect_component_type::POST_PIERCING_ATTACK),
+                report,
                 |e| Some(EntityEffect::parse(e)),
             ),
             block_experience: values(names::enchantment_effect_component_type::BLOCK_EXPERIENCE),
@@ -879,11 +905,14 @@ impl Enchantment {
                 names::enchantment_effect_component_type::PREVENT_EQUIPMENT_DROP,
             )
             .is_some(),
-            tick: conditionals(get(names::enchantment_effect_component_type::TICK), |e| {
-                Some(EntityEffect::parse(e))
-            }),
+            tick: conditionals(
+                get(names::enchantment_effect_component_type::TICK),
+                report,
+                |e| Some(EntityEffect::parse(e)),
+            ),
             location_changed: conditionals(
                 get(names::enchantment_effect_component_type::LOCATION_CHANGED),
+                report,
                 |e| Some(EntityEffect::parse(e)),
             ),
         }
@@ -894,6 +923,16 @@ impl Enchantment {
     pub fn works_in(&self, slot: EquipmentSlot) -> bool {
         self.slots.iter().any(|&g| slot_group_matches(g, slot))
     }
+}
+
+/// The level of a `location_check` requirement.
+pub trait LocationWorld {
+    /// `LocationPredicate.matches(level, x, y, z)`.
+    fn location_matches(
+        &self,
+        predicate: &crate::advancements::predicate::LocationPredicate,
+        at: soulshale_base::Vec3,
+    ) -> bool;
 }
 
 /// The entities and damage of one enchantment evaluation (`Enchantment.damageContext`).
@@ -909,8 +948,8 @@ pub struct EnchantContext<'a> {
     /// `weather_check`: the level rains / thunders.
     pub raining: bool,
     pub thundering: bool,
-    /// `location_check`: the block at the origin and whether it sees the sky.
-    pub location: Option<(soulshale_data::block::BlockState, bool)>,
+    /// `location_check`: the origin and the level it is in.
+    pub location: Option<(soulshale_base::Vec3, &'a dyn LocationWorld)>,
     /// `enchantment_active` of the location based effects.
     pub enchantment_active: Option<bool>,
     /// `block_state`: the hit block of `hit_block`.
@@ -1060,6 +1099,32 @@ mod value_tests {
         let unknown = serde_json::json!({"type": "minecraft:not",
             "predicate": {"type": "minecraft:unknown"}});
         assert_eq!(BlockTest::parse(&unknown), BlockTest::Unsupported);
+    }
+
+    /// Every field of a `location_check` is read; one that is not valid is reported by name and
+    /// turns the requirement off, also around an inversion.
+    #[test]
+    fn location_checks_drop_nothing() {
+        let reported = std::cell::RefCell::new(Vec::new());
+        let parse =
+            |v: Value| Requirement::parse(&v, &|what| reported.borrow_mut().push(what.to_owned()));
+        let full = serde_json::json!({"type": "minecraft:location_check", "offsetY": -1,
+            "predicate": {"position": {"y": {"min": 0}}, "biomes": "#minecraft:is_ocean",
+                "structures": "minecraft:monument", "dimension": "minecraft:overworld",
+                "smokey": false, "light": {"light": {"max": 7}}, "can_see_sky": true,
+                "block": {"blocks": ["minecraft:stone"], "state": {"lit": "true"}},
+                "fluid": {"fluids": "minecraft:water", "state": {"source": "true"}}}});
+        assert!(matches!(
+            parse(full),
+            Requirement::LocationCheck(Some(_), [0, -1, 0])
+        ));
+        assert!(reported.borrow().is_empty(), "{reported:?}");
+        let bad = serde_json::json!({"type": "minecraft:inverted", "term": {
+            "type": "minecraft:all_of", "terms": [{"type": "minecraft:location_check",
+                "predicate": {"smokey": "yes", "can_see_sky": true}}]}});
+        assert_eq!(parse(bad), Requirement::Unsupported);
+        assert_eq!(reported.borrow().len(), 1, "{reported:?}");
+        assert!(reported.borrow()[0].contains("`smokey`"), "{reported:?}");
     }
 
     #[test]

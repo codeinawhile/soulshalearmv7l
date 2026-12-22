@@ -956,9 +956,9 @@ fn weapon_hit_values(
         direct_attacker: Some(arrow),
         attacking_player: None,
         source: None,
-        raining: false,
-        thundering: false,
-        location: None,
+        raining: env.level.is_some_and(crate::state::Level::is_raining),
+        thundering: env.level.is_some_and(crate::state::Level::is_thundering),
+        location: super::attack::origin(env.level, ents, target),
         enchantment_active: None,
         block_state: None,
     };

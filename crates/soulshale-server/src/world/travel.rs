@@ -464,7 +464,9 @@ impl ServerWorld {
             &names,
             &teams,
         );
-        let entities = &mut self.level.entities;
+        let mut taken = std::mem::take(&mut self.level.entities);
+        let entities = &mut taken;
+        env.level = Some(&self.level);
         if arrival.endermite {
             env.out.push(soulshale_game::survival::Effect::SpawnMob {
                 kind: soulshale_data::entity::ids::ENDERMITE,
@@ -479,6 +481,7 @@ impl ServerWorld {
             p.survival.portal.cooldown = portal::PLAYER_PORTAL_COOLDOWN;
         }
         mob::ender_pearl_land(entities, &mut env, id);
+        self.level.entities = taken;
         self.level.restore_random(random);
         self.survival.deliver(&mut self.level, global, frame);
     }
