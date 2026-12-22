@@ -556,6 +556,8 @@ const recipe_book::CRAFTING: u32 = 0
 const recipe_book::FURNACE: u32 = 1
 const recipe_book::BLAST_FURNACE: u32 = 2
 const recipe_book::SMOKER: u32 = 3
+const craft_prepare::CRAFTER: u32 = 1
+const craft_prepare::OPENING: u32 = 2
 const hopper_search::DESTINATION: u32 = 1
 const hopper_search::FOUND: u32 = 2
 const slot::OUTSIDE: i32 = -999
@@ -1432,11 +1434,12 @@ struct DragEvent size=88 align=8
   drag: u32 @64
   cursor: ItemStack @72
   flags: u32 @80
-struct CraftPrepareEvent size=56 align=8
+struct CraftPrepareEvent size=64 align=8
   header: EventHeader @0
   player: Uuid @16
   recipe: Str @32
   result: ItemStack @48
+  flags: u32 @56
 struct CraftEvent size=64 align=8
   header: EventHeader @0
   player: Uuid @16
