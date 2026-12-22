@@ -663,7 +663,7 @@ pub fn anger_nearby_bees(level: &mut Level, pos: BlockPos) {
         return;
     }
     for id in bees {
-        if level.entities.mob(id).is_some_and(|m| m.target.is_none()) {
+        if !Game::mob_has_target(&level.entities, level.spawner_env.difficulty, id) {
             let i = level.random().next_int_bounded(players.len() as i32);
             let target = players[usize::try_from(i).unwrap_or(0)];
             // `bee.setTarget`: `asValidTarget` drops a creative player.

@@ -151,20 +151,13 @@ fn alert_adults(t: &mut Tick<'_, '_>, by: EntityId) {
         if id == t.id {
             continue;
         }
-        let alerted = t.ents.mob(id).is_some_and(|m| {
-            m.kind == Kind::PolarBear && !m.baby && m.target.is_none() && m.is_alive()
-        });
-        if alerted
-            && crate::mob::goals::target_event(
-                t.ents,
-                id,
-                None,
-                Some(by),
-                crate::hooks::codes::target_reason::RETALIATE,
-            )
-            && let Some(m) = t.ents.mob_mut(id)
-        {
-            m.target = Some(by);
+        let alerted = t
+            .ents
+            .mob(id)
+            .is_some_and(|m| m.kind == Kind::PolarBear && !m.baby)
+            && !crate::mob::goals::has_target(t.ents, t.env.difficulty, id);
+        if alerted {
+            crate::mob::goals::alert_other(t, id, by);
         }
     }
     t.cx.ids = ids;

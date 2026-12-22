@@ -43,7 +43,7 @@ mod stores;
 mod tests;
 
 use folder::{install_datapack, install_level, install_snapshot_data, server_dir};
-use stores::{MemoryStores, PackDimensions, PendingNether, ScenarioGenerators};
+use stores::{MemoryStores, PendingNether, ScenarioGenerators};
 
 const NETHER: &str = "minecraft:the_nether";
 const END: &str = "minecraft:the_end";
@@ -228,7 +228,7 @@ impl ServerWorld {
             .iter()
             .find(|(key, _)| key == NETHER);
         let normal_nether = nether.is_some();
-        if normal_end || normal_overworld {
+        if normal_end || normal_overworld || !pack_dimensions.is_empty() {
             // The built-in generators fill the slot; the scenario's serve the other dimensions.
             builder.wrap_chunk_generator(move |built_in| {
                 Box::new(ScenarioGenerators {

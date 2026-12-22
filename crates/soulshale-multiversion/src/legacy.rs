@@ -961,10 +961,17 @@ pub(crate) fn configuration_1_20_1(
             ctx.reply(b);
         }
         Cb::ResourcePack => {
-            // The client cannot answer in this phase: as loaded.
+            // The client gets the pack after its login and answers then; the server waits for
+            // an answer now: as loaded.
             let mut b = sb_body(t, State::Configuration, Sb::ResourcePack)?;
             write_varint(&mut b, 0);
             ctx.reply(b);
+            if let Some(id) = play(kind) {
+                let mut b = Vec::new();
+                write_varint(&mut b, id);
+                b.extend_from_slice(r.take_rest());
+                st.after_login.push(b);
+            }
         }
         Cb::RegistryData => {
             let mut codec = Vec::new();

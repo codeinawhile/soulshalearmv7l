@@ -21,6 +21,18 @@ decl! {
             render: Option<ChatRenderFn>,
             user: *mut c_void,
         );
+        /// Since 1.44. Offers a resource pack ([`ResourcePacksOut`]), with the fields of
+        /// `ResourcePackSpec` (`push_resource_pack`); the host copies them.
+        /// [`crate::status::INVALID_ARGUMENT`] for a missing or too long URL or a hash that is
+        /// no SHA-1, [`crate::status::LIMIT`] for more than 32 packs.
+        pub type ResourcePackAddFn = unsafe extern "C" fn(
+            state: *mut c_void,
+            id: Uuid,
+            url: Str,
+            hash: Str,
+            prompt: Text,
+            required: Bool,
+        ) -> Status;
     }
     consts {
         /// What a player does with an item frame ([`ItemFrameChangeEvent::action`]). Since 1.30.
@@ -195,6 +207,47 @@ decl! {
             /// `id` or `name` keeps the player's; a profile with an invalid name or more than
             /// the protocol allows is ignored.
             pub profile_out: *const TextOut,
+        }
+        /// Since 1.44. `PLAYER_CONFIGURE`.
+        pub struct PlayerConfigureEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player who joins.
+            pub player: Uuid,
+            /// Its name.
+            pub name: Str,
+            /// Its IP address.
+            pub address: Str,
+            /// The address and port the client connected to, from its handshake
+            /// (e.g. `mc.example.org:25565`); empty when unknown.
+            pub hostname: Str,
+            /// The client's language as it sent it (e.g. `en_us`); empty when it has not yet.
+            pub locale: Str,
+            /// The client's protocol version (its own for an older client, also behind a
+            /// Soulshale proxy; other proxies show theirs).
+            pub protocol: i32,
+            /// The number of its connection (`soulshale.network`).
+            pub connection: u64,
+            /// Offers the player resource packs.
+            pub packs_out: *const ResourcePacksOut,
+        }
+        /// Since 1.44. Where a `PLAYER_CONFIGURE` handler offers resource packs. The client
+        /// gets the server's own pack first and then these in the order they were offered, so
+        /// later ones lie on top; a pack with the id, or the URL and hash, of an earlier one
+        /// (the server's too) takes its place and is sent once. The player joins once the
+        /// client answered for every pack, at the latest after the server's configuration
+        /// timeout (60 seconds); a client that declines a `required` pack, or answers for one
+        /// not in time, is disconnected. The answers come as `PLAYER_RESOURCE_PACK` events
+        /// right after the join, and `push_resource_pack` and `pop_resource_pack` address the
+        /// packs by their ids from then on. Clients before 1.20.3 hold one pack: they get the
+        /// last one only, those before 1.20.2 right after the join.
+        pub struct ResourcePacksOut {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Passed to `add`.
+            pub state: *mut c_void,
+            /// Offers one more pack.
+            pub add: ResourcePackAddFn,
         }
         /// `PLAYER_CHAT` and `PLAYER_COMMAND`.
         pub struct PlayerTextEvent {

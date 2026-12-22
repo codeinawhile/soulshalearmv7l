@@ -213,7 +213,8 @@ In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packet
 - `send_equipment` shows other equipment of an entity, by its network id
   (`entities::prop::NETWORK_ID`).
 - `push_resource_pack` and `pop_resource_pack` load and unload resource packs; the client's
-  answers arrive as `PLAYER_RESOURCE_PACK` events.
+  answers arrive as `PLAYER_RESOURCE_PACK` events. To load a pack before the player is in the world,
+  offer it in [`event::PlayerConfigure`](plugins-events.md#resource-packs-before-the-join).
 - `set_list_name` and `set_list_order` change the player's entry in everyone's player list,
   also for players that join later. A player hidden with `set_entity_hidden` also leaves the
   viewer's player list.

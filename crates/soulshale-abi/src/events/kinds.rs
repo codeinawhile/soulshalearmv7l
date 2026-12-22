@@ -89,6 +89,14 @@ decl! {
             /// Since 1.1. A player clicked a dialog button or link with a custom action
             /// ([`CustomClickEvent`](crate::events::CustomClickEvent)).
             PLAYER_CUSTOM_CLICK = 0x122,
+            /// Since 1.44. A client is in its configuration: logged in, not in the world yet
+            /// ([`PlayerConfigureEvent`](crate::events::PlayerConfigureEvent), Paper's
+            /// `AsyncPlayerConnectionConfigureEvent`). Handlers offer resource packs it loads
+            /// before it sees the world. Runs on a thread of its own, not on an owner: handlers
+            /// may wait (a database, a lookup) up to 10 seconds in all, after which the player
+            /// joins without their packs; they touch no world, and the player is not online.
+            /// Not for Bedrock players, who cannot load Java packs.
+            PLAYER_CONFIGURE = 0x140,
             /// Since 1.7. A criterion of an advancement was revoked from a player
             /// ([`AdvancementCriterionEvent`](crate::events::AdvancementCriterionEvent)).
             PLAYER_ADVANCEMENT_CRITERION_REVOKE = 0x141,
@@ -812,7 +820,8 @@ decl! {
             /// Since 1.10. For a `serialized` plugin: the handler of an event that runs on no
             /// owner ([`event::PLAYER_PRE_LOGIN`]; since 1.13 also [`event::VOICE_CONNECTED`],
             /// [`event::VOICE_DISCONNECTED`] and [`event::VOICE_SPEAK`]; since 1.24 also
-            /// [`event::STRUCTURE_GENERATE`]) runs without the
+            /// [`event::STRUCTURE_GENERATE`]; since 1.44 also [`event::PLAYER_CONFIGURE`]) runs
+            /// without the
             /// plugin's lock, at the same time as its other calls; it and what it touches must
             /// be thread-safe. No effect on other kinds.
             CONCURRENT = 4,

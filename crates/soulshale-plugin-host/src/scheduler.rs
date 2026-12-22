@@ -6,11 +6,18 @@
 //! - either of those as soon as the server is between ticks (`task_flag::BETWEEN_TICKS`), on
 //!   queues of their own that the server drains in its wait for the next tick;
 //! - a world: worlds, regions (the world of a block today) and entities (the world the entity
-//!   is in, following players to other worlds);
+//!   is in, following it to other worlds);
 //! - background threads.
 //!
 //! Each owner has its own queue ordered by due tick, so a tick takes only its due tasks (no
 //! scan of the waiting ones) and owners never wait for each other's queue.
+//!
+//! No index of all entities exists. An entity's task waits on the queue of the world the entity
+//! is in as far as that is known at no cost: an online player's, else the one of the callback
+//! that schedules it. A task without such a world, or whose entity is not there when it is due,
+//! goes to the queue [`Queue::Entity`]: the server thread asks every loaded world once between
+//! ticks (a look into its UUID map) for all of them together, and hands each to its world for
+//! the tick that follows.
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
 use soulshale_platform::time::{Duration, Instant};
@@ -63,6 +70,9 @@ enum Queue {
     ExclusiveBetween,
     /// A world (by index).
     World(u32),
+    /// Entity tasks whose world the server thread finds between ticks once they are due
+    /// ([`Tasks::find_entities`]).
+    Entity,
 }
 
 #[derive(Debug)]
@@ -72,6 +82,10 @@ struct Task {
     period: u64,
     /// The entity an entity task follows.
     entity: Option<u128>,
+    /// The world an entity task was due in without its entity ([`Tasks::find_entities`]).
+    left: Option<abi::WorldHandle>,
+    /// No world has the entity: `retired` runs in the world it left.
+    gone: bool,
     /// Runs on a background thread (waits on the global queue while delayed).
     background: bool,
     run: abi::scheduler::TaskFn,
@@ -165,16 +179,11 @@ impl Request {
             abi::owner::EXCLUSIVE => Queue::Exclusive,
             abi::owner::WORLD | abi::owner::REGION => world_queue(inner, owner.world.index)?,
             abi::owner::ENTITY => {
-                let world = if owner.world.index == abi::WorldHandle::NONE.index {
-                    entity
-                        .and_then(|e| inner.server()?.player_world(e))
-                        .ok_or_else(|| {
-                            Error::not_found("the owner names no world (see scheduler.of_entity)")
-                        })?
+                if owner.world.index == abi::WorldHandle::NONE.index {
+                    entity_queue(inner, owner.entity.to_u128())
                 } else {
-                    owner.world.index
-                };
-                world_queue(inner, world)?
+                    world_queue(inner, owner.world.index)?
+                }
             }
             _ => return Err(Error::invalid("unknown owner kind")),
         };
@@ -211,6 +220,26 @@ fn world_queue(inner: &Inner, world: u32) -> Result<Queue, Status> {
     Ok(Queue::World(world))
 }
 
+/// The queue of an entity's task that names no world: its world as far as it is known without
+/// asking the worlds.
+fn entity_queue(inner: &Inner, entity: u128) -> Queue {
+    let Some(server) = inner.server() else {
+        return Queue::Entity;
+    };
+    server
+        .player_world(entity)
+        .or_else(|| {
+            crate::context::callback_world()
+                .filter(|w| {
+                    server
+                        .current_handle(w.index)
+                        .is_some_and(|h| h.generation == w.generation)
+                })
+                .map(|w| w.index)
+        })
+        .map_or(Queue::Entity, Queue::World)
+}
+
 /// The waiting tasks of one owner, by due tick and id.
 #[derive(Debug, Default)]
 struct Waiting {
@@ -233,6 +262,13 @@ impl Waiting {
         }
         self.at.remove(&id);
         self.due.remove(&(due, id))
+    }
+
+    /// Whether a task is due at `tick`.
+    fn is_due(&self, tick: u64) -> bool {
+        self.due
+            .first_key_value()
+            .is_some_and(|((due, _), _)| *due <= tick)
     }
 
     /// Takes the tasks due at `tick`, in due order.
@@ -416,6 +452,8 @@ impl Tasks {
             plugin: plugin.local,
             period: request.period,
             entity: request.entity,
+            left: None,
+            gone: false,
             background: request.background,
             run: request.run,
             retired: request.retired,
@@ -547,8 +585,66 @@ impl Tasks {
         self.push(queue, tick.saturating_add(task.period), task);
     }
 
+    /// Hands a waiting task over to another owner's queue, unless it was cancelled meanwhile.
+    fn forward(&self, inner: &Inner, queue: Queue, due: u64, task: Task) {
+        if self.was_cancelled(task.id) {
+            drop_task(inner, &task);
+        } else {
+            self.push(queue, due, task);
+        }
+    }
+
+    /// Finds the worlds of the due entity tasks that wait for theirs, while no world ticks:
+    /// each goes to the world that holds its entity and runs in the tick that follows. One
+    /// whose entity is on its way into a world is asked for again next tick; one no world
+    /// holds ends (`retired`), in the world its entity left if that is still loaded.
+    fn find_entities(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
+        let waiting = self.existing(Queue::Entity).is_some_and(|q| {
+            q.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_due(tick)
+        });
+        if !waiting {
+            return;
+        }
+        // Lent before the tasks leave their queue: a cancel made meanwhile finds them there.
+        worlds.lend();
+        for mut task in self.take_due(Queue::Entity, tick) {
+            let Some(entity) = task.entity else {
+                drop_task(inner, &task);
+                continue;
+            };
+            if let Some(world) = worlds.entity_world(entity) {
+                self.forward(inner, Queue::World(world), tick, task);
+            } else if worlds.travelling(entity) {
+                self.forward(inner, Queue::Entity, tick.saturating_add(1), task);
+            } else if let Some(left) = task.left.filter(|left| {
+                inner
+                    .server()
+                    .and_then(|s| s.current_handle(left.index))
+                    .is_some_and(|h| h.generation == left.generation)
+            }) {
+                task.gone = true;
+                self.forward(inner, Queue::World(left.index), tick, task);
+            } else {
+                self.retire(inner, &task, None);
+            }
+        }
+    }
+
+    /// Ends an entity task whose entity is gone.
+    fn retire(&self, inner: &Inner, task: &Task, world: Option<&mut dyn crate::api::World>) {
+        if !self.was_cancelled(task.id)
+            && let Some(retired) = task.retired
+        {
+            run_with(inner, task, retired, world);
+        }
+        drop_task(inner, task);
+    }
+
     /// Runs the due global tasks (without worlds), then the due exclusive ones, with every
-    /// world lent before the first of those runs.
+    /// world lent before the first of those runs; then finds the worlds of the entity tasks
+    /// that wait for theirs.
     pub(crate) fn run_global(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
         for task in self.take_due(Queue::Global, tick) {
             if task.background {
@@ -567,6 +663,7 @@ impl Tasks {
         self.report_slow(false);
         let due = self.take_due(Queue::Exclusive, tick);
         self.run_exclusive(inner, due, Queue::Exclusive, tick, worlds);
+        self.find_entities(inner, tick, worlds);
     }
 
     /// Runs exclusive tasks, with every world lent before the first of them runs.
@@ -658,28 +755,27 @@ impl Tasks {
     }
 
     pub(crate) fn run_world(&self, inner: &Inner, world: &mut dyn crate::api::World, tick: u64) {
-        let id = world.handle().index;
-        for task in self.take_due(Queue::World(id), tick) {
+        let handle = world.handle();
+        let id = handle.index;
+        for mut task in self.take_due(Queue::World(id), tick) {
             if let Some(entity) = task.entity
                 && !world.owns(&Subject::Entity(abi::Uuid::from_u128(entity)))
             {
-                // The entity left this world: a player continues on its new world, anything
-                // else ends.
-                let moved = inner.server().and_then(|s| s.player_world(entity));
-                match moved {
-                    Some(w) if w != id => {
-                        let due = tick;
-                        self.push(Queue::World(w), due, task);
-                    }
-                    _ => {
-                        if let Some(retired) = task.retired {
-                            run_with(inner, &task, retired, Some(&mut *world));
-                        }
-                        drop_task(inner, &task);
-                    }
+                // The entity is not in this world: a player's task goes on in the player's
+                // world, any other is looked for in the other worlds before it ends.
+                if task.gone {
+                    self.retire(inner, &task, Some(&mut *world));
+                    continue;
                 }
+                let moved = inner.server().and_then(|s| s.player_world(entity));
+                let queue = moved
+                    .filter(|&w| w != id)
+                    .map_or(Queue::Entity, Queue::World);
+                task.left = Some(handle);
+                self.forward(inner, queue, tick, task);
                 continue;
             }
+            task.gone = false;
             let ran = run_with(inner, &task, task.run, Some(&mut *world));
             self.finish(inner, task, Queue::World(id), tick, ran);
         }
@@ -716,6 +812,8 @@ impl Tasks {
             plugin: plugin.local,
             period: 0,
             entity: None,
+            left: None,
+            gone: false,
             background: false,
             run: spec.run,
             retired: None,
@@ -971,6 +1069,8 @@ mod tests {
             plugin: u32::MAX,
             period: 0,
             entity: None,
+            left: None,
+            gone: false,
             background: false,
             run: no_task,
             retired: None,

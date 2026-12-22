@@ -587,7 +587,13 @@ fn fluid_movement(
         let drag = f64::from(0.99_f32);
         let rise = (v.y + f64::from(5.0e-4_f32)).min(f64::from(0.06_f32));
         *v = Vec3::new(v.x * drag, rise, v.z * drag);
-    } else if !colliding {
+    } else if !colliding
+        && !level
+            .entities
+            .store
+            .get(id)
+            .is_some_and(|e| e.flags().contains(EntityFlags::NO_GRAVITY))
+    {
         // `applyGravity` adds a vector: a -0.0 of x or z becomes 0.0.
         *v = *v + Vec3::new(0.0, -GRAVITY, 0.0);
     }
