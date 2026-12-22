@@ -198,7 +198,13 @@ impl PlayerHurt {
                         return Some(false);
                     };
                     self.stage = HurtStage::Damage(Some(damage));
-                    if env.hooks.wants(crate::hooks::EventKind::EntityDamage) {
+                    // Paper fires the event after `hurtServer`'s cool-down check: a hit that does
+                    // nothing fires none.
+                    let s = &player.survival;
+                    let nothing = s.cooling_down()
+                        && damage <= s.last_hurt
+                        && !env.types.is(source.kind, tag::BYPASSES_COOLDOWN);
+                    if !nothing && env.hooks.wants(crate::hooks::EventKind::EntityDamage) {
                         self.reductions = reductions(entity, player, env, &source, hit.attackers);
                         return None;
                     }

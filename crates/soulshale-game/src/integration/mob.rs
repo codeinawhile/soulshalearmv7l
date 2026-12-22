@@ -694,7 +694,9 @@ impl MobProjectile for Game {
             ammo,
             crit,
             pickup,
+            None,
         )
+        .projectile()
     }
 }
 

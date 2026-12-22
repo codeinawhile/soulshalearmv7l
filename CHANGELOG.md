@@ -68,9 +68,24 @@ version shows its section.
 - `ShootBowEvent.consumable` of a player's bow is the one arrow that is shot, not the whole stack.
 - `VehicleDamageEvent.damage` has the damage of the hit also when the vehicle breaks
   (`VEHICLE_DESTROY`); it was 0 (`soulshale.events` 1.48).
+- Plugins can read, change and replace the projectile of a bow or crossbow while it is shot: it is
+  there during `ShootBowEvent`, what they write flies, and another entity's UUID in
+  `ShootBowEvent.projectile` takes its place (`soulshale.events` 1.49). A projectile removed there,
+  or whose launch is cancelled, ends a crossbow's volley and costs the weapon no durability.
+- `VehicleDamageEvent.direct` names the entity that hit a boat or minecart: the arrow of a shot,
+  while `attacker` stays the shooter (`soulshale.events` 1.49).
 - Plugins can read and write the biome of every block of a section, replace the data of block
   entities and entities instead of merging into it, and set blocks with Vanilla's own update flags
   (plugin ABI `soulshale.chunks` 1.5, `soulshale.blocks` 1.15, `soulshale.entities` 1.25).
+- Plugins learn why the server closed a menu: another menu opens, the block is gone or out of
+  reach, the player dies, changes the world or leaves (`menu_flag`, plugin ABI events 1.48). A
+  dead player's menu closes at once for them instead of at the respawn.
+- Plugins no longer hear of hits on a player that do nothing because the last one was just as
+  strong and less than half a second ago (a player in a wall or in lava: every tick).
+- What a plugin sets on a player stays after a death, like on Paper: invulnerable, silent, the
+  maximum air and the maximum of the ticks without damage.
+- The items of a block drop event are entities a plugin can change and remove before they join the
+  world (`BlockDropEvent::entities`, plugin ABI events 1.48).
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 

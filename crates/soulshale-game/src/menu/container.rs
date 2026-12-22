@@ -7,7 +7,7 @@
 //! click code ([`super::click`]) its slots: the container's first, then the main inventory
 //! (27) and the hotbar (9), like `addStandardInventorySlots`.
 
-use crate::hooks::codes::xp_orb_reason;
+use crate::hooks::codes::{menu_flag, xp_orb_reason};
 use soulshale_base::{BlockPos, Vec3};
 
 mod slots;
@@ -42,9 +42,9 @@ pub use data::{
 };
 pub use kind::MenuKind;
 pub use plugin::{
-    SharedContainer, SharedItems, click, close_any_for, close_for, craft_prepare_now, cursor,
-    open_menu_item, open_menu_size, open_plugin, open_shared, plugin_kind, set_cursor, set_title,
-    with_open_menu,
+    SharedContainer, SharedItems, click, close_any_for, close_for, close_for_as, craft_prepare_now,
+    cursor, open_menu_item, open_menu_size, open_plugin, open_shared, plugin_kind, set_cursor,
+    set_title, with_open_menu,
 };
 
 pub(crate) use crate::state::menu::container::PreparedMenu;
@@ -691,6 +691,18 @@ pub fn open(
     sink: &dyn PacketSink,
 ) {
     inv.prepared = None;
+    // As plugins hear of it on Paper, the lock decides before the open menu closes, which stays
+    // when the block does not open.
+    if inv.container.is_some()
+        && blocks_of(request.storage)[0].is_some()
+        && level.hooks_for(crate::hooks::EventKind::MenuLock).is_some()
+        && !prepare_with(inv, level, &request, who, 0, sink)
+    {
+        if who.spectator {
+            spectator_cant_open(sink);
+        }
+        return;
+    }
     open_with(inv, level, request, who, drops, sink, None);
 }
 
@@ -852,7 +864,7 @@ fn open_with(
 ) {
     let level_data = level.game_data_arc().cloned();
     if inv.container.is_some() {
-        close(inv, level, who, drops, Some(sink));
+        close_as(inv, level, who, drops, Some(sink), menu_flag::REPLACED);
     }
     // `nextContainerCounter` comes before `createMenu`, also for a menu that does not open.
     inv.container_counter = inv.container_counter % 100 + 1;
@@ -917,7 +929,8 @@ fn open_with(
             inventory_columns: i32::from(columns),
             entity_id,
         });
-    } else {
+    } else if !(level.entities.acting.as_deref()).is_some_and(|a| a.survival.is_dead_or_dying()) {
+        // A menu a plugin opens for a dead player stays unseen behind its death screen.
         sink.send(&OpenScreen {
             container_id: id,
             menu: kind.type_id(),
@@ -1130,9 +1143,26 @@ pub fn with_view<R>(
 pub fn close(
     inv: &mut PlayerInventory,
     level: &mut Level,
+    who: Opener,
+    drops: &mut Vec<Drop>,
+    sink: Option<&dyn PacketSink>,
+) {
+    let why = match sink {
+        _ if who.disconnected => menu_flag::PLAYER_LEFT,
+        None => menu_flag::CLIENT,
+        Some(_) => 0,
+    };
+    close_as(inv, level, who, drops, sink, why);
+}
+
+/// [`close`] for the reason `why`, bits of [`crate::hooks::codes::menu_flag`] its event has.
+pub fn close_as(
+    inv: &mut PlayerInventory,
+    level: &mut Level,
     mut who: Opener,
     drops: &mut Vec<Drop>,
     sink: Option<&dyn PacketSink>,
+    why: u32,
 ) {
     let Some(mut menu) = inv.container.take() else {
         return;
@@ -1144,9 +1174,7 @@ pub fn close(
     {
         let mut ev = menu_event(&menu, crate::hooks::EventKind::InventoryClose);
         ev.pos = menu.pos;
-        if sink.is_none() && !who.disconnected {
-            ev.flags |= crate::hooks::codes::menu_flag::CLIENT;
-        }
+        ev.flags |= why;
         if menu.remote.is_none() {
             detached::refresh(&mut menu, level);
         }

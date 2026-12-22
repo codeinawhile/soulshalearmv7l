@@ -1088,9 +1088,17 @@ impl<'a> ShootBowEvent<'a> {
         crate::event::ItemRef::new(self.raw.consumable)
     }
 
-    ///  The projectile (not in the world yet).
+    ///  The projectile (not in the world yet). Since 1.49 handlers read and write it like
+    ///  any entity, and it is changeable: another entity's UUID (or `Uuid::NIL`) takes
+    ///  its place. It does not fly then, but the shot counts: the ammunition is used up
+    ///  and the weapon wears.
     pub fn projectile(&self) -> abi::Uuid {
         self.raw.projectile
+    }
+
+    /// Changes `projectile`.
+    pub fn set_projectile(&mut self, value: abi::Uuid) {
+        self.raw.projectile = value;
     }
 
     ///  Its type.

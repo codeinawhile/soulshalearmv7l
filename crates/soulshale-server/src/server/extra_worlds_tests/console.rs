@@ -113,6 +113,63 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A second hit within the cool-down that is no stronger does nothing: plugins hear of the first
+/// and of a stronger one only (Paper's `EntityDamageEvent` comes after `hurtServer`'s check).
+#[test]
+fn a_hit_within_the_cooldown_fires_no_damage_event() {
+    use soulshale_game::hooks::{DamageWorld, EventKind, GameHooks};
+
+    #[derive(Default)]
+    struct Listener(Mutex<Vec<f32>>);
+
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityDamage
+        }
+
+        fn entity_damage(
+            &self,
+            _: DamageWorld<'_>,
+            _: u128,
+            _: &str,
+            _: &str,
+            amount: f32,
+            _: &soulshale_game::hooks::DamageReductions,
+            _: Option<u128>,
+            _: Option<u128>,
+        ) -> Option<f32> {
+            self.0.lock().unwrap().push(amount);
+            Some(amount)
+        }
+    }
+
+    let (dir, mut server) = start("damage-cooldown", "");
+    let uuid = 0x1235;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let listener = Arc::new(Listener::default());
+    {
+        let Worlds::Sequential(worlds) = &mut server.worlds else {
+            unreachable!("sequential test server")
+        };
+        let level = worlds[0].as_mut().unwrap().level_mut();
+        level.set_hooks(listener.clone());
+        let id = level.entities.player_by_uuid(uuid).unwrap();
+        let player = level.entities.player_mut(id).unwrap();
+        player.connection.movement.mark_client_loaded();
+    }
+    for amount in [2, 2, 1, 3] {
+        server
+            .handle()
+            .console(format!("damage Traveller {amount}"));
+    }
+    server.step_once();
+    server.step_once();
+    assert_eq!(*listener.0.lock().unwrap(), [2.0, 3.0]);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A console command's world while its `ServerCommandEvent` fires: the event's plugin calls on
 /// the server thread, which owns every world for the command, reach it at once instead of
 /// being refused as a world in use (Paper's listeners read the players of every world).
