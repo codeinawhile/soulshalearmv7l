@@ -195,3 +195,79 @@ fn bow_event_has_the_draw_and_not_the_speed() {
         assert!(off.abs() < 0.15, "speed {speed}, off by {off}");
     }
 }
+
+/// The projectile of a bow's shot is there for the handlers of its event, but not added yet: what
+/// they write flies. Replaced or removed it is gone and its ammunition spent; cancelled nothing is
+/// used up. The weapon wears unless the shot was cancelled or the projectile removed.
+#[test]
+fn bow_event_lends_the_projectile_that_flies() {
+    use crate::hook_events::Shot;
+    use crate::hooks::{Event, GameHooks};
+    use crate::level::Level;
+    use soulshale_data::item::ids;
+
+    struct Listener(Option<Shot>);
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityShootBow
+        }
+
+        fn event_entities(&self, _: Option<&Level>, ents: &mut Entities, event: &mut Event) {
+            let id = ents.store.by_uuid(event.other).expect("the arrow is made");
+            assert_eq!(ents.unadded, Some(id));
+            let shooter = ents.store.by_uuid(event.entity).expect("shooter");
+            let left = ents.player(shooter).expect("player").inventory.get(9);
+            assert_eq!(left.count, 7, "the arrow is drawn");
+            assert!(ents.arrow(id).is_some_and(|a| a.fire == 0));
+            let mut e = ents.store.get_mut(id).expect("arrow");
+            match self.0 {
+                None | Some(Shot::Flies(_)) => e.set_velocity(Vec3::new(0.0, 0.5, 0.0)),
+                Some(Shot::Replaced) => event.other = 1,
+                Some(Shot::Removed) => assert!(ents.remove_by_plugin(id)),
+                Some(Shot::Cancelled) => event.cancelled = true,
+            }
+        }
+    }
+
+    for (shot, arrows, damage) in [
+        (None, 7, 1),
+        (Some(Shot::Replaced), 7, 1),
+        (Some(Shot::Removed), 7, 0),
+        (Some(Shot::Cancelled), 8, 0),
+    ] {
+        let mut level = crate::level::tests::flat_level();
+        let player =
+            crate::block::spawner_tests::add_player(&mut level, Vec3::ZERO, GameMode::Survival);
+        let bow = ItemStack::new(ids::BOW.0, 1);
+        let p = level.entities.player_mut(player).expect("player");
+        p.set_using_item(Some(UsingItem {
+            hand: Hand::MainHand,
+            item: bow.item,
+            ticks: 20,
+            duration: 72000,
+            crossbow: crate::crossbow::UseFlags::default(),
+            emptied: false,
+        }));
+        p.inventory.set(0, bow);
+        p.inventory.set(9, ItemStack::new(ids::ARROW.0, 8));
+        level.set_hooks(std::sync::Arc::new(Listener(shot)));
+        crate::mob::brain::tests::with_tick(&mut level, player, 0, |t| {
+            release(t.ents, t.env, t.level.network_ids(), player);
+        });
+        let ents = &level.entities;
+        assert_eq!(ents.unadded, None);
+        let inventory = &ents.player(player).expect("player").inventory;
+        assert_eq!(inventory.get(9).count, arrows, "{shot:?}");
+        assert_eq!(item::damage(inventory.get(0)), damage, "{shot:?}");
+        let flying: Vec<_> = ents
+            .store
+            .ids()
+            .filter(|&id| ents.arrow(id).is_some())
+            .filter_map(|id| ents.store.get(id).map(|e| e.velocity()))
+            .collect();
+        assert_eq!(
+            flying,
+            vec![Vec3::new(0.0, 0.5, 0.0); usize::from(shot.is_none())]
+        );
+    }
+}

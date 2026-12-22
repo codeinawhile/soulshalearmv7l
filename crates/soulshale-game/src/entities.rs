@@ -499,9 +499,15 @@ impl Entities {
 
     /// Adds an arrow.
     pub fn spawn_arrow(&mut self, new: NewEntity, data: ArrowData) -> EntityId {
-        let id = self.spawn_with(new, |kinds, id| kinds.arrows.push(id, data));
+        let id = self.make_arrow(new, data);
         crate::gameplay_actions::added_to_world(self, id);
         id
+    }
+
+    /// [`Self::spawn_arrow`] of an arrow whose shot plugins may still stop: the caller announces
+    /// it (`added_to_world`) once it flies.
+    pub(crate) fn make_arrow(&mut self, new: NewEntity, data: ArrowData) -> EntityId {
+        self.spawn_with(new, |kinds, id| kinds.arrows.push(id, data))
     }
 
     /// Adds a projectile of the missile store.
@@ -510,11 +516,22 @@ impl Entities {
         new: NewEntity,
         data: crate::mob::missile::MissileData,
     ) -> EntityId {
+        let id = self.make_missile(new, data);
+        crate::gameplay_actions::added_to_world(self, id);
+        id
+    }
+
+    /// [`Self::spawn_missile`] of a projectile whose shot plugins may still stop, as
+    /// [`Self::make_arrow`].
+    pub(crate) fn make_missile(
+        &mut self,
+        new: NewEntity,
+        data: crate::mob::missile::MissileData,
+    ) -> EntityId {
         let network_id = new.network_id.0;
         let id = self.spawn_with(new, |kinds, id| kinds.missiles.push(id, data));
         // Players hit fireballs, wind charges and shulker bullets.
         self.by_network_id.insert(network_id, id);
-        crate::gameplay_actions::added_to_world(self, id);
         id
     }
 

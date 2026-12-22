@@ -46,6 +46,12 @@ version shows its section.
 - `ShootBowEvent.consumable` of a player's bow is the one arrow that is shot, not the whole stack.
 - `VehicleDamageEvent.damage` has the damage of the hit also when the vehicle breaks
   (`VEHICLE_DESTROY`); it was 0 (`soulshale.events` 1.48).
+- Plugins can read, change and replace the projectile of a bow or crossbow while it is shot: it is
+  there during `ShootBowEvent`, what they write flies, and another entity's UUID in
+  `ShootBowEvent.projectile` takes its place (`soulshale.events` 1.49). A projectile removed there,
+  or whose launch is cancelled, ends a crossbow's volley and costs the weapon no durability.
+- `VehicleDamageEvent.direct` names the entity that hit a boat or minecart: the arrow of a shot,
+  while `attacker` stays the shooter (`soulshale.events` 1.49).
 - World generators can name the settings their density functions depend on: the server then keeps
   the stronghold positions it searched with them for the next start (plugin ABI 1.14).
 

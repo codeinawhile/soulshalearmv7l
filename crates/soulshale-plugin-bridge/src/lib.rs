@@ -933,6 +933,7 @@ impl Hooks<'_> {
         };
         self.host.game_event(world, &mut e);
         event.cancelled = e.cancelled;
+        event.other = e.other;
         let back = |l: soulshale_plugin_host::Location| soulshale_game::hooks::Place {
             world: (l.world != self.world).then_some(l.world),
             pos: l.pos,

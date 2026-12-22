@@ -3947,7 +3947,10 @@ struct SoulShootBowEvent {
      */
     SoulItemStack consumable;
     /**
-     * The projectile (not in the world yet).
+     * The projectile (not in the world yet). Since 1.49 handlers read and write it like
+     * any entity, and it is changeable: another entity's UUID (or `Uuid::NIL`) takes
+     * its place. It does not fly then, but the shot counts: the ammunition is used up
+     * and the weapon wears.
      */
     SoulUuid projectile;
     /**
@@ -6480,6 +6483,11 @@ struct SoulVehicleDamageEvent {
      * `VEHICLE_DESTROY`.
      */
     double damage;
+    /**
+     * Since 1.49. The entity that hit it: the arrow of a shot, the attacker itself of a
+     * blow (`Uuid::NIL` for none).
+     */
+    SoulUuid direct;
 };
 
 /**
@@ -12851,7 +12859,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 48
+#define SOUL_EVENTS_MINOR 49
 struct SoulEvents {
     uint32_t size;
     uint16_t major;

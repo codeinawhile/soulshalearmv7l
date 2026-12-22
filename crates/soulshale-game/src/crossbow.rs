@@ -23,6 +23,7 @@ use soulshale_protocol::components::ids;
 use soulshale_protocol::packets::play::clientbound::SoundSource;
 use soulshale_world::entity::{EntityId, NetworkIds};
 
+use crate::hook_events::Shot;
 use crate::item::{self, ItemStack};
 use crate::output::Effect;
 use crate::state::Entities;
@@ -436,11 +437,12 @@ pub fn shoot(
             None => shot_vector_view(shooter.x_rot, shooter.y_rot, angle),
         };
         let start = Vec3::new(shooter.pos.x, start_y, shooter.pos.z);
-        if rocket {
+        let shot = if rocket {
             // `new FireworkRocketEntity(level, projectile, shooter, x, eyeY - 0.15, z, true)`.
-            let Some(id) = Game::crossbow_rocket(
+            Game::crossbow_rocket(
                 seeds,
                 ents,
+                level,
                 network_ids,
                 shooter.id,
                 start,
@@ -449,10 +451,7 @@ pub fn shoot(
                 to_vec3(dir),
                 power,
                 uncertainty,
-            ) else {
-                break;
-            };
-            ents.launched(level, id, Some(shooter.id));
+            )
         } else {
             // `Arrow(owner)`: players' arrows can be picked up, free ones in creative only.
             let pickup = if !shooter.player {
@@ -465,7 +464,7 @@ pub fn shoot(
             let pierce = data.map_or(0, |d| {
                 d.enchants.piercing_count(data, weapon, projectile, random)
             });
-            let Some(arrow) = crate::mob::projectile::shoot_arrow(
+            crate::mob::projectile::shoot_arrow(
                 seeds,
                 data,
                 ents,
@@ -479,14 +478,12 @@ pub fn shoot(
                 projectile,
                 shooter.player,
                 pickup,
-            ) else {
-                // Bukkit's `EntityShootBowEvent` cancelled: no more shots.
-                break;
-            };
-            if let Some(a) = ents.arrow_mut(arrow) {
-                a.pierce_level = u8::try_from(pierce.clamp(0, 127)).unwrap_or(0);
-                a.crossbow_sound = true;
-            }
+                Some(u8::try_from(pierce.clamp(0, 127)).unwrap_or(0)),
+            )
+        };
+        if shot == Shot::Cancelled {
+            // No more shots.
+            break;
         }
         fired = true;
         let pitch = shot_pitch(random, i);
@@ -501,7 +498,7 @@ pub fn shoot(
             pitch,
             seed,
         );
-        if hurt_weapon(ents, if rocket { 3 } else { 1 }) {
+        if shot == Shot::Removed || hurt_weapon(ents, if rocket { 3 } else { 1 }) {
             break;
         }
     }

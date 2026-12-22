@@ -99,7 +99,7 @@ pub(crate) fn damage(
         hurt_world(ents, env.hook_world.level),
         uuid,
         kind,
-        uuid_of(ents, source.cause),
+        (uuid_of(ents, source.cause), uuid_of(ents, source.direct)),
         &env.types.get(source.kind).id,
         amount,
     )
@@ -125,7 +125,7 @@ pub(crate) fn destroy(
         hurt_world(ents, env.hook_world.level),
         uuid,
         kind,
-        uuid_of(ents, source.cause),
+        (uuid_of(ents, source.cause), uuid_of(ents, source.direct)),
         &env.types.get(source.kind).id,
         amount,
     )
