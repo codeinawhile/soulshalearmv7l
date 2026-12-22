@@ -1,7 +1,7 @@
 //! `--log-chat`: what a player sees of the views a server keeps per player (boss bars,
 //! scoreboard, teams, world border) as the vanilla client keeps them, the one-shot effects it
 //! got (animations, level events, screens, ...) and the packets the vanilla client refuses or
-//! warns about (`violation`). The `!view` say command prints all of it (kind `view`), sorted, so
+//! warns about (`violation`, also a player shown without its player list entry). The `!view` say command prints all of it (kind `view`), sorted, so
 //! that two servers' runs compare line by line; the effects and violations start anew. `!skins`
 //! prints the skin the client shows for each player of its player list (kind `view`). The
 //! `!players` say command prints the player entities the client has and whether each is
@@ -194,7 +194,13 @@ impl ClientView {
                     .and_then(|t| ENTITY_TYPES.get(t))
                     .is_some_and(|t| t.name == "minecraft:player");
                 self.shared_flags.remove(&e.entity_id);
-                if player {
+                if player && !self.players.contains_key(&e.uuid.0) {
+                    // The vanilla client warns and leaves the entity out for good.
+                    self.violations.push(format!(
+                        "player entity {:032x} without a player list entry",
+                        e.uuid.0
+                    ));
+                } else if player {
                     self.player_entities.insert(e.entity_id, e.uuid.0);
                 }
             }
