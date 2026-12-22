@@ -587,24 +587,6 @@ pub fn dismount(
     });
 }
 
-/// `Entity.setRemoved` of a non-player `vehicle`: its passengers get off as off a removed
-/// vehicle (living ones at the higher of both heights, moved to the nearest free spot) before
-/// it goes.
-pub fn eject_removed(
-    level: &mut soulshale_game::level::Level,
-    frame: &dyn crate::CommandFrame,
-    dimension: &str,
-    vehicle: EntityId,
-) {
-    if level.entities.passengers_of(vehicle).is_empty() || level.entities.player(vehicle).is_some()
-    {
-        return;
-    }
-    frame.with_entities(level, dimension, |_, ents, e, _| {
-        soulshale_game::riding::eject_passengers_of_removed(ents, e, vehicle);
-    });
-}
-
 /// `hurtServer` of a player, a mob, a boss part, a decoration or a vehicle; other entities
 /// take no damage here.
 pub fn hurt_any(
@@ -677,8 +659,7 @@ pub fn kill_any(
     } else if !frame.with_entities(level, dimension, |_, ents, e, cx| {
         soulshale_game::mob::kill_crystal(ents, e, cx, id)
     }) {
-        eject_removed(level, frame, dimension, id);
-        level.entities.despawn(id);
+        level.despawn(id);
     }
 }
 

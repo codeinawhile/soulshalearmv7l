@@ -26,6 +26,18 @@ impl RidingActions for Game {
         crate::riding::eject_passengers_of_removed(ents, env, vehicle);
     }
     #[inline(always)]
+    fn eject_from_removed(ents: &mut Entities, level: Option<&Level>, vehicle: EntityId) {
+        crate::riding::eject_from_removed(ents, level, vehicle);
+    }
+    #[inline(always)]
+    fn leave_removed(ents: &mut Entities, level: Option<&Level>, id: EntityId) {
+        crate::riding::leave_removed(ents, level, id);
+    }
+    #[inline(always)]
+    fn leave_vehicle(ents: &mut Entities, level: Option<&Level>, id: EntityId) {
+        crate::riding::leave_vehicle(ents, level, id);
+    }
+    #[inline(always)]
     fn mob_passenger_point(m: &MobData, index: usize, height: f32) -> Vec3 {
         crate::riding::mob_passenger_point(m, index, height)
     }

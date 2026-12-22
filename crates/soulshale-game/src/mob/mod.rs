@@ -655,13 +655,17 @@ impl MobContext {
     }
 
     /// Despawns the entities the tick discarded.
-    pub fn despawn_removed(&mut self, ents: &mut crate::state::Entities) {
+    pub fn despawn_removed(
+        &mut self,
+        level: Option<&crate::state::Level>,
+        ents: &mut crate::state::Entities,
+    ) {
         for d in std::mem::take(&mut self.discarded) {
             let cause = self
                 .discard_causes
                 .remove(&d)
                 .unwrap_or(crate::gameplay_actions::remove_cause::DISCARD);
-            ents.despawn_for(d, cause);
+            ents.despawn_in(level, d, cause);
         }
     }
 

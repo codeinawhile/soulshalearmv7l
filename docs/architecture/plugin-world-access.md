@@ -88,11 +88,17 @@ flowchart TD
   with them (`QueuedWrite`). The order is the call order across all callbacks of the step.
   `InOut` calls are never queued. An event that lends the world's entities
   (`GameHooks::event_entities`: interaction, attack, death, getting on or off a vehicle)
-  applies its entity writes at once. A removed vehicle's passengers get off at once too, as off
-  a removed vehicle (`riding::remove_in_event`), with the blocks of the level the event reads;
-  the passenger whose exit event is running stays where it is, as on Paper. Only their
-  `entity_dismount` game events wait until the world has its level again in the same tick
-  (`Level::post_dismounts`).
+  applies its entity writes at once.
+- **Removal of riding entities.** Every removal that destroys an entity (death, despawn, discard,
+  a plugin's removal, inside or outside an event) runs Paper's order (`Entities::despawn_in`):
+  the removal event, the exit event of the entity itself, then those of its passengers
+  (`riding::leave_removed`), then it goes. The events lend the world's entities, with the blocks
+  of the level where it is at hand. Cancelling them has no effect. A handler that removes the
+  entity again takes it out at once; its removal is counted once and no exit event fires twice.
+  Passengers of a removed vehicle are placed as off a removed vehicle; one whose exit event is
+  running stays where it is, as on Paper. A player's quit, its respawn and a teleport to another
+  world run the same exit events; unloading a chunk runs none. The `entity_dismount` game events
+  wait until the world has its level again in the same tick (`Level::post_dismounts`).
 - **Apply points.** The world's `due` flag (one relaxed atomic load, `Level::plugin_safe_point`)
   is checked where the world thread holds its level again and no locals of the step are alive:
   after each entity's tick, after each packet, after each scheduled block or fluid tick with its

@@ -770,7 +770,7 @@ impl WorldSurvival {
             }
         }
         // With the causes the hurt gave (an armor stand's kill: `DEATH`).
-        cx.despawn_removed(&mut level.entities);
+        level.despawn_removed(cx);
         // The End fight is the world's: it takes these before its next tick.
         level.output().dragon_events.append(&mut cx.dragon_events);
         // To the trackers with the world's next delivery.

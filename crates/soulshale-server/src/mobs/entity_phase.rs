@@ -182,7 +182,7 @@ impl WorldMobs {
         if !level.chunks.in_entity_ticking_range(chunk) || !level.is_block_ticking(chunk) {
             // `checkDespawn` runs for the whole tick list, also outside the simulation distance.
             if is_mob && level.chunks.visibility(chunk) == Visibility::Ticking {
-                self.despawn_idle(ents, state.difficulty(), id);
+                self.despawn_idle(level, ents, state.difficulty(), id);
             }
             return;
         }
@@ -204,7 +204,7 @@ impl WorldMobs {
                 Decision::Active => {}
                 Decision::Throttled => self.cx.ai_throttled = true,
                 Decision::Inactive => {
-                    if self.despawn_idle(ents, state.difficulty(), id) {
+                    if self.despawn_idle(level, ents, state.difficulty(), id) {
                         return;
                     }
                     if let Some(m) = ents.mob_mut(id) {
@@ -213,7 +213,7 @@ impl WorldMobs {
                     return;
                 }
                 Decision::Think => {
-                    if self.despawn_idle(ents, state.difficulty(), id) {
+                    if self.despawn_idle(level, ents, state.difficulty(), id) {
                         return;
                     }
                     think = true;
@@ -301,15 +301,16 @@ impl WorldMobs {
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
         }
         if ents.mob(id).is_some_and(|m| m.removed) {
-            ents.despawn_removed_mob(id);
+            ents.despawn_removed_mob(Some(level), id);
         }
-        self.cx.despawn_removed(&mut *ents);
+        self.cx.despawn_removed(Some(level), &mut *ents);
     }
 
     /// `checkDespawn` of a mob that does not tick ([`mob::living::check_despawn_idle`]);
     /// a despawned mob leaves the world. Returns whether it did.
     fn despawn_idle(
         &mut self,
+        level: &soulshale_game::level::Level,
         ents: &mut Entities,
         difficulty: soulshale_game::survival::Difficulty,
         id: EntityId,
@@ -317,7 +318,7 @@ impl WorldMobs {
         if !mob::check_despawn_idle(ents, &self.cx, difficulty, id) {
             return false;
         }
-        ents.despawn_removed_mob(id);
+        ents.despawn_removed_mob(Some(level), id);
         true
     }
 }

@@ -8,6 +8,7 @@ use soulshale_base::BlockPos;
 use soulshale_data::block::BlockState;
 
 use super::Level;
+use crate::actions::{Game, RidingActions};
 use crate::contact_blocks::BlockAccess;
 use crate::contact_blocks::BlockFacts;
 use crate::output::Effect;
@@ -169,10 +170,49 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
             action.apply_to_level(level);
         }
     }
-    cx.despawn_removed(&mut level.entities);
+    level.despawn_removed(&mut cx);
 }
 
 impl Level {
+    /// [`MobContext::despawn_removed`](crate::mob::MobContext::despawn_removed) of this level.
+    pub fn despawn_removed(&mut self, cx: &mut crate::state::context::MobContext) {
+        if !cx.discarded.is_empty() {
+            self.with_lent_entities(|level, ents| cx.despawn_removed(Some(level), ents));
+        }
+    }
+
+    /// [`Entities::remove_by_plugin`](crate::state::Entities::remove_by_plugin) of this level.
+    pub fn remove_by_plugin(&mut self, id: soulshale_world::entity::EntityId) -> bool {
+        self.with_lent_entities(|level, ents| ents.remove_by_plugin_in(Some(level), id))
+    }
+
+    /// [`Entities::despawn`](crate::state::Entities::despawn) of this level.
+    pub fn despawn(&mut self, id: soulshale_world::entity::EntityId) {
+        let cause = crate::gameplay_actions::remove_cause::DISCARD;
+        self.with_lent_entities(|level, ents| ents.despawn_in(Some(level), id, cause));
+    }
+
+    /// [`crate::riding::leave_removed`] of an entity of this level that leaves it.
+    pub fn leave_removed(&mut self, id: soulshale_world::entity::EntityId) {
+        if !self.entities.riding_is_empty() {
+            self.with_lent_entities(|level, ents| {
+                Game::leave_removed(ents, Some(level), id);
+            });
+        }
+    }
+
+    /// Runs `f` on the entities lent out next to the level, then posts the dismounts it left.
+    pub(super) fn with_lent_entities<R>(
+        &mut self,
+        f: impl FnOnce(&Level, &mut crate::state::Entities) -> R,
+    ) -> R {
+        let mut ents = self.lend_entities();
+        let r = f(self, &mut ents);
+        self.return_entities(ents);
+        self.post_dismounts();
+        r
+    }
+
     /// [`crate::state::Entities::launch_event`] of `id` when it is a projectile, with the
     /// entities lent out next to the level for the plugins' reads. Whether it stays.
     pub(super) fn launch_event(&mut self, id: soulshale_world::entity::EntityId) -> bool {

@@ -777,6 +777,8 @@ impl ServerWorld {
         x_rot: f32,
     ) -> Option<soulshale_nbt::Compound> {
         use soulshale_nbt::{List, Tag};
+        // `Entity.teleport`: `stopRiding`, then `ejectPassengers`.
+        level.leave_removed(id);
         let mut nbt = level.save_entity(id)?;
         level.entities.despawn_kept(id);
         nbt.insert(
@@ -840,6 +842,8 @@ impl ServerWorld {
         // `Player.remove`: the open menu closes (`doCloseContainer`) before the player leaves,
         // so it is never checked against the other world.
         soulshale_game::menu::close_for(&mut self.level, id);
+        // `removeVehicle` before the teleport or in `setRemoved` of the old player.
+        self.level.leave_removed(id);
         // Out of bed before leaving the world.
         soulshale_game::survival::stop_sleep_in_bed(
             &mut self.level,

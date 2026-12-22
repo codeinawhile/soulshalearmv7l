@@ -156,12 +156,9 @@ pub(super) fn spawn_entity(
 }
 
 /// `Entity.discard`; players cannot be removed.
-pub(super) fn remove_entity(
-    entities: &mut soulshale_game::entities::Entities,
-    entity: u128,
-) -> Result<()> {
-    let id = any_entity(entities, entity)?;
-    entities
+pub(super) fn remove_entity(level: &mut soulshale_game::level::Level, entity: u128) -> Result<()> {
+    let id = any_entity(&level.entities, entity)?;
+    level
         .remove_by_plugin(id)
         .then_some(())
         .ok_or(status::INVALID_ARGUMENT)
@@ -174,7 +171,8 @@ pub(super) fn remove_in_event(
     entity: u128,
 ) -> Result<()> {
     let id = any_entity(entities, entity)?;
-    soulshale_game::riding::remove_in_event(entities, level, id)
+    entities
+        .remove_by_plugin_in(level, id)
         .then_some(())
         .ok_or(status::INVALID_ARGUMENT)
 }
