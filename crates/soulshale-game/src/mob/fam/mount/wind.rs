@@ -346,7 +346,7 @@ fn on_hit_entity(t: &mut MissileTick<'_, '_>, target: EntityId, owner: Option<En
             p.survival.last_hurt_mob = living.then_some((target, p.survival.tick_count));
         }
     }
-    let kind = t.env.types.named(names::entity_type::WIND_CHARGE);
+    let kind = t.env.types.wind_charge;
     let mut source = DamageSource::of(kind);
     source.direct = Some(t.id);
     source.cause = owner;

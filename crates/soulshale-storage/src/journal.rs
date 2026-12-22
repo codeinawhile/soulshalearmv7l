@@ -280,8 +280,9 @@ impl Journal {
         }
     }
 
-    /// A world with an uncommitted index must keep its session lock.
-    pub fn holds_dimension(&self, dimension: &str) -> bool {
+    /// Whether a group holds records of `dimension`. On the file writer only: it installs the
+    /// groups, so nobody else waits for a lock it holds meanwhile.
+    pub(crate) fn holds_dimension(&self, dimension: &str) -> bool {
         let holds = |group: &Group| {
             group
                 .stores
@@ -289,13 +290,7 @@ impl Journal {
                 .any(|stage| stage.dimension == dimension)
                 || group.owners.values().any(|owner| owner == dimension)
         };
-        let Ok(sealed) = self.sealed.try_lock() else {
-            return true;
-        };
-        let Ok(open) = self.open.try_lock() else {
-            return true;
-        };
-        sealed.as_ref().is_some_and(holds) || holds(&open)
+        lock(&self.sealed).as_ref().is_some_and(holds) || holds(&lock(&self.open))
     }
 
     /// Read only the published files throughout a backup.

@@ -128,6 +128,11 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
             .iter()
             .find(|(id, _, _)| Some(*id) == source.direct)
             .map(|(_, _, pos)| *pos);
+        // `scalesWithDifficulty`: caused by a living entity other than a player.
+        source.cause_is_mob = source.cause.is_some_and(|c| {
+            self.names.iter().any(|(id, _, _)| *id == c)
+                && !self.players.iter().any(|(p, _, _)| *p == c)
+        });
         // `resolvePlayerResponsibleForDamage`: a causing player.
         source.responsible_player = source
             .cause

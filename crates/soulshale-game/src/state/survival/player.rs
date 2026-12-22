@@ -188,6 +188,8 @@ pub struct Survival {
     pub swing: Option<(i32, i32)>,
     /// `spawnExtraParticlesOnFall`: the next landing bursts block particles (mace smash).
     pub spawn_extra_particles_on_fall: bool,
+    /// `lastDamageSource`'s type and its game time (`lastDamageStamp`).
+    pub last_damage: Option<(crate::state::damage::DamageKind, i64)>,
     /// `lastHurtByMob` with the tick it hit (`lastHurtByMobTimestamp`): its id in the player's
     /// world, `None` while it is not found there (ids of the world the player left may belong
     /// to other entities here, see [`crate::survival::player::left_world`]).

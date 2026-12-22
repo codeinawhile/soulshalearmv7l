@@ -170,6 +170,12 @@ impl PlayerHurt {
         }
     }
 
+    /// Sets the names and ids of the source's entities (the damage event, the death message),
+    /// before the first [`Self::step`].
+    pub fn set_names(&mut self, names: SourceNames) {
+        self.names = names;
+    }
+
     /// What hurts the player.
     pub fn source(&self) -> &DamageSource {
         &self.source
@@ -470,9 +476,13 @@ fn hurt_apply(
     let pos = entity.as_ref().pos();
     // A projectile's owner in another world (`getEntityInAnyDimension`) is remembered there.
     let remote = source.remote.filter(|_| source.cause.is_none());
-    // `setLastHurtByMob`: the living entity that caused it.
-    let cause = source.cause.filter(|&c| c != id).map(Some);
-    if let Some(by) = cause.or(remote.map(|_| None)) {
+    // `resolveMobResponsibleForDamage`: the living entity that caused it (no falling block, no
+    // arrow without an owner), unless the damage angers nobody.
+    let living = source.cause_is_mob || source.responsible_player.is_some();
+    let cause = source.cause.filter(|&c| living && c != id).map(Some);
+    if let Some(by) = cause.or(remote.map(|_| None))
+        && !types.is(kind, tag::NO_ANGER)
+    {
         player.survival.last_hurt_by_mob = Some((by, player.survival.tick_count));
         player.survival.last_hurt_by_mob_uuid = cause_uuid.unwrap_or(0);
         player.survival.last_hurt_by_lives.0 = lives.0;
@@ -532,7 +542,8 @@ fn hurt_apply(
     }
     if took_full {
         // A player's attack: Paper's `PlayerVelocityEvent` shows the velocity before the hit.
-        let before = (kind == types.player_attack).then(|| entity.as_ref().velocity());
+        let attack = kind == types.player_attack || kind == types.mace_smash;
+        let before = attack.then(|| entity.as_ref().velocity());
         if !types.is(kind, tag::NO_IMPACT) && (!blocked || damage > 0.0) {
             entity.set_flags(EntityFlags::HURT_MARKED, true);
         }
@@ -604,7 +615,11 @@ fn hurt_tail(
         player.stats.award(custom::DAMAGE_BLOCKED_BY_SHIELD, v);
     }
     // `success = !blocked || damage > 0`: a fully blocked hit did not hurt.
-    !blocked || damage > 0.0
+    let success = !blocked || damage > 0.0;
+    if success {
+        player.survival.last_damage = Some((source.kind, env.game_time));
+    }
+    success
 }
 
 /// `Player.actuallyHurt`: apply reductions before recording damage and awarding statistics.

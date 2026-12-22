@@ -567,15 +567,19 @@ fn weapon_source(
     weapon: &ItemStack,
 ) -> DamageSource {
     let player = ents.player(attacker).is_some();
-    // `getItemDamageSource`: the stack's `damage_type`.
+    // The stack's `damage_type`, else `getItemDamageSource` (a mace's smash attack).
     let kind = item::damage_type(weapon)
         .as_deref()
         .and_then(|t| env.types.kind(t))
-        .unwrap_or(if player {
-            env.types.player_attack
-        } else {
-            env.types.mob_attack
-        });
+        .unwrap_or(
+            if crate::mob::attack::can_smash_attack(ents, attacker, weapon) {
+                env.types.mace_smash
+            } else if player {
+                env.types.player_attack
+            } else {
+                env.types.mob_attack
+            },
+        );
     let mut source = combat::entity_source(ents, kind, attacker, attacker);
     if player {
         source.cause_is_mob = false;

@@ -412,6 +412,7 @@ static void conf_push_RaidInfo(void *state, const SoulRaidInfo *item) { conf_pus
 static void conf_push_Recipe(void *state, const SoulRecipe *item) { conf_pushed(state, item); }
 static void conf_push_ScoreInfo(void *state, const SoulScoreInfo *item) { conf_pushed(state, item); }
 static void conf_push_ServerCommand(void *state, const SoulServerCommand *item) { conf_pushed(state, item); }
+static void conf_push_ServerVersion(void *state, const SoulServerVersion *item) { conf_pushed(state, item); }
 static void conf_push_ServiceProvider(void *state, const SoulServiceProvider *item) { conf_pushed(state, item); }
 static void conf_push_Str(void *state, const SoulStr *item) { conf_pushed(state, item); }
 static void conf_push_StructureRef(void *state, const SoulStructureRef *item) { conf_pushed(state, item); }
@@ -2497,6 +2498,22 @@ static SoulStatus conf_call_Players_click_callback(ConfCall *c, const void *tabl
     return conf_done(c, t->click_callback(c->plugin, a1, out));
 }
 
+static SoulStatus conf_call_Players_display_name(ConfCall *c, const void *table) {
+    const SoulPlayers *t = (const SoulPlayers *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    SoulStrBuf *out = conf_strbuf(c);
+    return conf_done(c, t->display_name(c->plugin, a1, out));
+}
+
+static SoulStatus conf_call_Players_list_name(ConfCall *c, const void *table) {
+    const SoulPlayers *t = (const SoulPlayers *)table;
+    SoulUuid a1;
+    a1 = conf_uuid(c);
+    SoulStrBuf *out = conf_strbuf(c);
+    return conf_done(c, t->list_name(c->plugin, a1, out));
+}
+
 static SoulStatus conf_call_Scoreboard_objective_add(ConfCall *c, const void *table) {
     const SoulScoreboard *t = (const SoulScoreboard *)table;
     SoulStr a1;
@@ -3089,6 +3106,19 @@ static SoulStatus conf_call_Server_tick_window(ConfCall *c, const void *table) {
     SoulTickWindowStats *out = &o.v;
     conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_SIZED);
     return conf_done(c, t->tick_window(c->plugin, a1, a2, out));
+}
+
+static SoulStatus conf_call_Server_version(ConfCall *c, const void *table) {
+    const SoulServer *t = (const SoulServer *)table;
+    SoulListSink_ServerVersion sink = {(uint32_t)sizeof sink, c, conf_push_ServerVersion};
+    const SoulListSink_ServerVersion *out = &sink;
+    return conf_done(c, t->version(c->plugin, out));
+}
+
+static SoulStatus conf_call_Server_motd(ConfCall *c, const void *table) {
+    const SoulServer *t = (const SoulServer *)table;
+    SoulStrBuf *out = conf_strbuf(c);
+    return conf_done(c, t->motd(c->plugin, out));
 }
 
 static SoulStatus conf_call_Entities_location(ConfCall *c, const void *table) {
@@ -8139,7 +8169,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"soulshale.translations", SOUL_TRANSLATIONS_MAJOR, SOUL_TRANSLATIONS_MINOR, sizeof(SoulTranslations), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 630
+#define CONF_FUNCTIONS 634
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8252,6 +8282,8 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {4, "find_known", offsetof(SoulPlayers, find_known), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_IN | CONF_F_LIST_OUT, conf_call_Players_find_known},
     {4, "lookup_profile", offsetof(SoulPlayers, lookup_profile), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_IN | CONF_F_STR_OUT, conf_call_Players_lookup_profile},
     {4, "click_callback", offsetof(SoulPlayers, click_callback), CONF_TIER_CORE, CONF_OWNER_HOST, 0, conf_call_Players_click_callback},
+    {4, "display_name", offsetof(SoulPlayers, display_name), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_OUT, conf_call_Players_display_name},
+    {4, "list_name", offsetof(SoulPlayers, list_name), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_OUT, conf_call_Players_list_name},
     {5, "objective_add", offsetof(SoulScoreboard, objective_add), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_add},
     {5, "objective_remove", offsetof(SoulScoreboard, objective_remove), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_remove},
     {5, "objective_display", offsetof(SoulScoreboard, objective_display), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_display},
@@ -8320,6 +8352,8 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {7, "request_sprint", offsetof(SoulServer, request_sprint), CONF_TIER_CORE, CONF_OWNER_GLOBAL, 0, conf_call_Server_request_sprint},
     {7, "save_players_now", offsetof(SoulServer, save_players_now), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_CTX, conf_call_Server_save_players_now},
     {7, "tick_window", offsetof(SoulServer, tick_window), CONF_TIER_CORE, CONF_OWNER_GLOBAL, 0, conf_call_Server_tick_window},
+    {7, "version", offsetof(SoulServer, version), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_LIST_OUT, conf_call_Server_version},
+    {7, "motd", offsetof(SoulServer, motd), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_STR_OUT, conf_call_Server_motd},
     {8, "location", offsetof(SoulEntities, location), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX, conf_call_Entities_location},
     {8, "kind", offsetof(SoulEntities, kind), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX, conf_call_Entities_kind},
     {8, "teleport", offsetof(SoulEntities, teleport), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_Entities_teleport},

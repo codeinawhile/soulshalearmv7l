@@ -130,7 +130,7 @@ pub(super) fn fall_flying_collisions(
     // `Player.playSound`: everyone near but the player hears it.
     let (id, pos) = (entity.as_ref().id(), entity.as_ref().pos());
     super::player_sound(env, id, pos, sound);
-    let source = DamageSource::of(env.types.named(names::damage_type::FLY_INTO_WALL));
+    let source = DamageSource::of(env.types.fly_into_wall);
     hurt(entity, player, env, source, damage);
 }
 

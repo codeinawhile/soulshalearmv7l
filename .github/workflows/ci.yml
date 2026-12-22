@@ -283,9 +283,9 @@ jobs:
       # they keep compiling and working; the same flags as the tests, so nothing builds twice.
       - name: Micro benchmarks (smoke run)
         run: cargo test --bench '*' --workspace --exclude soulshale-worldgen --exclude soulshale-game --exclude soulshale-world --exclude soulshale-test --all-features --locked
-      # The light engine against the light the pinned Vanilla server stored in four worlds of one
-      # seed (ignored by default; the nightly runs it too). The worlds come from the cache and are
-      # generated from Mojang's server jar only when the version or the script changed.
+      # The light engine against the light the pinned Vanilla server computed from the finished
+      # blocks of a world (ignored by default; the nightly runs it too). The world comes from the
+      # cache and is generated from Mojang's server jar only when the version or the script changed.
       - id: light-worlds
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -296,10 +296,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Light against the Vanilla worlds
+      - name: Light against the Vanilla world
         run: |
           mkdir -p target/reference-worlds
-          scripts/reference-worlds.sh target/reference-worlds generated > target/reference-worlds/env
+          scripts/reference-worlds.sh target/reference-worlds light > target/reference-worlds/env
           set -a; . target/reference-worlds/env; set +a
           cargo nextest run --workspace --exclude soulshale-worldgen --exclude soulshale-game --exclude soulshale-world --exclude soulshale-test --all-features --locked --profile ci --run-ignored only -E 'binary_id(soulshale-light::vanilla_world_light)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
