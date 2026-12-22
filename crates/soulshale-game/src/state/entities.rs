@@ -107,6 +107,10 @@ pub struct EntityExtra {
     pub attributes: crate::state::mob::entity_nbt::NbtAttributes,
 }
 
+/// How long [`Entities::look_candidate`] knows a removed player or mob: the longest a mob walks
+/// to one target (`MoveToTargetSink`).
+pub(crate) const REMOVED_MOB_TICKS: i64 = 250;
+
 /// All entities of a world. Kinds without own data yet only live in the core store.
 ///
 /// The core columns of each entity live in the store, its kind data and side state in
@@ -167,7 +171,8 @@ pub struct Entities {
     /// their next player update and still reach the player through it, like Vanilla's
     /// `ServerBossEvent` holding the `ServerPlayer`.
     pub(crate) departed: FxHashMap<EntityId, (u128, i64)>,
-    /// Final type and position for look targets still in a brain's visibility cache.
+    /// Final type and position of players and mobs that brains may still look at or walk to
+    /// ([`Entities::look_candidate`]).
     pub(crate) removed_mobs: FxHashMap<EntityId, (soulshale_data::entity::EntityTypeId, Vec3, i64)>,
     /// The points of interest of the world's live chunks (`ServerLevel.getPoiManager`): here,
     /// so mob ticks can claim and release tickets while the entities are out of the level.
