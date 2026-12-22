@@ -65,7 +65,7 @@ pub fn tick_arrow(
         a.shake -= 1;
     }
     // `isInWaterOrRain`: `clearFire`.
-    if a.fire > 0 && (a.touching_water || in_rain(level, pos)) {
+    if a.fire > 0 && (a.fluids.in_water || in_rain(level, pos)) {
         a.fire = 0;
     }
     let mut discard = false;
@@ -84,7 +84,7 @@ pub fn tick_arrow(
         a.in_ground_time = 0;
         // The step and the rotation use the motion from the start of the tick.
         let movement = velocity;
-        let in_water = a.touching_water;
+        let in_water = a.fluids.in_water;
         if in_water {
             velocity = velocity * f64::from(0.6_f32);
         }
@@ -529,12 +529,14 @@ fn after_step(
     // `baseTick`: the water contact (`updateFluidInteraction`), then the
     // fire burns down while the arrow flies.
     let moved_box = start_box.offset(pos.x - start.x, pos.y - start.y, pos.z - start.z);
-    (a.touching_water, a.fluid_tracked) = super::flight_fluids(
+    super::flight_fluids(
         level,
-        moved_box,
-        pos,
+        env,
+        (h.id, h.kind),
+        (pos, moved_box),
         velocity,
-        a.fluid_tracked,
+        &mut a.fluids,
+        h.random,
         !a.in_ground,
     );
     if a.fire > 0 {

@@ -184,6 +184,7 @@ pub(super) fn snow_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
         super::snowball::shoot(&mut own, Vec3::new(xd, yd + yo - start.y, zd), 1.6, 12.0);
     let mut data = MissileData::new(MissileKind::Snowball);
     *data.item = crate::mob::equipment::stack(names::entity_type::SNOWBALL);
+    data.random_state = own.state();
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let r = t.mob().random.next_float();
     kinds::play_sound(

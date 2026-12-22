@@ -11,9 +11,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{
-    ExperienceOrbActions, Game, MobActions, MobMissile, MobProjectile, SpearActions,
-};
+use crate::actions::{Game, MobActions, MobMissile, MobProjectile, SpearActions};
 use soulshale_data::names;
 
 use soulshale_base::random::RandomSource;
@@ -89,6 +87,8 @@ pub fn spawn_shot(
             tick_count: 0,
             has_been_shot: false,
             fall_distance: 0.0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state: own.state(),
         })),
     );
     ents.launched(level, id, None).then_some(id)
@@ -168,6 +168,8 @@ pub fn throw(
             tick_count: 0,
             has_been_shot: false,
             fall_distance: 0.0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state: own.state(),
         })),
     );
     if !ents.launched(level, id, Some(thrower)) {
@@ -220,6 +222,7 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
     p.owner = found;
     p.tick_count = p.tick_count.saturating_add(1);
     let (owner, left_owner, tick_count) = (p.owner, p.left_owner, p.tick_count);
+    let in_water = p.fluids.in_water;
     if !t.level.is_loaded(BlockPos::containing(pos.x, pos.y, pos.z)) {
         return;
     }
@@ -231,8 +234,7 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
     }
     // `applyGravity`, `applyInertia`.
     v = v + Vec3::new(0.0, -0.05, 0.0);
-    // `isInWater()`: water reaches into the box (where the last tick's `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
+    // `isInWater()`: what the last tick's `baseTick` saw.
     v = v * f64::from(if in_water { 0.8_f32 } else { 0.99_f32 });
     // `ProjectileUtil.getHitResultOnMoveVector`.
     let to = pos + v;
@@ -308,6 +310,7 @@ pub fn tick(t: &mut SpecialTick<'_, '_>) {
             p.left_owner = left;
         }
     }
+    Game::update_special_fluids(t);
     if hit.is_none() {
         return;
     }
@@ -524,6 +527,8 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
         tick_count: 0,
         has_been_shot: tag.get_bool_or("HasBeenShot", false),
         fall_distance: 0.0,
+        fluids: crate::state::motion::FluidTracking::default(),
+        random_state: 0,
     }
 }
 

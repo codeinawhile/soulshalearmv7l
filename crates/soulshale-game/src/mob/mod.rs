@@ -162,7 +162,8 @@ pub use kinds::{
 };
 pub use living::sun_burn::is_sun_burn_tick;
 pub use living::{
-    check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end, player_touch_area,
+    FluidTracking, check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end,
+    player_touch_area,
 };
 pub use missile::{
     MissileData, MissileKind, apply as missile_apply, is_missile_kind, resolve_owner,

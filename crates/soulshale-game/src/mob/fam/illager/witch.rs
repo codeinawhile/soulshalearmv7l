@@ -277,6 +277,8 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
                 tick_count: 0,
                 has_been_shot: false,
                 fall_distance: 0.0,
+                fluids: crate::state::motion::FluidTracking::default(),
+                random_state: own.state(),
             },
         )),
     );

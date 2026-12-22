@@ -584,6 +584,10 @@ impl MobNbt for Game {
 
 impl MobProjectile for Game {
     #[inline(always)]
+    fn update_special_fluids(t: &mut crate::state::context::SpecialTick<'_, '_>) {
+        crate::mob::boss::special::update_fluids(t);
+    }
+    #[inline(always)]
     fn arrow_of(ammo: &ItemStack) -> (EntityTypeId, ItemStack) {
         crate::mob::projectile::arrow_of(ammo)
     }

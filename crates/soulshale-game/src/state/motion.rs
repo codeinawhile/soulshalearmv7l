@@ -100,6 +100,18 @@ pub struct FluidContact {
     pub eye_in_lava: bool,
 }
 
+/// What `Entity.fluidInteraction` and `firstTick` keep between two `updateFluidInteraction`
+/// calls of an entity without mob data (not saved).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FluidTracking {
+    /// The first `baseTick` is over (`!firstTick`): only then falling into water splashes.
+    pub ticked: bool,
+    /// `isInWater()`: what the last update found.
+    pub in_water: bool,
+    /// The last update kept a fluid tracker ([`FluidContact::tracked`]).
+    pub tracked: bool,
+}
+
 /// One fluid's accumulated current.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Current {

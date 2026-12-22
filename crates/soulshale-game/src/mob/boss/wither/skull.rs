@@ -1,7 +1,5 @@
 //! Wither skulls: the projectiles the wither shoots.
 
-use crate::actions::{ExperienceOrbActions, Game};
-
 use super::super::data;
 use super::super::special::{SpecialData, SpecialTick};
 use super::can_destroy;
@@ -65,10 +63,8 @@ pub fn tick_skull(t: &mut SpecialTick<'_, '_>) {
     let aabb = e.aabb();
     skull.tick_count += 1;
     let block = BlockPos::containing(pos.x, pos.y, pos.z);
-    // `applyInertia`; `isInWater()`: water reaches into the box (where the last tick's
-    // `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
-    let inertia = if in_water {
+    // `applyInertia`; `isInWater()`: what the last tick's `baseTick` saw.
+    let inertia = if skull.fluids.in_water {
         f64::from(0.8_f32)
     } else if skull.dangerous {
         f64::from(0.73_f32)
@@ -152,6 +148,14 @@ pub fn tick_skull(t: &mut SpecialTick<'_, '_>) {
             .inflate(1.0, 1.0, 1.0);
         skull.left_owner = crate::mob::projectile::outside_owner_range(t.ents, skull.owner, &area);
     }
+    (skull.fluids, skull.random_state) = crate::mob::projectile::stored_flight_fluids(
+        t.level,
+        t.ents,
+        t.env,
+        id,
+        (skull.fluids, skull.random_state),
+        true,
+    );
     if let Some(SpecialData::WitherSkull(s)) = t.ents.special_mut(id) {
         **s = skull.clone();
     }
@@ -324,5 +328,7 @@ pub fn load_skull(tag: &Compound) -> Skull {
         left_owner: tag.get_bool_or("LeftOwner", false),
         has_been_shot: tag.get_bool_or("HasBeenShot", false),
         tick_count: 0,
+        fluids: crate::state::motion::FluidTracking::default(),
+        random_state: 0,
     }
 }
