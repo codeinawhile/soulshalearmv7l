@@ -29,6 +29,7 @@ CHUNKY_DONE = re.compile(r"Task finished for \S+\. Processed: ([\d,.]+) chunks")
 LAYER = None
 CHUNKY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Chunky.jar")
 GENERATOR = os.environ.get("PREGEN_AB_GENERATOR")
+ASKED = re.compile(r"pregen confirm within")
 READY = re.compile(r"Done \(|[Rr]eady|Listening|listening")
 TRACE = os.environ.get("PREGEN_AB_TRACE") == "1"
 PART = re.compile(r"• ([A-Za-z ]+): ([\d.]+) (B|KiB|MiB|GiB)$")
@@ -230,7 +231,11 @@ def run(folder, cpus, threads, radius, mode):
         for c in cmds:
             p.stdin.write(c + "\n")
             p.stdin.flush()
-            time.sleep(0.2)
+            if c.startswith("soulshale pregen start"):
+                # Asked once the area is counted: a confirmation before that is lost.
+                wait(ASKED, 60)
+            else:
+                time.sleep(0.2)
         t, m = wait(done, 7200)
         secs = t - s
         n = int(re.sub(r"[,.]", "", m.group(1)))
