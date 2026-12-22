@@ -68,6 +68,9 @@ version shows its section.
   maximum air and the maximum of the ticks without damage.
 - The items of a block drop event are entities a plugin can change and remove before they join the
   world (`BlockDropEvent::entities`, plugin ABI events 1.48).
+- A listener reaches every world also when a plugin's own call into another world caused its event,
+  such as an entity removed there or a chunk loaded. Its calls into the remaining worlds failed
+  until now, also after a `/kill` that hit entities of another world.
 - **Changed for native plugins:** `ShootBowEvent.force` is a bow's draw from 0 to 1, as documented
   and as on Paper. Before, it was the arrow's speed: 0 to 3 for a player, 1.6 for a skeleton. A
   plugin that worked around it (a full draw at 3.0, or a division by 3) has to drop that; one that
