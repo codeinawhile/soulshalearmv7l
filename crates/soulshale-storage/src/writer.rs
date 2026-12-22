@@ -66,6 +66,10 @@ fn attempt(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         .unwrap_or_else(|_| Err(io::Error::other("storage write panicked")))
 }
 
+fn stopped() -> io::Error {
+    io::Error::other("storage writer stopped")
+}
+
 enum Job {
     Run(WriterJob),
     /// A write or read of a staged record: joins the cut the writer waits for.
@@ -350,6 +354,33 @@ impl FileWriter {
         self.publish_dimension(world, dimension, true, flush)
     }
 
+    /// Behind every queued write: installs what the open group still holds of a world that
+    /// closes, so no later write touches its folder. Without records nothing is written.
+    /// [`io::ErrorKind::WouldBlock`]: they need a joint save with the worlds they are linked to.
+    pub fn settle_world(&self, world: u16, dimension: String) -> io::Result<()> {
+        let Some(j) = self.journal().cloned() else {
+            return self.barrier().then_some(()).ok_or_else(stopped);
+        };
+        let writer = self.clone();
+        let (send, wait) = mpsc::channel();
+        self.submit(move || {
+            let result = if !j.holds_dimension(&dimension) {
+                Ok(())
+            } else if writer.kept.lock().by_key.is_empty() {
+                attempt(|| j.publish_local(world, &dimension, true)).and_then(|()| {
+                    if j.holds_dimension(&dimension) {
+                        return Err(io::Error::other("records left behind"));
+                    }
+                    Ok(())
+                })
+            } else {
+                Err(io::Error::other("unsaved records"))
+            };
+            let _ = send.send(result);
+        });
+        wait.recv().map_err(|_| stopped())?
+    }
+
     fn publish_dimension(
         &self,
         world: u16,
@@ -382,7 +413,7 @@ impl FileWriter {
         } else if queued {
             Ok(())
         } else {
-            Err(io::Error::other("storage writer stopped"))
+            Err(stopped())
         }
     }
 
