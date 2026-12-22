@@ -446,56 +446,49 @@ pub fn ambient_sound_at(t: &mut Tick<'_, '_>) -> &'static str {
     names::sound_event::ENTITY_FOX_AMBIENT
 }
 
+/// `isConsumableFood`: the `food` and `consumable` components.
 fn is_consumable_food(s: &ItemStack) -> bool {
-    super::is_food_item(s)
+    soulshale_item::consumable::food(s).is_some() && soulshale_item::consumable::is_consumable(s)
 }
 
-/// `Fox.aiStep`: eating the food in the mouth, the aggro sound while defending.
-pub fn ai_step(t: &mut Tick<'_, '_>) {
-    if t.mob_ref().is_alive() {
-        st_mut(t.mob()).ticks_since_eaten += 1;
-        let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
-        let can_eat = is_consumable_food(&held)
-            && t.target().is_none()
-            && t.on_ground()
-            && !flag_of(t.mob_ref(), SLEEPING);
-        if can_eat {
-            let since = st(t.mob_ref()).ticks_since_eaten;
-            if since > 600 {
-                // `finishUsingItem`: the food is eaten and heals, `gameEvent(EAT)` (`DRINK` of a
-                // honey bottle).
-                let events = crate::game_events::events();
-                let drink = soulshale_item::consumable::consumable(t.level.game_data(), &held)
-                    .is_some_and(|c| c.drink);
-                let (event, at) = (if drink { events.drink } else { events.eat }, t.pos());
-                crate::mob::living::post_game_event(t, event, at, None);
-                let heal = super::food_nutrition(&held).unwrap_or(0.0);
-                let m = t.mob();
-                super::heal(m, heal);
-                // The eaten stack shrinks in place; `setItemSlot` only changes the slot when a
-                // used up stack leaves its `use_remainder` (a bottle or bowl).
-                let remainder = soulshale_item::consumable::use_remainder(&held);
-                let mut rest = held;
-                rest.shrink(1);
-                let used_up = rest.is_empty();
-                m.equipment.set(EquipmentSlot::MainHand, rest);
-                st_mut(m).ticks_since_eaten = 0;
-                if let Some(remainder) = remainder.filter(|_| used_up) {
-                    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, remainder);
-                }
-                crate::mob::equipment::broadcast(t);
-            } else if since > 560 && t.mob().random.next_float() < 0.1 {
-                crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_EAT, 1.0, 1.0);
-                let id = t.id;
-                crate::mob::living::entity_event(t, id, 45);
+/// `Fox.aiStep` before `super.aiStep()`: eating the food in the mouth.
+pub fn ai_step_start(t: &mut Tick<'_, '_>) {
+    if !t.mob_ref().is_alive() || t.mob_ref().no_ai {
+        return;
+    }
+    let s = st_mut(t.mob());
+    s.ticks_since_eaten += 1;
+    let since = s.ticks_since_eaten;
+    let can_eat = since > 560
+        && is_consumable_food(t.mob_ref().equipment.get(EquipmentSlot::MainHand))
+        && t.target().is_none()
+        && t.on_ground()
+        && !flag_of(t.mob_ref(), SLEEPING);
+    if can_eat {
+        if since > 600 {
+            st_mut(t.mob()).eating = true;
+            crate::mob::consume::finish_using_item(t, None);
+            if !t.exists() {
+                return;
             }
-        }
-        let target_alive = t.target().and_then(|id| t.other(id)).is_some();
-        if !target_alive {
-            set_flag(t, CROUCHING, false);
-            set_flag(t, INTERESTED, false);
+            let s = st_mut(t.mob());
+            s.eating = false;
+            s.ticks_since_eaten = 0;
+        } else if t.mob().random.next_float() < 0.1 {
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_EAT, 1.0, 1.0);
+            let id = t.id;
+            crate::mob::living::entity_event(t, id, 45);
         }
     }
+    let target_alive = t.target().and_then(|id| t.other(id)).is_some();
+    if !target_alive {
+        set_flag(t, CROUCHING, false);
+        set_flag(t, INTERESTED, false);
+    }
+}
+
+/// `Fox.aiStep` after `super.aiStep()`: the aggro sound while defending.
+pub fn ai_step(t: &mut Tick<'_, '_>) {
     if flag_of(t.mob_ref(), DEFENDING) && t.mob().random.next_float() < 0.05 {
         crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_AGGRO, 1.0, 1.0);
     }
@@ -548,11 +541,17 @@ pub fn on_die(_h: &mut Hurt<'_, '_>) {}
 
 /// `Fox.dropAllDeathLoot`: the item in the mouth always drops, before the other loot and
 /// whatever `mob_drops` says. Moved out of the slot, so the equipment drops leave it alone.
+/// A fox its food kills has used up one of the stack: the dropped stack is the one it eats.
 pub fn take_mouth_item(m: &mut MobData) -> (ItemStack, crate::equip::MobEquipped) {
     if m.kind != Kind::Fox {
         return Default::default();
     }
-    crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, ItemStack::default())
+    let (mut stack, equipped) =
+        crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, ItemStack::default());
+    if st(m).eating {
+        stack.shrink(1);
+    }
+    (stack, equipped)
 }
 
 /// `getBreedOffspring`: a parent's variant; the players that fed the parents are trusted. A

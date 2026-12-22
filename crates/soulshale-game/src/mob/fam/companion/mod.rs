@@ -230,11 +230,6 @@ pub fn food_nutrition(stack: &ItemStack) -> Option<f32> {
     item::item_id(stack).info().food.map(|f| f.nutrition as f32)
 }
 
-/// Whether the stack is food (`DataComponents.FOOD`).
-pub fn is_food_item(stack: &ItemStack) -> bool {
-    food_nutrition(stack).is_some()
-}
-
 /// `TamableAnimal.tame(player)`: owner, tame flag and persistence.
 pub fn tame_by(m: &mut MobData, owner: u128) {
     crate::mob::tame::tame(m, owner);
@@ -656,6 +651,7 @@ impl FamilyHooks for Hooks {
         match t.mob_ref().kind {
             k if is_horse(k) => horse::ai_step_start(t),
             Kind::Parrot => parrot::ai_step_start(t),
+            Kind::Fox => fox::ai_step_start(t),
             _ => {}
         }
     }

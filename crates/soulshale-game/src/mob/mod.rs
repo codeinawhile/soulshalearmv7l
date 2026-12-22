@@ -15,6 +15,7 @@ pub(crate) mod boss;
 pub(crate) mod brain;
 pub(crate) mod combat;
 pub(crate) mod common;
+pub(crate) mod consume;
 pub(crate) mod conversion;
 mod cut_watch;
 pub(crate) mod entity_nbt;

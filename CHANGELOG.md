@@ -113,6 +113,13 @@ version shows its section.
   foxes, pandas and sulfur cubes taking, using or giving away items.
 - Foxes always drop the item in their mouth when they die, and keep the empty bottle or bowl
   after eating from one.
+- Foxes eat like in Vanilla: they make the sounds of the food and get its effects (a golden
+  apple's regeneration, the poison of a spider eye, the teleport of a chorus fruit) and are no
+  longer healed by it.
+- Plugins get `EntityPotionEffectEvent` for the effects of what foxes eat and wandering traders
+  drink, and `EntityTeleportEvent` when a chorus fruit, a death protection item or a cat's
+  morning gift teleports a mob; cancelled, it stays. Suspicious stew and ominous bottles name
+  the cause `UNKNOWN`, as on Paper.
 
 ## 0.1.0-beta.35
 
