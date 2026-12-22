@@ -353,6 +353,7 @@ impl Session {
         self.clear_heads();
         self.pistons.clear();
         self.predictions.clear();
+        self.fuses.clear();
         self.combat_world_reset();
         let Some(w) = &mut self.world else {
             return;

@@ -503,6 +503,9 @@ impl Session {
             }
         }
         self.update_properties(d.entity_id);
+        if let Some(ticks) = data.fuse.filter(|_| !tnt) {
+            self.burn_fuse(d.entity_id, ticks);
+        }
         if !changed
             && data.fuse.is_none()
             && data.effect_color.is_none()

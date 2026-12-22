@@ -59,6 +59,8 @@ version shows its section.
   the oxidation, flower and chest work of copper golems, creakings that freeze, sway and fall
   apart, and the block in a sulfur cube. Celebrating pillagers, charging ghasts, dancing allays
   and piglins safe from zombification no longer turn into babies for them.
+- Bedrock: a lit sulfur cube with TNT flashes and swells before it explodes, as Java players
+  see it.
 - Plugins reach the other worlds from events that a console command's `execute in`, a container
   menu of another world or a world created from a command fire, as on Paper: their listeners
   read and change the players and blocks of the other worlds instead of failing with "this
