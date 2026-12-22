@@ -527,27 +527,6 @@ pub fn after_hurt(h: &mut Hurt<'_, '_>, _amount: f32) {
     }
 }
 
-/// `dropEquipment`: the inventory and the chest.
-pub fn on_die(h: &mut Hurt<'_, '_>) {
-    let Some(pos) = h.ents.store.get(h.target).map(|e| e.pos()) else {
-        return;
-    };
-    let Some(m) = h.ents.mob_mut(h.target) else {
-        return;
-    };
-    let mut drops: Vec<ItemStack> = std::mem::take(&mut *st_mut(m).inventory)
-        .into_iter()
-        .filter(|s| !s.is_empty() && !equipment::prevents_drop(h.level.game_data(), s))
-        .collect();
-    if st(m).chest {
-        st_mut(m).chest = false;
-        drops.push(equipment::stack(names::item::CHEST));
-    }
-    for stack in drops {
-        drop_item(h.env, pos, stack);
-    }
-}
-
 /// An item entity at `pos` with the default random motion (`spawnAtLocation`).
 pub fn drop_item(env: &mut crate::state::context::Env<'_>, pos: Vec3, stack: ItemStack) {
     let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);

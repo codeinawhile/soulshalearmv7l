@@ -34,6 +34,10 @@ version shows its section.
   no longer shows in `virtual_host` and the `hostname` of the login and server list ping events.
   The new `handshake_host` has the address as the client sent it (plugin ABI `soulshale.events`
   1.46, `soulshale.players` 1.23).
+- What piglins, allays and horses with a chest carry is part of their death's drops: plugins see
+  it in the drops event and can change or clear it, and it no longer drops beside the event.
+- `mob.inventory.<n>` reaches a piglin's inventory, in `/item` and for plugins, as in Vanilla. A
+  piglin drops its inventory only while the `mob_drops` game rule is on.
 - When a player leaves with a menu open, plugins get the close event of that menu, before the quit
   event, as on Paper. What the plugin changes in the player's inventory there is saved.
 - Plugins can read and write the persistent data of a player or an entity on their own threads. The

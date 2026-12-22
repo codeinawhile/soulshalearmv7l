@@ -1180,7 +1180,7 @@ fn cancel_admiring(t: &mut Tick<'_, '_>) {
     }
 }
 
-/// `dropCustomDeathLoot` / conversion: the inventory falls out.
+/// `finishConversion`: the inventory falls out.
 pub fn drop_inventory(t: &mut Tick<'_, '_>) {
     let items = std::mem::take(&mut *state_mut(t.mob()).inventory);
     for s in items {

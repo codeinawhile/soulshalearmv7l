@@ -472,6 +472,68 @@ fn death_listener_can_remove_the_falling_mob_during_its_tick() {
     assert_eq!(level.entities.take_destroyed(), vec![uuid]);
 }
 
+/// What piglins, allays and chested horses carry drops with the loot: a listener sees it in the
+/// drops and still in the mob, what it puts there is gone, and drops it clears stay cleared.
+#[test]
+fn a_death_listener_sees_and_changes_what_the_mob_carries() {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::output::Effect;
+    use crate::state::Entities;
+
+    struct Listener(bool);
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityDrops
+        }
+
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            assert_eq!(event.item.matches("minecraft:gold_ingot").count(), 1);
+            let id = entities.store.by_uuid(event.entity).expect("dying mob");
+            let m = entities.mob_mut(id).expect("mob");
+            let held = match crate::mob::inventory_mut(m) {
+                Some(slots) => &mut slots[0],
+                None => &mut crate::mob::fam::companion::st_mut(m).inventory[0],
+            };
+            assert_eq!(held.count, 3);
+            held.count = 64;
+            if self.0 {
+                event.item_out = Some("[]".to_owned());
+            }
+        }
+    }
+
+    let gold = r#"{id:"minecraft:gold_ingot",count:3}"#;
+    for (mob, chest) in [
+        (format!(r#"id:"minecraft:piglin",Inventory:[{gold}]"#), 0),
+        (format!(r#"id:"minecraft:allay",Inventory:[{gold}]"#), 0),
+        (
+            r#"id:"minecraft:donkey",ChestedHorse:1b,Items:[{Slot:0b,id:"minecraft:gold_ingot",count:3}]"#
+                .to_owned(),
+            1,
+        ),
+    ] {
+        for cleared in [false, true] {
+            let mut level = flat_level();
+            let id = load(&mut level, &format!("{{{mob},Pos:[4.5d,0d,4.5d]}}"));
+            level.set_hooks(std::sync::Arc::new(Listener(cleared)));
+            let dropped = with_tick(&mut level, id, 0, |t| {
+                let source = crate::state::damage::DamageSource::of(t.env.types.generic);
+                crate::mob::combat::blame_and_die(t.level, t.ents, t.env, t.cx, id, source);
+                let drops = t.env.out.iter().filter_map(|e| match e {
+                    Effect::DropItem { stack, .. } => Some(stack.count),
+                    _ => None,
+                });
+                drops.collect::<Vec<_>>()
+            });
+            let expected = [3, 1];
+            assert_eq!(dropped, if cleared { &[][..] } else { &expected[..=chest] }, "{mob}");
+            let m = level.entities.mob(id).expect("still dying");
+            assert!(crate::mob::inventory(m).is_none_or(|i| i.iter().all(soulshale_item::ItemStack::is_empty)));
+            assert!(crate::menu::mount_chest(m, 0).is_none());
+        }
+    }
+}
+
 #[test]
 fn dismount_listener_removes_seat_once() {
     use crate::hooks::{Event, EventKind, GameHooks};

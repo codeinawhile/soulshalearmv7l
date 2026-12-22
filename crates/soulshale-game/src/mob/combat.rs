@@ -40,6 +40,7 @@ pub use knock::apply_knockback_by;
 pub use knock::knockback;
 use knock::knockback_event;
 
+mod carried;
 mod death;
 pub use death::*;
 

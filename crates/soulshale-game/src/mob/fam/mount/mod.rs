@@ -514,12 +514,6 @@ impl FamilyHooks for Hooks {
         }
     }
 
-    fn on_die(h: &mut Hurt<'_, '_>) {
-        if h.ents.mob(h.target).is_some_and(|m| m.kind == Kind::Allay) {
-            allay::on_die(h);
-        }
-    }
-
     fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let Some(kind) = ix.ents.mob(ix.target).map(|m| m.kind) else {
             return Interaction::Pass;
