@@ -323,7 +323,7 @@ fn differences(folder: &Path, values: &WorldValues) -> Vec<String> {
     if let Some(data) = read_logged(folder, GAME_RULES) {
         let rules = GameRules::from_nbt(&data);
         for (i, info) in soulshale_game::survival::RULES.iter().enumerate() {
-            let (rule, key) = (Rule(i), format!("minecraft:{}", info.name));
+            let (rule, key) = (Rule(i), soulshale_data::ident::qualify(info.name));
             if data.get(&key).is_some() && rules.get(rule) != values.rules.get(rule) {
                 let value = rule.serialize(rules.get(rule));
                 out.push(format!("gamerule {} {value}", info.name));

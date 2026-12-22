@@ -4,6 +4,7 @@
 use super::*;
 use soulshale_datapack::LoadedPacks;
 
+mod level_setup;
 mod setup;
 use setup::{MemoryHooks, load_config, log_slot, start_compute};
 
@@ -326,7 +327,7 @@ impl ServerBuilder {
         let format_plan = adopt_layout(env, &dimensions)?;
         let chat = chat_settings(&config, services_keys);
         phases.lap("layout");
-        let level_setup = level_setup(env, &prepared.worlds, &dimensions, &plugins);
+        let level_setup = level_setup::level_setup(env, &prepared.worlds, &dimensions, &plugins);
         let world_players = prepared.worlds.into_iter();
         let packs = prepared.packs.map(Arc::new);
         let pack_set = packs.as_deref();
@@ -520,54 +521,6 @@ fn adopt_layout(
     }
     crate::worlds::world_uid::settle_default_world(layout, env.dir, level_name, dimensions)?;
     crate::world_format::plan(env.config, env.dir, level_name, dimensions)
-}
-
-/// What `level.dat` gets from the server's settings.
-fn level_setup(
-    env: StartEnv<'_>,
-    worlds: &[crate::players::WorldPlayers],
-    dimensions: &crate::dimensions::Dimensions,
-    plugins: &soulshale_plugin_host::PluginHost,
-) -> crate::level::LevelSetup {
-    let config = env.config;
-    // The layer alone changes nothing: only Java plugins expect values per world.
-    let java_plugins = plugins
-        .plugins()
-        .iter()
-        .any(|id| id == crate::plugins::OPENBUKKIT_ID)
-        && !soulshale_plugin_host::loader::bukkit_jars(&env.dir.join("plugins")).is_empty();
-    let values = crate::world_values::ValuesSetup {
-        separate: config.server.worlds.separate_values.get(),
-        separate_time: config.server.worlds.separate_time.get().unwrap_or(true),
-        java_plugins,
-        dimensions: dimensions
-            .names()
-            .filter(|d| *d != soulshale_data::names::dimension::OVERWORLD)
-            .map(|d| env.layout.dimension_dir(env.dir, env.level_name, d))
-            .collect(),
-        server_dir: Some(env.dir.to_path_buf()),
-    };
-    crate::level::LevelSetup {
-        level_name: env.level_name.to_owned(),
-        game_type: crate::players::game_mode_id(config.properties.gamemode),
-        hardcore: config.properties.hardcore,
-        spawn: worlds
-            .first()
-            .map_or((soulshale_base::Vec3::ZERO, 0.0), |w| w.level.spawn),
-        values,
-    }
-}
-
-/// Writes the difficulty a world brought along from Paper to `server.properties`, which decides
-/// it from the next start on.
-fn keep_moved_difficulty(dir: &std::path::Path, difficulty: soulshale_game::survival::Difficulty) {
-    let name = crate::level::difficulty_name(difficulty);
-    match soulshale_config::set_properties(dir, &[("difficulty", name.to_owned())]) {
-        Ok(()) => log::info!(
-            "The world comes with the difficulty {name}: server.properties has it now as well"
-        ),
-        Err(e) => log::error!("Cannot set difficulty={name} in server.properties: {e}"),
-    }
 }
 
 /// Gives block behaviour its tags.
@@ -973,7 +926,7 @@ fn new_global(
         env.writer.clone(),
     );
     if let Some(difficulty) = level.moved_difficulty {
-        keep_moved_difficulty(dir, difficulty);
+        level_setup::keep_moved_difficulty(dir, difficulty);
     }
     level.set_data_configuration(&parts.pack_config, Some(&parts.data_packs.features));
     phases.lap("level state");
