@@ -263,6 +263,22 @@ impl ItemStack {
     /// every component value must pass [`crate::components::validate`] with `registries`, all of
     /// them within the work of one stack ([`Work::client`]).
     pub fn decode_untrusted(r: &mut Reader<'_>, registries: &dyn Registries) -> Result<ItemStack> {
+        let limits = (MAX_COMPONENT_BYTES, MAX_PATCH_BYTES);
+        Self::decode_delimited(r, registries, limits, &Work::client())
+    }
+
+    /// The same codec from data of the server itself: no limit below the data's own size.
+    pub fn decode_stored(r: &mut Reader<'_>, registries: &dyn Registries) -> Result<ItemStack> {
+        Self::decode_delimited(r, registries, (usize::MAX, usize::MAX), &Work::stored())
+    }
+
+    /// `work` is one limit for all values of the stack.
+    fn decode_delimited(
+        r: &mut Reader<'_>,
+        registries: &dyn Registries,
+        (max_component, max_patch): (usize, usize),
+        work: &Work,
+    ) -> Result<ItemStack> {
         let count = r.varint()?;
         if count <= 0 {
             return Ok(ItemStack::EMPTY);
@@ -285,22 +301,20 @@ impl ItemStack {
             });
         }
         let mut patch = ComponentPatch::default();
-        // One limit for all values of the stack.
-        let work = Work::client();
         let mut total = 0usize;
         for _ in 0..added {
             let t = component_type(r)?;
-            let len = r.len_prefix("component value", MAX_COMPONENT_BYTES, 1)?;
+            let len = r.len_prefix("component value", max_component, 1)?;
             total = total.saturating_add(len);
-            if total > MAX_PATCH_BYTES {
+            if total > max_patch {
                 return Err(Error::TooLong {
                     what: "component patch bytes",
                     len: total,
-                    max: MAX_PATCH_BYTES,
+                    max: max_patch,
                 });
             }
             let value = r.take(len)?;
-            crate::components::validate_within(t, value, registries, &work)?;
+            crate::components::validate_within(t, value, registries, work)?;
             if patch.get(t).is_some() {
                 return Err(Error::Invalid("duplicate component"));
             }

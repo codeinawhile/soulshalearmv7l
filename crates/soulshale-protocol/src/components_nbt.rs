@@ -32,7 +32,7 @@ use std::borrow::Cow;
 use soulshale_base::jcast;
 use soulshale_data::names;
 use soulshale_data::registry::{DATA_COMPONENT_TYPE, Registry, qualify};
-use soulshale_nbt::{Budget, Compound, List, Tag};
+use soulshale_nbt::{Compound, List, Tag};
 
 use crate::codec::{Error, Reader, Result, write_varint};
 use crate::components::{Registries, STACK_SIZES};
@@ -71,9 +71,6 @@ pub trait RegistryNames: Registries {
 
 /// Most elements of one list (also bounds the tags of holder sets).
 const MAX_ELEMENTS: usize = 1 << 16;
-/// NBT limits of one embedded tag.
-const NBT_QUOTA: u64 = soulshale_nbt::read::NETWORK_QUOTA;
-const NBT_DEPTH: u32 = soulshale_nbt::read::MAX_DEPTH;
 
 /// Whether a component type has no persistent codec (`DataComponentType.isTransient`).
 pub fn is_transient(type_id: u16) -> bool {
@@ -1050,10 +1047,10 @@ fn write_tag(tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
     soulshale_nbt::write::write_network(tag, out).map_err(Error::from)
 }
 
-fn read_tag(r: &mut Reader<'_>) -> Result<Tag> {
+fn read_tag(r: &mut Reader<'_>, at: At<'_>) -> Result<Tag> {
     let mut input = r.rest();
     let before = input.len();
-    let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+    let mut budget = at.work.nbt_budget(before);
     let tag = soulshale_nbt::read::read_network(&mut input, &mut budget)?;
     r.skip(before.saturating_sub(input.len()))?;
     tag.ok_or(Error::Invalid("expected non-empty tag"))

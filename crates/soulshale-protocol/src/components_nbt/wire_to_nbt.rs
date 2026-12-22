@@ -32,8 +32,8 @@ impl Conv<'_> {
                 Tag::Byte(i8::from_ne_bytes([v]))
             }
             S::Str | S::Id => Tag::String(r.string(MAX_STRING)?.to_owned()),
-            S::Tag | S::Text => read_tag(r)?,
-            S::Compound | S::CustomData => match read_tag(r)? {
+            S::Tag | S::Text => read_tag(r, self.at)?,
+            S::Compound | S::CustomData => match read_tag(r, self.at)? {
                 tag @ Tag::Compound(_) => tag,
                 _ => return Err(Error::Invalid("expected compound tag")),
             },
@@ -117,7 +117,7 @@ impl Conv<'_> {
             S::Template => self.nested(|c| c.template_to_nbt(r))?,
             S::Typed(registry) => {
                 let name = self.entry_name(registry, Self::read_entry_id(r)?)?;
-                let Tag::Compound(mut c) = read_tag(r)? else {
+                let Tag::Compound(mut c) = read_tag(r, self.at)? else {
                     return Err(Error::Invalid("expected compound tag"));
                 };
                 c.remove("id");
@@ -129,7 +129,7 @@ impl Conv<'_> {
             S::Exact => self.exact_to_nbt(r)?,
             S::Predicates => self.predicates_to_nbt(r)?,
             S::Container => self.container_to_nbt(r)?,
-            S::NbtPredicate => match read_tag(r)? {
+            S::NbtPredicate => match read_tag(r, self.at)? {
                 tag @ Tag::Compound(_) => Tag::String(soulshale_nbt::snbt::to_string(&tag)),
                 _ => return Err(Error::Invalid("expected compound tag")),
             },
@@ -236,7 +236,7 @@ impl Conv<'_> {
                     .ok_or(Error::Invalid("component type"))?
                     .to_owned()
             };
-            c.insert(name, read_tag(r)?);
+            c.insert(name, read_tag(r, self.at)?);
         }
         Ok(Tag::Compound(c))
     }
