@@ -54,6 +54,7 @@ pub mod id {
     pub const PLAYER_AUTH_INPUT: u32 = 144;
     pub const CREATIVE_CONTENT: u32 = 145;
     pub const ITEM_REGISTRY: u32 = 162;
+    pub const SYNC_ACTOR_PROPERTY: u32 = 165;
     pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
     pub const VOXEL_SHAPES: u32 = 337;
     pub const UPDATE_ABILITIES: u32 = 187;
@@ -376,6 +377,8 @@ pub struct Metadata {
     /// Key and start in `data` of each entry, in call order.
     entries: Vec<(u32, usize)>,
     data: Vec<u8>,
+    /// Encoded entity properties, sent along with the metadata (empty: none).
+    properties: Vec<u8>,
 }
 
 impl Metadata {
@@ -433,6 +436,26 @@ impl Metadata {
         self.entry(key, 0);
         self.data.push(v);
         self
+    }
+
+    /// The entity properties of a mob.
+    pub fn properties(
+        mut self,
+        mob: &crate::properties::Mob,
+        values: &crate::properties::Values,
+    ) -> Self {
+        self.properties.clear();
+        mob.write(values, &mut self.properties);
+        self
+    }
+
+    /// Writes the entity properties, which follow the entries in the packets of actors.
+    pub fn write_properties(&self, out: &mut Vec<u8>) {
+        if self.properties.is_empty() {
+            out.extend_from_slice(&[0, 0]);
+        } else {
+            out.extend_from_slice(&self.properties);
+        }
     }
 
     /// Writes the entries.
@@ -871,7 +894,7 @@ pub fn add_actor(
     }
     io::write_varu32(&mut out, 0); // attributes
     metadata.write(&mut out);
-    out.extend_from_slice(&[0, 0]); // no entity properties
+    metadata.write_properties(&mut out);
     io::write_varu32(&mut out, 0); // links
     if !v.before_26_60() {
         out.push(0); // not a passenger of a block

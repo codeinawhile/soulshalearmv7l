@@ -136,6 +136,8 @@ pub struct Data {
     pub collar: Option<u8>,
     /// The Java variant id of a [`Pet`] (a registry id, a parrot's `Parrot.Variant`).
     pub variant: Option<i32>,
+    /// What the entity properties of a mob come from ([`crate::properties`]).
+    pub mob: crate::properties::JavaData,
 }
 
 /// The tamable animals whose sitting, variant and collar Bedrock shows.
@@ -237,6 +239,22 @@ impl Pet {
         }
     }
 }
+
+/// The data index of the baby flag of an entity type: 16, where some mobs have another flag
+/// (a pillager celebrates, a ghast charges, a creaking can move ...).
+fn baby_index(kind: &str) -> Option<u8> {
+    match kind.strip_prefix("minecraft:")? {
+        "piglin" => Some(17),
+        "allay" | "bogged" | "cod" | "creaking" | "elder_guardian" | "evoker" | "ghast"
+        | "guardian" | "illusioner" | "item" | "piglin_brute" | "pillager" | "pufferfish"
+        | "ravager" | "salmon" | "skeleton" | "tadpole" | "tropical_fish" | "vindicator"
+        | "witch" => None,
+        _ => Some(16),
+    }
+}
+
+/// `ArmadilloState.SCARED`.
+pub const SCARED: i32 = 2;
 
 /// `Pose.SWIMMING` (also crawling).
 pub const POSE_SWIMMING: u8 = 3;
@@ -346,6 +364,8 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
     let is_player = kind == "minecraft:player";
     let is_rocket = kind == "minecraft:firework_rocket";
     let pet = Pet::of(kind);
+    let mob = crate::properties::mob(kind);
+    let baby = baby_index(kind);
     let mut d = Data::default();
     let mut r = Reader::new(raw);
     for _ in 0..64 {
@@ -365,7 +385,11 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                 18 if is_sheep => d.wool = Some(v),
                 15 if is_stand => d.stand_flags = Some(v),
                 18 if pet.is_some() => d.tame = Some(v),
-                _ => {}
+                _ => {
+                    if let Some(m) = mob {
+                        m.read(&mut d.mob, index, i32::from(v));
+                    }
+                }
             }),
             serializer::INT => r.varint().map(|v| {
                 if index == 7 {
@@ -417,13 +441,19 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                     d.item = Some(s);
                 } else if index == 9 && is_frame {
                     d.frame_item = Some(s);
+                } else if let Some(m) = mob {
+                    m.read(&mut d.mob, index, i32::from(s.item));
                 }
             }),
             serializer::BOOLEAN => r.u8().map(|v| match index {
                 3 => d.name_visible = Some(v != 0),
                 5 => d.no_gravity = Some(v != 0),
-                16 if !is_item => d.baby = Some(v != 0),
-                _ => {}
+                _ if baby == Some(index) => d.baby = Some(v != 0),
+                _ => {
+                    if let Some(m) = mob {
+                        m.read(&mut d.mob, index, i32::from(v));
+                    }
+                }
             }),
             serializer::ROTATIONS => r.take(12).map(|_| ()),
             serializer::BLOCK_POS => r.i64().map(|_| ()),
@@ -500,17 +530,18 @@ pub fn read_data(raw: &[u8], kind: &str) -> Data {
                     }
                 }
             }),
-            serializer::FIRST_VARIANT..=serializer::LAST_VARIANT | serializer::DYE_COLOR => {
-                r.varint().map(|v| {
-                    if let Some(p) = pet {
-                        p.read(&mut d, index, v);
-                    }
-                })
-            }
+            serializer::FIRST_VARIANT..=serializer::LAST_VARIANT
+            | serializer::FIRST_STATE..=serializer::LAST_STATE
+            | serializer::DYE_COLOR => r.varint().map(|v| {
+                if let Some(p) = pet {
+                    p.read(&mut d, index, v);
+                } else if let Some(m) = mob {
+                    m.read(&mut d.mob, index, v);
+                }
+            }),
             serializer::DIRECTION
             | serializer::BLOCK_STATE
             | serializer::OPTIONAL_BLOCK_STATE
-            | serializer::FIRST_STATE..=serializer::LAST_STATE
             | serializer::HUMANOID_ARM => r.varint().map(|_| ()),
             _ => break,
         };
@@ -721,6 +752,10 @@ mod tests {
         let d = read_data(&raw, "minecraft:zombie");
         assert_eq!(d.flags, Some(shared::CROUCHING));
         assert_eq!(d.baby, Some(true));
+        // A charging ghast is no baby; a piglin has the flag after another one.
+        assert_eq!(read_data(&[16, 8, 1, 0xff], "minecraft:ghast").baby, None);
+        let d = read_data(&[16, 8, 1, 17, 8, 0, 0xff], "minecraft:piglin");
+        assert_eq!(d.baby, Some(false));
     }
 
     #[test]

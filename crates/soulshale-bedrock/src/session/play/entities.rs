@@ -212,6 +212,9 @@ impl Session {
         if let Some(p) = entity::Pet::of(java_name) {
             m = m.int(meta::VARIANT, p.default_variant());
         }
+        if let Some(mob) = self.property_mob(java_name) {
+            m = m.properties(mob, &entity.properties);
+        }
         let body = bp::add_actor(
             self.version,
             uid(e.entity_id),
@@ -236,6 +239,7 @@ impl Session {
                 self.java_passengers(e, Vec::new());
             }
             self.combat_entity_removed(e);
+            self.equipment.remove(&e);
             let removed = self.world.as_mut().and_then(|w| w.entities.remove(&e));
             if let Some(frame) = removed.as_ref().filter(|r| r.kind == Kind::Frame) {
                 // The frame block goes back to air (frames hang in air).
@@ -453,16 +457,10 @@ impl Session {
         if let Some(n) = data.custom_name.take() {
             next.name = n;
         }
-        if let Some(b) = data.baby {
-            next.baby = b;
-        }
-        if let Some(w) = data.wool {
-            next.wool = w;
-        }
         if let Some(p) = data.pose {
             next.pose = p;
         }
-        merge_pet(&mut next, &data);
+        merge_mob(&mut next, &data);
         if let Some(b) = data.sleeping_pos {
             next.bed = b;
         }
@@ -504,6 +502,7 @@ impl Session {
                 w.me = next.clone();
             }
         }
+        self.update_properties(d.entity_id);
         if !changed
             && data.fuse.is_none()
             && data.effect_color.is_none()
@@ -625,8 +624,18 @@ impl Session {
     }
 }
 
-/// Takes the tame flags, owner and collar of a pet from `data`.
-fn merge_pet(next: &mut Entity, data: &entity::Data) {
+/// Takes the data of single kinds of mobs from `data`: babies, sheep, pets and what entity
+/// properties come from.
+fn merge_mob(next: &mut Entity, data: &entity::Data) {
+    if let Some(b) = data.baby {
+        next.baby = b;
+    }
+    if let Some(w) = data.wool {
+        next.wool = w;
+    }
+    for (have, new) in next.mob_data.iter_mut().zip(data.mob) {
+        *have = new.or(*have);
+    }
     if let Some(t) = data.tame {
         next.tame = t;
     }

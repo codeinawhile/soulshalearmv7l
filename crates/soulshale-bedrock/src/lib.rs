@@ -52,6 +52,7 @@ mod nethernet;
 mod num;
 mod packets;
 mod png;
+mod properties;
 mod raknet;
 mod recipes;
 mod session;
