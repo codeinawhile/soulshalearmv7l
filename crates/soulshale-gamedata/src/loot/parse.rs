@@ -531,8 +531,13 @@ impl Parser<'_> {
                 let p = crate::predicate::DamageSourcePredicate::parse(
                     o.get("predicate").unwrap_or(&Value::Null),
                 );
+                // The frog itself drops the froglight of its variant.
+                let of_frog = o
+                    .get("predicate")
+                    .and_then(|p| p.pointer("/source_entity/minecraft:components"))
+                    .is_some_and(|c| c.get("minecraft:frog/variant").is_some());
                 // Loot tests it without the level.
-                if !p.is_supported() || p.needs_level() {
+                if (!p.is_supported() || p.needs_level()) && !of_frog {
                     self.unsupported("damage_source_properties predicate part (false)".into());
                 }
                 Cond::DamageSource(Box::new(p))
