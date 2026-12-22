@@ -429,9 +429,7 @@ fn handle_eating(t: &mut Tick<'_, '_>) {
                 soulshale_data::tags::item::PANDA_EATS_FROM_GROUND,
             )
         {
-            t.mob()
-                .equipment
-                .set(EquipmentSlot::MainHand, ItemStack::default());
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, ItemStack::default());
             crate::mob::equipment::broadcast(t);
             let at = t.pos();
             let eat = crate::game_events::events().eat;
@@ -580,10 +578,13 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let s = st_mut(m);
         s.panda_flags |= SITTING;
         s.eat = 1;
-        std::mem::replace(&mut m.equipment.items[0], one)
+        crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, one)
     });
-    if let Some(current) = current
-        && !current.is_empty()
+    let Some((current, equipped)) = current else {
+        return Interaction::Pass;
+    };
+    equipped.emit_to(ix.ents, ix.env.out, ix.target);
+    if !current.is_empty()
         && !infinite
         && let Some(pos) = ix.ents.store.get(ix.target).map(|e| e.pos())
     {
@@ -658,9 +659,10 @@ pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         return false;
     };
     let count = stack.count;
-    let m = t.mob();
-    m.equipment.set(EquipmentSlot::MainHand, stack);
-    m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
+    t.mob()
+        .equipment
+        .set_guaranteed_drop(EquipmentSlot::MainHand);
     crate::mob::equipment::take(t, item, count);
     t.cx.discarded.push(item);
     crate::mob::equipment::broadcast(t);
@@ -873,9 +875,8 @@ pub fn stop(t: &mut Tick<'_, '_>, g: &mut Goal) {
             let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
             if !held.is_empty() {
                 crate::mob::equipment::spawn_at_location(t, held, 0.0);
-                t.mob()
-                    .equipment
-                    .set(EquipmentSlot::MainHand, ItemStack::default());
+                let empty = ItemStack::default();
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, empty);
                 crate::mob::equipment::broadcast(t);
                 let lazy = kind_gene(t.mob_ref()) == gene::LAZY;
                 let r = &mut t.mob().random;

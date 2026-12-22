@@ -472,10 +472,17 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
                 let heal = super::food_nutrition(&held).unwrap_or(0.0);
                 let m = t.mob();
                 super::heal(m, heal);
+                // The eaten stack shrinks in place; `setItemSlot` only changes the slot when a
+                // used up stack leaves its `use_remainder` (a bottle or bowl).
+                let remainder = soulshale_item::consumable::use_remainder(&held);
                 let mut rest = held;
                 rest.shrink(1);
+                let used_up = rest.is_empty();
                 m.equipment.set(EquipmentSlot::MainHand, rest);
                 st_mut(m).ticks_since_eaten = 0;
+                if let Some(remainder) = remainder.filter(|_| used_up) {
+                    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, remainder);
+                }
                 crate::mob::equipment::broadcast(t);
             } else if since > 560 && t.mob().random.next_float() < 0.1 {
                 crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_EAT, 1.0, 1.0);
@@ -538,6 +545,15 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
 /// `dropAllDeathLoot`: the item in the mouth drops first (equipment drops handle it with a
 /// guaranteed chance).
 pub fn on_die(_h: &mut Hurt<'_, '_>) {}
+
+/// `Fox.dropAllDeathLoot`: the item in the mouth always drops, before the other loot and
+/// whatever `mob_drops` says. Moved out of the slot, so the equipment drops leave it alone.
+pub fn take_mouth_item(m: &mut MobData) -> (ItemStack, crate::equip::MobEquipped) {
+    if m.kind != Kind::Fox {
+        return Default::default();
+    }
+    crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, ItemStack::default())
+}
 
 /// `getBreedOffspring`: a parent's variant; the players that fed the parents are trusted. A
 /// bred kit gets no prey target goals (`setTargetGoals` runs only in `finalizeSpawn` and
@@ -664,9 +680,8 @@ pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         crate::mob::equipment::spawn_at_location(t, old, 1.0);
         crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_SPIT, 1.0, 1.0);
     }
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack.with_count(1));
     let m = t.mob();
-    m.equipment
-        .set(EquipmentSlot::MainHand, stack.with_count(1));
     m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
     st_mut(m).ticks_since_eaten = 0;
     crate::mob::equipment::take(t, item, count);

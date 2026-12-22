@@ -1023,8 +1023,8 @@ fn hold_in_off_hand(t: &mut Tick<'_, '_>, stack: ItemStack) {
         equipment::spawn_at_location(t, off, 0.0);
     }
     let currency = is_barter_currency(t.mob_ref(), &stack);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::OffHand, stack);
     let m = t.mob();
-    m.equipment.set(EquipmentSlot::OffHand, stack);
     m.equipment.set_guaranteed_drop(EquipmentSlot::OffHand);
     if !currency {
         m.persistent = true;
@@ -1134,9 +1134,7 @@ fn barter_items(t: &mut Tick<'_, '_>) -> Vec<ItemStack> {
 /// `PiglinAi.stopHoldingOffHandItem`.
 fn stop_holding_off_hand(t: &mut Tick<'_, '_>, bartering: bool) {
     let stack = t.mob_ref().equipment.get(EquipmentSlot::OffHand).clone();
-    t.mob()
-        .equipment
-        .set(EquipmentSlot::OffHand, ItemStack::default());
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::OffHand, ItemStack::default());
     equipment::broadcast(t);
     let rules = PickupRules {
         wants: |_, _, _| true,
@@ -1151,8 +1149,8 @@ fn stop_holding_off_hand(t: &mut Tick<'_, '_>, bartering: bool) {
             } else {
                 throw_items_to_player_or_random(t, vec![main]);
             }
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
             let m = t.mob();
-            m.equipment.set(EquipmentSlot::MainHand, stack);
             m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
             m.persistent = true;
             equipment::broadcast(t);
@@ -1177,9 +1175,7 @@ fn cancel_admiring(t: &mut Tick<'_, '_>) {
         let off = t.mob_ref().equipment.get(EquipmentSlot::OffHand).clone();
         if !off.is_empty() {
             equipment::spawn_at_location(t, off, 0.0);
-            t.mob()
-                .equipment
-                .set(EquipmentSlot::OffHand, ItemStack::default());
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::OffHand, ItemStack::default());
         }
     }
 }

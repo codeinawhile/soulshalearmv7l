@@ -236,9 +236,10 @@ pub(super) fn die(
         },
     ));
     // `dropAllDeathLoot`: the loot table, then the experience.
-    let mut drops = Vec::new();
+    let mut drops = fox_mouth_item(ents, cx, target, pos);
     if !loot_baby && env.rules.bool(Rule::MOB_DROPS) {
-        drops = death_loot(level, ents, env, cx, target, &source, killed_by_player);
+        let loot = death_loot(level, ents, env, cx, target, &source, killed_by_player);
+        drops.extend(loot);
     }
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
@@ -433,6 +434,43 @@ fn sculk_catalyst_advancement(
     }
 }
 
+/// The game event of a dying mob's emptied slot (an empty slot makes no sound).
+fn unequip_event(
+    cx: &mut MobContext,
+    target: EntityId,
+    pos: soulshale_base::Vec3,
+    equipped: &crate::equip::MobEquipped,
+) {
+    if let Some(event) = equipped.event {
+        cx.actions.push(super::super::WorldAction::Level(
+            super::super::boss::warden::LevelAction::GameEvent {
+                event,
+                pos,
+                context: crate::level::game_event::GameEventContext::of(Some(target)),
+            },
+        ));
+    }
+}
+
+/// What a dying fox holds in its mouth (`Fox.dropAllDeathLoot`), nothing for other mobs.
+fn fox_mouth_item(
+    ents: &mut Entities,
+    cx: &mut MobContext,
+    target: EntityId,
+    pos: soulshale_base::Vec3,
+) -> Vec<crate::item::ItemStack> {
+    let Some(m) = ents.mob_mut(target) else {
+        return Vec::new();
+    };
+    let (stack, equipped) = super::super::fam::companion::fox::take_mouth_item(m);
+    unequip_event(cx, target, pos, &equipped);
+    // `spawnAtLocation` leaves out empty and broken stacks.
+    if stack.is_empty() || crate::item::is_broken(&stack) {
+        return Vec::new();
+    }
+    vec![stack]
+}
+
 /// `dropAllDeathLoot` of a mob: the loot table and the equipment.
 fn death_loot(
     level: &Level,
@@ -475,16 +513,9 @@ fn death_loot(
         // event, and a skeleton reassesses its weapon goal at once (no bow, no bow goal).
         for (slot, old) in emptied.into_iter().zip(&loot[before..]) {
             let empty = crate::item::ItemStack::EMPTY;
-            if let (Some(event), Some(pos)) =
-                (crate::equip::mob_on_equip(m, slot, old, &empty).event, pos)
-            {
-                cx.actions.push(super::super::WorldAction::Level(
-                    super::super::boss::warden::LevelAction::GameEvent {
-                        event,
-                        pos,
-                        context: crate::level::game_event::GameEventContext::of(Some(target)),
-                    },
-                ));
+            let equipped = crate::equip::mob_on_equip(m, slot, old, &empty);
+            if let Some(pos) = pos {
+                unequip_event(cx, target, pos, &equipped);
             }
         }
         super::super::fam::undead::skeletons::reassess_due_now(m, env.difficulty);
