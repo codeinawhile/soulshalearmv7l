@@ -91,6 +91,7 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
         info,
         brand,
         standing,
+        client_version,
         threshold,
         read_cipher,
         write_cipher,
@@ -118,6 +119,7 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
         **decoder = FrameDecoder::resume(read_cipher.as_ref(), threshold, &pending);
     }
     conn.standing = standing;
+    conn.client_version = client_version;
     conn.adopted = Some(Box::new(Adopted {
         profile,
         info,
@@ -194,6 +196,7 @@ impl Conn {
             info,
             brand: self.details.brand().map(str::to_owned),
             standing: self.standing,
+            client_version: self.client_version,
             threshold,
             read_cipher: decoder.cipher_state(),
             write_cipher: written.cipher,

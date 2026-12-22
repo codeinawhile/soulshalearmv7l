@@ -30,6 +30,7 @@ fn handed(stream: TcpStream, write_cipher: Option<[u8; 32]>, threshold: i32) -> 
         info: ClientInfo::default(),
         brand: Some("vanilla".to_owned()),
         standing: Some(Standing::from_bits(1)),
+        client_version: Some(776),
         threshold,
         read_cipher: Some([7; 32]),
         write_cipher,
@@ -109,6 +110,7 @@ fn package_survives_encoding() {
     assert_eq!(c.info, ClientInfo::default());
     assert_eq!(c.brand.as_deref(), Some("vanilla"));
     assert_eq!(c.standing, Some(Standing::from_bits(1)));
+    assert_eq!(c.client_version, Some(776));
     assert_eq!(c.threshold, 256);
     assert_eq!(c.read_cipher, Some([7; 32]));
     assert_eq!(c.write_cipher, Some([9; 32]));
