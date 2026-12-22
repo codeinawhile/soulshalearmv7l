@@ -396,24 +396,10 @@ impl WorldPlayers {
         };
         let ctx = MoveContext {
             runs_normally,
-            rules: &rules.movement,
-            no_wrong_move_check: false,
-            no_physics: false,
-            dims: Dimensions::of(soulshale_data::entity::ids::PLAYER),
-            blocks: None,
             movement_check,
-            too_fast_exempt: false,
-            fall_distance: 0.0,
-            staying_on_surface: false,
             elytra_movement_check,
-            ahead: None,
             allow_flight: global.world.allow_flight,
-            may_fly: false,
-            chunks: None,
-            sleeping: false,
-            fail_move: None,
-            solids: None,
-            resend_block: None,
+            ..MoveContext::new(&rules.movement)
         };
         let protection = self.spawn_protection(global, level);
         let dimension_name = self.level.dimension.clone();
@@ -870,7 +856,7 @@ impl WorldPlayers {
         let store = &level.entities.store;
         let (ids, rows) = players.rows_mut();
         if let Some(moves) = self.moves_ahead.get_mut(..rows.len()) {
-            collide_players(compute, store, level, ctx, ids, rows, moves);
+            collide_players(compute, store, level, ctx.rules, ids, rows, moves);
         }
         true
     }
@@ -1066,7 +1052,7 @@ fn collide_players(
     compute: &Compute,
     store: &soulshale_world::entity::EntityStore,
     level: &Level,
-    ctx: MoveContext<'_>,
+    rules: &soulshale_config::MovementRules,
     ids: &[EntityId],
     rows: &mut [soulshale_game::player::PlayerData],
     moves: &mut [soulshale_game::player::MovesAhead],
@@ -1099,7 +1085,7 @@ fn collide_players(
                 fall_distance: player.survival.fall_distance,
                 staying_on_surface: flags.contains(EntityFlags::CROUCHING)
                     && !player.survival.flying,
-                ..ctx
+                ..MoveContext::new(rules)
             };
             player
                 .connection

@@ -12849,7 +12849,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "soulshale.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 46
+#define SOUL_EVENTS_MINOR 47
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -17351,6 +17351,14 @@ struct SoulTranslations {
 #define SOUL_UNLEASH_REASON_DISTANCE 2u
 #define SOUL_UNLEASH_REASON_LEASHED_GONE 3u
 #define SOUL_UNLEASH_REASON_UNKNOWN 4u
+
+/**
+ * Since 1.47. Flags of a failed move (`gameplay_action::FAIL_MOVE`).
+ */
+#define SOUL_FAIL_MOVE_FLAG_ALLOWED 1u
+#define SOUL_FAIL_MOVE_FLAG_WARN 2u
+#define SOUL_FAIL_MOVE_FLAG_CLIPPED 4u
+#define SOUL_FAIL_MOVE_FLAG_UNLOADED_CHUNK 8u
 
 /**
  * Since 1.4. Why an entity is pushed (`gameplay_action::KNOCKBACK`).
