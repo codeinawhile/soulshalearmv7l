@@ -20,6 +20,7 @@ mod access;
 mod kinds;
 pub(crate) mod cut;
 mod membership;
+mod removal;
 
 pub use access::{Riding, SplitWorld};
 pub use kinds::KindData;
@@ -972,11 +973,7 @@ impl Entities {
 
     /// [`Entities::despawn`] for `cause` (`remove_cause`: picked up, died), as plugins see it.
     pub fn despawn_for(&mut self, id: EntityId, cause: u32) -> Option<Removed> {
-        if self.store.detached(id) {
-            return None;
-        }
-        self.record_removal(id, cause);
-        self.take_out(id)
+        self.despawn_in(None, id, cause)
     }
 
     fn record_removal(&mut self, id: EntityId, cause: u32) {
@@ -991,26 +988,6 @@ impl Entities {
             }
         }
         crate::gameplay_actions::removed_from_world(self, id, cause);
-    }
-
-    /// Discard a non-player immediately. The ticking mob's (or held entity's, [`Self::hold`])
-    /// accessors require its row until the current call unwinds, even after it has left the
-    /// world.
-    pub fn remove_by_plugin(&mut self, id: EntityId) -> bool {
-        if self.store.detached(id) || self.store.loc(id).is_none_or(|loc| loc.kind == ids::PLAYER) {
-            return false;
-        }
-        let cause = crate::gameplay_actions::remove_cause::PLUGIN;
-        if self.ticking_mob != Some(id) {
-            return self.despawn_for(id, cause).is_some();
-        }
-        if let Some(mob) = self.mob_mut(id) {
-            mob.removed = true;
-        }
-        self.record_removal(id, cause);
-        self.unlink(id);
-        self.store.detach_ticking_mob(id);
-        true
     }
 
     /// Holds the entity `id` for a plugin event about it (the item a player picks up): a
@@ -1053,7 +1030,11 @@ impl Entities {
 
     /// [`Entities::despawn`] of a mob marked removed after its tick: killed (after the death
     /// animation) at no health, else discarded.
-    pub fn despawn_removed_mob(&mut self, id: EntityId) -> Option<Removed> {
+    pub fn despawn_removed_mob(
+        &mut self,
+        level: Option<&crate::state::Level>,
+        id: EntityId,
+    ) -> Option<Removed> {
         let dead = self.mob(id).is_some_and(|m| m.health <= 0.0 || m.killed);
         let cause = if dead {
             crate::gameplay_actions::remove_cause::DEATH
@@ -1062,7 +1043,7 @@ impl Entities {
         } else {
             crate::gameplay_actions::remove_cause::DISCARD
         };
-        self.despawn_for(id, cause)
+        self.despawn_in(level, id, cause)
     }
 
     /// A mob's `invulnerableDuration`: Vanilla's 20 unless a plugin changed it.

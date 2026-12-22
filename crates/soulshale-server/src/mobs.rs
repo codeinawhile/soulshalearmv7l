@@ -1377,7 +1377,7 @@ impl WorldMobs {
 
     /// Despawns the entities removed outside their own tick.
     fn finish_removals(&mut self, level: &mut Level) {
-        self.cx.despawn_removed(&mut level.entities);
+        level.despawn_removed(&mut self.cx);
     }
 }
 

@@ -466,8 +466,7 @@ impl WorldPlayers {
                 }
             }
         }
-        let entities = &mut level.entities;
-        entities.despawn(id);
+        level.despawn(id);
         // Vanilla's order: the message, the entity removal (sent by the tracker this tick),
         // then the tab list entry.
         if let Some(message) = message {

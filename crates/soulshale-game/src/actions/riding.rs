@@ -9,6 +9,9 @@ pub(crate) trait RidingActions {
     fn dismount_underwater(ents: &mut Entities, env: &mut Env<'_>, passenger: EntityId);
     fn eject_passengers(ents: &mut Entities, env: &mut Env<'_>, vehicle: EntityId);
     fn eject_passengers_of_removed(ents: &mut Entities, env: &mut Env<'_>, vehicle: EntityId);
+    fn eject_from_removed(ents: &mut Entities, level: Option<&Level>, vehicle: EntityId);
+    fn leave_removed(ents: &mut Entities, level: Option<&Level>, id: EntityId);
+    fn leave_vehicle(ents: &mut Entities, level: Option<&Level>, id: EntityId);
     fn mob_passenger_point(m: &MobData, index: usize, height: f32) -> Vec3;
     fn passenger_removed(ents: &mut Entities, passenger: EntityId);
     fn start_riding(

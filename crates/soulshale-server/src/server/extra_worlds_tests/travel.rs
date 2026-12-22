@@ -268,6 +268,110 @@ fn a_vehicle_stack_with_a_player_travels_whole_and_saves_jointly() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The players' exits from vehicles.
+#[derive(Default)]
+struct PlayerExits(Mutex<usize>);
+
+impl GameHooks for PlayerExits {
+    fn wants(&self, kind: EventKind) -> bool {
+        kind == EventKind::VehicleExit
+    }
+
+    fn event_entities(
+        &self,
+        level: Option<&soulshale_game::level::Level>,
+        _: &mut soulshale_game::entities::Entities,
+        event: &mut Event,
+    ) {
+        assert!(level.is_some(), "the handler reads blocks");
+        *self.0.lock().unwrap() += usize::from(event.entity == UUID);
+        event.cancelled = true;
+    }
+}
+
+/// A riding player that dies, goes to another world or quits gets off once, as on Paper, even
+/// when a plugin cancels it. The boat stays, only the quitting player takes it along.
+#[test]
+fn a_riding_player_that_leaves_gets_off_once() {
+    let (dir, mut server) = start("travel-exits", "");
+    let hooks = Arc::new(Teleports::default());
+    let (_inbound, end, at) = ready(&mut server, &hooks);
+    let boats = |server: &mut Server| {
+        on(server, WorldId(0), |w| {
+            let store = &w.entities().store;
+            let boat = |&id: &_| {
+                store
+                    .get(id)
+                    .is_some_and(|e| e.kind() == soulshale_data::entity::ids::OAK_BOAT)
+            };
+            store.ids().filter(boat).count()
+        })
+    };
+    for (i, way) in ["die", "travel", "quit"].into_iter().enumerate() {
+        let exits = Arc::new(PlayerExits::default());
+        let (x, y, z) = (at.x, at.y, at.z);
+        server.run_console_command(&format!(
+            "summon minecraft:oak_boat {x} {y} {z} {{Tags:[\"{way}\"]}}"
+        ));
+        server.run_console_command(&format!(
+            "ride Traveller mount @e[type=minecraft:oak_boat,tag={way},limit=1]"
+        ));
+        on(&mut server, WorldId(0), |w| {
+            let entities = w.entities();
+            let id = entities.player_by_uuid(UUID).unwrap();
+            assert!(entities.vehicle_of(id).is_some(), "{way}: on the boat");
+            w.level_mut().set_hooks(exits.clone());
+        });
+        match way {
+            "die" => {
+                // Its client has not loaded: `/kill` cannot hurt it yet.
+                on(&mut server, WorldId(0), |w| {
+                    let entities = w.entities_mut();
+                    let id = entities.player_by_uuid(UUID).unwrap();
+                    entities.player_mut(id).unwrap().survival.health = 0.0;
+                });
+                for _ in 0..25 {
+                    server.step_once();
+                }
+                on(&mut server, WorldId(0), |w| {
+                    let entities = w.entities_mut();
+                    let id = entities.player_by_uuid(UUID).unwrap();
+                    assert_eq!(entities.vehicle_of(id), None);
+                    let survival = &mut entities.player_mut(id).unwrap().survival;
+                    assert!(survival.removed);
+                    // Alive again without a client that asks for the respawn.
+                    survival.removed = false;
+                    survival.death_time = 0;
+                    survival.health = 20.0;
+                });
+            }
+            "travel" => {
+                server.run_console_command(&format!(
+                    "execute in minecraft:the_end run tp Traveller {x} {y} {z}"
+                ));
+                server.step_until_held(end, UUID);
+                server.run_console_command(&format!(
+                    "execute in minecraft:overworld run tp Traveller {x} {y} {z}"
+                ));
+                server.step_until_held(WorldId(0), UUID);
+            }
+            _ => {
+                let global = Arc::clone(&server.global);
+                on(&mut server, WorldId(0), |w| {
+                    let how = crate::players::Leave::Disconnected;
+                    let leaving = w.leave_start(&global, UUID, how).unwrap();
+                    w.leave_end(&global, leaving, None);
+                    assert!(!w.holds_player(UUID));
+                });
+            }
+        }
+        assert_eq!(*exits.0.lock().unwrap(), 1, "{way}");
+        assert_eq!(boats(&mut server), [1, 2, 2][i], "{way}");
+    }
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A departure whose target world was unloaded and another loaded into its slot meanwhile
 /// goes: the player stays in its world and no departure is left.
 #[test]

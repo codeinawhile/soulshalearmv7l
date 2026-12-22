@@ -180,9 +180,14 @@ pub struct Entities {
     /// The passengers whose exit events run now, innermost last: the step that fired the event
     /// gets them off.
     pub(crate) leaving: Vec<EntityId>,
-    /// Passengers that got off a vehicle removed while only the entities were lent, and where
-    /// it was: their `entity_dismount` waits for [`crate::level::Level::post_dismounts`].
-    pub(crate) dismounts: Vec<(EntityId, Vec3)>,
+    /// The entities whose removal began and whose own exit event runs now: removing one of them
+    /// again does nothing.
+    pub(crate) removing: Vec<EntityId>,
+    /// The `entity_dismount` events that wait for [`crate::level::Level::post_dismounts`]: the
+    /// passenger, its UUID (it may be gone by then) and where its vehicle was.
+    pub(crate) dismounts: Vec<(EntityId, u128, Vec3)>,
+    /// The source of the game event being posted when it may be gone, with its UUID.
+    pub(crate) event_source: Option<(EntityId, u128)>,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.
     pub(crate) leashes:
         crate::state::cut::TrackedMap<EntityId, EntityId, soulshale_base::hash::FxBuildHasher>,

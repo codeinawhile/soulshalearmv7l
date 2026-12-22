@@ -249,6 +249,10 @@ impl WorldSurvival {
         let level_data = world.game_data_arc().cloned();
         let mut seen = Vec::new();
         for id in removed.drain(..) {
+            // `setRemoved(KILLED)`; a player that won the game stays as it is.
+            if (world.entities.player(id)).is_some_and(|p| p.survival.removed) {
+                world.leave_removed(id);
+            }
             // `ChunkMap.removeEntity` → `TrackedEntity.removePlayer`: everything the player saw
             // leaves its view (the viewers drop it without packets from now on).
             seen.clear();

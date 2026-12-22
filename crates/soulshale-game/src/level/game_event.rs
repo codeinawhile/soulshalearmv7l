@@ -116,16 +116,18 @@ impl Level {
         self.game_event(event, center(pos), context);
     }
 
-    /// Posts the `entity_dismount` events of passengers whose vehicle a plugin removed while
-    /// only the entities were lent ([`crate::riding::remove_in_event`]).
+    /// Posts the `entity_dismount` events of passengers that got off while only the entities
+    /// were at hand: they or their vehicle were removed ([`crate::riding::leave_removed`]).
     pub fn post_dismounts(&mut self) {
         if self.entities.dismounts.is_empty() {
             return;
         }
         let event = events().entity_dismount;
-        for (passenger, at) in std::mem::take(&mut self.entities.dismounts) {
+        for (passenger, uuid, at) in std::mem::take(&mut self.entities.dismounts) {
+            self.entities.event_source = Some((passenger, uuid));
             self.game_event(event, at, GameEventContext::of(Some(passenger)));
         }
+        self.entities.event_source = None;
     }
 
     /// `ServerLevel.gameEvent(event, position, context)` (`GameEventDispatcher.post`).
@@ -249,10 +251,7 @@ impl Level {
         let Some(hooks) = self.hooks_for(kind) else {
             return false;
         };
-        let source = context
-            .source
-            .and_then(|s| self.entities.store.get(s))
-            .map_or(0, |e| e.uuid());
+        let source = crate::block::hook_events::uuid(self, context.source);
         let mut e = crate::hooks::Event {
             pos,
             key: GAME_EVENT.name(event).unwrap_or_default().to_owned(),

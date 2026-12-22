@@ -24,7 +24,7 @@
 
 use crate::actions::{
     DecorationActions, EffectActions, Game, ItemEntityActions, MinecartActions, MobActions,
-    MobMissile, MobNbt, MobProjectile, RaidActions, Spawn, VehicleActions,
+    MobMissile, MobNbt, MobProjectile, RaidActions, RidingActions, Spawn, VehicleActions,
 };
 
 use std::sync::Arc;
@@ -745,27 +745,36 @@ impl Level {
         Some(out)
     }
 
-    /// `PlayerList.remove` of a riding player: a root vehicle that carries no other player
-    /// leaves the world with it, with all its passengers (`UNLOADED_WITH_PLAYER`).
+    /// `PlayerList.remove` of a riding player: it gets off; a root vehicle that carries no other
+    /// player leaves the world with it, with all its passengers (`UNLOADED_WITH_PLAYER`), which
+    /// get off too. It is settled before the exit events: saved with the player, it may not stay.
     pub fn remove_root_vehicle(&mut self, player: EntityId) {
         let Some(vehicle) = self.entities.vehicle_of(player) else {
             return;
         };
         let root = self.root_vehicle(vehicle);
-        if self.player_passengers(root) != 1 {
-            return;
-        }
-        self.entities.remove_passenger(player);
-        if let Some(mut e) = self.entities.store.get_mut(player) {
-            e.set_flags(EntityFlags::PASSENGER, false);
-        }
-        let mut stack = vec![root];
         let mut all = Vec::new();
-        while let Some(id) = stack.pop() {
-            stack.extend_from_slice(self.entities.passengers_of(id));
-            all.push(id);
+        if self.player_passengers(root) == 1 {
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                // What rides the player is not saved with it and stays.
+                let riders = self.entities.passengers_of(id).iter().rev();
+                stack.extend(riders.filter(|&&p| p != player));
+                all.push(id);
+            }
         }
-        self.discard_loaded(&all);
+        self.with_lent_entities(|level, ents| {
+            Game::leave_vehicle(ents, Some(level), player);
+            for &id in &all {
+                Game::eject_from_removed(ents, Some(level), id);
+                if ents.store.contains(id) {
+                    ents.despawn_kept(id);
+                }
+            }
+        });
+        for id in &all {
+            self.entity_nbt.remove(id);
+        }
     }
 
     /// `ServerPlayer.loadAndSpawnParentVehicle`: creates the saved root vehicle with its
