@@ -215,6 +215,7 @@ pub(crate) async fn run(
                 .unwrap_or(-1)
         }),
         standing: Arc::default(),
+        client_version: client_rx.client_version(),
     });
     let now = Instant::now();
     let legacy_reset = client_tx

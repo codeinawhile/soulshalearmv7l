@@ -355,6 +355,7 @@ impl Session {
         self.clear_heads();
         self.pistons.clear();
         self.predictions.clear();
+        self.fuses.clear();
         self.combat_world_reset();
         let Some(w) = &mut self.world else {
             return;
@@ -366,6 +367,7 @@ impl Session {
             .map(|(&id, _)| id)
             .collect();
         w.entities.clear();
+        w.skins.retain(|u, _| w.listed.contains(u));
         w.rain_level = 0.0;
         w.thunder_level = 0.0;
         w.lecterns.clear();

@@ -42,6 +42,11 @@ const DIRECT_WRITES: &[(&str, usize, &str)] = &[
         1,
         "a used totem shrinks in place",
     ),
+    (
+        "soulshale-game/src/mob/consume.rs",
+        1,
+        "an eaten stack shrinks in place",
+    ),
     ("soulshale-game/src/mob/conversion.rs", 1, SPAWN),
     (
         "soulshale-game/src/mob/equipment.rs",
@@ -49,11 +54,7 @@ const DIRECT_WRITES: &[(&str, usize, &str)] = &[
         "spawn equipment, reading, loading and the death drops, whose caller runs `onEquipItem`",
     ),
     ("soulshale-game/src/mob/fam/brainy/piglin.rs", 3, SPAWN),
-    (
-        "soulshale-game/src/mob/fam/companion/fox.rs",
-        2,
-        "spawn equipment; an eaten stack shrinks in place",
-    ),
+    ("soulshale-game/src/mob/fam/companion/fox.rs", 1, SPAWN),
     ("soulshale-game/src/mob/fam/companion/horse.rs", 3, SPAWN),
     (
         "soulshale-game/src/mob/fam/companion/wolf.rs",

@@ -15,6 +15,7 @@ pub(crate) mod boss;
 pub(crate) mod brain;
 pub(crate) mod combat;
 pub(crate) mod common;
+pub(crate) mod consume;
 pub(crate) mod conversion;
 mod cut_watch;
 pub(crate) mod entity_nbt;
@@ -162,7 +163,8 @@ pub use kinds::{
 };
 pub use living::sun_burn::is_sun_burn_tick;
 pub use living::{
-    check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end, player_touch_area,
+    FluidTracking, check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end,
+    player_touch_area,
 };
 pub use missile::{
     MissileData, MissileKind, apply as missile_apply, is_missile_kind, resolve_owner,

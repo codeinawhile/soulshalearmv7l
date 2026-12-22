@@ -115,5 +115,9 @@ pub(crate) mod thrown {
         pub has_been_shot: bool,
         /// `fallDistance` (`applyEffectsFromBlocks`, not saved).
         pub fall_distance: f64,
+        /// The fluid contact of the last `baseTick`.
+        pub fluids: crate::state::motion::FluidTracking,
+        /// The state of its own random (`Entity.random`).
+        pub random_state: i64,
     }
 }

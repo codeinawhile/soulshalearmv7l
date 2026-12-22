@@ -565,7 +565,9 @@ fn fluid_movement(
     aabb: Aabb,
     v: &mut Vec3,
 ) -> (bool, bool, bool) {
-    // `baseTick`: `updateFluidInteraction` (flowing water and lava push the orb), then `ExperienceOrb.tick` swims up with its eyes in water.
+    // `baseTick`: `updateFluidInteraction` (flowing water and lava push the orb, which never
+    // splashes: its `onEnterFluid` is empty), then `ExperienceOrb.tick` swims up with its eyes
+    // in water.
     let eye = Vec3::new(pos.x, pos.y + f64::from(0.425_f32), pos.z);
     let (contact, currents) = crate::mob::living::fluid_currents(
         level,
@@ -973,27 +975,6 @@ fn burn_effects(
         *slot = d;
     }
     true
-}
-
-/// `isInWater()` (`wasTouchingWater`): water reaches into the box shrunk by 0.001.
-pub(crate) fn touching_water(level: &Level, b: &Aabb) -> bool {
-    use soulshale_base::math::ceil;
-    let min_y = b.min_y + 0.001;
-    for x in floor(b.min_x + 0.001)..ceil(b.max_x - 0.001) {
-        for y in floor(min_y)..ceil(b.max_y - 0.001) {
-            for z in floor(b.min_z + 0.001)..ceil(b.max_z - 0.001) {
-                let at = BlockPos::new(x, y, z);
-                let fluid = level.fluid(at);
-                if crate::block::fluid::is_water(fluid)
-                    && f64::from(y) + f64::from(crate::block::fluid::height(level, fluid, at))
-                        >= min_y
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 /// The scale of the lava current (`applyCurrentTo(LAVA, ...)`): faster where lava is fast.

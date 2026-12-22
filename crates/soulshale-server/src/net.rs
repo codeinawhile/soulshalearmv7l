@@ -429,6 +429,8 @@ pub(crate) struct NetState {
     pub(crate) events: crate::events::Events,
     /// The server owner's stand-in blocks for older clients (`multiversion-blocks.toml`).
     pub(crate) stand_ins: soulshale_multiversion::StandIns,
+    /// The resource packs of single client versions (`multiversion-resource-packs.toml`).
+    pub(crate) resource_packs: soulshale_net::ResourcePacks,
 }
 
 impl NetState {
@@ -470,6 +472,8 @@ impl NetState {
         let security = &config.server.security;
         let stand_ins = soulshale_multiversion::StandIns::default();
         load_stand_ins(dir, &stand_ins);
+        let resource_packs = soulshale_net::ResourcePacks::default();
+        crate::admin::load_resource_packs(dir, p, &resource_packs);
         // `network.compression-level`: `auto` (from `auto_level`) needs a second network
         // thread, so a slower level holds up no other connection.
         let (compression_level, auto_compression) = match config.server.network.compression_level {
@@ -535,6 +539,7 @@ impl NetState {
             write_timeout: std::time::Duration::from_secs(u64::from(security.write_timeout)),
             log_ips: p.log_ips,
             resource_pack: crate::admin::resource_pack(p),
+            resource_packs: resource_packs.clone(),
             server_links: crate::admin::server_links(p),
             code_of_conduct: if p.enable_code_of_conduct {
                 crate::admin::codes_of_conduct(dir).map_err(StartError::Io)?
@@ -600,6 +605,7 @@ impl NetState {
             updates: None,
             events: crate::events::Events::default(),
             stand_ins,
+            resource_packs,
         };
         Ok(state)
     }

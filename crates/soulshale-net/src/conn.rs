@@ -139,6 +139,10 @@ pub(crate) struct Conn {
     vouched: Option<GameProfile>,
     /// What a Soulshale proxy in front vouched for about the player (with the secret).
     standing: Option<velocity::Standing>,
+    /// The client's own protocol number, as a Soulshale proxy in front told it.
+    client_version: Option<i32>,
+    /// The resource pack the client was sent in configuration.
+    pack: Option<crate::ResourcePackInfo>,
     guard: Option<ConnectionGuard>,
     /// An in-process client that takes all chunks at once (Vanilla's `memoryConnection`).
     memory: bool,
@@ -177,6 +181,7 @@ mod playing;
 
 mod handshake_tap;
 mod ping;
+mod resource_pack;
 use ping::status_hook;
 mod legacy_login;
 mod verdict;
@@ -339,6 +344,8 @@ impl Conn {
             },
             vouched,
             standing: None,
+            client_version: None,
+            pack: None,
             guard,
             memory: false,
             adapter: None,
@@ -968,6 +975,7 @@ impl Conn {
             )));
         }
         let shared = Arc::clone(&self.shared);
+        let mut proxied = legacy.is_some();
         let mut threshold = self.shared.config.compression_threshold;
         let before_key_exchange = self.before_key_exchange();
         // Set by a plugin while the hello passed the packet listeners; none after this.
@@ -987,6 +995,7 @@ impl Conn {
                 threshold = t;
             }
             self.standing = f.standing;
+            proxied = true;
             f.profile
         } else if let Some(profile) = given {
             // An identity plugin vouches for it (it checked its own data): no authentication.
@@ -1009,6 +1018,7 @@ impl Conn {
             }
         };
 
+        self.ask_client_version(proxied).await?;
         let (overridden, profile) = self.verify_login(profile).await?;
         // 26.4: `setup_compression` only announces the threshold; both ends turn compression
         // on after `login_acknowledged` (the flag in `login_finished`).
@@ -1257,16 +1267,7 @@ impl Conn {
             self.out.send(&cfg::clientbound::CodeOfConduct { text });
             return Task::CodeOfConduct;
         }
-        if done < Task::ResourcePack
-            && let Some(pack) = &config.resource_pack
-        {
-            self.out.send(&cfg::clientbound::ResourcePackPush {
-                id: pack.id,
-                url: pack.url.clone(),
-                hash: pack.hash.clone(),
-                required: pack.required,
-                prompt: pack.prompt.clone(),
-            });
+        if done < Task::ResourcePack && self.send_resource_pack() {
             return Task::ResourcePack;
         }
         if !self.holds.is_free() {
@@ -1283,24 +1284,6 @@ impl Conn {
         // now would reach it as an unknown play packet.
         self.keepalive.enabled = false;
         Task::Join
-    }
-
-    /// `handleResourcePackResponse`: declining a required pack kicks.
-    fn resource_pack_answer(&self, action: ResourcePackAction) -> Result<()> {
-        if action == ResourcePackAction::Declined
-            && self
-                .shared
-                .config
-                .resource_pack
-                .as_ref()
-                .is_some_and(|p| p.required)
-        {
-            return Err(kick(Component::translatable(
-                "multiplayer.requiredTexturePrompt.disconnect",
-                vec![],
-            )));
-        }
-        Ok(())
     }
 }
 

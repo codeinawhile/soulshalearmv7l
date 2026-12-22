@@ -6,7 +6,6 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{ExperienceOrbActions, Game};
 use soulshale_data::names;
 
 use soulshale_base::random::{LegacyRandom, RandomSource};
@@ -177,7 +176,8 @@ pub fn spit(t: &mut Tick<'_, '_>, target: EntityId, _power: f32) {
     let dir = Vec3::new(xd, yd + yo, zd);
     let mut own = crate::mob::missile::new_projectile_random(&t.level.seeds);
     let (velocity, rot) = crate::mob::projectile::shoot(&mut own, dir, 1.5, 10.0);
-    let data = MissileData::new(MissileKind::LlamaSpit);
+    let mut data = MissileData::new(MissileKind::LlamaSpit);
+    data.random_state = own.state();
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let pitch = {
         let r = &mut t.mob().random;
@@ -256,10 +256,9 @@ pub fn spit_tick(t: &mut MissileTick<'_, '_>) {
     let new_box = Aabb::new(
         aabb.min_x, aabb.min_y, aabb.min_z, aabb.max_x, aabb.max_y, aabb.max_z,
     );
-    let touches = touches_block(t.level, &new_box);
-    // `isInWater()`: water reaches into the box (`baseTick` of this tick, before the move).
-    let in_water = Game::touching_water(t.level, &aabb);
-    if touches || in_water {
+    let touches_no_air = touches_no_air(t.level, &new_box);
+    // `isInWater()`: `baseTick` of this tick, before the move.
+    if touches_no_air || d.fluids.in_water {
         if let Some(m) = t.ents.missile_mut(t.id) {
             m.removed = true;
         }
@@ -312,8 +311,8 @@ pub(crate) fn forced_spit_hit(t: &mut MissileTick<'_, '_>, target: EntityId, at:
     true
 }
 
-/// Whether a non-air block is in the box (`findBlocksIn(...).filter(!air)`).
-fn touches_block(level: &Level, b: &Aabb) -> bool {
+/// Whether no block in the box is air (`findBlocksIn(...).filterState(isAir).noneMatched()`).
+fn touches_no_air(level: &Level, b: &Aabb) -> bool {
     let (x0, y0, z0) = (
         b.min_x.floor() as i32,
         b.min_y.floor() as i32,
@@ -327,13 +326,13 @@ fn touches_block(level: &Level, b: &Aabb) -> bool {
     for x in x0..=x1 {
         for y in y0..=y1 {
             for z in z0..=z1 {
-                if !level.block(BlockPos::new(x, y, z)).is_air() {
-                    return true;
+                if level.block(BlockPos::new(x, y, z)).is_air() {
+                    return false;
                 }
             }
         }
     }
-    false
+    true
 }
 
 /// `ProjectileUtil.getEntityHitResult` along the move: the nearest living entity whose box

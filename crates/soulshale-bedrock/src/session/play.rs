@@ -16,6 +16,7 @@ use crate::num::f32_of;
 
 mod entities;
 mod entity_events;
+pub(super) mod fuse;
 mod mob_properties;
 mod other;
 mod state;
