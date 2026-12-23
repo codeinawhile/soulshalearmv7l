@@ -379,7 +379,11 @@ pub fn set_target_goals(m: &mut MobData) {
 
 /// `finalizeSpawn`: the variant of the biome (`#spawns_snow_foxes`), kits from the third of
 /// a group, the item in the mouth.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     let variant = i32::from(ctx.biome_is(soulshale_data::tags::biome::SPAWNS_SNOW_FOXES));
     m.variant = if let GroupData::Fox(v) = ctx.group {
         v
@@ -393,14 +397,14 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
     }
     set_target_goals(m);
     // `populateDefaultEquipmentSlots`.
-    if m.random.next_float() < 0.2 {
-        let odds = m.random.next_float();
+    if random.next_float() < 0.2 {
+        let odds = random.next_float();
         let item = if odds < 0.05 {
             names::item::EMERALD
         } else if odds < 0.2 {
             names::item::EGG
         } else if odds < 0.4 {
-            if m.random.next_boolean() {
+            if random.next_boolean() {
                 names::item::RABBIT_FOOT
             } else {
                 names::item::RABBIT_HIDE

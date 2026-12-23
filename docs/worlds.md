@@ -174,9 +174,10 @@ dimension keys in its files, the one of its environment is used.
 
 Its dimension key is `minecraft:<name in lower case>` (for `/execute in`, `/tp` and data
 packs), and its rules come from `[worlds."minecraft:<name>"]` like those of any dimension.
-Time, weather, game rules, difficulty and the player data are the server's, as Vanilla shares
-them between its dimensions: one player data file per player, as Bukkit keeps it. Without
-extra worlds nothing changes.
+The player data is the server's: one file per player, as Bukkit keeps it. Time, weather, game
+rules and difficulty are shared or the world's own, see
+[Game rules, weather, time and difficulty](#game-rules-weather-time-and-difficulty). Without extra
+worlds nothing changes.
 
 Extra worlds are declared in `soulshale.toml` and loaded at startup (the first start in a Paper
 or Spigot folder declares that server's worlds, see [Moving from Paper or Spigot](migration.md)):
@@ -198,9 +199,11 @@ Plugins create, load and unload extra worlds while the server runs (`Server::cre
 `load_world`, `unload_world`; events `on_world_load` and `on_world_unload`) and move players
 between worlds (`Server::move_player`). A world loads in the next global phase (the server
 thread waits for its spawn area, like Bukkit's `createWorld`); unloading saves it, releases its
-folder and frees its memory, and is refused while players are in it. A plugin that deletes an
-unloaded world (Multiverse's `/mv delete`) removes its folder. Each world ticks on its
-own thread with `performance.tick.parallel-dimensions`, like every dimension.
+folder and frees its memory, and is refused while players are in it. Unloading without saving
+drops the changes of loaded chunks, finishes the writes already under way and then never touches
+the folder again. A plugin that deletes an unloaded world (Multiverse's `/mv delete`) removes its
+folder. Each world ticks on its own thread with `performance.tick.parallel-dimensions`, like
+every dimension.
 
 **Portals and respawns** work as on Spigot: a nether portal in an extra world leads to the
 default world's Nether (from a world of the `nether` environment to the Overworld), an end
@@ -209,6 +212,49 @@ point a portal elsewhere, also into another world (`on_entity_portal`, Multivers
 style). Beds and respawn anchors in an extra world make it the player's respawn world;
 without a respawn point players respawn at the default world's spawn, which is also where new
 players join.
+
+## Game rules, weather, time and difficulty
+
+In Vanilla all worlds share these. On Paper each world has its own, and Java plugins expect that.
+Soulshale can do both, with one option in `soulshale.toml`:
+
+```toml
+[worlds]
+separate-values = "auto"   # "auto", true or false
+separate-time = "auto"     # false: own rules, weather and difficulty, but the time is shared
+```
+
+| `separate-values` | What happens |
+|---|---|
+| `"auto"` (default) | All worlds share the values, as in Vanilla. As soon as there are Java plugins (Paper or Spigot plugins in `plugins/`), each world has its own. |
+| `true` | Each world has its own, with or without plugins. |
+| `false` | All worlds share the values, also with Java plugins. |
+
+**When each world has its own values**, a command changes the world it runs in: for a player the
+world they are in, for the console the main world. Use `/execute in` to reach another world:
+
+```
+gamerule keep_inventory true
+execute in minecraft:the_nether run gamerule keep_inventory true
+execute in minecraft:the_nether run difficulty hard
+execute in minecraft:lobby run weather clear
+```
+
+This applies to `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn`. The world a
+player dies in decides whether the player keeps the inventory (`keep_inventory`), not the world of
+the respawn. `/setworldspawn` still sets the place where players without a bed respawn. The game
+time (`/time query gametime`), hardcore, the difficulty lock and `/schedule` stay the server's.
+`difficulty` in `server.properties` is the difficulty of new worlds.
+
+**Nothing changes for players at the switch.** The first time the worlds become separate, each one
+starts with a copy of the values used until then. If a world still had other values in its files
+(for example from an earlier time on Paper), the log names them with the command that sets them
+again, and the old files are kept in the world's folder in `data/soulshale/values_before_<game time>/`.
+If Paper was the last server that used the folder and there are Java plugins, each world keeps its
+values from Paper.
+
+With `"auto"` the worlds stay separate when the last Java plugin is removed later. Set `false` to
+share the values again: all worlds then use those of the main world.
 
 ## World generators
 
@@ -300,17 +346,28 @@ at the start) stops the start.
   as in Vanilla.
 - `save-all flush`, `stop`, Ctrl+C and SIGTERM save every world completely before the server
   exits. `session.lock` keeps a second server from opening the same world.
-- **Full disk or read-only file system:** chunks that cannot be written stay in memory, the
-  server keeps running and logs the error, and every save tries them again until the disk takes
-  them. Records written before stay intact.
+- **Something cannot be written** (a full disk, a read-only folder, one broken file): everything
+  else is saved. What is missing stays in memory, the server keeps running and tries it again
+  until it works. The console says at once what is not saved, since when and what you can do, and
+  repeats it after 1, 5, 15, 30 and 60 minutes and then every hour. Records written before stay
+  intact.
+  - `stop` waits up to 30 seconds for it. If something is still not saved then, the console lists
+    it and the server ends with exit code 1.
+  - A record whose file cannot be written waits in `soulshale/transfer.redo` and is written at
+    the next start.
 - **Damaged files** are never saved over without a copy: an unreadable chunk, entity or POI
   record goes to `<dimension>/unreadable/` before the chunk is generated again (a chunk from
   before 1.20 is not generated again at all, see [above](#worlds-from-before-120)), a damaged
   own-format region file is kept as `<file>.damaged-<time>`, and a damaged `level.dat`, player,
   statistics, advancements or saved data file as `<file>.corrupted-<hash>`.
-- **Oversized records:** a chunk, entity or player record above 100 MiB uncompressed is not
-  written (it could not be read back); the last saved version stays on disk, the chunk stays in
-  memory and the server logs an error at every attempt.
+- **Large records:** a chunk, its entities or a player may take up to 1 GiB uncompressed.
+  - Above 100 MiB the server reads a record only if the machine has the memory for it. If not, the
+    record stays on disk as it is and the console says how much memory is missing.
+  - Above 1 GiB the largest containers, entities or items are not in the save any more. Each goes
+    to a file in `<dimension>/set-aside/` or `<level>/players/set-aside/` (gzip-compressed NBT),
+    and the console names it. Everything else is saved.
+  - Older Soulshale versions (up to Beta.36) cannot read a record above 100 MiB. They leave it
+    alone and read the rest of the world.
 - **Symbolic links** inside a world folder are refused at start, like in Vanilla: saves would
   write through them to places outside the world. The world folder itself may be a link.
 
@@ -333,9 +390,11 @@ covers and how much disk space they take (see [Commands](commands.md)):
   goes in a spiral from the center and, once a ring of the spiral takes longer than chunks stay
   loaded, region by region (32 × 32 chunks) around it, so the neighbours a chunk needs are
   still in memory.
-- Chunks that exist are skipped from the region index without loading them; a stopped
-  pregeneration (`pause`, `cancel`, a restart) costs nothing to start again. In Anvil worlds
-  every stored chunk counts as generated, since their index keeps no generation status.
+- Finished chunks are skipped without loading them, so a stopped pregeneration (`pause`,
+  `cancel`, a restart) is quick to start again. Chunks saved half finished, as they lie around
+  every explored area, are finished. Anvil files keep the generation status only inside each
+  chunk, so there the server reads it from the chunk first; the default format has it in its
+  index.
 - It uses the spare capacity of the server at full speed and admits no new chunks while ticks
   get slow, so players online do not lag. Its progress survives restarts.
 - Every generated chunk takes disk space: about 5 KiB in the overworld in the default format,

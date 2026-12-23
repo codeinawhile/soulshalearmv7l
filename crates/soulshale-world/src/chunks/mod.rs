@@ -51,6 +51,8 @@ mod finished;
 mod guard;
 mod holders;
 mod idle;
+#[cfg(test)]
+mod left_out_tests;
 pub mod levels;
 mod light_change;
 mod order;
@@ -84,6 +86,7 @@ mod checkpoint;
 mod completion;
 mod reads;
 mod stored;
+mod stored_status;
 mod tickets;
 
 use std::collections::VecDeque;
@@ -100,6 +103,7 @@ use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+pub use stored_status::{StoredStatus, StoredStatuses};
 pub use system::GroupStats;
 
 use soulshale_platform::thread::mailbox;

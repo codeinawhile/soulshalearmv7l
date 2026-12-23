@@ -6,10 +6,10 @@ use soulshale_base::BlockPos;
 use soulshale_data::entity::ids;
 use soulshale_game::entities::{Entities, is_mob_kind};
 use soulshale_game::level::Level;
+use soulshale_game::level::WorldValues;
 use soulshale_game::minecart::{self, MinecartKind};
 use soulshale_game::mob::{self, Decision, is_special_kind};
 use soulshale_game::portal;
-use soulshale_game::survival::GameRules;
 use soulshale_game::vehicle::{self, BoatKind};
 use soulshale_world::chunks::Visibility;
 use soulshale_world::entity::EntityId;
@@ -27,7 +27,7 @@ pub(super) struct PhaseRun<'a> {
     pub(super) frame: &'a std::sync::Arc<crate::frame::Frame>,
     pub(super) state: &'a crate::level::LevelState,
     pub(super) dimension: &'a str,
-    pub(super) rules: &'a GameRules,
+    pub(super) values: &'a WorldValues,
     pub(super) hooks: &'a crate::plugins::Hooks<'a>,
     pub(super) items: ItemTick,
     /// The players' `ServerPlayer.tick`.
@@ -55,12 +55,12 @@ impl WorldMobs {
         ents: &mut Entities,
         id: EntityId,
     ) {
-        let (global, frame, state, dimension, rules, hooks) = (
+        let (global, frame, state, dimension, values, hooks) = (
             run.global,
             run.frame,
             run.state,
             run.dimension,
-            run.rules,
+            run.values,
             run.hooks,
         );
         let (in_end, activation, items) = (run.in_end, run.activation, &run.items);
@@ -187,7 +187,7 @@ impl WorldMobs {
         if !level.chunks.in_entity_ticking_range(chunk) || !level.is_block_ticking(chunk) {
             // `checkDespawn` runs for the whole tick list, also outside the simulation distance.
             if is_mob && level.chunks.visibility(chunk) == Visibility::Ticking {
-                self.despawn_idle(level, ents, state.difficulty(), id);
+                self.despawn_idle(level, ents, values.difficulty(), id);
             }
             return;
         }
@@ -209,7 +209,7 @@ impl WorldMobs {
                 Decision::Active => {}
                 Decision::Throttled => self.cx.ai_throttled = true,
                 Decision::Inactive => {
-                    if self.despawn_idle(level, ents, state.difficulty(), id) {
+                    if self.despawn_idle(level, ents, values.difficulty(), id) {
                         return;
                     }
                     if let Some(m) = ents.mob_mut(id) {
@@ -218,7 +218,7 @@ impl WorldMobs {
                     return;
                 }
                 Decision::Think => {
-                    if self.despawn_idle(level, ents, state.difficulty(), id) {
+                    if self.despawn_idle(level, ents, values.difficulty(), id) {
                         return;
                     }
                     think = true;
@@ -252,7 +252,7 @@ impl WorldMobs {
                 &level.seeds,
                 &mut random,
                 state,
-                rules,
+                values,
                 &blocks,
                 &raining,
                 dimension,

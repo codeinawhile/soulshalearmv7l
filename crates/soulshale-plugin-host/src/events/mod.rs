@@ -15,6 +15,7 @@ use crate::{Inner, PluginHost};
 pub(crate) mod bus;
 mod chat;
 mod game;
+mod packs;
 pub(crate) mod removal_watch;
 mod server_events;
 
@@ -22,7 +23,23 @@ use bus::record;
 pub(crate) use bus::{Events, Slot};
 pub use chat::{ChatLine, ChatRenderer};
 pub use game::GameEvent;
+pub use packs::{ConfiguringPlayer, OfferedPack, check_resource_pack};
 pub use server_events::PingStatus;
+
+/// Where a player is about to respawn ([`PluginHost::respawn_location`]).
+#[derive(Clone, Copy, Debug)]
+pub struct RespawnPlace {
+    /// Why, one of `respawn_reason`.
+    pub reason: u32,
+    /// Its bed gives the place.
+    pub bed: bool,
+    /// Its respawn anchor gives the place.
+    pub anchor: bool,
+    /// Its bed or anchor is gone or blocked: the world spawn stands in.
+    pub missing: bool,
+    /// The place.
+    pub location: crate::Location,
+}
 
 fn uuid(v: Option<u128>) -> abi::Uuid {
     v.map_or(abi::Uuid::NIL, abi::Uuid::from_u128)

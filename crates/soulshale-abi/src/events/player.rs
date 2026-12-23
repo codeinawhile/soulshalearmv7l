@@ -21,6 +21,18 @@ decl! {
             render: Option<ChatRenderFn>,
             user: *mut c_void,
         );
+        /// Since 1.44. Offers a resource pack ([`ResourcePacksOut`]), with the fields of
+        /// `ResourcePackSpec` (`push_resource_pack`); the host copies them.
+        /// [`crate::status::INVALID_ARGUMENT`] for a missing or too long URL or a hash that is
+        /// no SHA-1, [`crate::status::LIMIT`] for more than 32 packs.
+        pub type ResourcePackAddFn = unsafe extern "C" fn(
+            state: *mut c_void,
+            id: Uuid,
+            url: Str,
+            hash: Str,
+            prompt: Text,
+            required: Bool,
+        ) -> Status;
     }
     consts {
         /// What a player does with an item frame ([`ItemFrameChangeEvent::action`]). Since 1.30.
@@ -98,6 +110,15 @@ decl! {
             NETHER_PORTAL = 8,
             /// Since 1.39. An end portal.
             END_PORTAL = 9,
+        }
+        /// Why a player respawns ([`RespawnLocationEvent::reason`]). Since 1.45.
+        pub mod respawn_reason: u32 {
+            /// It died and asked to respawn.
+            DEATH = 0,
+            /// It leaves the End through the exit portal, at once or after the credits.
+            END_PORTAL = 1,
+            /// It died and a plugin asked (`players.request_respawn`).
+            PLUGIN = 2,
         }
         /// Resource pack statuses ([`ResourcePackEvent::status`]), Vanilla's action ids.
         pub mod resource_pack_status: u32 {
@@ -186,6 +207,51 @@ decl! {
             /// `id` or `name` keeps the player's; a profile with an invalid name or more than
             /// the protocol allows is ignored.
             pub profile_out: *const TextOut,
+            /// Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL:
+            /// clients since 26.4 append what the player typed when it leads elsewhere
+            /// (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getHostname`).
+            pub handshake_host: Str,
+        }
+        /// Since 1.44. `PLAYER_CONFIGURE`.
+        pub struct PlayerConfigureEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player who joins.
+            pub player: Uuid,
+            /// Its name.
+            pub name: Str,
+            /// Its IP address.
+            pub address: Str,
+            /// The address and port the client connected to, from its handshake
+            /// (e.g. `mc.example.org:25565`); empty when unknown.
+            pub hostname: Str,
+            /// The client's language as it sent it (e.g. `en_us`); empty when it has not yet.
+            pub locale: Str,
+            /// The client's protocol version (its own for an older client, also behind a
+            /// Soulshale proxy; other proxies show theirs).
+            pub protocol: i32,
+            /// The number of its connection (`soulshale.network`).
+            pub connection: u64,
+            /// Offers the player resource packs.
+            pub packs_out: *const ResourcePacksOut,
+        }
+        /// Since 1.44. Where a `PLAYER_CONFIGURE` handler offers resource packs. The client
+        /// gets the server's own pack first and then these in the order they were offered, so
+        /// later ones lie on top; a pack with the id, or the URL and hash, of an earlier one
+        /// (the server's too) takes its place and is sent once. The player joins once the
+        /// client answered for every pack, at the latest after the server's configuration
+        /// timeout (60 seconds); a client that declines a `required` pack, or answers for one
+        /// not in time, is disconnected. The answers come as `PLAYER_RESOURCE_PACK` events
+        /// right after the join, and `push_resource_pack` and `pop_resource_pack` address the
+        /// packs by their ids from then on. Clients before 1.20.3 hold one pack: they get the
+        /// last one only, those before 1.20.2 right after the join.
+        pub struct ResourcePacksOut {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Passed to `add`.
+            pub state: *mut c_void,
+            /// Offers one more pack.
+            pub add: ResourcePackAddFn,
         }
         /// `PLAYER_CHAT` and `PLAYER_COMMAND`.
         pub struct PlayerTextEvent {
@@ -500,6 +566,30 @@ decl! {
             pub from: WorldHandle,
             /// Where it is now.
             pub to: Location,
+        }
+        /// `PLAYER_RESPAWN_LOCATION`. Since 1.45. The handlers run with the world the player is
+        /// still in; items they give the player stay with it, the rest of what a respawn resets
+        /// (health, food, effects, experience) does not.
+        pub struct RespawnLocationEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player.
+            pub player: Uuid,
+            /// One of [`respawn_reason`].
+            pub reason: u32,
+            /// Whether its bed gives the place.
+            pub bed: Bool,
+            /// Whether its respawn anchor gives the place. The anchor loses a charge after a
+            /// death unless a handler changes `location`.
+            pub anchor: Bool,
+            /// Whether its bed or anchor is gone or blocked: the world spawn stands in, the
+            /// player is told and loses its respawn point, also when a handler changes
+            /// `location`.
+            pub missing: Bool,
+            /// Where the player respawns; changeable, also to another world. A place that is not
+            /// finite, outside the world's limits or in a world that is not loaded is ignored:
+            /// the player respawns where it would have without the change.
+            pub location: Location,
         }
         /// `PLAYER_GAME_MODE_CHANGE`.
         pub struct GameModeEvent {

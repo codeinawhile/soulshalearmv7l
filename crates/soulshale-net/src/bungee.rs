@@ -223,6 +223,9 @@ mod tests {
             f.properties.first().and_then(|p| p.signature.as_deref()),
             Some("s")
         );
+        // Clients since 26.4 append a query to the host; the proxy's data follows it.
+        let queried = host.replacen('\0', "?_o=example.org%3A25565\0", 1);
+        assert_eq!(parse(&queried, None), Ok(f));
         // Without properties (BungeeCord with online mode off on old versions).
         assert!(parse(&format!("h\0::1\0{UUID}"), None).is_ok());
         assert_eq!(parse("play.example", None), Err(ForwardError::Missing));

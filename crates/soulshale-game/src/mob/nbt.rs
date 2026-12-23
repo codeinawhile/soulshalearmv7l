@@ -586,7 +586,7 @@ pub fn save_orb(core: &EntityRef<'_>, o: &ExperienceOrbData) -> Compound {
     let mut out = Compound::new();
     save_entity(core, &mut out);
     out.insert("fall_distance", o.fall_distance);
-    out.insert("Fire", 0_i16);
+    out.insert("Fire", o.fire_ticks.clamp(-32768, 32767) as i16);
     out.insert("Air", 300_i16);
     out.insert("Health", o.health.clamp(0, 32767) as i16);
     out.insert("Age", o.age.min(32767) as i16);
@@ -611,13 +611,13 @@ pub fn load_orb(
         velocity,
         uuid,
         ExperienceOrbData {
-            value: int(tag, "Value").unwrap_or(1),
+            value: int(tag, "Value").unwrap_or(0),
             count: int(tag, "Count").unwrap_or(1).max(1),
             age: int(tag, "Age").unwrap_or(0),
             health: int(tag, "Health").unwrap_or(5),
             following: None,
             tick_count: 0,
-            fire_ticks: 0,
+            fire_ticks: int(tag, "Fire").unwrap_or(0),
             // A summon replaces it with the seed its constructor took.
             random_state: soulshale_base::random::LegacyRandom::new(crate::seeds::new_unique_seed(
                 seeds,
@@ -635,10 +635,11 @@ pub fn load_orb(
 /// `ExperienceOrb.readAdditionalSaveData` into a live orb (`/data merge`, plugins): what
 /// [`save_orb`] writes; who it follows, its random and its movement state stay.
 pub fn apply_orb(o: &mut ExperienceOrbData, tag: &Compound) {
-    o.value = int(tag, "Value").unwrap_or(1);
+    o.value = int(tag, "Value").unwrap_or(0);
     o.count = int(tag, "Count").unwrap_or(1).max(1);
     o.age = int(tag, "Age").unwrap_or(0);
     o.health = int(tag, "Health").unwrap_or(5);
+    o.fire_ticks = int(tag, "Fire").unwrap_or(0);
     o.fall_distance = double(tag, "fall_distance").unwrap_or(0.0);
 }
 

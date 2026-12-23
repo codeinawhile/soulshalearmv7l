@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use soulshale_base::ChunkPos;
 use soulshale_data::registry::{BLOCK, BLOCK_ENTITY_TYPE, ENTITY_TYPE};
 use soulshale_data::version::DATA_VERSION;
-use soulshale_nbt::read::Budget;
 use soulshale_nbt::{Compound, Tag};
 
 use crate::datafix::pre120::{self, ChunkContext, LegacyStructures, Refusal};
@@ -484,7 +483,7 @@ impl Job {
             let root = compression.decompress(&raw).and_then(|bytes| {
                 soulshale_nbt::read::read_named(
                     &mut bytes.as_slice(),
-                    &mut Budget::record(bytes.len()),
+                    &mut crate::compression::record_budget(&bytes)?,
                 )
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))
             });

@@ -10,9 +10,9 @@
 //! CraftBukkit) stays there: `<name>/level.dat`, `<name>/data/` and chunks in
 //! `<name>/dimensions/minecraft/<name>/` ([`world_folder`]). Chunks are in the world format they
 //! were found in (new ones in `storage.world-format`). Its dimension key is
-//! `minecraft:<name in lower case>` and its dimension type that of its [`Environment`]. Time,
-//! weather, game rules, difficulty and the player data are those of the server, as in Vanilla
-//! for all dimensions.
+//! `minecraft:<name in lower case>` and its dimension type that of its [`Environment`]. The
+//! player data is the server's, as in Vanilla for all dimensions; so are the time, weather, game
+//! rules and difficulty unless each world has its own (`worlds.separate-values`).
 
 use soulshale_data::names;
 use soulshale_data::names::dimension::OVERWORLD;
@@ -25,6 +25,7 @@ use soulshale_chunk::slots::{
 use soulshale_config::{Config, WorldRules};
 use soulshale_datapack::LoadedPacks;
 use soulshale_game::level::Level;
+use soulshale_server_state::world_values::OwnValues;
 use soulshale_storage::saved_data::SavedDataStore;
 use soulshale_storage::upgrade::Upgrades;
 use soulshale_storage::writer::FileWriter;
@@ -46,6 +47,7 @@ use crate::world_setup::WorldGen;
 
 mod hidden_folders;
 mod old_plugin_folders;
+pub(crate) mod world_uid;
 
 pub(crate) use hidden_folders::uncover_own_folder_worlds;
 pub(crate) use old_plugin_folders::adopt_old_plugin_world;
@@ -270,7 +272,10 @@ fn level_settings(
         Some(Environment::TheEnd) => names::dimension::THE_END,
         None => dimension,
     };
-    crate::world_setup::level_settings(packs, info, (kind, stem), rules, &config.properties)
+    soulshale_game::level::LevelSettings {
+        uid: global.world.dimensions.uid(world),
+        ..crate::world_setup::level_settings(packs, info, (kind, stem), rules, &config.properties)
+    }
 }
 
 /// Where a world's files are and what it was generated with.
@@ -289,6 +294,14 @@ pub(crate) struct WorldPlace<'a> {
     /// Whether it loads without its plugin generator when that is missing (an existing plugin
     /// world at the start, #763) instead of failing.
     pub(crate) keep_without_generator: bool,
+}
+
+impl WorldPlace<'_> {
+    /// Records what plugins learn of the place of the world `id` when it is built.
+    fn record(&self, dims: &crate::dimensions::Dimensions, id: WorldId, dimension: &str) {
+        dims.set_dir(id, &self.dir);
+        dims.set_flat(id, self.world_gen.has_flat_generator(dimension));
+    }
 }
 
 /// The slots and shared parts every world is built from, kept for worlds that load later.
@@ -343,12 +356,14 @@ impl WorldFactory {
         place: &WorldPlace<'_>,
         dimension: &str,
         rules: &WorldRules,
+        (level, global): (&mut Level, &Global),
     ) -> crate::mobs::WorldMobs {
         let world_gen = place.world_gen;
         let legacy_random = world_gen.legacy_random_source_of(self.packs.as_deref(), dimension);
         let table = self.spawn_table.clone();
         let mut mobs = crate::mobs::WorldMobs::new(table, (place.seed, legacy_random), rules);
         mobs.plugin.bonus_chest = world_gen.bonus_chest;
+        mobs.structure_mobs = structure_mobs(level, global, dimension);
         mobs
     }
 
@@ -381,7 +396,7 @@ impl WorldFactory {
         .with_crowd(CrowdSettings::new(&rules.crowd));
         let tracker = self.tracker.create(&tracker_settings);
         let info = crate::world_setup::world_info(packs, place.dir.clone(), dimension, kind, seed)?;
-        global.world.dimensions.set_dir(id, &place.dir);
+        place.record(&global.world.dimensions, id, dimension);
         let (store, codec) = if let Some((pool, settings)) = &self.built_in_storage {
             RegionStoreProvider {
                 format: place.format,
@@ -420,7 +435,7 @@ impl WorldFactory {
             &global.plugin.plugins,
             self.generator.as_ref(),
             &info,
-            place.name,
+            (place.name, global.world.dimensions.uid(id)),
             &place.generator,
             place.keep_without_generator,
         )
@@ -458,12 +473,17 @@ impl WorldFactory {
         if let Some(parity) = &self.parity_seeds {
             level.seeds.share_parity(Arc::clone(parity));
         }
+        let own_values = open_values(global, id, &data);
+        level.values = Arc::clone(global.world.values(id));
         self.restore_level(&mut level, global, config, &data, dimension, seed);
         let lent_levels = self.attach_level(&mut level, global, frame, id);
         let survival = crate::survival::WorldSurvival::new(
             dimension,
-            global.world.dimensions.can_have_weather(id),
-            &global.world.level,
+            (
+                global.world.dimensions.can_have_weather(id),
+                own_values.is_some() || global.world.dimensions.folder(id).is_none(),
+            ),
+            &level.values,
             bounds,
             global
                 .world
@@ -474,17 +494,8 @@ impl WorldFactory {
             climate,
         );
         let saved_tickets = crate::chunk_tickets::load(&data, &mut level);
-        match data.read(soulshale_game::level::STRUCTURE_REFS_SAVED_DATA) {
-            Ok(Some(tag)) => {
-                level.set_structure_refs(soulshale_game::level::StructureReferences::load(&tag));
-            }
-            Ok(None) => {}
-            Err(e) => log::error!(
-                "Cannot read {}: {e}",
-                soulshale_game::level::STRUCTURE_REFS_SAVED_DATA
-            ),
-        }
-        let mobs = self.world_mobs(place, dimension, &rules);
+        restore_structure_refs(&mut level, &data);
+        let mobs = self.world_mobs(place, dimension, &rules, (&mut level, global));
         let mut world = ServerWorld::new(
             id,
             dimension.to_owned(),
@@ -508,6 +519,7 @@ impl WorldFactory {
                     .map(soulshale_server_state::level::spawn_place),
             );
         }
+        world.set_own_values(own_values);
         world.set_lent_levels(lent_levels);
         world.set_memory_limit(self.memory_limit, &self.memory_plan);
         let (view, simulation) = world.rule_distances();
@@ -646,6 +658,37 @@ impl WorldFactory {
     }
 }
 
+/// Gives `level` the structure references saved in `data`.
+fn restore_structure_refs(level: &mut Level, data: &SavedDataStore) {
+    let id = soulshale_game::level::STRUCTURE_REFS_SAVED_DATA;
+    match data.read(id) {
+        Ok(Some(tag)) => {
+            level.set_structure_refs(soulshale_game::level::StructureReferences::load(&tag));
+        }
+        Ok(None) => {}
+        Err(e) => log::error!("Cannot read {id}: {e}"),
+    }
+}
+
+/// Opens the game rules, weather, clocks and difficulty world `id` has of its own, if each
+/// world has its own (`worlds.separate-values`). The main world's are the server's.
+fn open_values(global: &Global, id: WorldId, data: &SavedDataStore) -> Option<OwnValues> {
+    let level = &global.world.level;
+    if id == WorldId(0) {
+        return None;
+    }
+    // The world folder of a world in a folder of its own: other servers keep its values there.
+    let root = data
+        .dir()
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "dimensions"))
+        .and_then(Path::parent)
+        .filter(|root| *root != level.data.dir());
+    let mut own = level.open_values(data, root)?;
+    own.values = global.world.dimensions.set_own_values(id, own.values);
+    Some(own)
+}
+
 /// An extra world found in its folder.
 pub(crate) struct SavedWorld {
     /// Its dimension type.
@@ -685,6 +728,20 @@ impl WorldFolder {
             .to_string_lossy()
             .into_owned()
     }
+}
+
+/// Gives the generator of a new world the start values of its structures' mobs, before the first
+/// chunk.
+fn structure_mobs(
+    level: &mut Level,
+    global: &Global,
+    dimension: &str,
+) -> Option<Arc<soulshale_game::mob::GeneratedMobs>> {
+    crate::mobs::update_level_facts(level, global, dimension);
+    let mobs = soulshale_game::mob::GeneratedMobs::new(level, dimension);
+    let shared = &level.generation.as_ref()?.shared;
+    shared.set_structure_mobs(Arc::clone(&mobs) as _);
+    Some(mobs)
 }
 
 /// The folder of a world of a plugin's namespaced key (another namespace than `minecraft`,
@@ -802,11 +859,12 @@ pub(crate) fn read_level_data(
 /// and difficulty, not hardcore, initialized.
 pub(crate) fn level_overrides_defaults(
     level: &crate::level::LevelState,
+    values: &soulshale_game::level::WorldValues,
 ) -> soulshale_nbt::Compound {
     let difficulty = soulshale_nbt::Compound::new()
         .with(
             "difficulty",
-            crate::level::difficulty_name(level.difficulty()),
+            crate::level::difficulty_name(values.difficulty()),
         )
         .with("hardcore", false)
         .with("locked", level.difficulty_locked());
@@ -830,6 +888,7 @@ impl ExtraSpawn {
         dimension: &str,
         data: &SavedDataStore,
         level: &crate::level::LevelState,
+        values: &soulshale_game::level::WorldValues,
     ) {
         let spawn = soulshale_storage::level_dat::Spawn {
             dimension: dimension.to_owned(),
@@ -838,7 +897,10 @@ impl ExtraSpawn {
             pitch: at.pitch,
         };
         let folder = self.folder.path.clone();
-        let defaults = self.folder.direct.then(|| level_overrides_defaults(level));
+        let defaults = self
+            .folder
+            .direct
+            .then(|| level_overrides_defaults(level, values));
         // Both files belong to this world's save barrier. A failed write keeps it loaded.
         data.writes.submit(
             level.writer(),

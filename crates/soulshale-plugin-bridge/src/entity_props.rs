@@ -225,8 +225,7 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
             .map(|t| f64::from(t.tick_count))
             .or_else(|| object_field(entities, id, prop))
             .ok_or(status::INVALID_ARGUMENT),
-        (_, None) => object_base(w, entities, id, prop),
-        _ => Err(status::INVALID_ARGUMENT),
+        _ => object_base(w, entities, id, prop),
     }
 }
 
@@ -274,6 +273,14 @@ fn object_field(entities: &Entities, id: EntityId, prop: u32) -> Option<f64> {
 /// `setFireTicks`, `setFallDistance`, `setTicksLived` and `setInvulnerable` of an item,
 /// minecart or boat (`None`: not one of them, or another field).
 fn set_object(entities: &mut Entities, id: EntityId, prop: u32, value: f64) -> Option<Result<()>> {
+    // A hanging or display entity keeps its fire among the stored fields it does not model.
+    if prop == p::FIRE_TICKS
+        && let Some(d) = entities.decor_mut(id)
+    {
+        return Some(whole(value, i32::MIN..=i32::MAX).map(|fire| {
+            d.extra.insert("Fire", fire.clamp(-32768, 32767) as i16);
+        }));
+    }
     if !matches!(
         prop,
         p::FIRE_TICKS | p::FALL_DISTANCE | p::TICKS_LIVED | p::INVULNERABLE
@@ -423,6 +430,10 @@ fn items_and_vehicles_answer_their_entity_fields() {
             3,
             "{id:\"minecraft:oak_boat\",Pos:[0.5d,-59.0d,4.5d],Fire:7s}",
         ),
+        (
+            4,
+            "{id:\"minecraft:item_display\",Pos:[0.5d,-59.0d,6.5d],Fire:9s}",
+        ),
     ] {
         let tag = crate::entities::parse_snbt(snbt)
             .expect("entity")
@@ -436,6 +447,8 @@ fn items_and_vehicles_answer_their_entity_fields() {
     assert_eq!(read(1, p::SILENT), Ok(0.0));
     assert_eq!(read(1, p::FREEZE_TICKS), Ok(0.0));
     assert_eq!(read(2, p::SILENT), Ok(0.0));
+    assert_eq!(read(4, p::FIRE_TICKS), Ok(9.0));
+    assert_eq!(read(4, p::FALL_DISTANCE), Ok(0.0));
     assert_eq!(read(2, p::CUSTOM_NAME_VISIBLE), Ok(1.0));
     assert_eq!(read(2, p::FALL_DISTANCE), Ok(2.5));
     assert_eq!(read(2, p::FIRE_TICKS), Ok(0.0));
@@ -464,6 +477,13 @@ fn items_and_vehicles_answer_their_entity_fields() {
         );
         assert_eq!(set_object(&mut level.entities, id, p::SILENT, 1.0), None);
     }
+    let display = level.entities.store.by_uuid(4).expect("spawned");
+    assert_eq!(
+        set_object(&mut level.entities, display, p::FIRE_TICKS, 20.0),
+        Some(Ok(()))
+    );
+    let saved = level.save_entity(display).expect("saved");
+    assert_eq!(saved.get("Fire").and_then(Tag::as_f64), Some(20.0));
     let cart = level.entities.store.by_uuid(2).expect("spawned");
     assert_eq!(
         set_object(&mut level.entities, cart, p::FIRE_TICKS, 1000.0),
@@ -916,6 +936,17 @@ pub(super) fn set_entity_name(
     entity: u128,
     name: Option<Text<'_>>,
 ) -> Result<()> {
+    let entities = w.0.entities_mut();
+    let id = any_entity(entities, entity)?;
+    set_name_of(entities, id, name)
+}
+
+/// [`set_entity_name`] of the entity `id`.
+pub(super) fn set_name_of(
+    entities: &mut Entities,
+    id: EntityId,
+    name: Option<Text<'_>>,
+) -> Result<()> {
     let encoded = match name {
         Some(text) => {
             let tag = super::component(text).to_nbt();
@@ -927,8 +958,6 @@ pub(super) fn set_entity_name(
         }
         None => None,
     };
-    let entities = w.0.entities_mut();
-    let id = any_entity(entities, entity)?;
     let slot = name_slot(entities, id).ok_or(status::UNSUPPORTED)?;
     if *slot != encoded {
         *slot = encoded;
@@ -1182,7 +1211,6 @@ pub(super) fn write_lent_attribute(
     name: &str,
     write: AttributeWrite<'_>,
 ) -> soulshale_plugin_host::api::Result<()> {
-    use soulshale_game::effect::attribute_map as map;
     use soulshale_plugin_host::api::Error;
     if w.lent_play(entity).is_none() {
         let entities = w.event_entities()?;
@@ -1195,10 +1223,24 @@ pub(super) fn write_lent_attribute(
         }
         .map_err(Error::code);
     }
-    let (entities, survival) = w
-        .acting_player(entity)?
-        .entities_and_survival()
-        .ok_or_else(Error::wrong_owner)?;
+    let mut done = Err(Error::wrong_owner());
+    w.acting_player(entity)?
+        .with_survival(&mut |entities, survival| {
+            done = write_attribute(entities, survival, entity, name, write);
+        });
+    done
+}
+
+/// [`write_lent_attribute`] on the survival data of the acting player.
+fn write_attribute(
+    entities: &Entities,
+    survival: &mut soulshale_game::survival::Survival,
+    entity: u128,
+    name: &str,
+    write: AttributeWrite<'_>,
+) -> soulshale_plugin_host::api::Result<()> {
+    use soulshale_game::effect::attribute_map as map;
+    use soulshale_plugin_host::api::Error;
     let id = any_entity(entities, entity).map_err(Error::code)?;
     let kind = lent_kind(entities, id).map_err(Error::code)?;
     let attribute = attribute_named(name).map_err(Error::code)?;

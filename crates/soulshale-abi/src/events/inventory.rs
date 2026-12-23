@@ -38,6 +38,15 @@ decl! {
             /// Since 1.11. `INVENTORY_CLOSE`: the player closed it itself (its client); without
             /// it the server closed it.
             CLIENT = 2,
+            /// Since 1.48. `INVENTORY_CLOSE`: another menu opens for the player.
+            REPLACED = 4,
+            /// Since 1.48. `INVENTORY_CLOSE`: the player goes to another world.
+            WORLD_LEFT = 8,
+            /// Since 1.48. `INVENTORY_CLOSE`: the player leaves the server or respawns.
+            PLAYER_LEFT = 16,
+            /// Since 1.48. `INVENTORY_CLOSE`: the menu cannot stay open: its block, entity or world is
+            /// gone or out of reach, or the player is dead.
+            UNUSABLE = 32,
         }
         /// Recipe books, Vanilla's `RecipeBookType` ids.
         pub mod recipe_book: u32 {
@@ -49,6 +58,14 @@ decl! {
             BLAST_FURNACE = 2,
             /// The smoker.
             SMOKER = 3,
+        }
+        /// Since 1.43. Which menu prepares its result ([`CraftPrepareEvent::flags`]).
+        pub mod craft_prepare: u32 {
+            /// A crafter's: one event for every slot that changed, its result in slot 45.
+            CRAFTER = 1,
+            /// The crafter's menu is being built, ahead of its `INVENTORY_OPEN`: the player
+            /// does not have it open yet.
+            OPENING = 2,
         }
         /// Which container a hopper looks for ([`HopperSearchEvent::flags`]).
         pub mod hopper_search: u32 {
@@ -64,6 +81,23 @@ decl! {
         }
     }
     structs {
+        /// Since 1.43. `MENU_LOCK`.
+        pub struct MenuLockEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The player.
+            pub player: Uuid,
+            /// The world.
+            pub world: WorldHandle,
+            /// The block.
+            pub pos: BlockPos,
+            /// Whether the menu opens: the block has no lock, the main-hand item unlocks it or
+            /// the player is a spectator; changeable.
+            pub allowed: Bool,
+            /// Whether a menu that stays shut sends the player the locked message and sound;
+            /// changeable, for handlers that tell the player themselves.
+            pub notify: Bool,
+        }
         /// `INVENTORY_OPEN` and `INVENTORY_CLOSE`.
         pub struct MenuEvent {
             /// Header; cancellable for opening.
@@ -132,6 +166,8 @@ decl! {
             /// The result; changeable (write another stack, which the host copies, or change
             /// this one).
             pub result: ItemStack,
+            /// Since 1.43. Bits of [`craft_prepare`].
+            pub flags: u32,
         }
         /// `CRAFT_ITEM`.
         pub struct CraftEvent {

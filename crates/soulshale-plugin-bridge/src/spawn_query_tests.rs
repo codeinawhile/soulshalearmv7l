@@ -62,7 +62,7 @@ fn the_queries_of_a_spawn_event_leave_the_spawning_entity_out() {
         assert!(level.spawned(id, reason, 0));
     }
     assert_eq!(*hooks.0.lock().unwrap(), vec![[false; 3]; 2]);
-    assert_eq!(level.entities.unadded, None);
+    assert_eq!(level.entities.unadded, []);
     let mut after = 0;
     all_entities(&level.entities, None, &mut |_| after += 1);
     assert_eq!(after, 2, "both are in the world after their events");

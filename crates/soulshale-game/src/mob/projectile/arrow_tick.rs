@@ -253,15 +253,14 @@ fn tick_in_ground(
     a.in_ground_time += 1;
     if !discard {
         inside_blocks(level, cx, id, start_box, start, pos);
-        let veto = crate::gameplay_actions::inside_veto_of(level, ents, id);
         fire_effects(
-            level,
+            (level, ents),
+            id,
             a,
             random,
             env,
             cx,
             (start_box, start, pos, *velocity),
-            veto,
         );
     }
     discard
@@ -488,15 +487,14 @@ fn step_effects(
     (start_box, start): (Aabb, Vec3),
 ) {
     inside_blocks(level, cx, h.id, start_box, start, h.pos);
-    let veto = crate::gameplay_actions::inside_veto_of(level, ents, h.id);
     fire_effects(
-        level,
+        (level, ents),
+        h.id,
         h.a,
         h.random,
         env,
         cx,
         (start_box, start, h.pos, *h.velocity),
-        veto,
     );
 }
 

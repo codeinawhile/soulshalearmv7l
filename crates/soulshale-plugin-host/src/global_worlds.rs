@@ -111,6 +111,12 @@ pub trait GlobalWorlds {
     /// The index of the loaded world that holds an entity (after [`GlobalWorlds::lend`]).
     fn entity_world(&mut self, entity: u128) -> Option<u32>;
 
+    /// Whether an entity left its world and waits to be placed in another loaded one (after
+    /// [`GlobalWorlds::lend`]): no world holds it, but it is not gone.
+    fn travelling(&mut self, _entity: u128) -> bool {
+        false
+    }
+
     /// Runs `f` while this thread holds the worlds lent to it: the waits inside `f` lend them
     /// to the threads that wait for them ([`Handover::hold`]).
     fn hold(&mut self, f: &mut dyn FnMut()) {

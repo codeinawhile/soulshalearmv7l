@@ -254,6 +254,11 @@ impl<'a> CraftPrepareEvent<'a> {
     pub fn result(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.result)
     }
+
+    ///  Since 1.43. Bits of `craft_prepare`.
+    pub fn flags(&self) -> u32 {
+        self.raw.flags
+    }
 }
 
 ///  `CRAFT_ITEM`.

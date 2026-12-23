@@ -31,9 +31,8 @@ impl SaveDone {
         if self.remaining.fetch_sub(1, Ordering::AcqRel) != 1 {
             return;
         }
-        if let Some(handle) = self.group.clone()
-            && !self.failed.load(Ordering::Relaxed)
-        {
+        // Also when a chunk could not be saved: the others are published without it.
+        if let Some(handle) = self.group.clone() {
             handle.run_global(move |server| {
                 server.publish_worlds(Some(Box::new(move |ok| self.finish(ok))));
             });
@@ -92,7 +91,7 @@ impl Server {
     /// its ticks. `then` receives the result after the chunk commits and small file writes.
     pub(crate) fn save_everything(&mut self, flush: bool, force: bool, then: Option<AfterSave>) {
         let skip_chunks = !force && !self.global.world.level.auto_save.load(Ordering::Relaxed);
-        self.global.systems.game.save(&self.global.world.level.data);
+        self.global.systems.game.save(&self.global.world.level);
         self.global.world.level.save();
         let loaded = self.loaded_worlds();
         let done = Arc::new(SaveDone {
@@ -134,10 +133,10 @@ impl Server {
         // Rare: the previous cut is still being written (a save right after it).
         worlds.wait_for_fence();
         let (begun, ready) = worlds.begin_group();
-        // A job that failed before the cut leaves a record of it unsaved.
-        if !ready | fence.take_failed() {
+        if !ready {
             worlds.finish_group(&begun);
             if let Some(j) = writer.journal() {
+                j.not_ready();
                 j.request();
             }
             if let Some(done) = done {
@@ -147,17 +146,9 @@ impl Server {
         }
         fence.hold();
         let (drained, complete) = (Arc::clone(&fence), Arc::clone(&fence));
-        let journal = writer.journal().cloned();
         writer.publish_when(
             move || drained.drained(),
-            move || {
-                let failed = complete.take_failed();
-                complete.release();
-                if failed && let Some(j) = journal {
-                    j.request();
-                }
-                !failed
-            },
+            move || complete.release(),
             move |ok| {
                 if let Some(done) = done {
                     done(ok);
@@ -167,7 +158,19 @@ impl Server {
         worlds.finish_group(&begun);
     }
 
+    /// Tells the owner what is not saved: the chunks left out of the saves, and again at
+    /// growing intervals everything that still is not.
+    pub(super) fn tell_unsaved(&self) {
+        let health = self.global.world.level.writer().health();
+        for (world, chunks, reason) in self.factory.save_fence.take_left_out() {
+            let reason = std::io::Error::new(std::io::ErrorKind::InvalidData, reason);
+            health.report(&format!("chunks of {world}"), chunks, Some(&reason));
+        }
+        health.remind();
+    }
+
     pub(super) fn commit_transfers(&mut self, advanced: bool) {
+        self.tell_unsaved();
         // The previous cut is still being written; requests wait for it.
         if self.factory.save_fence.holding() {
             return;
@@ -205,7 +208,7 @@ impl Server {
     /// Starts a save round in every loaded world ahead of the next cut, full chunks first: the
     /// ticks' remaining time captures what changed so far, and the cut captures only what
     /// changed since. Their records join the cut's group like every record written before it.
-    fn start_pre_rounds(&mut self) {
+    pub(super) fn start_pre_rounds(&mut self) {
         for id in self.loaded_worlds() {
             self.run_in_world(
                 id,

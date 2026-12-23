@@ -283,7 +283,7 @@ pub struct Server {
     /// Builds the worlds that load while the server runs.
     factory: crate::worlds::WorldFactory,
     /// The `session.lock` of each loaded extra world's folder.
-    extra_locks: soulshale_base::hash::FxHashMap<WorldId, File>,
+    extra_locks: soulshale_base::hash::FxHashMap<WorldId, WorldLock>,
     /// The extra worlds being prepared on their own threads, by dimension key
     /// ([`Server::open_world_in_background`]).
     preparing: soulshale_base::hash::FxHashMap<String, WorldId>,
@@ -301,7 +301,7 @@ pub struct Server {
     players_seen: crate::events::PlayersSeen,
     /// The embedder's changes to every configuration it loads ([`ServerBuilder::configure`]).
     configure: Option<fn(&mut Config)>,
-    _session_lock: File,
+    _session_lock: WorldLock,
 }
 
 impl fmt::Debug for Server {
@@ -394,7 +394,8 @@ impl Server {
     }
 
     /// Runs the tick loop until the server is stopped, then shuts down. Returns the process's
-    /// exit code: 0, or `restart.exit-code` after `/soulshale restart`, 1 after a crash.
+    /// exit code: 0, or `restart.exit-code` after `/soulshale restart`, 1 after a crash or if
+    /// not everything could be saved.
     pub fn run(self) -> u8 {
         match self.run_or_sleep() {
             Ended::Exit(code) | Ended::KeepPlayers(code, _) => code,
@@ -434,7 +435,9 @@ impl Server {
             self.frame.operator.restart.exit_code()
         };
         let handover = self.sleep.handover.take().filter(|_| !crashed);
-        let package = self.shutdown_keeping(!crashed && handover.is_none());
+        let (package, saved) = self.shutdown_keeping(!crashed && handover.is_none());
+        // A restart keeps its own code: the service manager starts the server again on it.
+        let code = if saved { code } else { code.max(1) };
         match (handover, package) {
             (Some(handover), _) => Ended::Sleep(handover),
             (None, Some(package)) => Ended::KeepPlayers(code, package),
@@ -707,7 +710,15 @@ impl Server {
             if joint {
                 worlds.input(&mut outboxes);
             }
-            global.plugin.plugins.run_global_tasks(tick, &mut worlds);
+            if global
+                .plugin
+                .paused
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                global.plugin.plugins.run_paused_tasks(tick, &mut worlds);
+            } else {
+                global.plugin.plugins.run_global_tasks(tick, &mut worlds);
+            }
         }
         crate::plugins::permission_grants::expire(&*self.frame, tick);
         self.plugin_reload_tick();
@@ -731,12 +742,20 @@ impl Server {
 
     /// `tickChildren`'s clocks and the game time sync every second (by default).
     fn tick_clocks(&mut self) {
-        let level = &self.global.world.level;
+        let world = &self.global.world;
+        let level = &world.level;
         if self.global.ticking.tick_rate().runs_normally() {
-            let advance = level
-                .rules()
-                .bool(soulshale_game::survival::Rule::ADVANCE_TIME);
-            level.clocks().tick(advance);
+            let main = level.values();
+            main.clocks().tick(main.advance_time());
+            // The worlds with clocks of their own.
+            for own in world
+                .dimensions
+                .worlds()
+                .filter_map(|w| world.dimensions.own_values(w))
+                .filter(|own| !own.same_clocks(main))
+            {
+                own.clocks().tick(own.advance_time());
+            }
         }
         let interval = u64::from(self.config.server.survival.time_sync_interval.max(1));
         let sync = if self.tick_count.is_multiple_of(interval) {
@@ -1055,14 +1074,7 @@ impl Server {
         if let Some(net) = self.net.as_mut() {
             net.set_online(online);
             net.set_max_players(self.global.roster.players.max_players());
-            let motd = self
-                .global
-                .edge
-                .motd
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(motd) = motd {
+            if let Some(motd) = self.global.edge.motd.take_new() {
                 let data =
                     crate::admin::server_data(motd.clone(), self.global.edge.server_icon.clone());
                 *self
@@ -1440,7 +1452,7 @@ use settings::{changed_rules, chat_settings, command_limits};
 
 #[path = "server/startup.rs"]
 mod startup;
-pub(crate) use startup::lock_world;
+pub(crate) use startup::{WorldLock, lock_world};
 
 pub(crate) fn recover_world(
     dir: &std::path::Path,

@@ -201,7 +201,7 @@ impl Conn {
             read_cipher: decoder.cipher_state(),
             write_cipher: written.cipher,
             pending: decoder.pending().to_vec(),
-            virtual_host: self.details.virtual_host().map(str::to_owned),
+            virtual_host: self.details.handshake_host().map(str::to_owned),
         };
         self.shared
             .handed
@@ -285,7 +285,7 @@ impl Conn {
             }
         }
         // The client does not send its information again.
-        let info = self.configure(info, false).await?;
+        let info = self.configure(&profile, Some(info), false).await?;
         self.details
             .set_resumed(Duration::from_millis(unix_millis().saturating_sub(started)));
         drop(adopting);

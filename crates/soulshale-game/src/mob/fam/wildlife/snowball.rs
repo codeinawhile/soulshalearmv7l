@@ -250,7 +250,7 @@ pub(crate) fn deflect(t: &mut MissileTick<'_, '_>, by: EntityId) {
 
 /// `damageSources().thrown(projectile, owner)` of the ticking projectile.
 pub(super) fn thrown_source(t: &MissileTick<'_, '_>, owner: Option<EntityId>) -> DamageSource {
-    let kind = t.env.types.named(names::damage_type::THROWN);
+    let kind = t.env.types.thrown;
     let mut source = DamageSource::of(kind);
     source.direct = Some(t.id);
     source.cause = owner.filter(|o| t.ents.store.get(*o).is_some());

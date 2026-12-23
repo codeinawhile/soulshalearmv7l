@@ -10,6 +10,7 @@
     clippy::as_conversions
 )]
 
+pub(crate) mod acting;
 pub(crate) mod actor;
 use crate::state::player::admin;
 use soulshale_data::names;
@@ -33,6 +34,7 @@ pub(crate) mod spectator;
 pub mod using;
 pub(crate) mod world;
 
+pub use acting::Acting;
 pub use actor::player_actor;
 pub use chat::{
     ChainError, ChatInbox, ChatMessage, ChatSettings, MessageBody, MessageChain, ServicesKeys,
@@ -47,6 +49,7 @@ pub use item_use::{
     attack_entity, hurt_vehicle, is_on_cooldown, use_item, use_item_on, uses_entities_on_block,
 };
 pub use items::Instrument;
+pub(crate) use join::change_game_mode;
 pub use join::{
     InfoEntry, LevelInfo, LevelPackets, display_name, game_mode_name, in_range_of_ground,
     joined_message, left_message, player_info_add, player_info_remove, send_abilities,
@@ -151,9 +154,19 @@ impl PlayerData {
     /// empty (no `transferInventoryXpAndScore`), also of what reached the inventory on the
     /// death screen.
     pub fn restore_after_death(&mut self, keep_rule: bool) {
-        let keep = self.survival.keep_inventory_override.unwrap_or(keep_rule)
-            || self.game_mode == GameMode::Spectator;
-        if !keep {
+        self.clear_unkept_inventory(keep_rule);
+        self.restore_all_but_inventory(keep_rule);
+    }
+
+    fn keeps_inventory(&self, keep_rule: bool) -> bool {
+        self.survival.keep_inventory_override.unwrap_or(keep_rule)
+            || self.game_mode == GameMode::Spectator
+    }
+
+    /// The first half of [`Self::restore_after_death`]: empties the inventory unless the
+    /// player keeps it. Plugins may fill it again before the second half.
+    pub fn clear_unkept_inventory(&mut self, keep_rule: bool) {
+        if !self.keeps_inventory(keep_rule) {
             let inventory = &mut self.inventory;
             inventory.items.fill(crate::item::ItemStack::EMPTY);
             inventory.armor.fill(crate::item::ItemStack::EMPTY);
@@ -161,7 +174,11 @@ impl PlayerData {
             inventory.body = crate::item::ItemStack::EMPTY;
             inventory.saddle = crate::item::ItemStack::EMPTY;
         }
-        self.survival = self.survival.respawned(keep);
+    }
+
+    /// The second half of [`Self::restore_after_death`].
+    pub fn restore_all_but_inventory(&mut self, keep_rule: bool) {
+        self.survival = self.survival.respawned(self.keeps_inventory(keep_rule));
         self.set_using_item(None);
     }
 

@@ -91,6 +91,18 @@ impl Chunks {
         self.save.outstanding()
     }
 
+    /// Whether a save is under way or unconfirmed. A chunk that cannot be stored is none
+    /// ([`Chunks::left_out`]): the others are saved without it.
+    pub fn saves_under_way(&self) -> bool {
+        self.save.under_way()
+    }
+
+    /// The chunks no save could store, with the reason: they are kept in memory, and the
+    /// store still has their last good version.
+    pub fn left_out(&self) -> &FxHashMap<ChunkPos, String> {
+        self.save.left_out()
+    }
+
     /// Whether a save round is running.
     pub fn save_round_running(&self) -> bool {
         self.save.round_pending().is_some()
@@ -174,6 +186,12 @@ impl Chunks {
         );
     }
 
+    /// Ends the generator's background work before the last save
+    /// ([`ChunkGenerator::stop`]): the save does not wait for it.
+    pub fn stop_generator(&self) {
+        self.slots.generator.stop();
+    }
+
     /// Runs `then` with the running save round's result, at once if none runs.
     pub fn when_saved(&mut self, then: SavedCallback) {
         self.save.when_saved(then);
@@ -199,7 +217,7 @@ impl Chunks {
 
     /// Capture the last changes of a joint save while the owners hold the same tick.
     /// Wait for encoding (including earlier unloads) to submit, never for the disk.
-    pub fn capture_group(&mut self) -> bool {
+    pub fn capture_group(&mut self) {
         let pending = self.save.take_round();
         let mut captured = Vec::with_capacity(pending.len());
         self.with_system(|system, world| {
@@ -210,9 +228,7 @@ impl Chunks {
         self.save.submit(&captured, true);
         self.wait_until(|chunks, _| chunks.save.is_idle());
         // Busy generation jobs requeue proto chunks. They have no live inventory.
-        let ready = self.save.group_ready();
         self.save.finish_round(self.tick);
-        ready
     }
 
     /// Shares the server's [`SaveFence`] with this world's saves (before the first save).
@@ -226,9 +242,8 @@ impl Chunks {
     /// they stay changed and [`Chunks::finish_group`] leaves them to a save round after the
     /// cut, so the tick does not pack their dense blocks. The caller then holds the
     /// [`SaveFence`] until the writer took the records and calls [`Chunks::finish_group`].
-    /// Returns whether the point may be published as far as this world knows now.
     /// `fork` runs the check for chunks still being generated on several threads.
-    pub fn begin_group(&mut self, fork: &Fork<'_>) -> bool {
+    pub fn begin_group(&mut self, fork: &Fork<'_>) {
         self.wait_for_fence();
         let pending = self.save.take_round();
         let generating = match &self.system {
@@ -246,7 +261,6 @@ impl Chunks {
             }
         });
         self.save.submit_group(&captured);
-        self.save.group_ready()
     }
 
     /// Commits the round of [`Chunks::begin_group`] once the fence is held, then starts a
@@ -296,6 +310,29 @@ impl Chunks {
         if let Some(round) = self.save.unconfirmed() {
             self.wait_until(|chunks, _| chunks.save.finished >= round);
         }
+    }
+
+    /// Finishes the saves under way before this world goes without a save: every chunk handed to
+    /// the encoders is written and committed. The chunks its save round did not reach yet are
+    /// captured too with `round`, else their changes are dropped.
+    pub fn settle_saves(&mut self, round: bool) {
+        self.wait_for_fence();
+        if !self.save.outstanding() {
+            return;
+        }
+        let pending = self.save.take_round();
+        if round {
+            let mut captured = Vec::with_capacity(pending.len());
+            self.with_system(|system, world| {
+                for pos in pending {
+                    captured.extend(world.capture(pos, system));
+                }
+            });
+            self.save.submit(&captured, true);
+        }
+        self.wait_until(|chunks, _| chunks.save.is_idle());
+        self.save.finish_round(self.tick);
+        self.wait_for_commit();
     }
 
     /// Applies results until `done` holds, blocking the caller.

@@ -7,6 +7,75 @@ use soulshale_abi as abi;
 
 use crate::event::Event;
 
+///  Since 1.44. `PLAYER_CONFIGURE`.
+///
+/// The record of [`PlayerConfigure`](super::super::PlayerConfigure).
+#[derive(Debug)]
+pub struct PlayerConfigureEvent<'a> {
+    raw: &'a mut abi::events::PlayerConfigureEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for PlayerConfigureEvent<'a> {
+    type Raw = abi::events::PlayerConfigureEvent;
+
+    fn wrap(raw: &'a mut abi::events::PlayerConfigureEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> PlayerConfigureEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::PlayerConfigureEvent {
+        self.raw
+    }
+
+    ///  The player who joins.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  Its name.
+    pub fn name(&self) -> &'a str {
+        self.lent.str(self.raw.name)
+    }
+
+    ///  Its IP address.
+    pub fn address(&self) -> &'a str {
+        self.lent.str(self.raw.address)
+    }
+
+    ///  The address and port the client connected to, from its handshake
+    ///  (e.g. `mc.example.org:25565`); empty when unknown.
+    pub fn hostname(&self) -> &'a str {
+        self.lent.str(self.raw.hostname)
+    }
+
+    ///  The client's language as it sent it (e.g. `en_us`); empty when it has not yet.
+    pub fn locale(&self) -> &'a str {
+        self.lent.str(self.raw.locale)
+    }
+
+    ///  The client's protocol version (its own for an older client, also behind a
+    ///  Soulshale proxy; other proxies show theirs).
+    pub fn protocol(&self) -> i32 {
+        self.raw.protocol
+    }
+
+    ///  The number of its connection (`soulshale.network`).
+    pub fn connection(&self) -> u64 {
+        self.raw.connection
+    }
+}
+
 ///  `PLAYER_ADVANCEMENT_CRITERION`. Since 1.3.
 ///
 /// The record of [`PlayerAdvancementCriterionRevoke`](super::super::PlayerAdvancementCriterionRevoke), [`PlayerAdvancementCriterion`](super::super::PlayerAdvancementCriterion).
@@ -165,6 +234,79 @@ impl<'a> BlockCommandEvent<'a> {
     ///  The command block minecart; nil for a command block.
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
+    }
+}
+
+///  `PLAYER_RESPAWN_LOCATION`. Since 1.45. The handlers run with the world the player is
+///  still in; items they give the player stay with it, the rest of what a respawn resets
+///  (health, food, effects, experience) does not.
+///
+/// The record of [`PlayerRespawnLocation`](super::super::PlayerRespawnLocation).
+#[derive(Debug)]
+pub struct RespawnLocationEvent<'a> {
+    raw: &'a mut abi::events::RespawnLocationEvent,
+}
+
+impl<'a> Event<'a> for RespawnLocationEvent<'a> {
+    type Raw = abi::events::RespawnLocationEvent;
+
+    fn wrap(raw: &'a mut abi::events::RespawnLocationEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> RespawnLocationEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::RespawnLocationEvent {
+        self.raw
+    }
+
+    ///  The player.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  One of `respawn_reason`.
+    pub fn reason(&self) -> u32 {
+        self.raw.reason
+    }
+
+    ///  Whether its bed gives the place.
+    pub fn bed(&self) -> bool {
+        self.raw.bed != 0
+    }
+
+    ///  Whether its respawn anchor gives the place. The anchor loses a charge after a
+    ///  death unless a handler changes `location`.
+    pub fn anchor(&self) -> bool {
+        self.raw.anchor != 0
+    }
+
+    ///  Whether its bed or anchor is gone or blocked: the world spawn stands in, the
+    ///  player is told and loses its respawn point, also when a handler changes
+    ///  `location`.
+    pub fn missing(&self) -> bool {
+        self.raw.missing != 0
+    }
+
+    ///  Where the player respawns; changeable, also to another world. A place that is not
+    ///  finite, outside the world's limits or in a world that is not loaded is ignored:
+    ///  the player respawns where it would have without the change.
+    pub fn location(&self) -> abi::Location {
+        self.raw.location
+    }
+
+    /// Changes `location`.
+    pub fn set_location(&mut self, value: abi::Location) {
+        self.raw.location = value;
     }
 }
 

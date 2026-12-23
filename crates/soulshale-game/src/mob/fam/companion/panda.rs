@@ -87,7 +87,7 @@ fn kind_gene(m: &MobData) -> u8 {
 }
 
 /// `Gene.getRandom`.
-pub fn random_gene(r: &mut LegacyRandom) -> u8 {
+pub fn random_gene(r: &mut impl RandomSource) -> u8 {
     match r.next_int_bounded(16) {
         0 => gene::LAZY,
         1 => gene::WORRIED,
@@ -254,14 +254,18 @@ fn set_attributes(m: &mut MobData) {
 }
 
 /// `finalizeSpawn`: random genes.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let main = random_gene(&mut m.random);
-    let hidden = random_gene(&mut m.random);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    let main = random_gene(random);
+    let hidden = random_gene(random);
     let s = st_mut(m);
     s.main_gene = main;
     s.hidden_gene = hidden;
     set_attributes(m);
-    super::ageable_group(m, ctx, true, 0.2);
+    super::ageable_group(m, ctx, true, 0.2, random);
 }
 
 /// `getAmbientSound`.
@@ -543,7 +547,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     let (baby, age, in_love, sitting) =
         (m.baby, m.age, m.in_love, st(m).panda_flags & SITTING != 0);
     let (age_locked, in_water) = (m.age_locked, m.fluids.in_water());
-    if m.target.is_some()
+    if crate::mob::goals::has_target(ix.ents, ix.env.difficulty, ix.target)
         && let Some(m) = ix.ents.mob_mut(ix.target)
     {
         st_mut(m).got_bamboo = true;

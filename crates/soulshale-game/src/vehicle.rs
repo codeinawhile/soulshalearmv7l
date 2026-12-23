@@ -105,6 +105,7 @@ impl BoatData {
             fluid_tracked: false,
             in_lava: false,
             fire_ticks: 0,
+            stuck: Vec3::ZERO,
             first_tick: true,
             steps: crate::state::motion::StepDistance::default(),
         }
@@ -474,42 +475,25 @@ pub fn tick_boat(
             cx.actions
                 .push(crate::mob::WorldAction::EntityInside(pos, id));
         });
-        // `HoneyBlock.entityInside`: the slide down its side, then `maybeDoSlideEffects`.
-        let mut honey = [None; 4];
-        let mut water_visited = false;
-        let mut hazards = Vec::new();
-        let (lava, in_fire) = (env.types.lava, env.types.in_fire);
-        let facts = crate::survival::blocks::fluid_facts();
-        crate::survival::inside::Walker {
-            blocks: &level.view(),
-            facts: Some(facts),
-            dims,
-            fast_fall: false,
+        let fast_fall = ents.boat(id).is_some_and(|b| b.fall_distance > 2.5);
+        let Some(touched) =
+            crate::minecart::inside::walk(level, ents, env, cx, id, &way, fast_fall)
+        else {
+            break;
+        };
+        if let Some(scale) = touched.stuck
+            && let Some(b) = ents.boat_mut(id)
+        {
+            b.fall_distance = 0.0;
+            // The client of a steering player slows its boat itself.
+            if !controlled {
+                b.stuck = scale;
+            }
         }
-        .walk(&way, |cell| {
-            // `visitedFluidDuringMovement`.
-            if cell.in_fluid && facts.is_water(cell.state.fluid_state()) {
-                water_visited = true;
-            }
-            // `LiquidBlock.entityInside` of lava, `BaseFireBlock.entityInside`.
-            if cell.in_fluid && facts.is_lava(cell.state.fluid_state()) {
-                hazards.push((lava, 4.0));
-            }
-            if cell.in_block
-                && let Some(damage) = facts.fire_damage(cell.state)
-            {
-                hazards.push((in_fire, damage));
-            }
-            if cell.in_block
-                && cell.state.block() == soulshale_data::block::ids::HONEY_BLOCK
-                && let Some(slot) = honey.iter_mut().find(|h| h.is_none())
-            {
-                *slot = Some(cell.pos);
-            }
-            true
-        });
-        for block in honey.into_iter().flatten() {
-            if crate::block::contact::vehicle_honey_inside(ents, env, id, block)
+        // `HoneyBlock.entityInside`: the slide down its side, then `maybeDoSlideEffects`.
+        for &(block, state) in &touched.movers {
+            if state.block() == soulshale_data::block::ids::HONEY_BLOCK
+                && crate::block::contact::vehicle_honey_inside(ents, env, id, block)
                 && let Some(b) = ents.boat_mut(id)
             {
                 b.fall_distance = 0.0;
@@ -519,9 +503,9 @@ pub fn tick_boat(
         // FallDamage`), scaled by the fluids' multiplier; `AbstractBoat.checkFallDamage` keeps
         // the vertical motion and ends the fall on the ground.
         if call == 0 {
-            fall(level, ents, id, water_visited);
+            fall(level, ents, id, touched.water_visited());
         }
-        if !inside_fire(level, ents, env, cx, id, (&hazards, water_visited)) {
+        if !crate::minecart::inside::apply(level, ents, env, cx, id, &touched) {
             return;
         }
     }
@@ -555,47 +539,6 @@ fn burn(ents: &mut Entities, env: &mut Env<'_>, cx: &mut MobContext, id: EntityI
     {
         e.set_flags(EntityFlags::ON_FIRE, burning);
         e.mark_data_dirty();
-    }
-    true
-}
-
-/// The fire of `applyEffectsFromBlocks` on a boat: lava and fire on the way ignite it, water
-/// and rain put it out, then lava and fire hurt it once per block. Whether it is still there.
-fn inside_fire(
-    level: &Level,
-    ents: &mut Entities,
-    env: &mut Env<'_>,
-    cx: &mut MobContext,
-    id: EntityId,
-    (hazards, water): (&[(soulshale_item::damage::DamageKind, f32)], bool),
-) -> bool {
-    let previous = ents.boat(id).map_or(0, |b| b.fire_ticks);
-    if previous == 0 && hazards.is_empty() {
-        return true;
-    }
-    let (pos, top) = ents
-        .store
-        .get(id)
-        .map_or((Vec3::ZERO, 0.0), |e| (e.pos(), e.aabb().max_y));
-    if let Some(b) = ents.boat_mut(id) {
-        for &(kind, _) in hazards {
-            let by = if kind == env.types.lava {
-                fire::Ignite::Lava
-            } else {
-                fire::Ignite::Fire
-            };
-            fire::ignite(&mut b.fire_ticks, by);
-        }
-        let rain = b.fire_ticks > 0 && fire::in_rain(level, pos, top);
-        if fire::settle(&mut b.fire_ticks, previous, water, rain) {
-            fire::extinguished_sound(env, &mut b.random, pos);
-        }
-    }
-    for &(kind, amount) in hazards {
-        hurt_boat(ents, env, cx, id, DamageSource::of(kind), amount);
-        if cx.discarded.contains(&id) {
-            return false;
-        }
     }
     true
 }
@@ -1030,6 +973,17 @@ fn move_boat(
     let aabb = e.aabb();
     let on_ground = e.flags().contains(EntityFlags::ON_GROUND);
     let pos = e.pos();
+    let no_gravity = e.flags().contains(EntityFlags::NO_GRAVITY);
+    // `Entity.move`: a stuck boat makes the slowed move and stands still.
+    let mut v = delta;
+    let mut delta = delta;
+    if let Some(b) = ents.boat_mut(id)
+        && b.stuck.length_sqr() > 1.0e-7
+    {
+        delta = delta.multiply(b.stuck.x, b.stuck.y, b.stuck.z);
+        b.stuck = Vec3::ZERO;
+        v = Vec3::ZERO;
+    }
     // `Entity.collide`: the entities a boat collides with (`canVehicleCollide`: boats,
     // minecarts, shulkers, pushable mobs and players) are solid too.
     let solid = crate::block::piston::entity_collisions(level, ents, id, aabb, delta);
@@ -1049,7 +1003,6 @@ fn move_boat(
         cx.colliders = boxes;
         moved
     };
-    let mut v = delta;
     // `Mth.equal`: a difference below 1e-5 is no collision.
     let eps = f64::from(1.0e-5_f32);
     // `restituteMovementAfterCollisions` without bounciness: `-v * 0.0` keeps the sign bit.
@@ -1071,18 +1024,14 @@ fn move_boat(
     if delta.y != movement.y {
         // The bounce of slime blocks, beds and shelf mushrooms below (`getBlockBounciness`
         // of a non-living entity) unless the fall is slower than the gravity of 0.04.
-        let gravity = if e.flags().contains(EntityFlags::NO_GRAVITY) {
-            0.0
-        } else {
-            0.04
-        };
+        let gravity = if no_gravity { 0.0 } else { 0.04 };
         let effect_state = level.block(BlockPos::new(
             soulshale_base::math::floor(new_pos.x),
             soulshale_base::math::floor(new_pos.y - f64::from(0.2_f32)),
             soulshale_base::math::floor(new_pos.z),
         ));
         let restitution = if landed
-            && -delta.y > gravity
+            && -v.y > gravity
             && !crate::block::block_tags()
                 .suppresses_bounce
                 .contains(effect_state)
@@ -1093,12 +1042,12 @@ fn move_boat(
         };
         if restitution > 0.0 {
             // `AbstractBoat.getAirDrag` is 1: no drag on the bounce.
-            let compensation = movement.y / delta.y * gravity;
-            v.y = (compensation - delta.y) * restitution;
+            let compensation = movement.y / v.y * gravity;
+            v.y = (compensation - v.y) * restitution;
             bounced = Some(effect_state.block());
         } else {
             // `(0 - y) * 1.0 * 0.0`: a boat pressed up against something keeps `-0.0`.
-            v.y = (0.0 - delta.y) * 0.0;
+            v.y = (0.0 - v.y) * 0.0;
         }
     }
     if let Some(mut e) = ents.store.get_mut(id) {
@@ -1200,7 +1149,7 @@ pub fn hurt_boat(
     let destroy = !creative && b.damage > 40.0;
     // Bukkit's `VehicleDestroyEvent`: cancelled, it stays with the most damage that does not
     // break it at once.
-    if (destroy || creative) && !crate::minecart::hooks::destroy(ents, env, id, &source) {
+    if (destroy || creative) && !crate::minecart::hooks::destroy(ents, env, id, &source, amount) {
         if let Some(b) = ents.boat_mut(id) {
             b.damage = 40.0;
         }

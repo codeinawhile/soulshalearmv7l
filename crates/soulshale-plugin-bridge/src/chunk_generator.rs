@@ -42,8 +42,12 @@ use population::{
     population_entity, prepare_tiles, prune_tiles,
 };
 
-/// The record of a world for a plugin generator.
-pub fn generator_world<'a>(world: &'a WorldInfo, name: &'a str, id: &'a str) -> GeneratorWorld<'a> {
+/// The record of a world for a plugin generator: `name` its name and UUID.
+pub fn generator_world<'a>(
+    world: &'a WorldInfo,
+    (name, uid): (&'a str, u128),
+    id: &'a str,
+) -> GeneratorWorld<'a> {
     GeneratorWorld {
         dimension: &world.dimension,
         min_y: world.min_y,
@@ -51,6 +55,7 @@ pub fn generator_world<'a>(world: &'a WorldInfo, name: &'a str, id: &'a str) -> 
         seed: world.seed,
         biomes: &world.biomes,
         name,
+        uid,
         id,
     }
 }
@@ -85,13 +90,13 @@ pub fn take_chunk_generator(
     ))
 }
 
-/// The generator of the world `name` with the id `id` (`plugin:<generator>:<id>`) of a named
+/// The generator of the world `name` (and its UUID) with the id `id` (`plugin:<generator>:<id>`) of a named
 /// generator; `built_in` runs the built-in steps the plugin asks for ([`gen_step`]). An error
 /// when the plugin fails or has no generator for the world: the world must not start then.
 pub fn create_named(
     named: &GeneratorProvider,
     world: &WorldInfo,
-    name: &str,
+    name: (&str, u128),
     id: &str,
     built_in: &dyn ChunkGeneratorProvider,
 ) -> Result<Arc<dyn ChunkGenerator>, String> {
@@ -113,7 +118,10 @@ pub fn create_named(
 
 impl ChunkGeneratorProvider for PluginGeneratorProvider {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
-        let Some(instance) = self.generator.create(&generator_world(world, "", ""))? else {
+        let Some(instance) = self
+            .generator
+            .create(&generator_world(world, ("", 0), ""))?
+        else {
             log::info!(
                 "Plugin {} keeps the built-in generator for {}",
                 self.generator.plugin(),
@@ -129,7 +137,7 @@ impl ChunkGeneratorProvider for PluginGeneratorProvider {
         PluginGenerator::create(
             instance,
             world,
-            &generator_world(world, "", ""),
+            &generator_world(world, ("", 0), ""),
             &*self.fallback,
         )
     }
@@ -274,6 +282,7 @@ impl PluginGenerator {
                         max,
                         axes: u8::try_from(density.axes()).unwrap_or(0b111),
                         wraps: density.wraps(),
+                        key: density.key(),
                         source: Arc::new(DensityFromPlugin(density)),
                     }
                 })
@@ -450,6 +459,9 @@ impl PluginGenerator {
                 Some(air),
                 self.world.biomes.len(),
             );
+        }
+        for t in targets.iter_mut() {
+            t.note_plugin_blocks();
         }
         for (index, pos) in marks {
             if let Some(t) = targets.get_mut(index) {
@@ -657,7 +669,9 @@ impl PluginGenerator {
             for (t, (b, q)) in group.iter_mut().zip(blocks.iter().zip(&biomes)) {
                 for (ox, oz, pos) in area.chunks(t.pos) {
                     if pos == t.pos {
-                        area.write(&mut t.chunk, ox, oz, Some(b), q, None, count);
+                        if area.write(&mut t.chunk, ox, oz, Some(b), q, None, count) {
+                            t.note_plugin_blocks();
+                        }
                         if self.inner.population_blocks() {
                             prune_tiles(t);
                         }
@@ -666,7 +680,9 @@ impl PluginGenerator {
                         .is_some_and(|n| area.differs(&n.chunk, ox, oz, b, q, count))
                         && let Some(n) = neighbours.get_mut(pos)
                     {
-                        area.write(&mut n.chunk, ox, oz, Some(b), q, None, count);
+                        if area.write(&mut n.chunk, ox, oz, Some(b), q, None, count) {
+                            n.note_plugin_blocks();
+                        }
                         if self.inner.population_blocks() {
                             prune_tiles(n);
                         }
@@ -693,6 +709,7 @@ impl PluginGenerator {
                     .block_entities
                     .retain(|old| !added.contains_key(&old.pos));
                 chunk.block_entities.extend(added.into_values());
+                chunk.note_plugin_blocks();
             }
             // Finished neighbours take no marks, as Vanilla's `ImposterProtoChunk`.
             for pos in marks {
@@ -817,6 +834,12 @@ impl ChunkGenerator for PluginGenerator {
         }
     }
 
+    fn stop(&self) {
+        if let Some(built_in) = &self.built_in {
+            built_in.stop();
+        }
+    }
+
     fn release_memory(&self) {
         if let Some(built_in) = &self.built_in {
             built_in.release_memory();
@@ -851,7 +874,7 @@ impl ChunkGenerator for PluginGenerator {
     }
 
     fn failed(&self) -> bool {
-        self.inner.failed()
+        self.inner.failed() || self.built_in.as_ref().is_some_and(|g| g.failed())
     }
 
     fn set_structure_hook(&self, hook: Arc<dyn soulshale_chunk::slots::StructureHook>) {
@@ -918,6 +941,10 @@ impl DensitySource for DensityFromPlugin {
             out.fill(self.0.bounds().0);
         }
     }
+
+    fn failed(&self) -> bool {
+        self.0.failed()
+    }
 }
 
 /// The per-chunk factors of a plugin generator's feature rules.
@@ -952,6 +979,10 @@ impl ChunkGenerator for MissingGenerator {
     }
 
     fn generate(&self, _: ChunkStatus, _: &mut [ProtoChunk], _: &mut Neighbours<'_>) {}
+
+    fn plugins_write_blocks(&self) -> bool {
+        true
+    }
 
     fn failed(&self) -> bool {
         true
@@ -1196,7 +1227,7 @@ impl Area {
     }
 
     /// Writes the arrays into the chunk at offset `ox`, `oz`: changed valid entries, blocks
-    /// equal to `skip` left alone.
+    /// equal to `skip` left alone. Whether a block changed.
     #[allow(clippy::too_many_arguments, reason = "hot path: plain inputs")]
     fn write(
         &self,
@@ -1207,7 +1238,7 @@ impl Area {
         biomes: &[u32],
         skip: Option<u32>,
         biome_count: usize,
-    ) {
+    ) -> bool {
         let count = chunk.section_count().min(self.height / 16);
         for s in 0..count {
             for y in 0..4 {
@@ -1231,7 +1262,7 @@ impl Area {
             }
         }
         let Some(blocks) = blocks else {
-            return;
+            return false;
         };
         // A section at a time, the heightmaps once: as `set_block` on each block in this order.
         let mut any = false;
@@ -1261,6 +1292,7 @@ impl Area {
         if any {
             chunk.prime_live_heightmaps();
         }
+        any
     }
 }
 

@@ -262,6 +262,9 @@ decl! {
             pub generator_id: Str,
             /// The world's biome keys by numeric biome id (registry order).
             pub biomes: Items<Str>,
+            /// Since 1.15, present when `size` covers it. The UUID of the world
+            /// (`WorldInfo::uid`); nil where `name` is empty.
+            pub uid: Uuid,
         }
         /// The steps of a generator instance: [`gen_step`] flags.
         pub struct GenStepMask {
@@ -446,6 +449,15 @@ decl! {
             /// Since 1.13. Bits of [`density_flag`] (0 set by the host). Records that end before
             /// this field have none.
             pub flags: u32,
+            /// Since 1.14. Identifies the settings its values depend on (0 set by the host: not
+            /// told). With a key on every density function of a world the host keeps what it
+            /// searches with them (the stronghold positions) for the next start, which otherwise
+            /// searches again. The key must change with everything besides the plugin's library
+            /// and version, the host's version, the density function type and the [`GenWorld`]
+            /// that changes a value: a hash of the configuration in effect, of other files read.
+            /// Any number but 0 when there is nothing of that kind. Records that end before this
+            /// field have none.
+            pub key: u64,
         }
         /// Since 1.8. A regular grid of block positions: `count_x × count_y × count_z` points from
         /// (`min_x`, `min_y`, `min_z`) in steps of `step_x`, `step_y`, `step_z` blocks. Values are
@@ -532,7 +544,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "soulshale.slots" (1, 13), export soulshale_slots {
+    pub interface Slots = "soulshale.slots" (1, 15), export soulshale_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

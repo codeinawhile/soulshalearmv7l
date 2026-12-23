@@ -43,6 +43,11 @@ impl CommandsGlobal for Services {
         ticks: u32,
     ) -> Result<u64> {
         let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        global
+            .plugin()
+            .plugins
+            .check_permission_node(caller, node)?;
+        global.plugin().plugins.check_grants(caller)?;
         super::permission_grants::grant(&*global, caller.id(), player, node, value, ticks)
     }
 

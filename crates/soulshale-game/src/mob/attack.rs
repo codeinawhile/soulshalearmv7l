@@ -529,7 +529,7 @@ fn prepare_attack(
     );
     let mut base_damage = spin.as_ref().map_or(base as f32, |s| s.0);
     // `ItemStack.getDamageSource`: the stack's `damage_type`, else `getItemDamageSource` (a
-    // smash attack is `mace` damage), else `player_attack`.
+    // smash attack is `mace_smash` damage), else `player_attack`.
     let smash = can_smash_attack(ents, attacker, &weapon);
     let kind = if let Some(kind) = item::damage_type(&weapon)
         .as_deref()
@@ -537,7 +537,7 @@ fn prepare_attack(
     {
         kind
     } else if smash {
-        env.types.named(names::item::MACE)
+        env.types.mace_smash
     } else {
         env.types.player_attack
     };

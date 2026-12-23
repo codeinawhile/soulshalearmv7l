@@ -308,6 +308,12 @@ pub(crate) fn install() {
     });
 }
 
+/// The Vanilla data pack with everything the server installs from it.
+pub fn vanilla_packs() -> &'static soulshale_datapack::LoadedPacks {
+    install();
+    PACKS.get().expect("installed")
+}
+
 /// Loot tables and item tags (block drops) of the Vanilla data pack, as the server installs
 /// them. Not part of [`install`]: the first game data of a process also sets the registry names
 /// of saved items, which a server with a data pack must do itself.
@@ -465,8 +471,8 @@ impl GameWorld {
         }
         let (mut level, network_ids) = open_level(spec, Arc::clone(&store))?;
         level.seeds.share_parity(parity_seeds(&spec.spawn_seeds));
-        let mut rules = GameRules::default();
-        apply_rules(&mut LevelSettings::default(), &mut rules, &spec.rules)?;
+        let rules = GameRules::default();
+        apply_rules(&mut LevelSettings::default(), &rules, &spec.rules)?;
         let difficulty = match spec.difficulty.as_str() {
             "peaceful" => Difficulty::Peaceful,
             "easy" => Difficulty::Easy,
@@ -475,6 +481,8 @@ impl GameWorld {
             d => return Err(format!("unknown difficulty `{d}`")),
         };
         level.settings.difficulty = difficulty;
+        level.values.set_difficulty(difficulty);
+        level.values.rules.assign(&rules);
         if let Some(max) = spec.server.max_chained_neighbor_updates {
             level.settings.max_chained_neighbor_updates = max;
         }
@@ -852,7 +860,7 @@ fn open_level(
     };
     let chunks = Chunks::new(info, ChunkSettings::default(), slots);
     let mut settings = LevelSettings::default();
-    apply_rules(&mut settings, &mut GameRules::default(), &spec.rules)?;
+    apply_rules(&mut settings, &GameRules::default(), &spec.rules)?;
     apply_profile(&mut settings, &spec.profile)?;
     let network_ids = Arc::new(NetworkIds::new());
     let mut level = Level::new(
@@ -941,7 +949,7 @@ fn behaviours(profile: &str) -> Result<Behaviours, String> {
 
 fn apply_rules(
     settings: &mut LevelSettings,
-    game_rules: &mut GameRules,
+    game_rules: &GameRules,
     rules: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     settings.random_tick_speed = 0;

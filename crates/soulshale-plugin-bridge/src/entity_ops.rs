@@ -203,7 +203,7 @@ pub(super) fn all_entities(
         if let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
             && store.by_uuid(e.uuid()) == Some(id)
-            && entities.unadded != Some(id)
+            && !entities.unadded.contains(&id)
         {
             found(entity_info(e));
         }
@@ -229,7 +229,7 @@ pub(super) fn entities_in_box(
     let area = soulshale_base::Aabb::new(min[0], min[1], min[2], max[0], max[1], max[2]);
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
-            && entities.unadded != Some(id)
+            && !entities.unadded.contains(&id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -271,7 +271,7 @@ pub(super) fn entities_near(
     let mut found = Vec::new();
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
-            && entities.unadded != Some(id)
+            && !entities.unadded.contains(&id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -353,17 +353,60 @@ pub(super) fn merge_entity_nbt(
     if entities.player(id).is_some() {
         return merge_player_data(entities, id, nbt);
     }
+    merge_nbt_into(entities, id, &seeds, w_data.as_deref(), nbt)
+}
+
+/// [`merge_entity_nbt`] of the entity `id`, not a player.
+pub(super) fn merge_nbt_into(
+    entities: &mut soulshale_game::entities::Entities,
+    id: soulshale_world::entity::EntityId,
+    seeds: &soulshale_game::seeds::Seeds,
+    data: Option<&soulshale_gamedata::GameData>,
+    nbt: &Compound,
+) -> Result<()> {
     if empties_item(entities, id, nbt) {
         return Ok(());
     }
-    let old = soulshale_command_exec::entity_nbt(w_data.as_deref(), entities, id)
-        .ok_or(status::NOT_FOUND)?;
+    let old = soulshale_command_exec::entity_nbt(data, entities, id).ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
     soulshale_command_exec::merge_compound(&mut merged, nbt);
     if merged == old {
         return Ok(());
     }
-    soulshale_command_exec::apply_entity_nbt(&seeds, w_data.as_deref(), entities, id, &merged)
+    soulshale_command_exec::apply_entity_nbt(seeds, data, entities, id, &merged)
+        .map_err(|_| status::INVALID_ARGUMENT)
+}
+
+/// `Entity.load` of a plugin's whole data for a live entity (not a player): the entity keeps its
+/// UUID and riders, a position outside Vanilla's limits is clamped to them.
+pub(super) fn load_entity_nbt(
+    seeds: &soulshale_game::seeds::Seeds,
+    data: Option<&soulshale_gamedata::GameData>,
+    entities: &mut soulshale_game::entities::Entities,
+    entity: u128,
+    nbt: &Compound,
+) -> Result<()> {
+    let id = any_entity(entities, entity)?;
+    let kind = entities.store.get(id).ok_or(status::NOT_FOUND)?.kind();
+    let named = nbt.get("id").and_then(soulshale_nbt::Tag::as_str);
+    if named.is_some_and(|n| soulshale_data::entity::EntityTypeId::by_name(n) != Some(kind)) {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    let clamped = soulshale_game::mob::nbt_vec3(nbt.get("Pos")).map(|p| {
+        // `Entity.load`: 30000512 blocks sideways, 20 million up and down.
+        let (side, up) = (3.000_051_2e7, 2.0e7);
+        [
+            p.x.clamp(-side, side),
+            p.y.clamp(-up, up),
+            p.z.clamp(-side, side),
+        ]
+    });
+    let mut nbt = nbt.clone();
+    if let Some(pos) = clamped {
+        let list = pos.map(soulshale_nbt::Tag::Double).into();
+        nbt.insert("Pos", soulshale_nbt::Tag::List(soulshale_nbt::List(list)));
+    }
+    soulshale_command_exec::apply_entity_nbt(seeds, data, entities, id, &nbt)
         .map_err(|_| status::INVALID_ARGUMENT)
 }
 

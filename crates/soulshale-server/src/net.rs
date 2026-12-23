@@ -449,10 +449,7 @@ impl NetState {
             Arc<soulshale_net::http::HttpPlugins>,
         ),
         (io_threads, auto_level): (usize, i32),
-        (on_idle, status_hook): (
-            Option<soulshale_net::IdleHook>,
-            Option<Arc<dyn soulshale_net::StatusHook>>,
-        ),
+        (on_idle, hooks): (Option<soulshale_net::IdleHook>, soulshale_net::Hooks),
         tick_gate: Option<Arc<soulshale_net::TickGate>>,
         handed: Option<soulshale_net::handover::Package>,
     ) -> Result<NetState, StartError> {
@@ -549,7 +546,8 @@ impl NetState {
             tap,
             http_plugins: Some(http_plugins),
             on_idle,
-            status_hook,
+            status_hook: hooks.status,
+            configure_hook: hooks.configure,
             tick_gate,
             ..NetConfig::default()
         };

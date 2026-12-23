@@ -146,6 +146,8 @@ struct Server {
     chunk_requests: CheckedMutex<Vec<u64>>,
     /// [`WORLD`] was unloaded: it has no current handle.
     unloaded: AtomicBool,
+    /// [`OTHER`] has a current handle too.
+    two_worlds: bool,
 }
 
 impl Handover for Server {
@@ -261,6 +263,9 @@ impl api::WorldsGlobal for Server {
 
 impl api::WorldHandles for Server {
     fn current_handle(&self, index: u32) -> Option<WorldHandle> {
+        if index == OTHER.index && self.two_worlds {
+            return Some(OTHER);
+        }
         (index == WORLD.index && !self.unloaded.load(Ordering::Relaxed)).then_some(WORLD)
     }
 }
@@ -366,6 +371,7 @@ pub(crate) fn plugin_named(
         writes: AtomicU64::new(0),
         gate: super::Counts::default(),
         keeps_awake: AtomicBool::new(false),
+        new_keys: std::sync::atomic::AtomicU32::new(0),
     });
     inner
         .plugins
@@ -396,10 +402,15 @@ fn contexts_without_a_world_are_served_by_the_handover() {
 struct Peers;
 
 impl crate::PlayerWorlds for Peers {
-    fn visit(&mut self, subject: &Subject, visitor: &mut dyn FnMut(&mut dyn World)) {
+    fn visit(
+        &mut self,
+        subject: &Subject,
+        _write: bool,
+        visitor: &mut dyn FnMut(&mut dyn World, bool),
+    ) {
         let mut whole = Lent { whole: true };
         if whole.owns(subject) {
-            visitor(&mut whole);
+            visitor(&mut whole, true);
         }
     }
 }
@@ -414,6 +425,37 @@ fn contexts_without_a_world_reach_the_worlds_their_use_lends() {
         let mut ctx = CallCtx::new(None, &plugin);
         assert!(on_owner(&mut ctx, &block, |_| Ok(())).is_ok());
         assert!(read_on_owner(&mut ctx, &Subject::World(WORLD), |_| Ok(())).is_ok());
+    });
+    assert!(server.asked.lock().expect("asked").is_empty());
+}
+
+/// A call on a world the use lends fires events there: their plugin calls reach the context's
+/// own world, which this thread holds meanwhile.
+#[test]
+fn a_call_on_a_lent_world_holds_the_own_one() {
+    let mut server = Server::default();
+    server.slots.push((OTHER.index, Slot::new("own")));
+    let (_host, plugin, server) = host_with(server);
+    let behind = WriteBehind::new(Arc::new(AtomicBool::new(false)));
+    let mut step = Step {
+        handle: OTHER,
+        behind: &behind,
+    };
+    let slot = server.slot(OTHER);
+    let _owned = slot.own();
+    let block = Subject::Block(WORLD, BlockPos { x: 1, y: 2, z: 3 });
+    crate::with_player_worlds(&mut Peers, || {
+        let mut ctx = CallCtx::new(Some(&mut step), &plugin);
+        let event = |_: &mut dyn World| Ok(slot.call(false, |w, _| w.handle().index));
+        let written = on_owner(&mut ctx, &block, event).expect("the write");
+        assert_eq!(written, Ok(OTHER.index));
+        let mut read = None;
+        let run = read_on_owner(&mut ctx, &block, |w| {
+            read = Some(event(w)?);
+            Ok(())
+        });
+        assert!(run.is_ok());
+        assert_eq!(read, Some(Ok(OTHER.index)));
     });
     assert!(server.asked.lock().expect("asked").is_empty());
 }
@@ -439,6 +481,23 @@ fn a_call_a_step_cannot_make_runs_once_more_on_the_whole_world() {
     let answer = on_owner(&mut ctx, &other, port_write).map_err(|e| e.code);
     assert_eq!(answer, Err(status::NOT_FOUND));
     assert_eq!(*server.asked.lock().expect("asked"), [(2, false)]);
+}
+
+/// A call through a thread's context has its plugin as the caller, as a callback's has: the
+/// persistent data of a player read by key on a plugin's own thread was refused without it.
+#[test]
+fn a_call_from_another_thread_knows_its_plugin() {
+    let (_host, plugin, _server) = host();
+    let key = || api::persistent::key("points").map_err(|e| e.code);
+    let mut read = None;
+    let raw = crate::context::thread_ctx(&plugin);
+    let done = api::with_context(raw, |_| {
+        read = Some(key());
+        Ok(())
+    });
+    assert!(done.is_ok());
+    assert_eq!(read, Some(Ok(format!("{}:points", plugin.id()))));
+    assert_eq!(key(), Err(status::WRONG_PHASE), "only during the call");
 }
 
 /// A callback's read that waits long for another world's owner is counted (made as a critical
@@ -507,7 +566,12 @@ impl crate::GlobalWorlds for SlowWorlds {
 struct CountedPeers(u32);
 
 impl crate::PlayerWorlds for CountedPeers {
-    fn visit(&mut self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {
+    fn visit(
+        &mut self,
+        _subject: &Subject,
+        _write: bool,
+        _visitor: &mut dyn FnMut(&mut dyn World, bool),
+    ) {
         self.0 += 1;
     }
 }
@@ -1373,3 +1437,6 @@ fn a_refusal_is_reported_when_its_host_function_ends() {
     assert_eq!(code, status::WRONG_OWNER);
     assert!(LAST_ERROR.with_borrow(|last| last.2.is_none()));
 }
+
+#[path = "entity_task_tests.rs"]
+mod entity_tasks;

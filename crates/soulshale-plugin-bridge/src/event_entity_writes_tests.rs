@@ -306,10 +306,15 @@ fn acting_player_sets_its_killer_at_the_next_apply_point() {
         fn survival_mut(&mut self) -> Option<&mut Survival> {
             Some(self.survival)
         }
-        fn entities_and_survival(
+        fn add_effect(&mut self, _: soulshale_game::effect::EffectInstance) -> Option<bool> {
+            None
+        }
+        fn with_survival(
             &mut self,
-        ) -> Option<(&soulshale_game::entities::Entities, &mut Survival)> {
-            Some((&self.level.entities, self.survival))
+            f: &mut dyn FnMut(&soulshale_game::entities::Entities, &mut Survival),
+        ) -> bool {
+            f(&self.level.entities, self.survival);
+            true
         }
         fn teleport(&mut self, _: Place) -> bool {
             false
@@ -434,4 +439,43 @@ fn acting_players_read_whether_they_collide() {
     let seen = super::paper_props::get(&level.entities, me, prop::COLLIDABLE);
     level.entities.restore_players(players);
     assert_eq!(seen.map(Result::ok), Some(Some(1.0)));
+}
+
+/// `load_nbt_bytes` replaces an entity's whole data: what the compound leaves out goes back to
+/// its default, the UUID in it is ignored and the `id` of another type changes nothing.
+#[test]
+fn loaded_data_replaces_the_entitys() {
+    let mut level = crate::test_level::flat_level();
+    let pig = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d],CustomName:"A",Silent:1b,Tags:["a"]}}"#,
+        names::entity_type::PIG
+    ))
+    .expect("pig")
+    .with("UUID", Tag::uuid(7));
+    assert!(level.load_entity(pig));
+    let id = level.entities.store.by_uuid(7).expect("pig");
+    let stacks = crate::items::Stacks::default();
+    let load = |level: &mut soulshale_game::level::Level, snbt: &str| {
+        let nbt = parse_snbt(snbt).expect("snbt").with("UUID", Tag::uuid(8));
+        let mut bytes = Vec::new();
+        soulshale_nbt::write::write_named("", &nbt, &mut bytes).expect("nbt");
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.lent_entities = Some(&mut level.entities);
+        view.load_nbt_bytes(Uuid::from_u128(7), &bytes)
+    };
+    let read = |level: &soulshale_game::level::Level| {
+        let nbt = soulshale_command_exec::entity_nbt(None, &level.entities, id).expect("pig");
+        let x = level.entities.store.get(id).map(|e| e.pos().x);
+        let set = |k: &str| nbt.get(k).is_some();
+        (set("CustomName"), set("Silent"), set("Tags"), x)
+    };
+    let before = read(&level);
+    assert_eq!(before, (true, true, true, Some(0.5)));
+    assert!(load(&mut level, r#"{id:"minecraft:cow",Pos:[4.5d,-59.0d,0.5d]}"#).is_err());
+    assert_eq!(read(&level), before);
+    load(&mut level, "{Pos:[1e30d,-59.0d,0.5d]}").expect("a position far out is clamped");
+    load(&mut level, "{Pos:[4.5d,-59.0d,0.5d],Silent:1b}").expect("load");
+    assert_eq!(read(&level), (false, true, false, Some(4.5)));
+    assert_eq!(level.entities.store.by_uuid(7), Some(id));
+    assert_eq!(level.entities.store.by_uuid(8), None);
 }

@@ -974,6 +974,18 @@ impl EventKind for TradeResultUpdate {
     type Event<'a> = ResultPrepareEvent<'a>;
 }
 
+///  Since 1.43. A player is about to open the menu of a block that can be locked,
+///  or a plugin opens it for them
+///  (`MenuLockEvent`): once for each half of a
+///  chest, the second only when the first may open.
+#[derive(Debug)]
+pub enum MenuLock {}
+
+impl EventKind for MenuLock {
+    const KIND: u32 = abi::events::event::MENU_LOCK;
+    type Event<'a> = MenuLockEvent<'a>;
+}
+
 ///  A chunk was loaded (`ChunkEvent`).
 #[derive(Debug)]
 pub enum ChunkLoad {}
@@ -1203,6 +1215,20 @@ pub enum StructuresLocate {}
 impl EventKind for StructuresLocate {
     const KIND: u32 = abi::events::event::STRUCTURES_LOCATE;
     type Event<'a> = StructuresLocateEvent<'a>;
+}
+
+///  Since 1.47. An extra world is built and has no chunk yet
+///  (`WorldLoadEvent`): before a new one's spawn is
+///  searched and the chunks of its saved tickets load. The handlers run with the
+///  world, for the settings that must hold from its first chunk on (spawn limits and
+///  flags, distances, border). A new world's spawn set here is replaced by the
+///  searched one. `WORLD_LOAD` follows once it is loaded.
+#[derive(Debug)]
+pub enum WorldInit {}
+
+impl EventKind for WorldInit {
+    const KIND: u32 = abi::events::event::WORLD_INIT;
+    type Event<'a> = WorldLoadEvent<'a>;
 }
 
 ///  Since 1.7. A raid is about to start (`RaidEvent`); cancellable.

@@ -96,6 +96,21 @@ slots::Generator::named("lands").densities().register(|world| {
 // }
 ```
 
+Where strongholds lie depends on the climate, and the server searches it once per world, in the
+background: with an expensive density function that takes minutes. It keeps the result for the
+next start if every density function of the world names what its values depend on besides the
+plugin's library and the world (`soulshale.slots` 1.14):
+
+```rust
+Ok(Density::new(f, min, max).keyed(config.to_string()))
+```
+
+Pass everything that changes a value: the configuration in effect, the content of other files the
+function reads; an empty text if there is nothing. The server adds the seed, the data packs, its
+own version and the plugin's version and library, so a new build searches again by itself.
+Without `keyed` the server searches at every start. While it searches, `/locate structure
+minecraft:stronghold` says so, eyes of ender find nothing and chunks generate as always.
+
 A density function can also wrap the function it replaces instead of computing it anew
 (`Density::new(f, min, max).wrapping()`, `soulshale.slots` 1.13): `sample` then finds the
 replaced function's values at the grid's points in `out` and writes its own in their place.

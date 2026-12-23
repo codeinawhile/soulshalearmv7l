@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use serde_json::Value;
 use soulshale_data::registry::{HolderSetRef, qualify};
 use soulshale_datapack::LoadedPacks;
+use soulshale_game::level::WorldValues;
 
 use crate::WorldId;
 use crate::level::{DimensionFacts, DimensionTimelines};
@@ -41,6 +42,10 @@ struct Dimension {
     folder: Option<String>,
     /// The folder of its chunks (`region/`, `entities/`, `poi/`, `data/`), once it was built.
     dir: OnceLock<PathBuf>,
+    /// The UUID plugins know its world by, 0 before it was first built.
+    uid: Mutex<u128>,
+    /// Whether its built-in generator is the flat one, once it was built.
+    flat: AtomicBool,
     loaded: AtomicBool,
     /// How often the world was unloaded (plugins' world handles).
     generation: AtomicU32,
@@ -52,6 +57,9 @@ struct Dimension {
     players: PlayersAt,
     /// The spawn its level data gives while it is built ([`Dimensions::building_spawn`]).
     building_spawn: arc_swap::ArcSwapOption<soulshale_game::hooks::Place>,
+    /// Its own game rules, weather, clocks and difficulty once it was loaded, when each world
+    /// has its own.
+    own_values: OnceLock<Arc<WorldValues>>,
 }
 
 /// Players of a world (UUIDs) and where their feet are.
@@ -215,12 +223,15 @@ impl Dimensions {
             seed: AtomicI64::new(seed),
             folder: folder.map(str::to_owned),
             dir: OnceLock::new(),
+            uid: Mutex::new(0),
+            flat: AtomicBool::new(false),
             loaded: AtomicBool::new(folder.is_none()),
             generation: AtomicU32::new(0),
             view_distance: AtomicU8::new(0),
             simulation_distance: AtomicU8::new(0),
             players: PlayersAt::default(),
             building_spawn: arc_swap::ArcSwapOption::empty(),
+            own_values: OnceLock::new(),
         });
         self.0.len.store(len + 1, Ordering::Release);
         Ok(world)
@@ -282,6 +293,23 @@ impl Dimensions {
         }
     }
 
+    /// The own game rules, weather, clocks and difficulty of world `world`; `None` when it
+    /// shares the main world's.
+    pub fn own_values(&self, world: WorldId) -> Option<&Arc<WorldValues>> {
+        self.get(world)?.own_values.get()
+    }
+
+    /// Records the own values of world `world` as it is built and returns them. A world that
+    /// loads again takes the new values over into the ones it had: who holds those sees them.
+    pub fn set_own_values(&self, world: WorldId, values: Arc<WorldValues>) -> Arc<WorldValues> {
+        let Some(d) = self.get(world) else {
+            return values;
+        };
+        let kept = d.own_values.get_or_init(|| Arc::clone(&values));
+        kept.assign(&values);
+        Arc::clone(kept)
+    }
+
     /// The generation of a world slot: it grows each time a loaded world is unloaded, so
     /// plugins' handles of the earlier load are refused once it is loaded again.
     pub fn generation(&self, world: WorldId) -> Option<u32> {
@@ -339,8 +367,7 @@ impl Dimensions {
     }
 
     /// `Level.canHaveWeather`: the dimension type has sky light and no ceiling, and the world
-    /// is not the End. All such worlds share the server's weather timers and each of them
-    /// advances them once per tick.
+    /// is not the End.
     pub fn can_have_weather(&self, world: WorldId) -> bool {
         self.get(world).is_some_and(|d| {
             d.facts.has_sky_light && !d.facts.has_ceiling && d.id != names::dimension::THE_END
@@ -394,6 +421,33 @@ impl Dimensions {
     pub fn set_dir(&self, world: WorldId, dir: &Path) {
         if let Some(d) = self.get(world) {
             let _ = d.dir.set(dir.to_owned());
+        }
+    }
+
+    /// The UUID plugins know a world by (Bukkit's `World.getUID`); 0 before it was first built.
+    pub fn uid(&self, world: WorldId) -> u128 {
+        self.get(world)
+            .map_or(0, |d| *d.uid.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Records the UUID of a world when it is built.
+    pub fn set_uid(&self, world: WorldId, uid: u128) {
+        if let Some(d) = self.get(world) {
+            *d.uid.lock().unwrap_or_else(PoisonError::into_inner) = uid;
+        }
+    }
+
+    /// Whether the built-in generator of a world is the flat one (Bukkit's `World.getWorldType`);
+    /// `false` before it was first built.
+    pub fn is_flat(&self, world: WorldId) -> bool {
+        self.get(world)
+            .is_some_and(|d| d.flat.load(Ordering::Relaxed))
+    }
+
+    /// Records whether the built-in generator of a world is the flat one when it is built.
+    pub fn set_flat(&self, world: WorldId, flat: bool) {
+        if let Some(d) = self.get(world) {
+            d.flat.store(flat, Ordering::Relaxed);
         }
     }
 

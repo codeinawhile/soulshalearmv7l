@@ -107,6 +107,8 @@ pub struct LentConnection {
     pub flying: bool,
     /// Teleport awaiting confirmation.
     pub teleport: Option<i32>,
+    /// The id of the connection's last teleport: the next one follows it.
+    pub next_teleport: i32,
     /// Whether the client has loaded the world.
     pub loaded: bool,
     /// Personal view distance override.
@@ -164,6 +166,16 @@ pub trait LentMenu<C: WorldTypes = World> {
     fn level_mut(&mut self) -> Option<&mut C::Level> {
         None
     }
+
+    /// The acting player itself, while its living data is in the lent level
+    /// (`Entities::acting`).
+    fn play(&self) -> Option<&dyn LentPlay<C>> {
+        None
+    }
+    /// The acting player itself, to change.
+    fn play_mut(&mut self) -> Option<&mut dyn LentPlay<C>> {
+        None
+    }
 }
 
 /// Exclusive access to the acting player while a synchronous action is suspended.
@@ -180,10 +192,29 @@ pub trait LentPlay<C: WorldTypes = World> {
     ) -> Option<(&mut C::Level, &mut crate::state::inventory::PlayerInventory)>;
     /// The acting player's survival data for immediate property updates.
     fn survival_mut(&mut self) -> Option<&mut C::Survival>;
-    /// The acting player's effects and the entities visible to their event handlers.
-    fn entities_and_survival(&mut self) -> Option<(&C::Entities, &mut C::Survival)>;
+    /// `addEffect` of a plugin on the acting player, whose effect event's handlers read it.
+    /// `None` without its survival data.
+    fn add_effect(&mut self, new: soulshale_item::effect::EffectInstance) -> Option<bool>;
+    /// Runs `f` with the entities visible to the event handlers of the acting player's changes
+    /// and its survival data; `false` without them.
+    fn with_survival(&mut self, f: &mut dyn FnMut(&C::Entities, &mut C::Survival)) -> bool;
     /// Move the packet's player and start the confirmation handshake immediately.
     fn teleport(&mut self, to: crate::event::Place) -> bool;
+    /// Whether [`Self::set_game_mode`] changes the mode here.
+    fn sets_game_mode(&self) -> bool {
+        false
+    }
+    /// `ServerPlayer.setGameMode`, sent through `sink`; `broadcast` runs where Vanilla updates
+    /// the tab list. A spectator's `stopRiding` and `stopUsingItem` are not done here. `false`
+    /// where the change has to wait for the player's world.
+    fn set_game_mode(
+        &mut self,
+        _mode: soulshale_config::GameMode,
+        _sink: &dyn crate::sink::PacketSink,
+        _broadcast: &mut dyn FnMut(),
+    ) -> bool {
+        false
+    }
     /// Change the acting player's recipe book and notify the client.
     fn discover(&mut self, key: &str, unlock: bool) -> Option<bool>;
     /// Visit the recipes known by the acting player.

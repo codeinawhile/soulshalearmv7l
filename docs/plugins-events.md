@@ -64,6 +64,52 @@ harvests of berry bushes and cave vines, item frame changes, cookie answers
 than a bit test. The crate
 documentation of `soulshale_plugin::event` lists every kind with its record.
 
+## Resource packs before the join
+
+`event::PlayerConfigure` (events 1.44, like Paper's `AsyncPlayerConnectionConfigureEvent`) fires
+while a client is logged in but not in the world yet. A handler offers resource packs for exactly
+this player: the client loads them first, so the player never stands in the world with missing
+models. The event has the player's UUID and name, its address, the host name it connected to, its
+language and its protocol version.
+
+```rust
+load.on::<event::PlayerConfigure>().handle(|this, _ctx, e| {
+    let url = format!("http://{}/pack.zip", e.hostname());
+    e.add_resource_pack(&event::ResourcePack {
+        id: PACK,
+        url: &url,
+        hash: &this.sha1,
+        prompt: None,
+        required: true,
+    })
+})?;
+```
+
+- **Threads and time:** the handler runs on a thread of its own and may wait, for example for a
+  database. After 10 seconds in all the player joins without the plugins' packs. The player is not
+  online yet, and the handler touches no world. A `serialized` plugin's other calls wait for the
+  handler unless it subscribes with `subscribe_flag::CONCURRENT`.
+- **Order:** the client gets the server's own pack first (`resource-pack` or
+  [`multiversion-resource-packs.toml`](configuration.md#resource-packs-per-minecraft-version)),
+  then the plugins' packs in the order they were offered. Later packs lie on top.
+- **Same pack twice:** an offer with the id, or the URL and hash, of an earlier pack replaces it. The
+  client gets it once, under the new id. If either one was required, it stays required.
+- **Answers:** they arrive as `event::PlayerResourcePack` right after the join. A client that
+  declines a required pack is disconnected and never joins, so no event comes. A client that has
+  not answered after 60 seconds joins if the open packs are optional (a later answer still arrives),
+  else it is disconnected.
+- **After the join:** `push_resource_pack` with the same id replaces such a pack,
+  `pop_resource_pack` removes it.
+- **Older clients:** before 1.20.3 a client holds one pack, so it gets only the last one. Before
+  1.20.2 there is no configuration phase, so the pack follows right after the join. `e.protocol()`
+  tells the versions apart (764 is 1.20.2, 765 is 1.20.3).
+- **Bedrock:** the event does not fire for Bedrock players, who cannot load Java packs.
+- **Proxies:** it works behind the [Soulshale proxy](proxy.md) and others. Behind the Soulshale
+  proxy `e.protocol()` is the client's own version, behind another proxy that translates versions it
+  is the proxy's.
+
+Without a handler a join takes no extra step and no extra time.
+
 ## Chat
 
 `event::PlayerChat` (events 1.36) carries the online players the message may go to
@@ -84,6 +130,45 @@ load.on::<event::PlayerChat>().handle(|_, ctx, e| {
     Ok(())
 })?;
 ```
+
+## Where players appear
+
+Two events decide where a player appears before anybody sees it there and before its client gets
+a chunk of the place, so nothing has to be teleported afterwards:
+
+- `event::PlayerSpawnLocation` for a player that joins (`e.location()`, `e.set_location(..)`).
+- `event::PlayerRespawnLocation` (events 1.45) for a player that respawns: `e.reason()`
+  (`respawn_reason`: death, the End's exit portal, a plugin), whether its bed (`e.bed()`) or
+  respawn anchor (`e.anchor()`) gives the place or is gone (`e.missing()`), and `e.location()`,
+  which `e.set_location(..)` changes, also to another loaded world.
+
+```rust
+load.on::<event::PlayerRespawnLocation>().handle(|this, _, e| {
+    if e.reason() != respawn_reason::END_PORTAL
+        && let Some(base) = this.base_of(e.player())
+    {
+        e.set_location(base);
+    }
+    Ok(())
+})?;
+```
+
+While the handlers run, the player is still dead and in the world it died in (or in the End).
+Items they give it stay with it; health, food, effects and experience are reset afterwards, so
+set those in `event::PlayerRespawn`, which reports the final place. A respawn anchor keeps its
+charge when a handler moves the player. A place that is not finite, lies outside the world's
+limits or in a world that is not loaded is ignored with a warning in the log: the player respawns
+at its usual place. A player that a handler kicks respawns first and leaves then. Leaving the End
+through the exit portal without the credits is no respawn for the client: `event::PlayerTeleport`
+and `event::PlayerChangeWorld` follow instead of `event::PlayerRespawn`.
+
+## Setting up a world before its first chunk
+
+`event::WorldInit` (events 1.47) fires for an extra world that a plugin or the config opens, once
+it is built and before it has a chunk (Paper's `WorldInitEvent`). The handler runs with that world:
+spawn limits and flags, distances and the world border set there hold from the first chunk on. A
+new world's spawn is searched afterwards and replaces one set here. `event::WorldLoad` follows when
+the world is loaded.
 
 ## Click callbacks
 

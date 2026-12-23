@@ -784,9 +784,7 @@ fn banner_color(stack: &ItemStack) -> Option<i32> {
         .strip_prefix("minecraft:")?
         .strip_suffix("_banner")?;
     let color = ItemStack::new(
-        soulshale_data::registry::ITEM
-            .id(&format!("minecraft:{name}_dye"))
-            .unwrap_or(0),
+        soulshale_data::registry::ITEM.id(&format!("minecraft:{name}_dye"))?,
         1,
     );
     soulshale_item::components::dye_color(&color)

@@ -59,6 +59,18 @@ impl Services {
             .ok_or_else(|| Error::not_found("the player is not online"))
     }
 
+    /// The name `own` a plugin gave an online player, else its plain name, as JSON.
+    fn shown_name(
+        &self,
+        player: AbiUuid,
+        own: impl FnOnce(&PlayerEntry) -> Option<Component>,
+    ) -> Result<String> {
+        let name = self.with_entry(player, |p| {
+            own(p).unwrap_or_else(|| Component::text(p.name.clone()))
+        })?;
+        Ok(name.to_json().to_string())
+    }
+
     /// An online player's connection, by its UUID.
     pub(super) fn sink_of(&self, player: u128) -> Result<Arc<dyn PacketSink>> {
         self.sink(AbiUuid::from_u128(player))
@@ -306,6 +318,7 @@ impl PlayersGlobal for Services {
             brand: Str::new(""),
             address: Str::new(""),
             virtual_host: Str::new(""),
+            handshake_host: Str::new(""),
         };
         if protocol != own {
             info.flags |= client_flag::TRANSLATED;
@@ -328,13 +341,10 @@ impl PlayersGlobal for Services {
             Err(_) => entry.ip.clone(),
         };
         info.address = Str::new(&address);
-        let host = entry
-            .details
-            .as_ref()
-            .and_then(|d| d.virtual_host())
-            .unwrap_or_default()
-            .to_owned();
-        info.virtual_host = Str::new(&host);
+        let details = entry.details.as_ref();
+        info.virtual_host = Str::new(details.and_then(|d| d.virtual_host()).unwrap_or_default());
+        info.handshake_host =
+            Str::new(details.and_then(|d| d.handshake_host()).unwrap_or_default());
         out(&info);
         Ok(())
     }
@@ -722,6 +732,14 @@ impl PlayersGlobal for Services {
         name: Text<'_>,
     ) -> Result<()> {
         super::player_views::set_chat_name(self, player.to_u128(), name)
+    }
+
+    fn display_name(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<String> {
+        self.shown_name(player, |p| p.chat_name.clone())
+    }
+
+    fn list_name(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<String> {
+        self.shown_name(player, |p| p.info.display_name.clone())
     }
 
     fn profile_properties(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<String> {

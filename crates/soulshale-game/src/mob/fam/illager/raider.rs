@@ -72,6 +72,7 @@ pub fn finalize_spawn(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let kind = m.kind;
     st_mut(m).can_join_raid = kind != Kind::Witch || ctx.reason != SpawnReason::Natural;
@@ -79,7 +80,7 @@ pub fn finalize_spawn(
     if !matches!(
         ctx.reason,
         SpawnReason::Patrol | SpawnReason::Event | SpawnReason::Structure
-    ) && m.random.next_float() < 0.06
+    ) && random.next_float() < 0.06
         && can_be_leader
     {
         st_mut(m).patrol_leader = true;
@@ -220,6 +221,7 @@ pub fn finalize_vindicator(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.nav.can_open_doors = true;
     // `populateDefaultEquipmentSlots`: raiders of a raid get their axe from the raid buffs.
@@ -229,7 +231,7 @@ pub fn finalize_vindicator(
             equipment::stack(names::item::IRON_AXE),
         );
     }
-    equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+    equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
 }
 
 // --- LongDistancePatrolGoal ------------------------------------------------------------------
@@ -349,7 +351,7 @@ pub fn hold_ground_can_use(t: &mut Tick<'_, '_>) -> bool {
     let by_player = m
         .last_hurt_by_mob
         .is_some_and(|by| t.ents.player(by).is_some());
-    st(m).raid.is_none() && st(m).patrolling && m.target.is_some() && !m.aggressive && !by_player
+    st(m).raid.is_none() && st(m).patrolling && t.target().is_some() && !m.aggressive && !by_player
 }
 
 /// The raiders within 8 blocks (`getNearbyEntities(Raider.class, shoutTargeting, ...)`).
@@ -505,23 +507,11 @@ fn alert_others(t: &mut Tick<'_, '_>, by: EntityId) {
         if id == t.id {
             continue;
         }
-        let alerted = t.ents.mob(id).is_some_and(|m| {
-            m.kind == kind
-                && m.target.is_none()
-                && m.is_alive()
-                && !(is_illager(kind) && by_illager)
-        });
-        if alerted
-            && crate::mob::goals::target_event(
-                t.ents,
-                id,
-                None,
-                Some(by),
-                crate::hooks::codes::target_reason::RETALIATE,
-            )
-            && let Some(m) = t.ents.mob_mut(id)
-        {
-            m.target = Some(by);
+        let alerted = t.ents.mob(id).is_some_and(|m| m.kind == kind)
+            && !goals::has_target(t.ents, t.env.difficulty, id)
+            && !(is_illager(kind) && by_illager);
+        if alerted {
+            crate::mob::goals::alert_other(t, id, by);
         }
     }
     t.cx.ids = ids;

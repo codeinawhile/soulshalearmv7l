@@ -50,6 +50,7 @@ pub(crate) use menus::drop_menus_on_leave;
 pub(crate) use tick::{Leave, Leaving};
 
 mod joining;
+pub(crate) use joining::send_player_list;
 mod joint;
 mod tick;
 pub(crate) use tick::PlayerWalk;
@@ -491,9 +492,11 @@ pub(crate) struct WorldPlayers {
     pub(crate) store: PlayerDataStore,
     view_distance: i32,
     leaving: Vec<(EntityId, Option<Box<Component>>)>,
-    /// Players that left this tick; their tab list entries go after the entity removal.
     /// The players that left the world this tick, and whether they went back to configuration.
     left: Vec<(u128, bool)>,
+    /// Players that left this tick and are off the player list already; their tab list entries
+    /// go after the entity removal.
+    unlisted: Vec<u128>,
     /// Players a plugin sends back to configuration (`switchToConfig`).
     reconfiguring: Vec<EntityId>,
     /// Players with chat or command requests this tick.
@@ -502,8 +505,8 @@ pub(crate) struct WorldPlayers {
     joint: joint::JointQueue,
     /// This tick's packets began ([`WorldPlayers::begin_input`]).
     began: bool,
-    /// Dead players that asked to respawn this tick.
-    respawns: Vec<EntityId>,
+    /// Dead players that asked to respawn this tick; `true`: a plugin asked for them.
+    respawns: Vec<(EntityId, bool)>,
     /// Players with packets that wait for their queued entity actions
     /// (`Connection::resume_packets`).
     waiting: bool,
@@ -537,6 +540,7 @@ impl WorldPlayers {
             store,
             leaving: Vec::new(),
             left: Vec::new(),
+            unlisted: Vec::new(),
             reconfiguring: Vec::new(),
             chatting: Vec::new(),
             joint: joint::JointQueue::default(),
@@ -556,15 +560,16 @@ impl WorldPlayers {
         self.waypoints.interval = interval;
     }
 
-    /// A plugin requests the same respawn as the client.
-    pub(crate) fn request_respawn(&mut self, id: EntityId) {
-        if !self.respawns.contains(&id) {
-            self.respawns.push(id);
+    /// Requests the same respawn as the client, for a plugin (`by_plugin`) or again after the
+    /// world it was to happen in went.
+    pub(crate) fn request_respawn(&mut self, id: EntityId, by_plugin: bool) {
+        if !self.respawns.iter().any(|&(r, _)| r == id) {
+            self.respawns.push((id, by_plugin));
         }
     }
 
     /// The players that asked to respawn since the last call.
-    pub(crate) fn take_respawns(&mut self) -> Vec<EntityId> {
+    pub(crate) fn take_respawns(&mut self) -> Vec<(EntityId, bool)> {
         std::mem::take(&mut self.respawns)
     }
 

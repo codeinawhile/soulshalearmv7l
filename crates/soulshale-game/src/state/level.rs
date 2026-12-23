@@ -201,6 +201,8 @@ pub struct Level {
     pub(crate) session: std::sync::Mutex<Option<Box<EntitySession>>>,
     /// Rules and budgets.
     pub settings: LevelSettings,
+    /// The world's game rules, weather, clocks and difficulty: the server's or its own.
+    pub values: Arc<values::WorldValues>,
     pub(crate) behaviours: Arc<Behaviours>,
     /// The server's game data (loot tables, recipes, tags), replaced by `/reload`; `None`
     /// without data packs ([`Level::set_game_data`]).
@@ -378,6 +380,7 @@ pub(crate) mod redstone_memo;
 pub(crate) mod settings;
 pub(crate) mod structure_refs;
 pub(crate) mod timings;
+pub(crate) mod values;
 
 /// A world's own spawn ([`Level::own_spawn`]), shared with the world's plugin hooks: their
 /// views without the level read it too.

@@ -36,12 +36,34 @@ pub(crate) fn log_text(bot: &str, kind: &str, json: &str, name: Option<&str>) {
     println!("{line}");
 }
 
+/// Clicks a slot of the menu `screen`.
+fn menu_click(
+    conn: &mut Conn,
+    screen: i32,
+    slot: i16,
+    button: i8,
+    input: ContainerInput,
+) -> BotResult<()> {
+    // State id 0: the server resends the menu, the click counts all the same.
+    conn.queue(&ContainerClick {
+        container_id: screen,
+        state_id: 0,
+        slot,
+        button,
+        input,
+        changed: Vec::new(),
+        carried: HashedStack { item: None },
+    })
+}
+
 /// Sends one `say` text: a block action (`!dig`, `!use`, `!slot`, `!pick <x> <y> <z>`: a
 /// middle click on the block), a click into the menu
-/// `screen` opened last (`!click <slot> [button]`, `!shift <slot>`, `!close`), a tab completion
+/// `screen` opened last (`!click <slot> [button]`, `!shift <slot>`, `!drag <slot> ...` of
+/// the stack on the cursor, `!close`), a tab completion
 /// request (`!tab <line>`, the answer in the view's effects), a dialog's custom click
 /// (`!customclick <id> [key=value ...]`, see [`click_payload`]), a plugin message
-/// (`!payload <channel> [hex]`), a player action (see [`player_action`]), a command or chat.
+/// (`!payload <channel> [hex]`), the end of the connection (`!leave`), a player action
+/// (see [`player_action`]), a command or chat.
 pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) -> BotResult<()> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
@@ -96,31 +118,23 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
         }
         Some("!click") => {
             if let Some(slot) = num(1).and_then(|n| i16::try_from(n).ok()) {
-                // State id 0: the server resends the menu, the click counts all the same.
-                conn.queue(&ContainerClick {
-                    container_id: screen,
-                    state_id: 0,
-                    slot,
-                    button: num(2).and_then(|n| i8::try_from(n).ok()).unwrap_or(0),
-                    input: ContainerInput::Pickup,
-                    changed: Vec::new(),
-                    carried: HashedStack { item: None },
-                })?;
+                let button = num(2).and_then(|n| i8::try_from(n).ok()).unwrap_or(0);
+                menu_click(conn, screen, slot, button, ContainerInput::Pickup)?;
             }
         }
         Some("!shift") => {
             if let Some(slot) = num(1).and_then(|n| i16::try_from(n).ok()) {
                 // A shift-click: the stack moves to the other part of the menu.
-                conn.queue(&ContainerClick {
-                    container_id: screen,
-                    state_id: 0,
-                    slot,
-                    button: 0,
-                    input: ContainerInput::QuickMove,
-                    changed: Vec::new(),
-                    carried: HashedStack { item: None },
-                })?;
+                menu_click(conn, screen, slot, 0, ContainerInput::QuickMove)?;
             }
+        }
+        Some("!drag") => {
+            // A left drag: start, each slot, end (the button's lower bits).
+            menu_click(conn, screen, -999, 0, ContainerInput::QuickCraft)?;
+            for slot in words.iter().skip(1).filter_map(|w| w.parse().ok()) {
+                menu_click(conn, screen, slot, 1, ContainerInput::QuickCraft)?;
+            }
+            menu_click(conn, screen, -999, 2, ContainerInput::QuickCraft)?;
         }
         Some("!tab") => conn.queue(&CommandSuggestion {
             id: 1,
@@ -129,6 +143,7 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
         Some("!close") => conn.queue(&ContainerClose {
             container_id: screen,
         })?,
+        Some("!leave") => return Err("left as told".to_owned()),
         Some("!customclick") => {
             if let Some(id) = words.get(1).and_then(|id| Identifier::new(id).ok()) {
                 conn.queue(&CustomClickAction {

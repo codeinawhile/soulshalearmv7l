@@ -48,6 +48,8 @@ pub struct PlayerInventory {
     pub menu: MenuState,
     /// The open container menu (`containerMenu` when it is not the inventory menu).
     pub container: Option<Box<menu::container::ContainerMenu>>,
+    /// The block's menu a plugin prepared and may open next.
+    pub(crate) prepared: Option<Box<menu::container::PreparedMenu>>,
     /// `containerCounter`: the id of the last opened container menu (1–100).
     pub container_counter: i32,
     /// Result slots of the crafting grid to send (`slotChangedCraftingGrid` sends them right
@@ -76,6 +78,9 @@ pub trait MenuSlots {
     fn state(&mut self) -> &mut MenuState;
     /// The menu's state, read only.
     fn state_ref(&self) -> &MenuState;
+    /// `triggerSlotListeners` of `broadcastChanges`, for the menus that listen to their own
+    /// slots.
+    fn trigger_slot_listeners(&mut self) {}
     /// Number of slots.
     fn slot_count(&self) -> usize;
     /// `Slot.getItem`; the empty stack for invalid indices.

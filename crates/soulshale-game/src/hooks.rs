@@ -10,6 +10,7 @@
 
 pub use crate::event::codes;
 
+pub(crate) mod acting;
 pub(crate) mod stat_events;
 
 pub use stat_events::{StatEventsExt, listened};
@@ -71,10 +72,7 @@ impl<'a> HookWorld<'a> {
     pub fn of(level: &'a Level) -> Self {
         HookWorld {
             level: Some(level),
-            entities: Some(&level.entities),
-            player: None,
-            attributes: None,
-            held: None,
+            ..Self::entities(&level.entities)
         }
     }
 
@@ -82,20 +80,18 @@ impl<'a> HookWorld<'a> {
     pub fn split(level: &'a Level, entities: &'a Entities) -> Self {
         HookWorld {
             level: Some(level),
-            entities: Some(entities),
-            player: None,
-            attributes: None,
-            held: None,
+            ..Self::entities(entities)
         }
     }
 
-    /// Only entities.
+    /// Only entities, with the acting player's data among them ([`Entities::acting`]).
     pub fn entities(entities: &'a Entities) -> Self {
+        let acting = entities.acting.as_deref();
         HookWorld {
             level: None,
             entities: Some(entities),
-            player: None,
-            attributes: None,
+            player: acting.and_then(crate::state::acting::Acting::player),
+            attributes: acting.map(crate::state::acting::Acting::attributes),
             held: None,
         }
     }
@@ -120,10 +116,10 @@ impl<'a> HookWorld<'a> {
         self
     }
 
-    /// With the acting player's attributes readable.
+    /// With the acting player's attributes readable (`None`: as the level has them).
     #[must_use]
     pub fn with_attributes(mut self, attributes: Option<LentAttributes<'a>>) -> Self {
-        self.attributes = attributes;
+        self.attributes = attributes.or(self.attributes);
         self
     }
 }

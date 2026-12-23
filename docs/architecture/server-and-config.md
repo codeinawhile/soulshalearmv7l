@@ -152,6 +152,11 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   publishes the checksummed log before applying targets and retires it after all commits.
   Startup repeats interrupted installs before opening storage. Backups exclude staging
   files and share the publication lock.
+- One record that fails holds nothing else back. A target that cannot be written keeps its records
+  in the redo log, which is rewritten to hold only those; the next group takes them over and tries
+  again, later each time. A chunk that cannot be encoded is left out of the group and stays in
+  memory (`SaveFence::take_left_out`), and its world is not unloaded. `StorageHealth` tells the
+  owner per source, and shutdown ends with a failure code while something is not on disk.
 - Synchronous plugin saves can commit an independent world. While a transfer links owners,
   `save_player_data` and `restore_saved` return `DENIED` and request a joint save. Keep
   the source and receipt. After a successful global player save or world flush, retry the

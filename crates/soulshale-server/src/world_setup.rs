@@ -448,6 +448,15 @@ impl WorldGen {
         self.is_flat_of(names::dimension::OVERWORLD)
     }
 
+    /// Whether a dimension's generator is Vanilla's flat one (Bukkit's `WorldType.FLAT`).
+    pub(crate) fn has_flat_generator(&self, dimension: &str) -> bool {
+        self.generator(dimension)
+            .and_then(|g| g.get("type")?.as_str())
+            .is_some_and(|t| {
+                soulshale_data::registry::qualify(t) == names::worldgen::chunk_generator::FLAT
+            })
+    }
+
     /// Whether a dimension uses no noise generator (`is_flat` of the login packet).
     pub(crate) fn is_flat_of(&self, dimension: &str) -> bool {
         self.generator(dimension).is_none_or(|g| {
@@ -528,7 +537,6 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
         world: &WorldInfo,
         changes: &BuiltInChanges,
     ) -> Result<Arc<dyn ChunkGenerator>, String> {
-        let densities = &changes.densities;
         let extra = self
             .extra
             .lock()
@@ -663,9 +671,10 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             world_gen.seed_of(&world.dimension),
             min_y,
             height,
+            &changes.densities,
         );
-        // A plugin's density functions have no key: what they shape is searched anew.
-        if densities.is_empty() {
+        // Without a key (a plugin's density function has none) it is searched anew each start.
+        if let Some(key) = key {
             terrain.persist_memo(world.dir.join("data").join("soulshale-memo.bin"), key);
         }
         let generator = VanillaChunkGenerator::new(terrain, world.clone())

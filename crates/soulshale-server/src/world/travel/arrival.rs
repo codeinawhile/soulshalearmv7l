@@ -17,7 +17,7 @@ use soulshale_game::level::SavedTickets;
 use soulshale_game::mob;
 use soulshale_game::player::{self, Body, ChunkView, PacketSink, effective_view_distance};
 use soulshale_game::portal::{self, EntryPortal};
-use soulshale_game::survival::Rule;
+use soulshale_game::survival::{GameRules, Rule};
 use soulshale_protocol::packets::play::clientbound::{
     RemoveEntities, Respawn, SetChunkCacheRadius, SetExperience, SetHeldSlot,
     SetSimulationDistance, relative,
@@ -226,7 +226,9 @@ impl ServerWorld {
     ) {
         for wait in std::mem::take(&mut self.entity_arrivals) {
             if let Some((center, radius, ticket)) = wait.area {
-                if !self.area_loaded(center, radius) {
+                // A chunk that cannot be read never loads: the entity arrives without it, as
+                // no world can be saved while something waits between worlds.
+                if !self.area_loaded(center, radius) && !self.area_refused(center, radius) {
                     self.entity_arrivals.push(wait);
                     continue;
                 }
@@ -244,6 +246,14 @@ impl ServerWorld {
         })
     }
 
+    /// Whether a chunk within `radius` of `center` cannot be read.
+    fn area_refused(&self, center: ChunkPos, radius: i32) -> bool {
+        (center.x - radius..=center.x + radius).any(|x| {
+            (center.z - radius..=center.z + radius)
+                .any(|z| self.level.chunks.blocked_by_refusal(ChunkPos::new(x, z)))
+        })
+    }
+
     /// Places the traveller at `landing` (the hand-over step found it before the traveller
     /// left its world).
     pub(super) fn place(
@@ -254,7 +264,7 @@ impl ServerWorld {
         landing: Landing,
     ) {
         let keep_all = match traveller.route {
-            Route::Respawn { keep_all } => Some(keep_all),
+            Route::Respawn { keep_all, .. } => Some(keep_all),
             _ => None,
         };
         let pearl = match traveller.route {
@@ -301,6 +311,7 @@ impl ServerWorld {
         let view = traveller.data.chunk_view;
         let Traveller {
             sprinting,
+            pose,
             uuid,
             network_id,
             data,
@@ -340,6 +351,10 @@ impl ServerWorld {
         self.level.entities.set_persistent_data(id, persistent);
         if let Some(mut entity) = self.level.entities.store.get_mut(id) {
             entity.set_flags(EntityFlags::SPRINTING, sprinting);
+            if let Some((pose, dims)) = pose {
+                entity.set_pose(pose);
+                entity.set_dims(dims);
+            }
             entity.set_velocity(body.velocity);
             entity.set_flags(EntityFlags::ON_GROUND, false);
             entity.mark_data_dirty();
@@ -359,6 +374,9 @@ impl ServerWorld {
             view,
             traveller_uuid,
         );
+        if from_world != self.id {
+            send_world_rules(sink.as_ref(), &self.level.values.rules, network_id.0);
+        }
         let Some(player) = self.level.entities.player_mut(id) else {
             return;
         };
@@ -509,7 +527,6 @@ impl ServerWorld {
     /// `teleport(TeleportTransition)`'s dimension change triggers and a respawn's `restoreFrom`:
     /// the traveller's data before it is placed.
     fn arrival_data(&self, global: &Global, traveller: &mut Traveller, keep_all: Option<bool>) {
-        let rules = global.world.level.rules();
         let data = &mut traveller.data;
         // `teleport(TeleportTransition)`: `enteredNetherPosition` and
         // `triggerDimensionChangeTriggers` (`changed_dimension`, `nether_travel`) from the world
@@ -563,7 +580,14 @@ impl ServerWorld {
                         names::dimension::OVERWORLD.to_owned(),
                     ));
             } else {
-                data.restore_after_death(rules.bool(Rule::KEEP_INVENTORY));
+                // The world of the death decides, not this one: `keep_inventory` may differ.
+                let died_in = global.world.values(traveller.from);
+                let keep = died_in.rules.bool(Rule::KEEP_INVENTORY);
+                if traveller.asked {
+                    data.restore_all_but_inventory(keep);
+                } else {
+                    data.restore_after_death(keep);
+                }
                 // `restoreFrom` → `setGameModeForPlayer`: the new player's abilities.
                 data.survival.update_abilities(data.game_mode);
             }
@@ -575,7 +599,6 @@ impl ServerWorld {
             data.survival.random = soulshale_base::random::LegacyRandom::new(seed);
             soulshale_base::random::RandomSource::next_float(&mut data.survival.random);
         }
-        drop(rules);
     }
 
     /// The packets of the new client player (`PlayerList.respawn`) or of the dimension change
@@ -611,7 +634,7 @@ impl ServerWorld {
             spawn: player::spawn_info(info, data),
             data_to_keep: keep_all.map_or(KEEP_ALL_DATA, u8::from),
         };
-        let difficulty = crate::survival::change_difficulty(&global.world.level);
+        let difficulty = crate::survival::change_difficulty(&global.world, self.id);
         let missing = soulshale_protocol::packets::play::clientbound::GameEvent {
             event: soulshale_protocol::packets::play::clientbound::GameEvent::NO_RESPAWN_BLOCK_AVAILABLE,
             param: 0.0,
@@ -656,7 +679,9 @@ impl ServerWorld {
             // forgets the Nether entry outside the Nether.
             if traveller.from != self.id {
                 // `isChangingDimension` until the client accepts the teleport below.
-                data.connection.movement.start_changing_dimension();
+                data.connection
+                    .movement
+                    .start_changing_dimension(global.world.level.java_plugins());
                 let portal = &mut data.survival.portal;
                 let main_to = main_dimension(global, self.id);
                 let to_nether = main_to == Some(names::dimension::THE_NETHER);
@@ -800,12 +825,13 @@ impl ServerWorld {
     }
 
     /// The transition's destination in this world (`getPortalDestination`); `None` if there
-    /// is none.
+    /// is none. `consume`: a respawn at an anchor uses its charge.
     pub(super) fn landing(
         &mut self,
         global: &Global,
         route: &Route,
         leaver: &Leaver,
+        consume: bool,
     ) -> Option<Landing> {
         match route {
             Route::NetherPortal {
@@ -846,7 +872,14 @@ impl ServerWorld {
             Route::Spawn | Route::Respawn { .. } => {
                 // `findRespawnPositionAndUseSpawnBlock`: a respawn after death (not the End's
                 // exit, not the return from the credits) uses an anchor charge.
-                let consume = matches!(route, Route::Respawn { keep_all: false });
+                let consume = consume
+                    && matches!(
+                        route,
+                        Route::Respawn {
+                            keep_all: false,
+                            ..
+                        }
+                    );
                 let config = leaver
                     .respawn
                     .as_ref()
@@ -873,10 +906,10 @@ impl ServerWorld {
                 // spawn (`adjustSpawnLocation`).
                 let (spawn, yaw) =
                     super::super::effective_spawn(&self.level, self.players.level.spawn);
-                let radius = global
-                    .world
+                let radius = self
                     .level
-                    .rules()
+                    .values
+                    .rules
                     .get(soulshale_game::survival::Rule::RESPAWN_RADIUS);
                 let pos = soulshale_game::survival::find_spawn(
                     &mut self.level,
@@ -1133,5 +1166,37 @@ fn send_arrival_sounds(sink: &Arc<dyn PacketSink>, anchor: Option<(BlockPos, i64
             0,
             false,
         )));
+    }
+}
+
+/// What the client learned of the last world's game rules with its login, for a world with its
+/// own (Paper's `PlayerList.sendAllPlayerInfo`): the reduced debug screen and no death screen.
+fn send_world_rules(sink: &dyn PacketSink, rules: &GameRules, network_id: i32) {
+    use soulshale_protocol::packets::play::clientbound::{EntityEvent, GameEvent};
+    if !rules.of_one_world() {
+        return;
+    }
+    sink.send(&EntityEvent {
+        entity_id: network_id,
+        event: if rules.bool(Rule::REDUCED_DEBUG_INFO) {
+            22
+        } else {
+            23
+        },
+    });
+    for (event, rule) in [
+        (
+            soulshale_game::survival::IMMEDIATE_RESPAWN,
+            Rule::IMMEDIATE_RESPAWN,
+        ),
+        (
+            soulshale_game::survival::LIMITED_CRAFTING,
+            Rule::LIMITED_CRAFTING,
+        ),
+    ] {
+        sink.send(&GameEvent {
+            event,
+            param: if rules.bool(rule) { 1.0 } else { 0.0 },
+        });
     }
 }

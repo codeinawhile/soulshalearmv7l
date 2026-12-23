@@ -176,9 +176,10 @@ impl Digging {
         if ctx.actor.game_mode == GameMode::Spectator {
             // Spectators open the menus of blocks that have one, nothing else.
             if let Some(level) = ctx.level.level_mut()
-                && let Some(request) =
+                && let Some(mut request) =
                     crate::block::container::spectator_menu_provider(level, state, pos)
             {
+                request.player = ctx.actor.entity;
                 open_menu(ctx, request, sink);
             }
             return false;
@@ -452,10 +453,15 @@ impl Digging {
                 Hand::OffHand => ctx.inventory.offhand.clone(),
             };
             let before = held.clone();
-            let item_use = match ctx.level.level_mut() {
-                Some(level) if has_item_use => level.use_item_on(pos, &use_ctx, &mut held),
-                _ => crate::block::ItemInteraction::TryWithEmptyHand,
+            let item_use = if has_item_use {
+                ctx.lend_level(|level| {
+                    let level = level.level_mut()?;
+                    Some(level.use_item_on(pos, &use_ctx, &mut held))
+                })
+            } else {
+                None
             };
+            let item_use = item_use.unwrap_or(crate::block::ItemInteraction::TryWithEmptyHand);
             let (result, item_used) = match item_use {
                 crate::block::ItemInteraction::Done(result)
                 | crate::block::ItemInteraction::DoneWithStack(result) => {
@@ -475,10 +481,10 @@ impl Digging {
                 crate::block::ItemInteraction::TryWithEmptyHand
                     if hand == Hand::MainHand && has_use =>
                 {
-                    let used = ctx
-                        .level
-                        .level_mut()
-                        .map(|level| level.use_without_item(pos, &use_ctx));
+                    let used = ctx.lend_level(|level| {
+                        let level = level.level_mut()?;
+                        Some(level.use_without_item(pos, &use_ctx))
+                    });
                     (used, false)
                 }
                 _ => (None, false),
@@ -789,41 +795,43 @@ impl Digging {
         let player = ctx.actor.entity;
         let y_rot = ctx.actor.y_rot;
         let spectators = ctx.level.spectators();
-        let level = ctx.level.level_mut()?;
         let mut held = stack.clone();
-        let result = if kind == soulshale_data::entity::ids::ARMOR_STAND {
-            if crate::decoration::stand::use_on(
-                level,
-                pos,
-                face,
-                y_rot,
-                &mut held,
-                player,
-                creative,
-                &spectators,
-                hand_index(hand),
-            ) {
-                Placed::Success
+        let result = ctx.lend_level(|level| {
+            let level = level.level_mut()?;
+            Some(if kind == soulshale_data::entity::ids::ARMOR_STAND {
+                if crate::decoration::stand::use_on(
+                    level,
+                    pos,
+                    face,
+                    y_rot,
+                    &mut held,
+                    player,
+                    creative,
+                    &spectators,
+                    hand_index(hand),
+                ) {
+                    Placed::Success
+                } else {
+                    Placed::Fail
+                }
+            } else if kind == soulshale_data::entity::ids::CUSHION {
+                crate::decoration::cushion::use_on(
+                    level, pos, face, hit.y, y_rot, &mut held, player, creative,
+                )
             } else {
-                Placed::Fail
-            }
-        } else if kind == soulshale_data::entity::ids::CUSHION {
-            crate::decoration::cushion::use_on(
-                level, pos, face, hit.y, y_rot, &mut held, player, creative,
-            )
-        } else {
-            crate::decoration::hanging::use_on(
-                level,
-                kind,
-                pos,
-                face,
-                &mut held,
-                player,
-                true,
-                creative,
-                hand_index(hand),
-            )
-        };
+                crate::decoration::hanging::use_on(
+                    level,
+                    kind,
+                    pos,
+                    face,
+                    &mut held,
+                    player,
+                    true,
+                    creative,
+                    hand_index(hand),
+                )
+            })
+        })?;
         if result == Placed::Success {
             let slot = match hand {
                 Hand::MainHand => ctx.inventory.selected_item_mut(),
@@ -972,8 +980,7 @@ impl Digging {
             place::fire_state(Some(ctx.data), &LevelReader(&*ctx.level), target)
         };
         if !written {
-            ctx.level
-                .set_block(target, new_state, update::ALL_IMMEDIATE);
+            ctx.lend_level(|level| level.set_block(target, new_state, update::ALL_IMMEDIATE));
         }
         // `BLOCK_PLACE` at the clicked block for fire, `BLOCK_CHANGE` for a lit block.
         let event = if lightable {
@@ -981,7 +988,8 @@ impl Digging {
         } else {
             events_ids().block_place
         };
-        ctx.level.game_event(event, pos, ctx.actor.entity, None);
+        let player = ctx.actor.entity;
+        ctx.lend_level(|level| level.game_event(event, pos, player, None));
         if !lightable {
             play_use_sound(ctx);
             // `PLACED_BLOCK` of the placed fire, before the damage.

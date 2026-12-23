@@ -89,6 +89,14 @@ decl! {
             /// Since 1.1. A player clicked a dialog button or link with a custom action
             /// ([`CustomClickEvent`](crate::events::CustomClickEvent)).
             PLAYER_CUSTOM_CLICK = 0x122,
+            /// Since 1.44. A client is in its configuration: logged in, not in the world yet
+            /// ([`PlayerConfigureEvent`](crate::events::PlayerConfigureEvent), Paper's
+            /// `AsyncPlayerConnectionConfigureEvent`). Handlers offer resource packs it loads
+            /// before it sees the world. Runs on a thread of its own, not on an owner: handlers
+            /// may wait (a database, a lookup) up to 10 seconds in all, after which the player
+            /// joins without their packs; they touch no world, and the player is not online.
+            /// Not for Bedrock players, who cannot load Java packs.
+            PLAYER_CONFIGURE = 0x140,
             /// Since 1.7. A criterion of an advancement was revoked from a player
             /// ([`AdvancementCriterionEvent`](crate::events::AdvancementCriterionEvent)).
             PLAYER_ADVANCEMENT_CRITERION_REVOKE = 0x141,
@@ -106,6 +114,11 @@ decl! {
             /// Since 1.39. A command block or command block minecart is about to run its command
             /// ([`BlockCommandEvent`](crate::events::BlockCommandEvent)); cancellable.
             BLOCK_COMMAND = 0x145,
+            /// Since 1.45. Where a player respawns is decided: after its death, or on its way out
+            /// of the End ([`RespawnLocationEvent`](crate::events::RespawnLocationEvent)). The
+            /// player is still where it died, nothing is sent and nobody sees it at the new place
+            /// yet; `PLAYER_RESPAWN` reports where it ended up.
+            PLAYER_RESPAWN_LOCATION = 0x146,
             /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
             /// Saturation effect, cake ([`FoodLevelEvent`](crate::events::FoodLevelEvent)); cancellable.
             PLAYER_FOOD_LEVEL_CHANGE = 0x123,
@@ -638,6 +651,11 @@ decl! {
             /// ([`ResultPrepareEvent`](crate::events::ResultPrepareEvent), `menu_type`
             /// `minecraft:merchant`; the result is only to read).
             TRADE_RESULT_UPDATE = 0x628,
+            /// Since 1.43. A player is about to open the menu of a block that can be locked,
+            /// or a plugin opens it for them
+            /// ([`MenuLockEvent`](crate::events::MenuLockEvent)): once for each half of a
+            /// chest, the second only when the first may open.
+            MENU_LOCK = 0x629,
             /// A chunk was loaded ([`ChunkEvent`](crate::events::ChunkEvent)).
             CHUNK_LOAD = 0x701,
             /// A chunk is about to be unloaded ([`ChunkEvent`](crate::events::ChunkEvent)).
@@ -708,6 +726,13 @@ decl! {
             /// nothing is found. A handler may change what is searched or give the result. Runs
             /// on the world's owner, read-only.
             STRUCTURES_LOCATE = 0x717,
+            /// Since 1.47. An extra world is built and has no chunk yet
+            /// ([`WorldLoadEvent`](crate::events::WorldLoadEvent)): before a new one's spawn is
+            /// searched and the chunks of its saved tickets load. The handlers run with the
+            /// world, for the settings that must hold from its first chunk on (spawn limits and
+            /// flags, distances, border). A new world's spawn set here is replaced by the
+            /// searched one. `WORLD_LOAD` follows once it is loaded.
+            WORLD_INIT = 0x71A,
             /// Since 1.7. A raid is about to start ([`RaidEvent`](crate::events::RaidEvent)); cancellable.
             RAID_TRIGGER = 0x801,
             /// Since 1.7. A raid's wave spawned ([`RaidEvent`](crate::events::RaidEvent)).
@@ -802,7 +827,8 @@ decl! {
             /// Since 1.10. For a `serialized` plugin: the handler of an event that runs on no
             /// owner ([`event::PLAYER_PRE_LOGIN`]; since 1.13 also [`event::VOICE_CONNECTED`],
             /// [`event::VOICE_DISCONNECTED`] and [`event::VOICE_SPEAK`]; since 1.24 also
-            /// [`event::STRUCTURE_GENERATE`]) runs without the
+            /// [`event::STRUCTURE_GENERATE`]; since 1.44 also [`event::PLAYER_CONFIGURE`]) runs
+            /// without the
             /// plugin's lock, at the same time as its other calls; it and what it touches must
             /// be thread-safe. No effect on other kinds.
             CONCURRENT = 4,

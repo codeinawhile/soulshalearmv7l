@@ -26,9 +26,7 @@ pub(super) fn award_now(
     dimension: &str,
     effects: &mut Vec<Effect>,
 ) {
-    // Read at the first death of a player only: most calls have none, and the rules sit
-    // behind a lock.
-    let mut forgive = None;
+    let forgive = level.values.rules.bool(Rule::FORGIVE_DEAD_PLAYERS);
     let mut i = 0;
     while i < effects.len() {
         let Effect::Died {
@@ -52,9 +50,7 @@ pub(super) fn award_now(
                     &message,
                 );
             }
-            if *forgive
-                .get_or_insert_with(|| global.world.level.rules().bool(Rule::FORGIVE_DEAD_PLAYERS))
-            {
+            if forgive {
                 soulshale_game::mob::tell_neutral_mobs_player_died(&mut level.entities, victim);
             }
             i += 1;

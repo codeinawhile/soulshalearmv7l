@@ -1061,7 +1061,7 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "soulshale.entities" (1, 24), export soulshale_entities {
+    pub interface Entities = "soulshale.entities" (1, 25), export soulshale_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.
@@ -1121,8 +1121,7 @@ interface! {
         /// Keys are `namespace:path`; without a namespace the plugin's id. Saved with the
         /// entity.
         fn data(ctx: Ctx, entity: Uuid, key: Str) -> Each<DataValue> [read(entity)];
-        /// Sets a persistent data value (at most [`data_limits::MAX_VALUE`] bytes and
-        /// [`data_limits::MAX_KEYS`] keys).
+        /// Sets a persistent data value (at most [`data_limits::MAX_KEYS`] keys).
         fn set_data(ctx: Ctx, entity: Uuid, key: Str, value: In<DataValue>) [write(entity)];
         /// Removes a persistent data value; OK when there is none.
         fn remove_data(ctx: Ctx, entity: Uuid, key: Str) [write(entity)];
@@ -1216,6 +1215,13 @@ interface! {
         /// may be called; [`status::DENIED`] when it cannot leave, which changes nothing. Its
         /// UUID stays, its network id changes.
         fn move_now(ctx: Ctx, entity: Uuid, to: In<Location>, flags: u32) [host];
+        /// Since 1.25. Loads binary NBT (an uncompressed compound with an empty name) as the
+        /// entity's whole data (`Entity.load`: what it leaves out gets its default), where
+        /// `merge_nbt_bytes` keeps it. The entity keeps its UUID, its world and what it rides
+        /// or carries, whatever the compound says; contents it replaces are gone, not dropped.
+        /// Not players. [`status::INVALID_ARGUMENT`] for the `id` of another type, nothing
+        /// changes then.
+        fn load_nbt_bytes(ctx: Ctx, entity: Uuid, nbt: Bytes) [write(entity)];
     }
 }
 

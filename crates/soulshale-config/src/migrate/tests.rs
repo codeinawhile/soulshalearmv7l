@@ -119,7 +119,7 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         &dir,
         PAPER_GLOBAL,
         "_version: 31\nproxies:\n  velocity:\n    enabled: true\n    online-mode: true\n    secret: s3cret\n\
-         misc:\n  max-joins-per-tick: 5\n",
+         misc:\n  max-joins-per-tick: 5\ntime:\n  affects-all-worlds: true\n",
     );
     write(
         &dir,
@@ -133,7 +133,7 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         "world/dimensions/minecraft/the_nether/paper-world.yml",
         "_version: 31\nanticheat:\n  anti-xray:\n    enabled: true\n",
     );
-    for world in ["overworld", "voidw", "skylands"] {
+    for world in ["overworld", "voidw", "skylands", "cave"] {
         write(
             &dir,
             &format!("world/dimensions/minecraft/{world}/data/minecraft/world_gen_settings.dat"),
@@ -146,7 +146,9 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         "minecraft:overworld:\n  generator: ''\n  read-only:\n    environment: normal\n    legacy-world-name: world\n\
          minecraft:voidw:\n  auto-load: true\n  generator: VoidWorldGenerator\n  read-only:\n    environment: normal\n    \
          legacy-world-name: voidw\nminecraft:skylands:\n  generator: ''\n  read-only:\n    environment: nether\n    \
-         legacy-world-name: skylands\nminecraft:gone:\n  read-only:\n    environment: normal\n    legacy-world-name: gone\n",
+         legacy-world-name: skylands\nminecraft:gone:\n  read-only:\n    environment: normal\n    legacy-world-name: gone\n\
+         town:mine:\n  read-only:\n    environment: custom\n    legacy-world-name: world_town_mine\n\
+         minecraft:cave:\n  read-only:\n    environment: custom\n    legacy-world-name: world_minecraft_cave\n",
     );
     let config = Config::load(&dir).unwrap();
     let text = fs::read_to_string(dir.join(crate::SOULSHALE_FILE)).unwrap();
@@ -170,6 +172,7 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         vec!["minecraft:copper_ore".to_owned()]
     );
     assert_eq!(config.server.proxy.velocity_secret, "s3cret");
+    assert_eq!(config.server.worlds.separate_time.get(), Some(false));
     let worlds: Vec<(&str, &str, &str)> = config
         .extra_worlds
         .iter()
@@ -202,6 +205,8 @@ fn a_paper_folder_becomes_a_soulshale_toml() {
         log.contains("Multiverse world gone is not on disk"),
         "{log}"
     );
+    // The dimensions of data packs, which the server loads itself, are not reported.
+    assert!(!log.contains("town_mine") && !log.contains("cave"), "{log}");
     assert!(dir.join(BACKUP_DIR).join("server.properties").is_file());
     let _ = fs::remove_dir_all(&dir);
 }

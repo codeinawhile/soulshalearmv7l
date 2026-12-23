@@ -57,7 +57,7 @@ decl! {
 
 interface! {
     /// Live menus with an explicit owner independent of the viewer.
-    pub interface MenuTargets = "soulshale.menu_targets" (1, 1), export soulshale_menu_targets {
+    pub interface MenuTargets = "soulshale.menu_targets" (1, 2), export soulshale_menu_targets {
         /// The identity of the block entity at this position. Replacement invalidates the identity.
         fn identity(ctx: Ctx, world: WorldHandle, pos: BlockPos) -> u32 [read(world, pos)];
         /// Open a validated live binding and return the window id. A trader must be free.
@@ -68,6 +68,15 @@ interface! {
         fn open_remote(ctx: Ctx, player: Uuid, target: In<MenuTarget>, name: Str, title: Text) -> u32 [host];
         /// Closes a cross-world session while the worlds are lent, releasing its owner immediately.
         fn close_remote(ctx: Ctx, player: Uuid, session: u64) -> Bool [host];
+        /// Since 1.2. What a block's menu does before a player sees it, ahead of
+        /// [`MenuTargets::open_target`] with the same target and session, which then does
+        /// not do it again: asks the block's lock (`MENU_LOCK`) and prepares a crafter's
+        /// result (`CRAFT_PREPARE`). The menu open now stays open. `false` when the block
+        /// stays locked; the player was told.
+        fn prepare_target(ctx: Ctx, player: Uuid, target: In<MenuTarget>, name: Str) -> Bool [write(player)];
+        /// Since 1.2. Whether `item` unlocks the block at `pos`; also `true` for a block
+        /// without a lock.
+        fn unlocks(ctx: Ctx, world: WorldHandle, pos: BlockPos, item: ItemStack) -> Bool [read(world, pos)];
 
     }
 }

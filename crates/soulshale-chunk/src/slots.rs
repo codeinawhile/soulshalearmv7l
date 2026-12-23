@@ -314,6 +314,8 @@ pub struct ProtoChunk {
     /// What the chunk generator keeps between its steps while the chunk is generated; not
     /// stored, dropped when the chunk becomes `Full`.
     pub generation: Option<GenerationState>,
+    /// What plugins changed that [`Self::generation`] does not know yet; not stored.
+    pub plugin_writes: PluginWrites,
     /// The noise biomes (one per 4×4×4 quart, bottom section first) of a chunk being generated
     /// (Vanilla's `NoiseBiomeChunk`): set by [`ChunkStatus::Biomes`], read by the terrain steps
     /// of the chunk and its neighbours, dropped by the features step (a chunk loaded with
@@ -351,6 +353,27 @@ pub struct OldGeneration {
     pub heights: Option<[f32; 16]>,
 }
 
+/// What plugins changed in a chunk being generated since its generator last put it back. The
+/// generator's own state of the chunk ([`ProtoChunk::generation`]) knows nothing of it: the
+/// generator brings it up to date when it takes the chunk again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PluginWrites {
+    /// Blocks or block entities. [`Chunk::heightmaps`] already follow them.
+    pub blocks: bool,
+    /// Blocks inside the terrain step: they are part of the terrain the world generation
+    /// heightmaps are taken from.
+    pub terrain: bool,
+    /// Entities in the stored tags ([`ProtoChunk::extra`]).
+    pub entities: bool,
+}
+
+impl PluginWrites {
+    /// Whether there are any.
+    pub fn any(self) -> bool {
+        self.blocks || self.terrain || self.entities
+    }
+}
+
 /// Generator-private data of a chunk being generated (e.g. Vanilla's world generation
 /// heightmaps, block entity data and scheduled ticks), shared between snapshots.
 #[derive(Clone)]
@@ -368,6 +391,16 @@ impl std::fmt::Debug for GenerationState {
 }
 
 impl ProtoChunk {
+    /// A plugin's part of a generation step wrote blocks or block entities into the chunk
+    /// (whose status is still the one before the step).
+    pub fn note_plugin_blocks(&mut self) {
+        // The generator takes finished chunks only to read them.
+        if self.status < ChunkStatus::Full {
+            self.plugin_writes.blocks = true;
+            self.plugin_writes.terrain |= self.status < ChunkStatus::Terrain;
+        }
+    }
+
     /// Heap bytes of what the chunk carries for storage besides its blocks, light and
     /// heightmaps ([`Chunk::heap_bytes`]): stored block entities, entities, POI and other tags,
     /// ticks and post-processing marks (`/soulshale memory`; shared parts count in each chunk).
@@ -417,6 +450,7 @@ impl ProtoChunk {
             poi: None,
             extra: None,
             generation: None,
+            plugin_writes: PluginWrites::default(),
             noise_biomes: None,
             retrogen_noise_biomes: None,
             biome_retrogen: false,
@@ -636,8 +670,14 @@ pub trait ChunkGenerator: Send + Sync {
 
     /// Precomputes what the first steps would otherwise compute on demand (Vanilla's
     /// `ensureStructuresGenerated` when a level loads). Runs as a job when players are about to
-    /// need the generator (after the start, a login); `generate` must work without it.
+    /// need the generator (after the start, a login); `generate` must work without it. What
+    /// takes long goes on in the background after it returned, until [`Self::stop`].
     fn prepare(&self) {}
+
+    /// The world stops: ends the background work of [`Self::prepare`] and keeps what it found
+    /// for the next start. A generation step that cannot be finished without it may be given
+    /// up; the generator then has [failed](Self::failed), so the step is dropped.
+    fn stop(&self) {}
 
     /// Frees what the generator can make again when it is needed (tables, caches). Called
     /// when the server has been empty for a while; what `generate` produces must not change.
@@ -693,7 +733,15 @@ pub trait ChunkGenerator: Send + Sync {
         false
     }
 
-    /// Whether the generator failed for good (a plugin's generator returned an error): the
+    /// Whether plugins write blocks in the steps (a plugin's generator, chunk populators).
+    /// Builds up to 0.1.0-beta.36 stored the chunks of such a world with heightmaps that miss
+    /// some of those blocks: they are made anew when a chunk is loaded.
+    fn plugins_write_blocks(&self) -> bool {
+        self.runs_plugin_code()
+    }
+
+    /// Whether the generator failed for good (a plugin's generator returned an error, or a step
+    /// was given up because the world [stops](Self::stop)): the
     /// world starts no more generation steps (chunks that need one wait; stored chunks still
     /// load) and drops a step that ran while it failed, so no chunk is kept or saved with a
     /// step missing. The other worlds go on.
@@ -932,6 +980,10 @@ pub struct PluginDensity {
     /// the points it samples and returns its own. Its values then lie within its bounds or the
     /// replaced function's, and depend on the axes of both.
     pub wraps: bool,
+    /// Identifies what it computes across starts: the plugin's code and the settings its
+    /// values depend on. `None` when the plugin does not tell: nothing derived from its values
+    /// may be kept for the next start.
+    pub key: Option<u64>,
     /// Computes its values.
     pub source: Arc<dyn DensitySource>,
 }
@@ -944,6 +996,11 @@ pub trait DensitySource: Send + Sync + std::fmt::Debug {
     /// value there, which `out` holds on entry). When the plugin fails, `out` holds anything
     /// and its world's generator fails ([`ChunkGenerator::failed`]).
     fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]);
+
+    /// Whether a call failed so far: what was computed since may be wrong.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 /// The built-in stand-in generator until Vanilla's noise generator fills the slot: flat

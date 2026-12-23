@@ -8,7 +8,7 @@ fn console_commands_run_after_the_worlds_ticked() {
     server.step_once();
     server.handle().console("weather rain 100".to_owned());
     server.step_once();
-    let rain_time = |server: &Server| server.global.world.level.weather().rain_time;
+    let rain_time = |server: &Server| server.global.world.level.values().weather().rain_time;
     assert_eq!(
         rain_time(&server),
         100,
@@ -113,6 +113,63 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A second hit within the cool-down that is no stronger does nothing: plugins hear of the first
+/// and of a stronger one only (Paper's `EntityDamageEvent` comes after `hurtServer`'s check).
+#[test]
+fn a_hit_within_the_cooldown_fires_no_damage_event() {
+    use soulshale_game::hooks::{DamageWorld, EventKind, GameHooks};
+
+    #[derive(Default)]
+    struct Listener(Mutex<Vec<f32>>);
+
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityDamage
+        }
+
+        fn entity_damage(
+            &self,
+            _: DamageWorld<'_>,
+            _: u128,
+            _: &str,
+            _: &str,
+            amount: f32,
+            _: &soulshale_game::hooks::DamageReductions,
+            _: Option<u128>,
+            _: Option<u128>,
+        ) -> Option<f32> {
+            self.0.lock().unwrap().push(amount);
+            Some(amount)
+        }
+    }
+
+    let (dir, mut server) = start("damage-cooldown", "");
+    let uuid = 0x1235;
+    let _inbound = server.join_unread("Traveller", uuid, None, 2);
+    server.step_until_held(WorldId(0), uuid);
+    let listener = Arc::new(Listener::default());
+    {
+        let Worlds::Sequential(worlds) = &mut server.worlds else {
+            unreachable!("sequential test server")
+        };
+        let level = worlds[0].as_mut().unwrap().level_mut();
+        level.set_hooks(listener.clone());
+        let id = level.entities.player_by_uuid(uuid).unwrap();
+        let player = level.entities.player_mut(id).unwrap();
+        player.connection.movement.mark_client_loaded();
+    }
+    for amount in [2, 2, 1, 3] {
+        server
+            .handle()
+            .console(format!("damage Traveller {amount}"));
+    }
+    server.step_once();
+    server.step_once();
+    assert_eq!(*listener.0.lock().unwrap(), [2.0, 3.0]);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A console command's world while its `ServerCommandEvent` fires: the event's plugin calls on
 /// the server thread, which owns every world for the command, reach it at once instead of
 /// being refused as a world in use (Paper's listeners read the players of every world).
@@ -147,4 +204,75 @@ fn a_console_commands_world_answers_the_plugin_calls_of_its_event() {
     server.step_once();
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// #473: RCON gets the output of commands that find a player in another dimension or run
+/// there (`execute in`, `execute as ... at @s`), in both tick modes: like Vanilla, console
+/// input runs between the ticks with every level at hand.
+#[test]
+fn rcon_sees_commands_in_other_dimensions() {
+    for (name, toml) in [
+        ("rcon-sequential", ""),
+        (
+            "rcon-parallel",
+            "[performance.tick]\nparallel-dimensions = true\n",
+        ),
+    ] {
+        let (dir, mut server) = start(name, toml);
+        let rcon = |server: &mut Server, line: &str| {
+            let out = Arc::new(Mutex::new(None));
+            let sink = Arc::clone(&out);
+            server.run_rcon_command(
+                line.to_owned(),
+                "127.0.0.1:25575".to_owned(),
+                Box::new(move |text| *sink.lock().unwrap() = Some(text)),
+            );
+            let text = out.lock().unwrap().take();
+            text.unwrap_or_else(|| panic!("{name}: `{line}` answered at once"))
+        };
+        let uuid = 0x4730;
+        let _inbound = server.join_unread("Traveller", uuid, None, 2);
+        for _ in 0..3 {
+            server.step_once();
+        }
+        let tp = rcon(
+            &mut server,
+            "execute in minecraft:the_nether run tp Traveller 0 100 0",
+        );
+        assert!(tp.contains("commands.teleport.success"), "{name}: {tp}");
+        let nether = WorldId(1);
+        let deadline = Instant::now() + WAIT;
+        let mut got = String::new();
+        while Instant::now() < deadline {
+            server.step_once();
+            got = rcon(&mut server, "data get entity Traveller Pos");
+            if server.world_of(uuid) == Some(nether) && got.contains("commands.data.entity.query") {
+                break;
+            }
+        }
+        assert!(got.contains("commands.data.entity.query"), "{name}: {got}");
+        let found = rcon(
+            &mut server,
+            "execute in minecraft:the_nether if entity @a[name=Traveller,distance=0..]",
+        );
+        assert!(
+            found.contains("commands.execute.conditional.pass"),
+            "{name}: {found}"
+        );
+        let missing = rcon(
+            &mut server,
+            "execute in minecraft:overworld if entity @a[name=Traveller,distance=0..]",
+        );
+        assert!(
+            missing.contains("commands.execute.conditional.fail"),
+            "{name}: {missing}"
+        );
+        let at = rcon(
+            &mut server,
+            "execute as Traveller at @s run data get entity @s Pos",
+        );
+        assert!(at.contains("commands.data.entity.query"), "{name}: {at}");
+        server.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

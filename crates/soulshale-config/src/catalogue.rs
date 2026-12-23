@@ -151,6 +151,25 @@ rules! {
             /// run while nobody is online (web maps, chat bridges, timed tasks) stop meanwhile.
             with_plugins: bool = "with-plugins", Setting, restart = true, vanilla = false;
         }
+        /// What the worlds share.
+        worlds: WorldsRules = "worlds" {
+            /// Whether each world has its own game rules, weather, time and difficulty, like on
+            /// Paper, or all worlds share those of the main world, like in Vanilla. `"auto"`:
+            /// shared, but separate once the server runs Java plugins (Paper or Spigot plugins
+            /// in `plugins/`); it stays separate when they are removed later. When the worlds
+            /// become separate, each starts with the values used until then. With separate
+            /// values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and
+            /// `/setworldspawn` change the world they run in: the console changes the main
+            /// world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the
+            /// Nether.
+            separate_values: AutoOr<bool> = "separate-values", Setting, restart = true,
+                vanilla = AutoOr::Auto;
+            /// With separate values: whether each world also has its own time. `false`: all
+            /// worlds share the time of the main world (Paper's `time.affects-all-worlds`).
+            /// `"auto"` is `true`.
+            separate_time: AutoOr<bool> = "separate-time", Setting, restart = true,
+                vanilla = AutoOr::Auto;
+        }
         /// Saving.
         autosave: AutosaveRules = "performance.autosave" {
             /// Ticks between autosaves. Vanilla saves every 5 minutes of game time.
@@ -785,9 +804,9 @@ rules! {
             /// on the same network under "Friends → LAN Games": answer NetherNet LAN discovery
             /// on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is
             /// verified as usual; joins through the list from private addresses (RFC 1918, IPv6
-            /// unique local and link-local) may come without one even with `online-mode`, and
-            /// such players get the offline UUID of their name instead of their XUID's (whitelist
-            /// and bans still apply). Anyone on the network can claim any name that way: never
+            /// unique local and link-local) may come without one even with `online-mode`:
+            /// such players, and those whose connection offer names no identity, get the offline
+            /// UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never
             /// forward the discovery port from the internet. Broadcasts do not cross Docker's
             /// default bridge network: give the container its own address (macvlan) or the host
             /// network. Off: the port is not bound.

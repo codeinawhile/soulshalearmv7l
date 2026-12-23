@@ -160,7 +160,7 @@ pub(super) fn prepare_tiles(
                 continue;
             }
             let mut input = &*old.nbt;
-            let mut budget = soulshale_nbt::Budget::network();
+            let mut budget = soulshale_nbt::Budget::record(old.nbt.len());
             let Tag::Compound(mut data) =
                 soulshale_nbt::read::read_network(&mut input, &mut budget).ok()??
             else {
@@ -218,5 +218,6 @@ pub(super) fn append_entities(chunk: &mut ProtoChunk, added: Vec<Tag>) -> Option
     let mut bytes = Vec::new();
     soulshale_nbt::write::write_network_compound(&tags, &mut bytes).ok()?;
     chunk.extra = Some(bytes.into());
+    chunk.plugin_writes.entities = true;
     Some(())
 }

@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use soulshale_nbt::Compound;
+use soulshale_nbt::write::stored_compound_len;
 
 use super::{
     DamagedRecord, JsonFile, PlayerDataStoreProvider, PlayerDataWorld, PlayerRecordStore,
     uuid_string,
 };
 use crate::files;
+use crate::set_aside::{self, MAX_VALUES, SetAside};
 
 /// Fills the `player-data` slot with [`PlayerFiles`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -33,14 +35,20 @@ pub struct PlayerFiles {
     /// `<world>/players`.
     dir: PathBuf,
     journal: Option<Arc<crate::journal::Journal>>,
+    /// Most a record holds; the largest items above it go to `aside`.
+    limit: usize,
+    aside: Arc<SetAside>,
 }
 
 impl PlayerFiles {
     /// The files in `<level_dir>/players`.
     pub fn new(level_dir: &Path) -> PlayerFiles {
+        let dir = level_dir.join("players");
         PlayerFiles {
-            dir: level_dir.join("players"),
+            aside: Arc::new(SetAside::new(set_aside::folder(&dir))),
+            dir,
             journal: None,
+            limit: MAX_VALUES,
         }
     }
 
@@ -50,6 +58,13 @@ impl PlayerFiles {
             journal: Some(journal),
             ..Self::new(level)
         }
+    }
+
+    /// Lowers the size above which the largest items are set aside.
+    #[cfg(test)]
+    pub(crate) fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
     }
 
     /// Creates `<world>/players/data` as Vanilla's `PlayerDataStorage` does when the server
@@ -135,8 +150,26 @@ impl PlayerRecordStore for PlayerFiles {
 
     /// Like Vanilla: atomically, the previous file kept as `<uuid>.dat_old`.
     fn write_data(&self, uuid: u128, data: &Compound) -> io::Result<()> {
+        let mut size = stored_compound_len(data);
+        let mut split = None;
+        if size > self.limit {
+            let rest = split.insert(data.clone());
+            if let Some(aside) = set_aside::split(rest, self.limit) {
+                let mut nbt = Vec::new();
+                soulshale_nbt::write::write_stored_compound(&aside, &mut nbt)
+                    .map_err(io::Error::other)?;
+                let name = uuid_string(uuid);
+                self.aside.write(
+                    &name,
+                    &format!("A part of the items of player {name}"),
+                    &nbt,
+                )?;
+            }
+            size = stored_compound_len(rest);
+        }
+        let data = split.as_ref().unwrap_or(data);
         if let Some(j) = &self.journal {
-            let mut raw = Vec::new();
+            let mut raw = Vec::with_capacity(size.saturating_add(16));
             soulshale_nbt::write::write_named("", data, &mut raw).map_err(io::Error::other)?;
             let dimension = data
                 .get("Dimension")
@@ -252,6 +285,39 @@ mod tests {
         };
         PlayerFilesProvider.open(&world).unwrap();
         assert!(level.join("players").join("data").is_dir());
+        std::fs::remove_dir_all(&level).unwrap();
+    }
+
+    /// The largest items above the limit of a record go to a file of their own.
+    #[test]
+    fn the_largest_items_are_set_aside() {
+        use soulshale_nbt::{List, Tag};
+        let level = soulshale_platform::env::temp_dir().join(format!(
+            "soulshale-player-aside-{}",
+            soulshale_platform::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&level);
+        let store = PlayerFiles::new(&level).with_limit(5000);
+        let item = |slot: i8, size: usize| {
+            Tag::Compound(
+                Compound::new()
+                    .with("Slot", slot)
+                    .with("data", Tag::ByteArray(vec![1; size])),
+            )
+        };
+        let items = |items: Vec<Tag>| Some(Tag::List(List(items)));
+        let data = Compound::new()
+            .with("Inventory", List(vec![item(0, 10), item(1, 9000)]))
+            .with("XpLevel", 7);
+        store.write_data(1, &data).unwrap();
+        let read = store.read_data(1).unwrap().unwrap();
+        assert_eq!(read.get("Inventory"), items(vec![item(0, 10)]).as_ref());
+        assert_eq!(read.get("XpLevel"), Some(&Tag::Int(7)));
+        let kept = level
+            .join("players/set-aside")
+            .join(format!("{}.nbt", uuid_string(1)));
+        let kept = files::read_gzip_nbt(&kept).unwrap().unwrap();
+        assert_eq!(kept.get("Inventory"), items(vec![item(1, 9000)]).as_ref());
         std::fs::remove_dir_all(&level).unwrap();
     }
 }

@@ -360,47 +360,6 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
     Some(amount)
 }
 
-/// `dropEquipment`: the inventory and the held item drop.
-pub fn on_die(h: &mut Hurt<'_, '_>) {
-    let Some(pos) = h.ents.store.get(h.target).map(|e| e.pos()) else {
-        return;
-    };
-    let Some(m) = h.ents.mob_mut(h.target) else {
-        return;
-    };
-    let inv = std::mem::take(&mut *allay_mut(m).inventory);
-    let hand = EquipmentSlot::MainHand;
-    // The held item is guaranteed (`dropEquipment`), not by chance, unless it vanishes.
-    let vanishes = crate::mob::equipment::prevents_drop(h.level.game_data(), m.equipment.get(hand));
-    let (held, equipped) = if vanishes {
-        Default::default()
-    } else {
-        crate::equip::mob_swap_slot(m, hand, ItemStack::default())
-    };
-    m.equipment.set_drop_chance(hand, 0.0);
-    equipped.emit_to(h.ents, h.env.out, h.target);
-    for stack in [inv, held] {
-        drop_at(h.env, pos, stack);
-    }
-}
-
-fn drop_at(env: &mut Env<'_>, pos: Vec3, stack: ItemStack) {
-    if stack.is_empty() {
-        return;
-    }
-    let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);
-    env.out.push(Effect::DropItem {
-        dropper: None,
-        random: item_random,
-        uuid,
-        pos,
-        velocity,
-        y_rot,
-        pickup_delay: 10,
-        stack,
-    });
-}
-
 /// `BehaviorUtils.throwItem(thrower, item, target, velocity, handYDistanceFromEye)`.
 pub fn throw_item(
     ents: &Entities,
@@ -450,7 +409,7 @@ pub fn wants_to_pick_up(m: &MobData, rules: bool, stack: &ItemStack) -> bool {
     }
     let inv = &allay(m).inventory;
     inv.is_empty()
-        || (crate::item::matches(inv, stack) && inv.count < crate::item::max_stack_size(inv))
+        || (inv.same_item_same_components(stack) && inv.count < crate::item::max_stack_size(inv))
 }
 
 /// `Mob.aiStep`'s looting with `Allay.canPickUpLoot` (no pickup cooldown, an item in hand),

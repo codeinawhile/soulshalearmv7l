@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
 use soulshale_base::BlockPos;
+use soulshale_config::MovementRules;
 use soulshale_data::block::BlockState;
 use soulshale_protocol::SharedPacket;
 use soulshale_protocol::packets::play::serverbound::{
@@ -191,6 +192,52 @@ fn ahead(world: &World, packets: &[ServerboundPlay]) -> MovesAhead {
     let mut out = MovesAhead::default();
     movement.collide_ahead(packets, &body, ctx(&rules, world), &mut out);
     out
+}
+
+/// A move into a wall asks the plugins in Paper's order (wrong, then clipped into the wall) with
+/// the player's look, and goes where they let it; a creative player's is only clipped.
+#[test]
+fn plugins_let_a_failed_move_through() {
+    use MoveCheck::{Clipped, Wrongly};
+
+    let world = World::default();
+    world.wall.set(true);
+    let rules = rules();
+    let go = |creative: bool, allow: &[MoveCheck]| {
+        let asked = Mutex::new(Vec::new());
+        let ask = |failed: FailedMove| {
+            assert_eq!(failed.from, (Vec3::new(0.5, 64.0, 0.5), 0.0, 0.0));
+            assert_eq!(failed.to, (Vec3::new(2.5, 64.0, 0.5), 90.0, 10.0));
+            asked.lock().unwrap().push(failed.check);
+            (allow.contains(&failed.check), true)
+        };
+        let (mut movement, mut body) = start();
+        let request = MoveRequest {
+            pos: Some(Vec3::new(2.5, 64.0, 0.5)),
+            rot: Some((90.0, 10.0)),
+            on_ground: false,
+            horizontal_collision: false,
+        };
+        let ctx = MoveContext {
+            no_wrong_move_check: creative,
+            fail_move: Some(&ask),
+            ..ctx(&rules, &world)
+        };
+        movement
+            .handle_move(request, &mut body, ctx, &Sink::default())
+            .unwrap();
+        let through = body.pos.x > 2.0;
+        assert_eq!(through, !movement.awaiting_teleport());
+        (asked.into_inner().unwrap(), through)
+    };
+    assert_eq!(go(true, &[]), (vec![Clipped], false));
+    assert_eq!(go(true, &[Clipped]), (vec![Clipped], true));
+    assert_eq!(go(false, &[]), (vec![Wrongly, Clipped], false));
+    assert_eq!(go(false, &[Wrongly]), (vec![Wrongly, Clipped], false));
+    assert_eq!(
+        go(false, &[Wrongly, Clipped]),
+        (vec![Wrongly, Clipped], true)
+    );
 }
 
 /// The moves handled with their collisions worked out ahead give the same bodies, moves
@@ -565,12 +612,12 @@ fn dimension_change_restarts_only_the_plugins_wait_for_the_client() {
     let (mut movement, _) = start();
     assert_eq!(movement.take_loaded_event(), Some(false));
     // Paper hears of the client loading the new world again; Vanilla's wait stays done.
-    movement.start_changing_dimension();
+    movement.start_changing_dimension(false);
     assert!(movement.has_client_loaded());
     movement.mark_client_loaded();
     assert_eq!(movement.take_loaded_event(), Some(false));
     // Without `player_loaded`, the wait ends after the timeout.
-    movement.start_changing_dimension();
+    movement.start_changing_dimension(false);
     for _ in 1..CLIENT_LOADED_TIMEOUT {
         movement.tick_client_load_timeout();
     }
@@ -578,6 +625,32 @@ fn dimension_change_restarts_only_the_plugins_wait_for_the_client() {
     movement.tick_client_load_timeout();
     assert_eq!(movement.take_loaded_event(), Some(true));
     movement.mark_client_loaded();
+    assert_eq!(movement.take_loaded_event(), None);
+}
+
+/// With Paper plugins a change of dimension protects the player until its client has loaded the
+/// new world, at most [`CLIENT_LOADED_TIMEOUT`] ticks, however often the client reports it.
+#[test]
+fn dimension_change_waits_for_the_client_with_paper_plugins() {
+    let (mut movement, _) = start();
+    movement.take_loaded_event();
+    movement.start_changing_dimension(true);
+    assert!(!movement.has_client_loaded());
+    movement.mark_client_loaded();
+    assert!(movement.has_client_loaded());
+    assert_eq!(movement.take_loaded_event(), Some(false));
+    // A client that never reports it: the wait ends with the timeout and does not start again.
+    movement.start_changing_dimension(true);
+    for _ in 1..CLIENT_LOADED_TIMEOUT {
+        movement.tick_client_load_timeout();
+        assert!(!movement.has_client_loaded());
+    }
+    movement.tick_client_load_timeout();
+    assert!(movement.has_client_loaded());
+    assert_eq!(movement.take_loaded_event(), Some(true));
+    movement.mark_client_loaded();
+    movement.tick_client_load_timeout();
+    assert!(movement.has_client_loaded());
     assert_eq!(movement.take_loaded_event(), None);
 }
 
@@ -591,8 +664,42 @@ fn dimension_change_ends_the_wait_for_a_respawn() {
     assert!(!movement.has_client_loaded());
     movement.tick_client_load_timeout();
     assert!(!movement.has_client_loaded());
-    movement.start_changing_dimension();
+    movement.start_changing_dimension(false);
     assert!(movement.has_client_loaded());
+}
+
+/// The server moved the player on since the teleport the client accepts: a passenger stays with
+/// its vehicle and only turns, any other player goes back to the target. Neither reads the
+/// blocks on the way in between.
+#[test]
+fn a_late_accepted_teleport_starts_at_its_target() {
+    let rules = rules();
+    for passenger in [true, false] {
+        let world = World::default();
+        let sink = Sink::default();
+        let (mut movement, mut body) = start();
+        let target = body.pos;
+        movement.teleport(&mut body, target, 0.0, 0.0, &sink);
+        let now = Vec3::new(400.5, 90.0, 300.5);
+        body.pos = now;
+        movement.passenger = passenger;
+        movement.reset_position(now);
+        let ack = AcceptTeleportation {
+            id: movement.pending_teleport().unwrap().0,
+            x: now.x,
+            y: now.y,
+            z: now.z,
+            y_rot: 90.0,
+            x_rot: 10.0,
+        };
+        movement
+            .accept_teleport(&ack, &mut body, ctx(&rules, &world), &sink)
+            .unwrap();
+        assert_eq!(world.reads.get(), 0);
+        assert_eq!(body.pos, if passenger { now } else { target });
+        assert_eq!(movement.awaiting_teleport(), !passenger);
+        assert_eq!(body.y_rot, if passenger { 90.0 } else { 0.0 });
+    }
 }
 
 fn start_body() -> Body {

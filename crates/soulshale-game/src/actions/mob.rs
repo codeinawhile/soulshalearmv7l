@@ -80,6 +80,7 @@ pub(crate) trait MobActions {
     ) -> f64;
     fn eye_height(mob: &MobData) -> f64;
     fn valid_for_others(ents: &Entities, id: EntityId) -> bool;
+    fn mob_has_target(ents: &Entities, difficulty: Difficulty, id: EntityId) -> bool;
     fn can_spawn_golem(level: &Level, top: BlockPos) -> bool;
     fn pumpkin_on_place(
         level: &mut Level,
@@ -376,7 +377,7 @@ pub(crate) trait MobProjectile {
         dir: Vec3,
         launch: (f32, f32, Vec3),
         owner: Option<EntityId>,
-        weapon: Option<&ItemStack>,
+        weapon: Option<(&ItemStack, f32)>,
         ammo: &ItemStack,
         crit: bool,
         pickup: u8,
@@ -451,6 +452,14 @@ pub(crate) trait Spawn {
         extra: Vec<ExtraMob>,
         reason: SpawnReason,
     ) -> EntityId;
+    fn add_extra_mobs(
+        level: &mut Level,
+        id: EntityId,
+        pos: Vec3,
+        y_rot: f32,
+        extra: Vec<ExtraMob>,
+        reason: SpawnReason,
+    );
     #[allow(
         clippy::too_many_arguments,
         reason = "mirror the split borrows of world state in the gameplay function"

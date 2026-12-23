@@ -45,6 +45,26 @@ impl crate::hooks::LentMenu for ContainerView<'_> {
     fn level_mut(&mut self) -> Option<&mut crate::state::Level> {
         Some(self.level)
     }
+
+    fn play(&self) -> Option<&dyn crate::hooks::LentPlay> {
+        self.level.entities.acting.is_some().then_some(self)
+    }
+
+    fn play_mut(&mut self) -> Option<&mut dyn crate::hooks::LentPlay> {
+        self.level.entities.acting.is_some().then_some(self)
+    }
+}
+
+impl crate::hooks::acting::ActingMenu for ContainerView<'_> {
+    const MENU_OUT: bool = true;
+
+    fn world(&self) -> (&crate::state::Level, &PlayerInventory) {
+        (self.level, self.inv)
+    }
+
+    fn world_mut(&mut self) -> (&mut crate::state::Level, &mut PlayerInventory) {
+        (self.level, self.inv)
+    }
 }
 
 impl MenuSlots for ContainerView<'_> {
@@ -58,6 +78,12 @@ impl MenuSlots for ContainerView<'_> {
 
     fn slot_count(&self) -> usize {
         self.menu.slot_count()
+    }
+
+    fn trigger_slot_listeners(&mut self) {
+        if self.menu.kind == MenuKind::Crafter {
+            self.crafter_slots_changed();
+        }
     }
 
     fn item(&self, slot: usize) -> &ItemStack {
@@ -127,7 +153,16 @@ impl MenuSlots for ContainerView<'_> {
                 }
             }
             Some(Source::Inv(i)) => self.inv.set(i, stack),
-            Some(Source::CrafterResult) | None => {}
+            // `ResultContainer.setItem`: the next broadcast finds it changed and computes the
+            // result again, which nobody hears of without listening plugins.
+            Some(Source::CrafterResult) => {
+                if !self.menu.crafter_seen.is_empty()
+                    && let Some(result) = self.menu.local.first_mut()
+                {
+                    *result = stack;
+                }
+            }
+            None => {}
         }
     }
 

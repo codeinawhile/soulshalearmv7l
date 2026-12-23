@@ -8,7 +8,7 @@ use soulshale_world::entity::{EntityFlags, EntityId};
 use super::{LATENCY_UPDATE_TICKS, WorldPlayers};
 use crate::compute::Compute;
 use crate::global::Global;
-use crate::player_list::Uuid;
+use crate::player_list::{PlayerEntry, Uuid};
 
 impl crate::world::ServerWorld {
     /// The start of the players' connection tick ([`WorldPlayers::tick_connections`]): the
@@ -33,22 +33,40 @@ impl crate::world::ServerWorld {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
     ) {
+        for entry in self.unlist_left(global, frame) {
+            crate::plugins::holding(global, self, || {
+                crate::plugins::connection_close(&**frame, &entry, None);
+            });
+        }
+        let players = &global.roster.players;
+        for uuid in std::mem::take(&mut self.players.unlisted) {
+            // Back already: its new entry replaced the old one at the clients.
+            if !players.contains(Uuid(uuid)) {
+                players.broadcast(&player::player_info_remove(uuid), None);
+            }
+        }
+    }
+
+    /// Takes the players who left this world off the player list; the ones whose connection
+    /// ended. Their tab list entries go with [`Self::close_left`], after the entity removal.
+    pub(crate) fn unlist_left(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+    ) -> Vec<PlayerEntry> {
+        let mut closed = Vec::new();
         for (uuid, reconfigured) in std::mem::take(&mut self.players.left) {
             crate::scoreboard::left(&global.parts(), uuid);
             crate::client_views::left(&**frame, uuid, reconfigured);
             global.systems.game.bossbars().player_disconnected(uuid);
             if let Some(entry) = global.roster.players.remove(Uuid(uuid)) {
-                global
-                    .roster
-                    .players
-                    .broadcast(&player::player_info_remove(uuid), None);
+                self.players.unlisted.push(uuid);
                 if !reconfigured {
-                    crate::plugins::holding(global, self, || {
-                        crate::plugins::connection_close(&**frame, &entry);
-                    });
+                    closed.push(entry);
                 }
             }
         }
+        closed
     }
 }
 
@@ -109,8 +127,9 @@ impl WorldPlayers {
         }
         self.kick_floating(level, global, frame, world, floating);
         let entities = &mut level.entities;
+        let tap = &global.plugin.packet_tap;
         self.waypoints
-            .tick(entities, global, compute, &global.plugin.packet_tap, tick);
+            .tick(entities, (global, world), compute, tap, tick);
         // `PlayerList.tick`: latencies for the tab list. The first world sends them for all.
         if tick.is_multiple_of(LATENCY_UPDATE_TICKS)
             && self.level.dimension.as_str() == names::dimension::OVERWORLD

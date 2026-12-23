@@ -117,6 +117,9 @@ pub type WorldTask = Box<dyn FnOnce(&mut ServerWorld) + Send + 'static>;
 /// players' connections, entity tracking and what is sent to clients.
 pub struct ServerWorld {
     id: WorldId,
+    /// Its game rules, weather, clocks and difficulty when each world has its own, for the
+    /// save (the level has the values).
+    own_values: Option<soulshale_server_state::world_values::OwnValues>,
     dimension: String,
     rules: Arc<WorldRules>,
     ticks: u64,
@@ -203,7 +206,7 @@ pub struct ServerWorld {
     tickets_dirty: bool,
     /// The generator is not built: not used yet, or [`ServerWorld::release_memory`] ran.
     memory_released: bool,
-    /// Players (and vehicles carrying players) of this world about to leave it, waiting for
+    /// Players and entities with passengers or a lead of this world about to leave it, waiting for
     /// their destination's chunks ([`travel::step`]).
     departures: Vec<travel::Departure>,
     /// The chunks departures of other worlds (and of this one) need here.
@@ -364,6 +367,7 @@ impl ServerWorld {
         let rule_view_distance = u8::try_from(level.chunks.settings().view_distance).unwrap_or(10);
         ServerWorld {
             id,
+            own_values: None,
             dimension,
             rules,
             ticks: 0,
@@ -532,7 +536,7 @@ impl ServerWorld {
     /// `ServerChunkCache.move` outside a client move (a player the server placed itself): the
     /// player's chunk view and its tickets follow its position at once, so the chunk work
     /// before the next tick already loads around it.
-    pub fn move_player(&mut self, global: &Global, id: EntityId) {
+    pub fn move_player(&mut self, id: EntityId) {
         let Some(pos) = self.level.entities.store.get(id).map(|e| e.pos()) else {
             return;
         };
@@ -558,7 +562,7 @@ impl ServerWorld {
                 player.connection.sink.as_ref(),
             );
         }
-        let spectators_generate_chunks = tickets::spectators_generate_chunks(global);
+        let spectators_generate_chunks = tickets::spectators_generate_chunks(&self.level);
         let Some(player) = self.level.entities.player(id) else {
             return;
         };
@@ -1210,36 +1214,51 @@ impl ServerWorld {
 
     /// All world-save callbacks ran before the cut. Only refresh persistence state here.
     pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
-        self.prepare_group(global, &soulshale_game::level::inline_fork)
-            && self.level.chunks.capture_group()
+        let ready = self.prepare_group(global, &soulshale_game::level::inline_fork);
+        if ready {
+            self.level.chunks.capture_group();
+        }
+        ready
     }
 
     /// [`ServerWorld::capture_group`] whose chunk records are encoded in the background
-    /// ([`soulshale_world::chunks::Chunks::begin_group`]): `None` if nothing was captured,
-    /// else whether the point may be published as far as this world knows now.
+    /// ([`soulshale_world::chunks::Chunks::begin_group`]); `false` if nothing was captured,
+    /// as no point in time exists for this world now.
     /// The block entities and entities are serialized on `compute`'s threads.
-    pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> Option<bool> {
+    pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> bool {
         let fork = |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
-        self.prepare_group(global, &fork)
-            .then(|| self.level.chunks.begin_group(&fork))
+        let ready = self.prepare_group(global, &fork);
+        if ready {
+            self.level.chunks.begin_group(&fork);
+        }
+        ready
     }
 
     /// The players' checkpoints and the live state written into the chunks of a joint cut.
     fn prepare_group(&mut self, global: &Global, fork: &Fork<'_>) -> bool {
         for (id, _) in self.level.entities.all_players() {
-            if !self.players.checkpoint(&self.level, global, id) {
-                return false;
-            }
+            // One player that cannot be saved does not keep the others from it.
+            self.players.checkpoint(&self.level, global, id);
         }
         self.level.save_cut(fork);
         // Pending chunks keep their disk entities. Wait for the normal load before
-        // committing, or a stack moved into such a chunk would be missing.
+        // committing, or a stack moved into such a chunk would be missing. Not for one that
+        // cannot be read, nor for ever: that would cost every other change.
+        if global
+            .world
+            .level
+            .writer()
+            .journal()
+            .is_some_and(|j| j.overdue())
+        {
+            return true;
+        }
         let store = &self.level.entities.store;
         let sections = store.sections();
         if sections.chunks().any(|(x, z)| {
-            !self
-                .level
-                .entities_loaded(soulshale_base::ChunkPos::new(x, z))
+            let pos = soulshale_base::ChunkPos::new(x, z);
+            !self.level.entities_loaded(pos)
+                && !self.level.chunks.blocked_by_refusal(pos)
                 && sections.in_chunk(x, z).any(|id| {
                     store
                         .get(id)

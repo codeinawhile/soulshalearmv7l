@@ -26,6 +26,7 @@ use soulshale_game::level::{
 use soulshale_protocol::text::{Arg, ClickEvent, Color, Component, HoverEvent, NamedColor};
 use soulshale_worldgen::biome::BiomeResolver;
 use soulshale_worldgen::generator::TerrainGenerator;
+use soulshale_worldgen::structure::rings::StillSearching;
 use soulshale_worldgen::structure::{LevelHeight, StructureId};
 
 use super::Env;
@@ -35,6 +36,10 @@ use super::source::CommandSource;
 
 /// `MAX_BIOME_SEARCH_RADIUS`, `BIOME_SAMPLE_RESOLUTION_HORIZONTAL` and `_VERTICAL`.
 const BIOME_SEARCH: (i32, i32, i32) = (6400, 32, 64);
+
+/// The answer of `/locate structure` while the strongholds of a plugin's world are not found.
+const STILL_SEARCHING: &str =
+    "The strongholds of this world are still being searched for, try again later";
 
 fn source_block(source: &CommandSource) -> BlockPos {
     let p = source.pos;
@@ -113,11 +118,8 @@ pub fn locate(
                 }
             };
             let level = &*env.level;
-            let found = level
-                .generation
-                .as_ref()
-                .filter(|g| g.structures)
-                .and_then(|g| {
+            let found = match level.generation.as_ref().filter(|g| g.structures) {
+                Some(g) => {
                     let terrain = g.terrain();
                     let search = Search {
                         wanted: ids
@@ -131,12 +133,18 @@ pub fn locate(
                     search_with_event(
                         level.hooks_for(soulshale_game::hooks::EventKind::StructuresLocate),
                         HookWorld::of(level),
-                        &terrain,
+                        g,
                         search,
                         level_height(env),
                         level.structure_refs(),
                     )
-                });
+                    .map_err(|StillSearching| {
+                        // No translation key: clients show the text itself.
+                        CommandError::new(STILL_SEARCHING, vec![])
+                    })?
+                }
+                None => None,
+            };
             let Some((pos, name)) = found else {
                 return Err(CommandError::new(
                     "commands.locate.structure.not_found",
@@ -383,10 +391,17 @@ fn generation(
     Some((std::sync::Arc::clone(packs), generator.terrain()))
 }
 
-/// The random of a placement (`level.getRandom()`).
+/// The random of a placement: the level's own (`level.getRandom()`), given back with
+/// [`return_random`].
 fn placement_random(env: &mut Env<'_>) -> soulshale_base::random::DecorationRandom {
-    use soulshale_base::random::RandomSource;
-    soulshale_base::random::DecorationRandom::new(env.level.random().next_long())
+    soulshale_base::random::DecorationRandom::legacy(env.level.random().clone())
+}
+
+/// The level's random goes on where the placement left it.
+fn return_random(env: &mut Env<'_>, random: soulshale_base::random::DecorationRandom) {
+    if let Some(random) = random.into_legacy() {
+        *env.level.random() = random;
+    }
 }
 
 /// `PlaceCommand`: generates on a copy of the live chunks around the placement and replays it
@@ -461,6 +476,7 @@ fn place_in(
             let mut random = placement_random(env);
             let mut area = PlaceArea::copy(env.level, &generator, around.0, around.1);
             let placed = area.run(&generator, |region| feature.place(region, &mut random, pos));
+            return_random(env, random);
             area.apply(env.level);
             if !placed {
                 return Err(failed());
@@ -506,6 +522,7 @@ fn place_in(
             area.run(&generator, |region| {
                 wgp::place_jigsaw(&generator, &mut pieces, region, &mut random, pos, false);
             });
+            return_random(env, random);
             area.apply(env.level);
             source.send_success(
                 env.global,
@@ -540,6 +557,7 @@ fn place_in(
             area.run(&generator, |region| {
                 wgp::place_structure(&generator, &start, region, &mut random, (min, max));
             });
+            return_random(env, random);
             area.apply(env.level);
             let mut a = vec![Arg::String(id.clone())];
             a.extend(coords());
@@ -600,7 +618,8 @@ pub struct MapExplorer {
 
 /// Bukkit's `World.locateNearestStructure`: the nearest structure of `structure` (ids and
 /// `#tag`s separated by spaces) within `radius` chunks of `origin` as `/locate` finds it, with
-/// its id, after its plugin event; with `skip_known` (`findUnexplored`) as an explorer map
+/// its id (`None` too while the strongholds of a plugin's world are still being searched), after
+/// its plugin event; with `skip_known` (`findUnexplored`) as an explorer map
 /// searches: structures referenced before are skipped and the one found is referenced. `None`
 /// without one.
 pub fn plugin_locate(
@@ -650,11 +669,13 @@ pub fn plugin_locate(
     search_with_event(
         level.hooks_for(soulshale_game::hooks::EventKind::StructuresLocate),
         HookWorld::of(level),
-        &terrain,
+        g,
         search,
         height,
         refs,
     )
+    .ok()
+    .flatten()
 }
 
 impl soulshale_game::map::Explorer for MapExplorer {
@@ -821,7 +842,7 @@ fn place_template(
     if !placed {
         return Err(CommandError::new("commands.place.template.failed", vec![]));
     }
-    let mut a = vec![Arg::from(Component::translatable(id.clone(), vec![]))];
+    let mut a = vec![Arg::String(id.clone())];
     a.extend([Arg::Int(pos.x), Arg::Int(pos.y), Arg::Int(pos.z)]);
     source.send_success(
         env.global,

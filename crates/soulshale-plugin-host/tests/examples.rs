@@ -19,8 +19,10 @@ mod translations;
 #[path = "examples/trim.rs"]
 mod trim;
 
+use soulshale_abi::events::respawn_reason;
 use soulshale_plugin_host::{
-    EventWorlds, NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
+    ConfiguringPlayer, EventWorlds, Location, NewText, NoWorlds, OfferedPack, PacketInterest,
+    PacketProtocol, PluginHost, Protocol, RespawnPlace, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -173,6 +175,32 @@ fn assert_sleep_safe(host: &PluginHost) {
     );
 }
 
+/// The conformance plugin moves a respawn (events 1.45): up, not at all, into a world that is gone.
+fn respawns_move(host: &PluginHost) {
+    let place = |reason| RespawnPlace {
+        reason,
+        bed: true,
+        anchor: false,
+        missing: false,
+        location: Location {
+            world: 0,
+            pos: [1.5, 64.0, -2.5],
+            yaw: 90.0,
+            pitch: 0.0,
+        },
+    };
+    let chosen = |reason| {
+        host.respawn_location(None, 7, &place(reason))
+            .map(|to| (to.world, to.pos))
+    };
+    assert_eq!(chosen(respawn_reason::DEATH), Some((0, [1.5, 65.0, -2.5])));
+    assert_eq!(chosen(respawn_reason::END_PORTAL), None);
+    assert_eq!(
+        chosen(respawn_reason::PLUGIN),
+        Some((u32::MAX, [1.5, 64.0, -2.5]))
+    );
+}
+
 #[test]
 fn examples_and_conformance_load_through_the_abi() {
     let mut packages: Vec<String> = EXAMPLES
@@ -256,6 +284,29 @@ fn examples_and_conformance_load_through_the_abi() {
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
     host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", &[1]);
+
+    // The resource pack it offers a client in configuration (events 1.44).
+    let packs = host.player_configure(&ConfiguringPlayer {
+        player: 7,
+        name: "Alex",
+        address: "127.0.0.1",
+        hostname: "localhost:25565",
+        locale: "en_us",
+        protocol: 770,
+        connection: 1,
+    });
+    assert_eq!(
+        packs,
+        [OfferedPack {
+            id: 7,
+            url: "https://example.com/pack.zip".into(),
+            hash: "0123456789abcdef0123456789abcdef01234567".into(),
+            required: true,
+            prompt: Some(NewText::Plain("Please".into())),
+        }]
+    );
+
+    respawns_move(&host);
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {

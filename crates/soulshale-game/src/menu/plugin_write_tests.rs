@@ -1111,3 +1111,139 @@ fn an_opened_menu_reports_the_filled_slots() {
     inv.container = None;
     assert_eq!(check(&inv), [(37, true)]);
 }
+
+/// A click's handler reads the clicking player's living data and changes it, its game mode and
+/// its place at once; all of it is back with the player afterwards and the clicked stack exists
+/// once.
+#[test]
+fn click_handler_reads_and_changes_the_clicking_player() {
+    use soulshale_config::GameMode;
+    struct Changes;
+    impl GameHooks for Changes {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::InventoryClick
+        }
+
+        fn event_lent(&self, _: HookWorld<'_>, _: &mut Event, _: u128, lent: &mut dyn LentMenu) {
+            let play = lent.play_mut().expect("the clicking player's data");
+            let health = |play: &dyn crate::hooks::LentPlay| {
+                let world = play.world();
+                world.attributes.map(|a| (a.survival.health, a.game_mode))
+            };
+            assert_eq!(health(play), Some((15.0, GameMode::Survival)));
+            play.survival_mut().expect("survival data").health = 7.0;
+            assert!(play.set_game_mode(GameMode::Creative, &super::tests::NullSink, &mut || {}));
+            assert_eq!(health(play), Some((7.0, GameMode::Creative)));
+            assert!(play.teleport(crate::hooks::Place {
+                world: None,
+                pos: [0.5, 0.0, 2.5],
+                yaw: 90.0,
+                pitch: 0.0,
+            }));
+        }
+    }
+    let data = install_data();
+    let (mut level, inv) = open_chest(&[("diamond", 10)]);
+    let hooks = std::sync::Arc::new(Changes);
+    level.set_hooks(hooks.clone());
+    let id =
+        crate::block::spawner_tests::add_player(&mut level, Vec3::default(), GameMode::Survival);
+    let row = level.entities.player_row(id).expect("row");
+    let mut players = level.entities.lend_players();
+    let player = players.get_mut(row).expect("player");
+    player.inventory = inv;
+    player.survival.health = 15.0;
+    let mut drops = Vec::new();
+    player.acting(&mut level, id, |p, level| {
+        super::container::with_view(
+            &mut p.inventory,
+            level,
+            Vec3::default(),
+            None,
+            None,
+            |view| {
+                view.acting = true;
+                assert!(view.click_events(
+                    Some(&data),
+                    &*hooks,
+                    0xABCD,
+                    0,
+                    0,
+                    ContainerInput::Pickup
+                ));
+                let ctx = ClickContext { infinite: false };
+                super::container::click(
+                    Some(&data),
+                    view,
+                    0,
+                    0,
+                    ContainerInput::Pickup,
+                    ctx,
+                    &mut drops,
+                );
+            },
+        );
+    });
+    assert!(level.entities.acting.is_none());
+    assert_eq!(player.survival.health.to_bits(), 7.0_f32.to_bits());
+    assert_eq!(
+        (player.game_mode, player.previous_game_mode),
+        (GameMode::Creative, Some(GameMode::Survival))
+    );
+    let at = level.entities.store.get(id).expect("entity").pos();
+    assert_eq!((at.x, at.z), (0.5, 2.5));
+    assert!(player.connection.movement.awaiting_teleport());
+    assert_eq!(
+        player
+            .inventory
+            .container
+            .as_ref()
+            .map(|m| m.state.carried.count),
+        Some(10)
+    );
+    assert!(items_mut(&mut level, CHEST).is_some_and(|s| s[0].is_empty()));
+    assert_eq!(drops.len(), 0);
+}
+
+/// A plugin loads other data into a chest and a chest minecart a player looks into: the open
+/// menu shows the new contents, and taking from it gives them once. The old ones are gone, not
+/// in the menu, on the cursor or on the ground.
+#[test]
+fn replaced_contents_show_in_the_open_menu() {
+    use crate::block::spawner_tests::add_player;
+    use soulshale_config::GameMode;
+    use soulshale_protocol::text::Component;
+    let installed = install_data();
+    let data: Option<&soulshale_gamedata::GameData> = Some(&installed);
+    let parse = |s: &str| soulshale_nbt::snbt::parse_compound(s).expect("snbt");
+    let emeralds = parse("{Items:[{Slot:0b,id:\"minecraft:emerald\",count:3}]}");
+    let (mut level, mut inv) = open_chest(&[("diamond", 10)]);
+    assert!(level.load_block_entity_nbt_paper(CHEST, &emeralds));
+    let mut drops = Vec::new();
+    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+        let ctx = ClickContext { infinite: false };
+        super::container::click(data, view, 0, 0, ContainerInput::Pickup, ctx, &mut drops);
+        assert_eq!(view.menu.state.carried, stack("emerald", 3));
+    });
+    assert!(
+        items_mut(&mut level, CHEST)
+            .is_some_and(|s| s.iter().all(soulshale_item::ItemStack::is_empty))
+    );
+    assert_eq!(dropped(&level, "diamond"), 0);
+
+    let viewer = add_player(&mut level, Vec3::new(0.5, -60.0, 0.5), GameMode::Survival);
+    assert!(level.load_entity(parse(
+        "{id:\"minecraft:chest_minecart\",UUID:[I;0,0,0,9],Pos:[1.5d,-60.0d,1.5d],\
+         Items:[{Slot:0b,id:\"minecraft:diamond\",count:2}]}",
+    )));
+    let cart = level.entities.store.by_uuid(9).expect("cart");
+    let title = Component::text("cart");
+    assert!(super::open_entity(&mut level, viewer, cart, false, title).is_some());
+    let minecart = level.entities.minecart_mut(cart).expect("cart");
+    crate::mob::apply_minecart(minecart, &emeralds);
+    assert_eq!(
+        super::open_menu_item(&level, viewer, 0),
+        Some(stack("emerald", 3))
+    );
+    assert_eq!(dropped(&level, "diamond"), 0);
+}

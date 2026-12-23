@@ -77,7 +77,7 @@ pub(super) fn may_pickup_result(view: &ContainerView<'_>) -> bool {
     match view.menu.kind {
         MenuKind::Anvil => {
             let cost = view.menu.data.first().copied().unwrap_or(0);
-            let level = view.xp.as_ref().map_or(0, |x| x.level);
+            let level = view.experience().map_or(0, |x| x.level);
             (view.menu.state.creative || level >= cost) && cost > 0
         }
         _ => true,
@@ -594,17 +594,14 @@ impl ContainerView<'_> {
 
     /// `player.getRandom().nextFloat()`.
     fn player_random_float(&mut self) -> f32 {
-        match self.random.as_deref_mut() {
-            Some(r) => r.next_float(),
-            None => self.level.random().next_float(),
-        }
+        self.player_random().next_float()
     }
 
     /// `AnvilMenu.onTake`.
     fn anvil_take(&mut self, game_data: Option<&soulshale_gamedata::GameData>) {
         let cost = self.menu.data.first().copied().unwrap_or(0);
         if !self.menu.state.creative
-            && let Some(xp) = self.xp.as_deref_mut()
+            && let Some(xp) = self.experience_mut()
         {
             xp.give_levels(-cost);
         }
@@ -1117,7 +1114,7 @@ fn smithing_result(
 impl ContainerView<'_> {
     /// The player's `enchantmentSeed`.
     fn enchantment_seed(&self) -> i32 {
-        self.xp.as_ref().map_or(0, |x| x.seed)
+        self.experience().map_or(0, |x| x.seed)
     }
 
     /// Bookshelves around the table (`EnchantingTableBlock.BOOKSHELF_OFFSETS`).
@@ -1291,7 +1288,7 @@ impl ContainerView<'_> {
         let item = self.local(0);
         let currency = self.local(1);
         let cost = id + 1;
-        let level = self.xp.as_ref().map_or(0, |x| x.level);
+        let level = self.experience().map_or(0, |x| x.level);
         let option_cost = self.menu.data.get(slot).copied().unwrap_or(0);
         if (currency.is_empty() || currency.count < cost) && !infinite {
             return false;
@@ -1339,11 +1336,8 @@ impl ContainerView<'_> {
             }
         }
         // `onEnchantmentPerformed`: levels and a new seed.
-        let new_seed = match self.random.as_deref_mut() {
-            Some(r) => r.next_int(),
-            None => self.level.random().next_int(),
-        };
-        if let Some(xp) = self.xp.as_deref_mut() {
+        let new_seed = self.player_random().next_int();
+        if let Some(xp) = self.experience_mut() {
             xp.enchantment_performed(cost, new_seed);
         }
         let mut result = item;

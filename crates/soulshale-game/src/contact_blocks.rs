@@ -522,7 +522,8 @@ pub fn inside_blocks(
 
 /// Whether the block of `state` has an `entityInside` of its own that [`inside_blocks`] works
 /// out rather than a `Level` behaviour: fire, cactus, cobwebs, sweet berry bushes, powder
-/// snow, honey, bubble columns, wither roses, campfires, eyeblossoms and crops. Paper's
+/// snow, honey, bubble columns, wither roses, campfires, eyeblossoms, crops and filled
+/// cauldrons. Paper's
 /// `EntityInsideBlockEvent` of these fires in [`inside_blocks_vetoed`], of the others in
 /// `Level::entity_inside`.
 pub fn acts_inside(state: BlockState) -> bool {
@@ -541,6 +542,8 @@ pub fn acts_inside(state: BlockState) -> bool {
             | K::WitherRoseBlock
             | K::CampfireBlock
             | K::EyeblossomBlock
+            | K::LavaCauldronBlock
+            | K::LayeredCauldronBlock
     ) || matches!(
         class_of_block(state.block()),
         Class::Crop | Class::PitcherCrop

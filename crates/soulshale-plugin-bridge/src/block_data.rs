@@ -158,7 +158,9 @@ pub(super) fn update_state(
     pos: BlockPos,
     spec: &soulshale_abi::blocks::BlockUpdate,
 ) -> Result<bool> {
-    if spec.size < soulshale_abi::size_of::<soulshale_abi::blocks::BlockUpdate>() || spec.force > 1
+    if spec.size < soulshale_abi::size_of::<soulshale_abi::blocks::BlockUpdate>()
+        || spec.force > 1
+        || spec.mode & soulshale_abi::blocks::set_mode::VANILLA_FLAGS != 0
     {
         return Err(Error::invalid("invalid block update"));
     }
@@ -180,7 +182,7 @@ pub(super) fn update_state(
         Compound::new()
     } else {
         let mut input = bytes;
-        let mut budget = soulshale_nbt::Budget::network();
+        let mut budget = soulshale_nbt::Budget::input(bytes.len());
         let fields = soulshale_nbt::read::read_named(&mut input, &mut budget)
             .map_err(|_| Error::invalid("invalid block entity NBT"))?;
         if !input.is_empty() {

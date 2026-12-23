@@ -5,7 +5,7 @@ use crate::blocks::WorldLevel;
 use crate::global::Global;
 use crate::player_list::Uuid;
 use game_mode::game_mode_id;
-use menus::drop_menus_on_leave;
+use menus::{close_menu_of_leaving, drop_menus_on_leave};
 use orbs::touch_orb;
 use pearls::PEARLS_TAG;
 use soulshale_base::hash::FxHashSet;
@@ -385,6 +385,7 @@ impl WorldPlayers {
         id: EntityId,
         how: Leave,
     ) -> Option<Leaving> {
+        close_menu_of_leaving(level, id);
         // `ServerPlayer.disconnect`: its passengers get off, and it gets out of bed, before the
         // player is saved.
         level.disconnect_riders(id);
@@ -452,8 +453,7 @@ impl WorldPlayers {
             reconfigure,
             ..
         } = leaving;
-        // Paper closes the open menu after `PlayerQuitEvent`: what a handler put in it still
-        // goes the quit way.
+        // A menu a handler of `PlayerQuitEvent` opened, and the carried stack.
         drop_menus_on_leave(level, id);
         self.save_player(level, Some(global), id);
         level.remove_root_vehicle(id);
@@ -506,15 +506,10 @@ impl WorldPlayers {
         }
     }
 
-    pub(crate) fn checkpoint(&self, level: &Level, global: &Global, id: EntityId) -> bool {
-        let Some((uuid, change)) = self.data_change(level, Some(global), id, None) else {
-            return false;
-        };
-        if !self.store.writable(uuid) {
-            return false;
+    pub(crate) fn checkpoint(&self, level: &Level, global: &Global, id: EntityId) {
+        if let Some((uuid, change)) = self.data_change(level, Some(global), id, None) {
+            self.store.checkpoint(uuid, change);
         }
-        self.store.checkpoint(uuid, change);
-        true
     }
 
     pub(crate) fn save_data_now(
@@ -983,6 +978,7 @@ fn tick_play(
             &player.connection,
             player.survival.flying,
         )),
+        moved: Vec::new(),
         survival: Some(&mut player.survival),
         recipe_book: Some(&mut player.recipe_book),
         actor,
@@ -1111,15 +1107,9 @@ fn touch(
     let Some(player) = players.get_mut(row) else {
         return;
     };
-    touch_orb(
-        level,
-        id,
-        &mut player.survival,
-        &mut player.inventory,
-        &reach,
-        global,
-        &mut lists.taken_orbs,
-    );
+    touch_orb(level, id, player, &reach, global, &mut lists.taken_orbs);
+    // An item picked up into the main hand resets the attack strength in this tick.
+    soulshale_game::survival::main_hand_changed(player);
 }
 
 /// The item entities part of `Player.touch` (and `AbstractArrow.playerTouch`) for a living,
@@ -1322,26 +1312,39 @@ fn tick_inventory(ctx: &TickShared<'_>, level: &mut Level, player: &mut PlayerDa
         use soulshale_game::menu;
         let in_range = |pos| actor.within_block_range(pos, 4.0);
         let in_entity_range = |b: &soulshale_base::Aabb| actor.within_entity_range(b, 4.0);
-        if !menu::still_valid(
-            &player.inventory,
-            level,
-            actor.entity,
-            &in_range,
-            &in_entity_range,
-        ) {
+        // Bukkit's plugins hear of a dead player's menu now, Vanilla closes it when it respawns.
+        let dead = player.survival.is_dead_or_dying()
+            && level
+                .hooks_for(soulshale_game::hooks::EventKind::InventoryClose)
+                .is_some();
+        if dead
+            || !menu::still_valid(
+                &player.inventory,
+                level,
+                actor.entity,
+                &in_range,
+                &in_entity_range,
+            )
+        {
             let who = menu::Opener {
                 spectator: player.game_mode == GameMode::Spectator,
                 infinite: player.game_mode == GameMode::Creative,
-                disconnected: false,
+                // What a dead player's menu holds drops, as when it respawns.
+                disconnected: dead,
             };
             let mut drops = Vec::new();
-            menu::close(
-                &mut player.inventory,
-                level,
-                who,
-                &mut drops,
-                Some(sink.as_ref()),
-            );
+            let sink = std::sync::Arc::clone(sink);
+            // The handlers of its events read the player.
+            player.acting(level, id, |player, level| {
+                menu::close_as(
+                    &mut player.inventory,
+                    level,
+                    who,
+                    &mut drops,
+                    Some(sink.as_ref()),
+                    soulshale_game::hooks::codes::menu_flag::UNUSABLE,
+                );
+            });
             let mut world = WorldLevel {
                 level: &mut *level,
                 spectators: ctx.spectators,

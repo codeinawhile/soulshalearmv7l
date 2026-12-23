@@ -93,39 +93,15 @@ impl ServerWorld {
     }
 
     /// Paper's `Player.loadData` on an online player of this world: its saved data over the
-    /// live state ([`WorldPlayers::reload_player`]). A saved position other than the live one
-    /// moves the player there in this world as the server corrects a client that is
-    /// elsewhere (a teleport of cause `UNKNOWN`, with its event). `false` for a player that is
-    /// not in this world.
+    /// live state ([`WorldPlayers::reload_player`]). `false` for a player that is not in this
+    /// world.
     ///
     /// [`WorldPlayers::reload_player`]: crate::players::WorldPlayers::reload_player
-    pub(crate) fn reload_player(
-        &mut self,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        uuid: u128,
-    ) -> std::io::Result<bool> {
+    pub(crate) fn reload_player(&mut self, global: &Global, uuid: u128) -> std::io::Result<bool> {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {
             return Ok(false);
         };
-        let Some((pos, y_rot, x_rot)) = self.players.reload_player(&mut self.level, global, id)?
-        else {
-            return Ok(true);
-        };
-        if let Some(target) = crate::commands::local_target(&self.level.entities, self.id, id) {
-            let cause = soulshale_abi::events::teleport_cause::UNKNOWN;
-            let _ = crate::commands::exec::teleport_local(
-                &mut self.level,
-                &global.parts(),
-                &**frame,
-                &target,
-                pos,
-                0,
-                y_rot,
-                x_rot,
-                cause,
-            );
-        }
+        self.players.reload_player(&mut self.level, global, id)?;
         Ok(true)
     }
 
@@ -275,7 +251,7 @@ impl ServerWorld {
                 ));
                 if let Some(entry) = global.roster.players.remove(uuid) {
                     crate::plugins::holding(global, self, || {
-                        crate::plugins::connection_close(&**frame, &entry);
+                        crate::plugins::connection_close(&**frame, &entry, None);
                     });
                 }
             } else {
@@ -367,10 +343,10 @@ impl ServerWorld {
         // (`PlayerSpawnFinder.findSpawn`).
         let fresh = (arrival.saved.is_none() && arrival.spawn_at.is_none()).then(|| {
             let (spawn, _) = effective_spawn(&self.level, self.players.level.spawn);
-            let radius = global
-                .world
+            let radius = self
                 .level
-                .rules()
+                .values
+                .rules
                 .get(soulshale_game::survival::Rule::RESPAWN_RADIUS);
             soulshale_game::survival::find_spawn(
                 &mut self.level,
@@ -422,6 +398,7 @@ impl ServerWorld {
             if let Some(message) = message.filter(|_| !back) {
                 global.roster.players.broadcast_system(message, false, None);
             }
+            crate::players::send_player_list(global, frame, uuid);
         }
         self.send_joined_chunks(uuid);
     }

@@ -506,6 +506,8 @@ event_kinds! {
     LecternPage = 0x627,
     /// Since 1.39. A merchant menu computed its result.
     TradeResultUpdate = 0x628,
+    /// Since 1.43. A player is about to open the menu of a block that can be locked.
+    MenuLock = 0x629,
     /// A chunk was loaded.
     ChunkLoad = 0x701,
     /// A chunk is about to be unloaded.
@@ -554,6 +556,8 @@ event_kinds! {
     /// nothing is found. A handler may change what is searched or give the result. Runs
     /// on the world's owner, read-only.
     StructuresLocate = 0x717,
+    /// Since 1.47. An extra world is built and has no chunk yet.
+    WorldInit = 0x71A,
     /// Since 1.7. A raid is about to start; cancellable.
     RaidTrigger = 0x801,
     /// Since 1.7. A raid's wave spawned.

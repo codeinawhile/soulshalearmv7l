@@ -38,6 +38,8 @@ pub struct GeneratorWorld<'a> {
     pub biomes: &'a [String],
     /// The world's name (the folder).
     pub name: &'a str,
+    /// The UUID plugins know the world by; 0 where `name` is empty.
+    pub uid: u128,
     /// The id the world chose the generator with (`<generator>:<id>`), empty for the slot's.
     pub id: &'a str,
 }
@@ -53,6 +55,7 @@ fn gen_world(world: &GeneratorWorld<'_>, biomes: &[abi::Str]) -> GenWorld {
         name: abi::Str::new(world.name),
         generator_id: abi::Str::new(world.id),
         biomes: Items::new(biomes),
+        uid: abi::Uuid::from_u128(world.uid),
     }
 }
 

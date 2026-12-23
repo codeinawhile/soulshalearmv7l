@@ -189,9 +189,9 @@ pub use projectile::{
 #[cfg(feature = "embedding")]
 pub use spawn::retire;
 pub use spawn::{
-    BiomeSpawns, CatSpawner, Category, PreparedMob, SpawnEntry, SpawnInput, SpawnLimits,
-    SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick, due_categories,
-    install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
+    BiomeSpawns, CatSpawner, Category, GeneratedMobs, PreparedMob, SpawnEntry, SpawnInput,
+    SpawnLimits, SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick,
+    due_categories, install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
     tick as spawn_tick, tick_tiled,
 };
 pub use structures::{StructureIndex, chunk_structures};
@@ -265,9 +265,9 @@ pub fn tempt_range(kind: EntityTypeId) -> f64 {
 }
 
 /// The `SimpleContainer` of a mob that has one (`InventoryCarrier`), as `getSlot(300 + i)`
-/// reaches it: villagers and wandering traders (8 slots), pillagers (5), allays (1).
+/// reaches it: villagers, wandering traders and piglins (8 slots), pillagers (5), allays (1).
 pub fn inventory(m: &MobData) -> Option<&[crate::item::ItemStack]> {
-    static EMPTY: [crate::item::ItemStack; 5] = [const { crate::item::ItemStack::EMPTY }; 5];
+    static EMPTY: [crate::item::ItemStack; 8] = [const { crate::item::ItemStack::EMPTY }; 8];
     match m.kind {
         Kind::Villager | Kind::WanderingTrader => {
             Some(&fam::village::state(m).merchant.inventory[..])
@@ -276,11 +276,15 @@ pub fn inventory(m: &MobData) -> Option<&[crate::item::ItemStack]> {
             fam::mount::State::Allay(a) => Some(std::slice::from_ref(&a.inventory)),
             _ => Some(&EMPTY[..1]),
         },
+        Kind::Piglin => {
+            let items = &fam::brainy::state(m).inventory[..];
+            Some(if items.is_empty() { &EMPTY } else { items })
+        }
         Kind::Pillager => Some(
             fam::illager::st(m)
                 .inventory
                 .as_deref()
-                .map_or(&EMPTY[..], |i| &i[..]),
+                .map_or(&EMPTY[..5], |i| &i[..]),
         ),
         _ => None,
     }
@@ -295,6 +299,13 @@ pub fn inventory_mut(m: &mut MobData) -> Option<&mut [crate::item::ItemStack]> {
         Kind::Allay => Some(std::slice::from_mut(
             &mut fam::mount::allay::allay_mut(m).inventory,
         )),
+        Kind::Piglin => {
+            let items = &mut fam::brainy::state_mut(m).inventory;
+            if items.is_empty() {
+                items.resize(8, crate::item::ItemStack::EMPTY);
+            }
+            Some(&mut items[..])
+        }
         Kind::Pillager => Some(
             &mut fam::illager::st_mut(m)
                 .inventory

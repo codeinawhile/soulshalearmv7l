@@ -48,6 +48,8 @@ pub struct WritingSettings {
 /// Rules and budgets of a world's simulation.
 #[derive(Clone, Debug)]
 pub struct LevelSettings {
+    /// The UUID plugins know the world by (Bukkit's `World.getUID`).
+    pub uid: u128,
     /// Scheduled block ticks run per tick (Vanilla: 65536).
     pub max_block_ticks: usize,
     /// Scheduled fluid ticks run per tick (Vanilla: 65536).

@@ -201,6 +201,16 @@ impl Caller<'_> {
         self.plugin.map_or(Self::SERVER, |p| p.id())
     }
 
+    /// The calling plugin, `None` for the server.
+    pub(crate) fn plugin(&self) -> Option<&Plugin> {
+        self.plugin
+    }
+
+    /// Whether the caller is a child plugin: one another plugin runs in a sandbox.
+    pub fn sandboxed(&self) -> bool {
+        self.plugin.is_some_and(|p| p.parent.is_some())
+    }
+
     /// The plugin's number, unique among the plugins of this run; 0 for the server.
     pub fn number(&self) -> u32 {
         self.plugin.map_or(0, |p| p.abi_id)
@@ -458,11 +468,18 @@ pub(crate) fn read_published_first(
 pub(crate) fn read(
     raw: abi::Ctx,
     subject: Subject,
+    f: impl FnMut(&dyn WorldRead) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| read_in(ctx, &subject, f))
+}
+
+/// [`read`] with the context taken.
+pub(crate) fn read_in(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
     mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
 ) -> Result<()> {
-    with_context(raw, |ctx| {
-        route::read_on_owner(ctx, &subject, |world| f(world))
-    })
+    route::read_on_owner(ctx, subject, |world| f(world))
 }
 
 /// Runs a `[read]` function of an inventory on the world that owns its holder `subject`, also
@@ -470,11 +487,18 @@ pub(crate) fn read(
 pub(crate) fn read_inventory(
     raw: abi::Ctx,
     subject: Subject,
+    f: impl FnMut(&dyn WorldRead) -> Result<()>,
+) -> Result<()> {
+    with_context(raw, |ctx| read_inventory_in(ctx, &subject, f))
+}
+
+/// [`read_inventory`] with the context taken.
+pub(crate) fn read_inventory_in(
+    ctx: &mut CallCtx<'_, '_>,
+    subject: &Subject,
     mut f: impl FnMut(&dyn WorldRead) -> Result<()>,
 ) -> Result<()> {
-    with_context(raw, |ctx| {
-        route::read_inventory_on_owner(ctx, &subject, |world| f(world))
-    })
+    route::read_inventory_on_owner(ctx, subject, |world| f(world))
 }
 
 /// Runs a `[write]` function on the world that owns `subject`, counted as a `[write]` call of
@@ -522,7 +546,7 @@ pub(crate) fn with_context(
         return f(&mut ctx);
     }
     let plugin = crate::context::thread_plugin(raw).ok_or_else(Error::wrong_phase)?;
-    f(&mut CallCtx::thread(&plugin))
+    crate::context::calling_from_thread(&plugin, f)
 }
 
 /// A string field of a record a plugin passed; refused unless UTF-8.

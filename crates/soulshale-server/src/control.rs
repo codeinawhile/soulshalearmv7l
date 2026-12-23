@@ -259,10 +259,10 @@ impl Server {
                     .collect::<Vec<_>>(),
             ),
             "difficulty" => Value::from(crate::level::difficulty_name(
-                global.world.level.difficulty(),
+                global.world.level.values().difficulty(),
             )),
             "gamerules" => {
-                let rules = global.world.level.rules().to_nbt();
+                let rules = global.world.level.values().rules.to_nbt();
                 let map: serde_json::Map<String, Value> = rules
                     .iter()
                     .map(|(key, tag)| {

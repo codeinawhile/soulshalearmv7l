@@ -4,6 +4,7 @@
 use super::*;
 use soulshale_datapack::LoadedPacks;
 
+mod level_setup;
 mod setup;
 use setup::{MemoryHooks, load_config, log_slot, start_compute};
 
@@ -326,7 +327,7 @@ impl ServerBuilder {
         let format_plan = adopt_layout(env, &dimensions)?;
         let chat = chat_settings(&config, services_keys);
         phases.lap("layout");
-        let level_setup = level_setup(env, &prepared.worlds);
+        let level_setup = level_setup::level_setup(env, &prepared.worlds, &dimensions, &plugins);
         let world_players = prepared.worlds.into_iter();
         let packs = prepared.packs.map(Arc::new);
         let pack_set = packs.as_deref();
@@ -505,7 +506,8 @@ fn prepare(
     Ok((prepared, services_keys))
 }
 
-/// Moves the world's dimension folders to the configured layout and plans its format.
+/// Moves the world's dimension folders to the configured layout, settles their UUIDs and plans
+/// the world's format.
 fn adopt_layout(
     env: StartEnv<'_>,
     dimensions: &crate::dimensions::Dimensions,
@@ -517,23 +519,8 @@ fn adopt_layout(
     for line in moved {
         log::warn!("storage.layout = {layout:?}: {line}");
     }
+    crate::worlds::world_uid::settle_default_world(layout, env.dir, level_name, dimensions)?;
     crate::world_format::plan(env.config, env.dir, level_name, dimensions)
-}
-
-/// What `level.dat` gets from the server's settings.
-fn level_setup(
-    env: StartEnv<'_>,
-    worlds: &[crate::players::WorldPlayers],
-) -> crate::level::LevelSetup {
-    let config = env.config;
-    crate::level::LevelSetup {
-        level_name: env.level_name.to_owned(),
-        game_type: crate::players::game_mode_id(config.properties.gamemode),
-        hardcore: config.properties.hardcore,
-        spawn: worlds
-            .first()
-            .map_or((soulshale_base::Vec3::ZERO, 0.0), |w| w.level.spawn),
-    }
 }
 
 /// Gives block behaviour its tags.
@@ -938,6 +925,9 @@ fn new_global(
         parts.level_setup,
         env.writer.clone(),
     );
+    if let Some(difficulty) = level.moved_difficulty {
+        level_setup::keep_moved_difficulty(dir, difficulty);
+    }
     level.set_data_configuration(&parts.pack_config, Some(&parts.data_packs.features));
     phases.lap("level state");
     // `MinecraftServer.randomSequences`: shared by all worlds and `/random`, restored from
@@ -1023,7 +1013,7 @@ fn new_global(
             bedrock: std::sync::OnceLock::new(),
             connections: std::sync::OnceLock::new(),
             version: parts.version.to_owned(),
-            motd: std::sync::Mutex::new(None),
+            motd: crate::global::Motd::new(&config.properties.motd),
             server_data: std::sync::RwLock::new(crate::admin::server_data(
                 soulshale_protocol::text::Component::text(config.properties.motd.clone()),
                 server_icon.clone(),
@@ -1039,6 +1029,7 @@ fn new_global(
         },
         host: parts.host.clone(),
         departures: crate::world::travel::Departures::default(),
+        returning: crate::world::travel::Returning::default(),
         server_tick: std::sync::atomic::AtomicU64::new(0),
         this: this.clone(),
     });
@@ -1127,7 +1118,10 @@ fn start_net(
                     }
                 }))
             }),
-            Some(crate::plugins::server_ping::hook(&plugin_frame)),
+            soulshale_net::Hooks {
+                status: Some(crate::plugins::server_ping::hook(&plugin_frame)),
+                configure: Some(crate::plugins::player_configure::hook(&plugin_frame)),
+            },
         ),
         // One core: the writers frame and compress after the tick, not in the middle of it.
         budget.scarce().then(Arc::default),
@@ -1342,7 +1336,7 @@ struct ServerParts {
     factory: crate::worlds::WorldFactory,
     world_gen: crate::world_setup::WorldGen,
     io: IoPool,
-    session_lock: soulshale_platform::fs::File,
+    session_lock: WorldLock,
     events: crate::events::Events,
     configure: Option<fn(&mut Config)>,
 }

@@ -12,7 +12,7 @@ exactly one owner at a time:
 | Global | Server-wide state: the player list, scoreboards, boss bars, configuration. No world. |
 | World | One world: its blocks, chunks and entities. |
 | Region | The owner of a block (today its world). |
-| Entity | The owner of an entity (its world), following it from world to world. |
+| Entity | The owner of any entity (its world), following it from world to world until it is removed or unloaded. |
 | Exclusive | Every world while no world ticks. Only for what needs it, see below. |
 | Background | Nothing of the game: files, databases, the network. |
 

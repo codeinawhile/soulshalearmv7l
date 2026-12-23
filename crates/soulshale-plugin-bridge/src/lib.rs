@@ -61,6 +61,7 @@ mod entity_gaps;
 mod entity_objects;
 mod entity_ops;
 mod entity_props;
+mod event_entities;
 #[cfg(test)]
 mod event_entity_writes_tests;
 mod frame;
@@ -74,6 +75,8 @@ mod http_bridge;
 mod hurt_props;
 mod inventories;
 mod items;
+#[cfg(test)]
+mod large_items_tests;
 mod last_tick;
 mod layer_setup;
 mod loot;
@@ -92,6 +95,7 @@ mod packet_bridge;
 mod paper_props;
 pub mod permission_grants;
 mod physics;
+pub mod player_configure;
 pub mod player_data;
 mod player_events;
 mod player_profile;
@@ -388,6 +392,8 @@ impl Services {
                 rules.insert(info.key.to_owned(), v.to_string());
             }
         }
+        let stacks = Arc::clone(&frame.plugin().item_stacks);
+        let _ = stacks.frame.set(Arc::downgrade(frame));
         Services {
             frame: Arc::downgrade(frame),
             spawn_background,
@@ -397,7 +403,7 @@ impl Services {
             player_store: player_store.clone(),
             batches: chunk_batch::Queues::default(),
             profiles: soulshale_net::profiles::ProfileLookup::default(),
-            stacks: Arc::clone(&frame.plugin().item_stacks),
+            stacks,
         }
     }
 }
@@ -474,8 +480,7 @@ impl LevelWrite for PluginWorld<'_> {
 
 impl LevelWrite for LevelView<'_> {
     fn break_as_player(&mut self, player: u128, pos: BlockPos) -> Result<bool, i32> {
-        self.play
-            .as_deref_mut()
+        self.play_mut()
             .and_then(|play| play.break_block(player, pos))
             .ok_or(soulshale_abi::status::WRONG_OWNER)
     }
@@ -608,8 +613,8 @@ pub struct LevelView<'a> {
     spawn: Option<&'a SpawnReader>,
     /// The world's own spawn, for a view without the level.
     own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
-    /// The server's weather, when the hook site has it.
-    weather: Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>>,
+    /// The world's weather and difficulty, when the hook site has them.
+    values: Option<&'a soulshale_game::level::WorldValues>,
     /// The registry tags, when the hook site has them.
     tags: Option<&'a soulshale_command_exec::systems::SharedTags>,
     /// The world's queue of plugin writes the view cannot make at once (write-behind).
@@ -636,18 +641,34 @@ impl<'a> LevelView<'a> {
             writes: LentWrites::World,
             spawn: None,
             own_spawn: None,
-            weather: None,
+            values: None,
             tags: None,
             behind: None,
+        }
+    }
+
+    /// The acting player, lent itself or with its open menu.
+    fn play(&self) -> Option<&dyn LentPlay> {
+        match (&self.play, &self.lent) {
+            (Some(play), _) => Some(&**play),
+            (None, Some((_, lent))) => lent.play(),
+            (None, None) => None,
+        }
+    }
+
+    fn play_mut(&mut self) -> Option<&mut dyn LentPlay> {
+        match (&mut self.play, &mut self.lent) {
+            (Some(play), _) => Some(&mut **play),
+            (None, Some((_, lent))) => lent.play_mut(),
+            (None, None) => None,
         }
     }
 
     fn acting_player(
         &mut self,
         uuid: u128,
-    ) -> soulshale_plugin_host::api::Result<&mut (dyn LentPlay + 'a)> {
-        self.play
-            .as_deref_mut()
+    ) -> soulshale_plugin_host::api::Result<&mut dyn LentPlay> {
+        self.play_mut()
             .filter(|p| p.world().player.is_some_and(|(id, _)| id == uuid))
             .ok_or_else(soulshale_plugin_host::api::Error::wrong_owner)
     }
@@ -659,16 +680,15 @@ impl<'a> LevelView<'a> {
         let frame = self.packet_frame.ok_or_else(Error::wrong_owner)?;
         let world = WorldId(u16::try_from(self.id).map_err(|_| Error::wrong_owner())?);
         let level = self
-            .play
-            .as_deref_mut()
+            .play_mut()
             .and_then(|p| p.level_mut())
             .ok_or_else(Error::wrong_owner)?;
         Ok((level, world, frame))
     }
 
-    /// The server's weather, set through this view.
-    pub fn weather(&self) -> Option<&'a std::sync::Mutex<soulshale_game::survival::WeatherData>> {
-        self.weather
+    /// The world's weather and difficulty, set through this view.
+    pub fn values(&self) -> Option<&'a soulshale_game::level::WorldValues> {
+        self.values
     }
 
     /// The view of a player's own click, with its inventory and open menu lent.
@@ -768,8 +788,8 @@ pub struct Hooks<'a> {
     spawn: &'a SpawnReader,
     /// The world's own spawn, for views without the level; `None` outside its world's hooks.
     own_spawn: Option<&'a soulshale_game::level::OwnSpawn>,
-    /// The server's weather.
-    pub weather: &'a std::sync::Mutex<soulshale_game::survival::WeatherData>,
+    /// The world's game rules, weather, clocks and difficulty.
+    pub values: &'a soulshale_game::level::WorldValues,
     /// The world's slot (its queued plugin writes); `None` for no loaded world.
     slot: world_slots::SlotRef<'a>,
     /// The registry tags.
@@ -782,7 +802,7 @@ impl<'a> Hooks<'a> {
         let mut view = LevelView::new(world, self.world, self.generation, self.stacks);
         view.spawn = Some(self.spawn);
         view.own_spawn = self.own_spawn;
-        view.weather = Some(self.weather);
+        view.values = Some(self.values);
         view.tags = Some(self.tags);
         view.behind = self.slot.get().map(|s| &s.writes);
         view
@@ -916,6 +936,7 @@ impl Hooks<'_> {
         };
         self.host.game_event(world, &mut e);
         event.cancelled = e.cancelled;
+        event.other = e.other;
         let back = |l: soulshale_plugin_host::Location| soulshale_game::hooks::Place {
             world: (l.world != self.world).then_some(l.world),
             pos: l.pos,
@@ -1061,6 +1082,7 @@ impl GameHooks for Hooks<'_> {
             return;
         }
         let mut view = self.view(world).with_lent(player, lent);
+        view.packet_frame = self.packet_frame;
         self.event_in(Some(&mut view), event);
     }
 

@@ -145,7 +145,7 @@ impl ServerWorld {
             resume,
         );
         self.pair_added(ctx.global, ctx.frame);
-        self.move_tickets_after_packets(ctx.global);
+        self.move_tickets_after_packets();
         // `handleTestInstanceBlockAction` of the players' packets.
         crate::commands::gametest::handle_actions(&mut crate::commands::Env {
             frame: &*self.frame,
@@ -200,8 +200,8 @@ impl ServerWorld {
         // a sculk sensor picks the vibration in this tick's block entity tick.
         self.post_survival_game_events();
         self.pair_added(ctx.global, ctx.frame);
-        for id in self.players.take_respawns() {
-            self.respawn(ctx, id);
+        for (id, by_plugin) in self.players.take_respawns() {
+            self.respawn(ctx, id, by_plugin);
         }
     }
 
@@ -213,7 +213,7 @@ impl ServerWorld {
         self.handle_player_packets(ctx, false);
         self.apply_player_actions(ctx);
         // A respawn creates a new player after the movement packets moved existing tickets.
-        self.update_player_tickets(tickets::spectators_generate_chunks(ctx.global));
+        self.update_player_tickets(tickets::spectators_generate_chunks(&self.level));
     }
 
     /// `MinecraftServer.forceGameTimeSynchronization` (every 20 ticks): Vanilla handles the
@@ -314,9 +314,9 @@ impl ServerWorld {
         self.mobs
             .flush_dragon_events(level, survival, ctx.global, ctx.frame, dim);
         // The rules block behaviour reads (sculk shriekers).
-        let state = &ctx.global.world.level;
-        self.level.settings.peaceful = state.difficulty() == Difficulty::Peaceful;
-        self.level.settings.spawn_wardens = state.rules().bool(Rule::SPAWN_WARDENS);
+        let values = Arc::clone(&self.level.values);
+        self.level.settings.peaceful = values.difficulty() == Difficulty::Peaceful;
+        self.level.settings.spawn_wardens = values.rules.bool(Rule::SPAWN_WARDENS);
         self.level.set_handling_tick(true);
         if ctx.runs_normally {
             // `advanceWeatherCycle`, then `tickTime`: the overworld advances the shared game
@@ -325,9 +325,7 @@ impl ServerWorld {
             self.survival
                 .tick_level(&mut self.level, ctx.global, &self.dimension);
             self.level.set_weather(self.survival.weather);
-            self.level
-                .settings
-                .apply_game_rules(&ctx.global.world.level.rules());
+            self.level.settings.apply_game_rules(&values.rules);
             self.skip_night(ctx.global);
             self.mobs.update_environment(
                 &mut self.level,
@@ -335,15 +333,14 @@ impl ServerWorld {
                 ctx.global,
                 &self.dimension,
             );
-            self.level.settings.difficulty = ctx.global.world.level.difficulty();
-            self.level.settings.overworld_clock_time =
-                crate::mobs::overworld_clock_time(ctx.global);
-            self.level.settings.moon_brightness =
-                crate::mobs::moon_brightness(ctx.global, &self.dimension);
+            crate::mobs::update_level_facts(&mut self.level, ctx.global, &self.dimension);
             let level = &mut self.level;
             // Not the shared time: with the worlds ticking in parallel, the overworld may not
             // have advanced it yet when another world gets here.
             level.set_game_time(ctx.level_time());
+            if let Some(mobs) = &self.mobs.structure_mobs {
+                mobs.publish(level);
+            }
             if self.id.0 == 0 {
                 ctx.with_other_levels(|others| {
                     crate::commands::tick_scheduled(
@@ -374,7 +371,7 @@ impl ServerWorld {
     /// The chunk source: tickets, spawning and random ticks.
     #[inline]
     pub(super) fn tick_chunk_source(&mut self, ctx: &mut TickContext<'_>) {
-        self.update_player_tickets(tickets::spectators_generate_chunks(ctx.global));
+        self.update_player_tickets(tickets::spectators_generate_chunks(&self.level));
         let level = &mut self.level;
         // `/save-off` (`ServerLevel.noSave`): chunks without tickets stay loaded.
         level.chunks.set_no_save(
@@ -421,8 +418,7 @@ impl ServerWorld {
                 threads: compute.phase_threads(),
                 fork: &fork,
             };
-            self.mobs
-                .spawn(level, ctx.global, spawn_point, tiles.as_ref(), &phases);
+            self.mobs.spawn(level, spawn_point, tiles.as_ref(), &phases);
             lap!(self, Spawning);
             match &tiles {
                 Some(run) => level.tick_chunks_tiled(&mut self.scratch, run),

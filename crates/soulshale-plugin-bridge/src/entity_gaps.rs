@@ -110,11 +110,6 @@ pub(super) fn uuid_of(ents: &Entities, id: Option<EntityId>) -> Value {
     uuid(id.and_then(|i| ents.store.get(i)).map_or(0, |e| e.uuid()))
 }
 
-/// The UUID plugins know a world by: `UUID.nameUUIDFromBytes` of its dimension key.
-pub(super) fn world_uuid(dimension: &str) -> u128 {
-    soulshale_protocol::types::Uuid::from_name_bytes(dimension.as_bytes()).0
-}
-
 /// A whole number a property takes (a bool, an int or a whole float within `i32`).
 pub(super) fn whole(v: &Value) -> Result<i32> {
     let n = match v.tag {
@@ -221,7 +216,7 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
             None => value(value_tag::NONE),
         },
         prop::ORIGIN_WORLD => match origin(ents, id) {
-            Some(_) => uuid(world_uuid(&w.level()?.settings.dimension)),
+            Some(_) => uuid(w.level()?.settings.uid),
             None => uuid(0),
         },
         prop::NO_PHYSICS => {
@@ -394,6 +389,13 @@ fn read_player(
             None => w.level()?.chunks.settings().simulation_distance,
         };
         return Ok(int(i64::from(distance)));
+    }
+    if let Some(lent) = w.lent_attributes(uuid) {
+        match p {
+            prop::PLAYER_EXP_COOLDOWN => return Ok(int(i64::from(lent.survival.take_xp_delay))),
+            prop::PLAYER_DEATH_SCORE => return Ok(int(i64::from(lent.survival.score))),
+            _ => {}
+        }
     }
     let player = ents.player(id).ok_or(status::INVALID_ARGUMENT)?;
     let paper = &player.connection.paper;

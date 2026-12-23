@@ -614,7 +614,7 @@ fn package_files(package: &Path) -> Vec<(String, Vec<u8>)> {
     let max = u64::from(translation_limits::MAX_JSON);
     let mut files = Vec::new();
     if package.is_dir() {
-        let Ok(entries) = fs::read_dir(package.join("lang")) else {
+        let Ok(entries) = fs::read_dir(package.join(crate::loader::LANG)) else {
             return files;
         };
         for entry in entries.flatten() {

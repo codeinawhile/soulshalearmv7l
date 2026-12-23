@@ -252,7 +252,7 @@ fn skull_hit_entity(t: &mut SpecialTick<'_, '_>, skull: &Skull, target: EntityId
         hurt
     } else {
         let mut source = DamageSource::of(t.env.types.magic);
-        source.direct = Some(id);
+        source.event_damager = Some(id);
         combat::hurt(t.level, t.ents, t.env, t.cx, target, source, 5.0)
     };
     let living = t.ents.mob(target).is_some() || t.ents.player(target).is_some();

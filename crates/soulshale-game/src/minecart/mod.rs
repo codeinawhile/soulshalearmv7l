@@ -13,6 +13,7 @@
 pub(crate) mod fire;
 pub(crate) mod hooks;
 mod improved;
+pub(crate) mod inside;
 mod movement;
 
 use crate::actions::{Game, VehicleActions};
@@ -328,17 +329,17 @@ pub fn tick(
     }
     movement::tick(level, ents, env, cx, id);
     hooks::update_and_move(level, ents, env, id, from);
-    if cx.discarded.contains(&id) {
-        return;
-    }
+    // A minecart destroyed on its way still finishes its tick in lava (the burn sound).
     update_fluids(level, ents, env, id);
     if ents.minecart(id).is_some_and(|m| m.in_lava) {
         // `lavaIgnite` (the fire stays: minecarts do not tick it down), `lavaHurt`.
         if let Some(m) = ents.minecart_mut(id) {
             fire::ignite(&mut m.fire_ticks, fire::Ignite::Lava);
         }
-        let source = DamageSource::of(env.types.lava);
-        hurt(ents, env, cx, id, source, 4.0);
+        inside::lava_hurt(ents, env, cx, id);
+    }
+    if cx.discarded.contains(&id) {
+        return;
     }
     if let Some(m) = ents.minecart_mut(id) {
         m.first_tick = false;
@@ -705,7 +706,7 @@ pub fn hurt(
     damage_game_event(ents, cx, id, source.cause);
     // Bukkit's `VehicleDestroyEvent`: cancelled, it stays with the most damage that does not
     // break it at once.
-    if (destroy || creative) && !hooks::destroy(ents, env, id, &source) {
+    if (destroy || creative) && !hooks::destroy(ents, env, id, &source, amount) {
         if let Some(m) = ents.minecart_mut(id) {
             m.damage = 40.0;
         }
@@ -1082,7 +1083,7 @@ pub fn use_item_on(
         f64::from(pos.y) + 0.0625 + offset,
         f64::from(pos.z) + 0.5,
     );
-    let mut data = MinecartData::new(kind, crate::output::sound_seed(&level.seeds));
+    let mut data = MinecartData::new(kind, crate::seeds::new_entity_seed(&level.seeds));
     data.custom_name = stack
         .component(soulshale_protocol::components::ids::CUSTOM_NAME)
         .map(Into::into);
@@ -1154,7 +1155,7 @@ pub fn dispense(
         }
     };
     let at = Vec3::new(x, y + offset, z);
-    let mut data = MinecartData::new(kind, crate::output::sound_seed(&level.seeds));
+    let mut data = MinecartData::new(kind, crate::seeds::new_entity_seed(&level.seeds));
     data.custom_name = stack
         .component(soulshale_protocol::components::ids::CUSTOM_NAME)
         .map(Into::into);

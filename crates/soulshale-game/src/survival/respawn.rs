@@ -55,13 +55,27 @@ pub fn find_respawn_and_use_spawn_block(
 ) -> Option<(Vec3, f32, f32)> {
     load_around(level, config.pos, RESPAWN_RADIUS);
     let found = find_respawn(level, config);
-    let state = level.block(config.pos);
-    // Only a charged anchor that is not forced gives a position and uses a charge.
-    if consume && !config.forced && found.is_some() && state.block() == ids::RESPAWN_ANCHOR {
-        let charges = state.get(CHARGES).unwrap_or(0);
-        level.set_block_and_update(config.pos, state.set(CHARGES, charges - 1));
+    if consume && found.is_some() {
+        use_anchor_charge(level, config);
     }
     found
+}
+
+/// Uses a charge of the anchor that gave the position of `config`: a charged one that is not
+/// forced; beds and forced positions use nothing.
+pub fn use_anchor_charge(level: &mut Level, config: &RespawnConfig) {
+    let state = level.block(config.pos);
+    let charges = state.get(CHARGES).unwrap_or(0);
+    if !config.forced && state.block() == ids::RESPAWN_ANCHOR && charges > 0 {
+        level.set_block_and_update(config.pos, state.set(CHARGES, charges - 1));
+    }
+}
+
+/// Whether the position [`find_respawn`] found for `config` is at its bed, and whether at its
+/// respawn anchor.
+pub fn respawn_block(level: &Level, config: &RespawnConfig) -> (bool, bool) {
+    let state = level.block(config.pos);
+    (bed::is_bed(state), state.block() == ids::RESPAWN_ANCHOR)
 }
 
 /// The blocks around a respawn point its search reads (and loads).

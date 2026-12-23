@@ -8,7 +8,7 @@ use soulshale_abi::{self as abi};
 use super::bus::{self, record};
 use super::{InteractTarget, LoginOutcome, PlayerDeath, TextSlot, block_pos, id, uuid};
 use crate::PluginHost;
-use crate::api::events::convert::Conv;
+use crate::api::events::convert::{Conv, from_location};
 
 impl PluginHost {
     /// A voice chat event (`VOICE_CONNECTED`, `VOICE_DISCONNECTED`, `VOICE_SPEAK`), as the voice
@@ -59,7 +59,7 @@ impl PluginHost {
         &self,
         player: u128,
         name: &str,
-        (address, hostname): (&str, &str),
+        (address, hostname, handshake_host): (&str, &str, &str),
         properties: &str,
     ) -> Option<LoginOutcome> {
         let kind = event::PLAYER_PRE_LOGIN;
@@ -86,6 +86,7 @@ impl PluginHost {
                         hostname: abi::Str::new(hostname),
                         properties: abi::Str::new(properties),
                         profile_out: profile.out(),
+                        handshake_host: abi::Str::new(handshake_host),
                     }
                 );
             },
@@ -106,7 +107,7 @@ impl PluginHost {
         &self,
         player: u128,
         name: &str,
-        (address, hostname): (&str, &str),
+        (address, hostname, handshake_host): (&str, &str, &str),
         reason: u32,
         message: &str,
     ) -> Option<LoginOutcome> {
@@ -139,6 +140,7 @@ impl PluginHost {
                         hostname: abi::Str::new(hostname),
                         properties: abi::Str::new(""),
                         profile_out: std::ptr::null(),
+                        handshake_host: abi::Str::new(handshake_host),
                     }
                 );
             },
@@ -276,6 +278,53 @@ impl PluginHost {
                 );
             },
         );
+    }
+
+    /// Where a player respawns is decided (`PLAYER_RESPAWN_LOCATION`), in `world`, which it is
+    /// still in: the place a handler chose, `None` when none changed it. Its world is
+    /// `u32::MAX` when the handler named one that is gone. Without a handler one mask check.
+    pub fn respawn_location(
+        &self,
+        world: Option<&mut dyn crate::api::World>,
+        player: u128,
+        respawn: &super::RespawnPlace,
+    ) -> Option<crate::Location> {
+        let kind = event::PLAYER_RESPAWN_LOCATION;
+        if !self.wants(kind) {
+            return None;
+        }
+        let mut chosen = None;
+        self.inner.fire_kind(
+            kind,
+            world,
+            false,
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                let location = conv.location(respawn.location);
+                let r = record!(
+                    h,
+                    c,
+                    kind,
+                    ev::RespawnLocationEvent {
+                        player: id(player),
+                        reason: respawn.reason,
+                        bed: abi::Bool::from(respawn.bed),
+                        anchor: abi::Bool::from(respawn.anchor),
+                        missing: abi::Bool::from(respawn.missing),
+                        location,
+                    }
+                );
+                let mut to = from_location(r.location);
+                let generation = r.location.world.generation;
+                if to == respawn.location && generation == location.world.generation {
+                    return;
+                }
+                if conv.world(to.world).generation != generation {
+                    to.world = u32::MAX;
+                }
+                chosen = Some(to);
+            },
+        );
+        chosen
     }
 
     /// A player's game mode is about to change (modes from [`abi::game_mode`]). Returns

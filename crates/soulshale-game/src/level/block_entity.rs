@@ -779,7 +779,7 @@ impl Level {
 
     /// The block entity part of `LevelChunk.setBlockState` after `onPlace`: a block with a
     /// block entity gets a fresh one unless a fitting one is there.
-    pub(super) fn block_entity_placed(&mut self, state: BlockState, pos: BlockPos) {
+    pub(crate) fn block_entity_placed(&mut self, state: BlockState, pos: BlockPos) {
         if state.block().info().block_entity == u16::MAX {
             return;
         }
@@ -994,7 +994,7 @@ impl Level {
             data.insert("y", Tag::Int(pos.y));
             data.insert("z", Tag::Int(pos.z));
             let mut bytes = Vec::new();
-            if soulshale_nbt::write::write_network_compound(&data, &mut bytes).is_err() {
+            if soulshale_nbt::write::write_stored_compound(&data, &mut bytes).is_err() {
                 return false;
             }
             let Some(list) = self.chunks.block_entities_mut(pos.chunk()) else {
@@ -1097,7 +1097,7 @@ impl Level {
             self.listener_uuids(entity, &mut nbt);
             self.block_entities.add_kept(pos, &mut nbt);
             let mut bytes = Vec::new();
-            if soulshale_nbt::write::write_network_compound(&nbt, &mut bytes).is_err() {
+            if soulshale_nbt::write::write_stored_compound(&nbt, &mut bytes).is_err() {
                 continue;
             }
             let kind = match nbt.get("id") {

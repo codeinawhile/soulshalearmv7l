@@ -24,6 +24,7 @@
 //!   the hopper minecart (0 for a hopper), `other` the item entity, `item` its stack.
 //! - `HOPPER_SEARCH`: `pos` the hopper, `to.pos` the block searched (out), `flags` the
 //!   `hopper_search` bits (out).
+//! - `MENU_LOCK`: `entity` the player, `pos` the block, `flags` 1 allowed, 2 notify (out).
 //! - `CRAFTER_CRAFT`: `pos`, `key` the recipe, `item` the result (`item_out`).
 //! - `INVENTORY_CREATIVE`: `entity` the player, `value` the slot, `item` the stack
 //!   (`item_out`).
@@ -231,7 +232,8 @@ fn vehicle(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>
                     vehicle,
                     attacker: u(e.other),
                     damage_type: Conv::key(e.key),
-                    damage: e.amount
+                    damage: e.amount,
+                    direct: u(e.source)
                 }
             );
             if e.kind == event::VEHICLE_DAMAGE && r.damage.is_finite() {
@@ -318,6 +320,22 @@ fn containers(
                 f64::from(r.search.z),
             ];
             e.flags = r.flags;
+        }
+        event::MENU_LOCK => {
+            let world = conv.world(e.world);
+            let r = record!(
+                h,
+                c,
+                event::MENU_LOCK,
+                ev::MenuLockEvent {
+                    player: u(e.entity),
+                    world,
+                    pos: pos(e.pos),
+                    allowed: bool_of(e.flags, 1),
+                    notify: bool_of(e.flags, 2)
+                }
+            );
+            e.flags = with_bit(with_bit(0, 1, r.allowed), 2, r.notify);
         }
         event::CRAFTER_CRAFT => {
             let (world, result) = (conv.world(e.world), conv.item(e.item));

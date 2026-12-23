@@ -305,7 +305,7 @@ pub(super) fn unchanged_by_plugins(
         || from.is_present(level) && to.is_present(level) && from.get(level, slot) == *stack
 }
 
-/// Bukkit's `HopperInventorySearchEvent` after the hopper block at `hopper` looked for its
+/// Bukkit's `HopperInventorySearchEvent` after the hopper in the block `hopper` looked for its
 /// source (or `destination`) container at `search` and found `found`: the container to use,
 /// as plugins redirect or clear it. `found` when no plugin listens.
 fn search_event(
@@ -366,8 +366,13 @@ fn suck(level: &mut Level, me: ContainerRef, point: Vec3, grid_aligned: bool) ->
     let above_point = Vec3::new(point.x, point.y + 1.0, point.z);
     let above = BlockPos::containing(above_point.x, above_point.y, above_point.z);
     let mut source = ContainerRef::at_point(level, above_point);
-    if let ContainerRef::Block(hopper) = me {
+    if level.hooks_for(EventKind::HopperSearch).is_some() {
+        let hopper = BlockPos::containing(point.x, point.y, point.z);
         source = search_event(level, hopper, above, false, source);
+        // A handler may have removed the hopper, which then takes nothing.
+        if !me.is_present(level) {
+            return false;
+        }
     }
     if let Some(source) = source {
         for slot in source.slots_for_face(level, Direction::Down) {

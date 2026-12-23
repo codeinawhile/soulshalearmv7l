@@ -3,6 +3,12 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
+/// Where a player stands at a saved spawn (the middle of its block), and its yaw.
+fn middle_of_spawn(spawn: &soulshale_storage::level_dat::Spawn) -> (soulshale_base::Vec3, f32) {
+    let [x, y, z] = spawn.pos.map(f64::from);
+    (soulshale_base::Vec3::new(x + 0.5, y, z + 0.5), spawn.yaw)
+}
+
 impl Server {
     /// Opens the extra worlds of `[extra-worlds]` (at the start).
     pub(super) fn open_extra_worlds(&mut self) {
@@ -153,6 +159,7 @@ impl Server {
         if let Some(new) = prep.spawn.as_mut() {
             new.fixed = spec.spawn;
         }
+        self.announce_built(&mut world);
         if !background || !prep.has_work(&world) {
             let prepared = prep.run(&self.global, &mut world).map(|()| world);
             return self.finish_open(id, &key, lock, prepared);
@@ -238,7 +245,7 @@ impl Server {
         &mut self,
         id: WorldId,
         key: &str,
-        lock: File,
+        lock: WorldLock,
         prepared: Result<ServerWorld, StartError>,
     ) -> Result<WorldId, StartError> {
         self.preparing.remove(key);
@@ -277,6 +284,32 @@ impl Server {
         Ok(id)
     }
 
+    /// Tells plugins that an extra world is built, before its first chunk
+    /// ([`soulshale_abi::events::event::WORLD_INIT`]). No thread has the world yet: this one
+    /// holds it for the handlers' calls.
+    fn announce_built(&self, world: &mut ServerWorld) {
+        let id = world.id();
+        let dims = &self.global.world.dimensions;
+        let (Some(key), Some(name)) = (dims.name(id), dims.folder(id)) else {
+            return;
+        };
+        let mut ev = soulshale_game::hooks::Event {
+            key: key.to_owned(),
+            text: name.to_owned(),
+            ..soulshale_game::hooks::Event::new(soulshale_game::hooks::EventKind::WorldInit)
+        };
+        crate::plugins::holding(&self.global, world, || {
+            crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        });
+        // The distances go through the world's queue, which it has once it is attached.
+        if let Some((view, simulation)) = dims.distances(id)
+            && (view, simulation) != world.rule_distances()
+        {
+            world.set_rule_view_distance(view);
+            world.set_rule_simulation_distance(simulation);
+        }
+    }
+
     /// Tells plugins that an extra world was loaded ([`soulshale_abi::events::event::WORLD_LOAD`]).
     pub(crate) fn announce_world(&mut self, id: WorldId) {
         let dims = &self.global.world.dimensions;
@@ -293,6 +326,12 @@ impl Server {
         lent::LentWorlds::new(self).holding(id, &mut || {
             crate::plugins::hooks_of_world(&global, id).event(&mut ev);
         });
+    }
+
+    /// What Paper's level data of the new extra world `id` says beside its spawn.
+    fn paper_defaults(&self, id: WorldId) -> soulshale_nbt::Compound {
+        let world = &self.global.world;
+        crate::worlds::level_overrides_defaults(&world.level, world.values(id))
     }
 
     /// Builds the extra world `id` stored in `place` (chunks in the folder of the dimension
@@ -378,16 +417,7 @@ impl Server {
         let plugin_generator = crate::generator_choice::is_plugin(&generator);
         let spawn = saved_spawn
             .as_ref()
-            .map_or((soulshale_base::Vec3::ZERO, 0.0), |s| {
-                (
-                    soulshale_base::Vec3::new(
-                        f64::from(s.pos[0]) + 0.5,
-                        f64::from(s.pos[1]),
-                        f64::from(s.pos[2]) + 0.5,
-                    ),
-                    s.yaw,
-                )
-            });
+            .map_or((soulshale_base::Vec3::ZERO, 0.0), middle_of_spawn);
         let levels = self
             .global
             .world
@@ -408,6 +438,7 @@ impl Server {
             spawn,
         );
         let players = crate::players::WorldPlayers::new(level, self.player_store.clone());
+        self.settle_uid(id, key, &place, &dir, new_world)?;
         let build = crate::worlds::WorldPlace {
             dir,
             seed: world_gen.seed,
@@ -449,6 +480,7 @@ impl Server {
         }
         let prep = WorldPrep {
             folder: place,
+            saved_spawn: level_spawn,
             spawn: saved_spawn.is_none().then(|| NewSpawn {
                 flat_height: world_gen.flat_spawn_height_of(key),
                 plugin_generator,
@@ -457,11 +489,39 @@ impl Server {
                 level_data: level_data
                     .unwrap_or_else(|| soulshale_storage::level_dat::LevelData::new(&name)),
                 fixed: None,
-                paper_defaults: direct
-                    .then(|| crate::worlds::level_overrides_defaults(&self.global.world.level)),
+                paper_defaults: direct.then(|| self.paper_defaults(id)),
             }),
         };
         Ok((world, prep))
+    }
+
+    /// Gives the extra world `id` its UUID. Refuses one a loaded world has, as Paper does: a
+    /// copied folder that kept the file. Plugins could not tell the two apart.
+    fn settle_uid(
+        &self,
+        id: WorldId,
+        key: &str,
+        place: &crate::worlds::WorldFolder,
+        dimension: &std::path::Path,
+        new: bool,
+    ) -> Result<(), StartError> {
+        let dims = &self.global.world.dimensions;
+        let level_dir = self.dir.join(&self.config.properties.level_name);
+        let uid = crate::worlds::world_uid::of_extra_world(&level_dir, key, place, dimension, new)?;
+        dims.set_uid(id, uid);
+        let other = dims
+            .worlds()
+            .chain(self.preparing.values().copied())
+            .find(|&w| w != id && dims.uid(w) == uid);
+        match other {
+            None => Ok(()),
+            Some(other) => Err(StartError::Io(format!(
+                "{key} is a copy of the world {} with the same UUID: remove \
+                 data/paper/metadata.dat and uid.dat from the copy's folder to load it as a \
+                 world of its own",
+                dims.name_or_overworld(other)
+            ))),
+        }
     }
 
     /// Unloads the extra world `id`, its chunks saved first with `save` (Bukkit's

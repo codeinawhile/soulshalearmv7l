@@ -585,7 +585,7 @@ fn explode(
 
 fn block(
     e: &mut GameEvent<'_>,
-    text: &TextSlot,
+    text: &mut TextSlot,
     c: &mut bool,
     conv: &mut Conv,
     h: Handlers<'_>,
@@ -616,6 +616,8 @@ fn block(
         k::BLOCK_DROP => {
             let (state, drops) = (conv.state_or(e.block_state, e.state), conv.items(e.item));
             let slot = conv.items_slot();
+            let entities: Vec<Uuid> = e.entities.iter().map(|&id| u(id)).collect();
+            let mut add = vec![1u8; entities.len()];
             let r = record!(
                 h,
                 c,
@@ -629,9 +631,18 @@ fn block(
                     drops: Items::new(&drops),
                     drops_out: slot.record(),
                     experience: int(e.value),
+                    entities: Items::new(&entities),
+                    add: ItemsMut {
+                        ptr: add.as_mut_ptr(),
+                        len: add.len()
+                    },
                 }
             );
             e.value = i64::from(r.experience);
+            if add.contains(&0) {
+                let add = add.iter().map(|&a| if a == 0 { '0' } else { '1' });
+                text.set(NewText::Plain(add.collect()));
+            }
             take_items(e, slot);
         }
         k::BLOCK_GROW
@@ -877,11 +888,11 @@ fn world(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'_>) 
                 }
             );
         }
-        k::WORLD_LOAD | k::WORLD_UNLOAD => {
-            let kind = if e.kind == k::WORLD_LOAD {
-                event::WORLD_LOAD
-            } else {
-                event::WORLD_UNLOAD
+        k::WORLD_INIT | k::WORLD_LOAD | k::WORLD_UNLOAD => {
+            let kind = match e.kind {
+                k::WORLD_INIT => event::WORLD_INIT,
+                k::WORLD_LOAD => event::WORLD_LOAD,
+                _ => event::WORLD_UNLOAD,
             };
             record!(
                 h,
@@ -983,7 +994,8 @@ fn inventory(e: &mut GameEvent<'_>, c: &mut bool, conv: &mut Conv, h: Handlers<'
                 ev::CraftPrepareEvent {
                     player,
                     recipe: e2_str(e.key),
-                    result
+                    result,
+                    flags: e.flags
                 }
             );
             take_item(e, conv, before.as_deref(), r.result);

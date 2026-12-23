@@ -1,7 +1,9 @@
 //! `soulshale.server` for plugins: tick statistics, the server list's message, messages
 //! to everyone and the access lists, as `/op`, `/whitelist`, `/ban` and `/ban-ip` change them.
 
-use soulshale_abi::server::{AccessEntry, ServerStats, TickWindowStats, access_list, tick_flag};
+use soulshale_abi::server::{
+    AccessEntry, ServerStats, ServerVersion, TickWindowStats, access_list, tick_flag,
+};
 use soulshale_abi::{Str, Uuid as AbiUuid, WorldHandle, status};
 use soulshale_plugin_host::Text;
 use soulshale_plugin_host::api::{Caller, Error, Result, ServerGlobal};
@@ -149,6 +151,21 @@ impl ServerGlobal for Services {
             max_players: u32::try_from(global.parts().roster.players.max_players())
                 .unwrap_or(u32::MAX),
         })
+    }
+
+    fn version(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&ServerVersion)) -> Result<()> {
+        out(&ServerVersion {
+            size: soulshale_abi::size_of::<ServerVersion>(),
+            protocol: soulshale_data::version::PROTOCOL_VERSION,
+            game: Str::new(soulshale_data::version::VERSION_ID),
+            software: Str::new("Soulshale"),
+            software_version: Str::new(env!("CARGO_PKG_VERSION")),
+        });
+        Ok(())
+    }
+
+    fn motd(&self, _caller: &Caller<'_>) -> Result<String> {
+        Ok(self.live()?.motd().as_ref().clone())
     }
 
     fn set_motd(&self, _caller: &Caller<'_>, motd: Text<'_>) -> Result<()> {

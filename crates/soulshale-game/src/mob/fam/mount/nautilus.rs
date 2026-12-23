@@ -132,18 +132,19 @@ pub fn finalize(
     data: Option<&soulshale_gamedata::GameData>,
     m: &mut MobData,
     ctx: &SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::ZombieNautilus
         && let Some(v) = crate::mob::variants::pick(
             data,
             crate::mob::variants::Variant::ZombieNautilus,
             ctx,
-            &mut m.random,
+            random,
         )
     {
         nautilus_mut(m).variant = v;
     }
-    super::ai::nautilus_init_memories(m);
+    super::ai::nautilus_init_memories(m, random);
 }
 
 /// Wears a saddle.
@@ -237,7 +238,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
         t.mob().air -= 1;
         if t.mob_ref().air <= -20 {
             t.mob().air = 0;
-            let kind = t.env.types.named(names::damage_type::DRY_OUT);
+            let kind = t.env.types.dry_out;
             let id = t.id;
             crate::mob::combat::hurt(
                 t.level,

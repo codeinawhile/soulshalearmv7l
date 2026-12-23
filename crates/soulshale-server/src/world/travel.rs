@@ -25,7 +25,7 @@ use soulshale_game::portal::{self, EntryPortal, PearlArrival};
 
 use soulshale_protocol::packets::play::clientbound::relative;
 use soulshale_world::chunks::{FULL_LEVEL, TicketId};
-use soulshale_world::entity::{EntityId, NetworkId};
+use soulshale_world::entity::{Dimensions, EntityId, NetworkId, Pose};
 
 use super::{ServerWorld, WorldId};
 use crate::dimensions::Environment;
@@ -40,7 +40,9 @@ pub(crate) use placement::valid_destination;
 
 mod arrival;
 mod departure;
+mod refused;
 pub(crate) mod step;
+pub(crate) use refused::Returning;
 pub(crate) use step::{Departure, Departures, TravelArea};
 
 /// The overworld: where players respawn and where the End's exit portal leads.
@@ -107,7 +109,13 @@ pub(crate) struct Traveller {
     y_rot: f32,
     x_rot: f32,
     sprinting: bool,
+    /// Its pose and size, which stay until its next tick (`ServerPlayer.teleport` keeps the
+    /// player); none after a respawn, whose player is new, and for a sleeper, who woke.
+    pose: Option<(Pose, Dimensions)>,
     route: Route,
+    /// The plugins chose where it respawns ([`landing`]): what it does not keep of its
+    /// inventory is gone already, what it holds now stays.
+    asked: bool,
     /// Its entity tags (`entityTags`), kept like `PlayerList.respawn` and `teleport` do.
     tags: Vec<String>,
     /// The plugins' persistent data.
@@ -142,8 +150,9 @@ enum Route {
     EndPlatform,
     /// Through the End's exit portal (`findRespawnPositionAndUseSpawnBlock`): the world spawn.
     Spawn,
-    /// `PlayerList.respawn` after death, or after the end credits (`keep_all`).
-    Respawn { keep_all: bool },
+    /// `PlayerList.respawn` after death, or after the end credits (`keep_all`); `by_plugin`: a
+    /// plugin asked for it.
+    Respawn { keep_all: bool, by_plugin: bool },
     /// To where its ender pearl landed (`ThrownEnderpearl.onHit` across worlds).
     Pearl(PearlArrival),
     /// `/tp` and `/teleport` into this world (`TeleportCommand.performTeleport`): to an exact
@@ -164,6 +173,9 @@ enum Route {
 /// (`teleportCrossDimension` without passengers).
 pub(crate) struct EntityTraveller {
     _transit: Option<soulshale_storage::journal::Transit>,
+    /// The world it goes back to when it finds no landing; none when its landing is known, or
+    /// when it is gone in its world all the same ([`portal::TravelRequest::Portal`]).
+    home: Option<WorldId>,
     /// Its stored data (`restoreFrom`), without passengers.
     nbt: soulshale_nbt::Compound,
     /// Its box size when it left.
@@ -438,7 +450,7 @@ impl ServerWorld {
         from: (Vec3, f32),
     ) {
         let state = &global.world.level;
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&self.level.values);
         let hooks = crate::plugins::hooks(global, &self.dimension);
         let mut random = self.level.lend_random();
         let chunks = &self.level.chunks;
@@ -456,7 +468,7 @@ impl ServerWorld {
             &self.level.seeds,
             &mut random,
             state,
-            &rules,
+            &values,
             &blocks,
             &raining,
             &dimension,

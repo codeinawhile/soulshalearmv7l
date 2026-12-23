@@ -425,7 +425,7 @@ pub struct MenuEventInfo<'a> {
 /// slots, `EventKind::InventoryClick` for other clicks (drag steps fire none). `false` when a plugin
 /// cancelled it: the caller then skips the click and corrects the client ([`send_all`],
 /// Vanilla's `sendAllDataToRemote`); a cancelled drag is forgotten.
-pub fn click_event<S: MenuSlots + crate::hooks::LentMenu>(
+pub fn click_event<S: crate::hooks::LentMenu>(
     s: &mut S,
     hooks: &dyn crate::hooks::GameHooks,
     info: MenuEventInfo<'_>,
@@ -433,20 +433,20 @@ pub fn click_event<S: MenuSlots + crate::hooks::LentMenu>(
     button: i8,
     input: ContainerInput,
 ) -> bool {
-    let Some(mut ev) = click_record(s, hooks, info, slot, button, input) else {
+    let Some(mut ev) = click_record(s.slots(), hooks, info, slot, button, input) else {
         return true;
     };
     // The handlers' changes to the player's slots, cursor and menu are made at once: the
     // click goes on with them (Bukkit's `setCurrentItem`, `setCursor`).
     hooks.event_lent(info.world, &mut ev, info.player, s);
     if ev.cancelled && input == ContainerInput::QuickCraft {
-        s.state().reset_quickcraft();
+        s.slots_mut().state().reset_quickcraft();
     }
     !ev.cancelled
 }
 
 pub(crate) fn click_record(
-    s: &impl MenuSlots,
+    s: &(impl MenuSlots + ?Sized),
     hooks: &dyn crate::hooks::GameHooks,
     info: MenuEventInfo<'_>,
     slot: i16,
@@ -575,23 +575,25 @@ pub fn craft_prepare_event(
     result: &ItemStack,
     grid: (&[ItemStack], usize, usize),
 ) -> Option<ItemStack> {
-    let mut ev = craft_prepare(data, hooks, player, result, grid)?;
+    let mut ev = craft_prepare(data, hooks, player, result, grid, 0)?;
     hooks.event(world, &mut ev);
     ev.item_out.as_deref().and_then(crate::hooks::parse_item)
 }
 
 /// [`craft_prepare_event`] of an open container's crafting grid: `parts` reads the result and
 /// grid of `lent`, which the handlers get lent ([`crate::hooks::LentMenu`]) so that they read
-/// the grid as it is now (Bukkit's `CraftingInventory.getMatrix`).
+/// the grid as it is now (Bukkit's `CraftingInventory.getMatrix`). `flags`:
+/// `crate::hooks::codes::craft_prepare`.
 pub fn craft_prepare_event_lent<L: crate::hooks::LentMenu>(
     data: Option<&soulshale_gamedata::GameData>,
     hooks: &dyn crate::hooks::GameHooks,
     player: u128,
     lent: &mut L,
+    flags: u32,
     parts: impl for<'a> FnOnce(&'a L) -> (&'a ItemStack, (&'a [ItemStack], usize, usize)),
 ) -> Option<ItemStack> {
     let (result, grid) = parts(lent);
-    let mut ev = craft_prepare(data, hooks, player, result, grid)?;
+    let mut ev = craft_prepare(data, hooks, player, result, grid, flags)?;
     hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, lent);
     ev.item_out.as_deref().and_then(crate::hooks::parse_item)
 }
@@ -603,6 +605,7 @@ fn craft_prepare(
     player: u128,
     result: &ItemStack,
     grid: (&[ItemStack], usize, usize),
+    flags: u32,
 ) -> Option<crate::hooks::Event> {
     if !hooks.wants(crate::hooks::EventKind::CraftPrepare) {
         return None;
@@ -611,6 +614,7 @@ fn craft_prepare(
         entity: player,
         key: crafting_recipe_id(data, grid.0, grid.1, grid.2),
         item: crate::hooks::item_snbt(result),
+        flags,
         ..crate::hooks::Event::new(crate::hooks::EventKind::CraftPrepare)
     })
 }
@@ -1154,6 +1158,7 @@ pub fn broadcast_slot_changes<S: MenuSlots + ?Sized>(
     sink: &dyn PacketSink,
     pick: impl Fn(usize) -> bool,
 ) {
+    s.trigger_slot_listeners();
     if s.state_ref().suppress_remote {
         return;
     }
@@ -1167,6 +1172,7 @@ pub fn broadcast_changes_of<S: MenuSlots + ?Sized>(
     sink: &dyn PacketSink,
     pick: impl Fn(usize) -> bool,
 ) {
+    s.trigger_slot_listeners();
     if s.state_ref().suppress_remote {
         return;
     }

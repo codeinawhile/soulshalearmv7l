@@ -25,7 +25,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use soulshale_base::ChunkPos;
 use soulshale_chunk::store::RecordMeta;
 
-use crate::compression::{Compression, MAX_DECOMPRESSED};
+use crate::compression::Compression;
 
 const SECTOR: usize = 4096;
 const HEADER_SECTORS: usize = 2;
@@ -359,7 +359,7 @@ impl RegionFile {
         }
         if id & EXTERNAL != 0 {
             let path = self.external_path(pos);
-            let data = crate::files::read_limited(&path, MAX_DECOMPRESSED as u64)?;
+            let data = crate::files::read_limited(&path, crate::files::MAX_FILE)?;
             let mut record = Vec::with_capacity(data.len() + 1);
             record.push(id & !EXTERNAL);
             record.extend_from_slice(&data);

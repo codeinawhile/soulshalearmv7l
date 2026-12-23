@@ -220,7 +220,8 @@ fn queued_once(
 
 /// Block states and indices of a section; biomes of a section.
 const VOLUME: usize = 4096;
-const BIOMES: usize = 64;
+/// Biomes of a section: one per 4³ cell or one per block.
+const BIOMES: &[usize] = &[64, VOLUME];
 /// The most sections a batch covers.
 const MAX_SECTIONS: usize = 254;
 /// The most block entity bytes a batch write takes.
@@ -233,7 +234,7 @@ const BLOCK_ENTITIES: &str = "block_entities";
 /// `data` comes from a plugin call: its pointers are valid for the call.
 unsafe fn sections<'a>(data: &ChunkData) -> crate::api::Result<&'a mut [ChunkSection]> {
     use crate::api::Error;
-    let known = batch_flag::LOAD | batch_flag::UPDATE;
+    let known = batch_flag::LOAD | batch_flag::UPDATE | batch_flag::REPLACE_BLOCK_ENTITIES;
     if (data.size as usize) < size_of::<ChunkData>()
         || data.flags & !known != 0
         || data.sections.len > MAX_SECTIONS
@@ -251,21 +252,21 @@ unsafe fn sections<'a>(data: &ChunkData) -> crate::api::Result<&'a mut [ChunkSec
     Ok(sections)
 }
 
-/// A slice of `len` entries a plugin passes, `None` when it passes none; refused when it has
-/// another length.
+/// A slice a plugin passes with one of the lengths `lens`, `None` when it passes none; refused
+/// when it has another length.
 ///
 /// # Safety
 /// As [`sections`].
 unsafe fn exact<'a, T>(
     items: ItemsMut<T>,
-    len: usize,
+    lens: &[usize],
     what: &'static str,
 ) -> crate::api::Result<Option<&'a mut [T]>> {
     // SAFETY: guaranteed by the caller.
     let slice = unsafe { items.as_mut_slice() };
     match slice.len() {
         0 => Ok(None),
-        n if n == len => Ok(Some(slice)),
+        n if lens.contains(&n) => Ok(Some(slice)),
         _ => Err(crate::api::Error::invalid(what)),
     }
 }
@@ -296,8 +297,8 @@ pub unsafe fn read_batch(
         // SAFETY: as above.
         let (indices, biomes) = unsafe {
             (
-                exact(section.indices, VOLUME, "a section needs 4096 indices")?,
-                exact(section.biomes, BIOMES, "a section has 64 biomes")?,
+                exact(section.indices, &[VOLUME], "a section needs 4096 indices")?,
+                exact(section.biomes, BIOMES, "a section has 64 or 4096 biomes")?,
             )
         };
         let (Some(indices), true) = (indices, palette.len() >= VOLUME) else {
@@ -355,6 +356,7 @@ pub unsafe fn write_batch(
         z: data.z,
         load: data.flags & batch_flag::LOAD != 0,
         update: data.flags & batch_flag::UPDATE != 0,
+        replace_block_entities: data.flags & batch_flag::REPLACE_BLOCK_ENTITIES != 0,
         sections: Vec::with_capacity(sections.len()),
         block_entities: Vec::new(),
     };
@@ -364,8 +366,8 @@ pub unsafe fn write_batch(
         // SAFETY: as above.
         let (indices, biomes) = unsafe {
             (
-                exact(section.indices, VOLUME, "a section has 4096 indices")?,
-                exact(section.biomes, BIOMES, "a section has 64 biomes")?,
+                exact(section.indices, &[VOLUME], "a section has 4096 indices")?,
+                exact(section.biomes, BIOMES, "a section has 64 or 4096 biomes")?,
             )
         };
         if palette.len() > VOLUME
@@ -460,7 +462,7 @@ pub struct SectionRead<'a> {
     pub palette_len: u32,
     /// 4096 indices into `palette`, at `(y * 16 + z) * 16 + x`.
     pub indices: &'a mut [u16],
-    /// 64 biome ids at `(y * 4 + z) * 4 + x`, when wanted.
+    /// The biome ids, when wanted: 64 at `(y * 4 + z) * 4 + x` or 4096 like `indices`.
     pub biomes: Option<&'a mut [u32]>,
 }
 
@@ -489,7 +491,8 @@ pub struct SectionWrite<'a> {
     pub palette: &'a [u32],
     /// 4096 indices into `palette`, at `(y * 16 + z) * 16 + x`; `None` writes no blocks.
     pub indices: Option<&'a [u16]>,
-    /// 64 biome ids at `(y * 4 + z) * 4 + x` ([`soulshale_abi::limits::NO_BLOCK`] keeps one).
+    /// The biome ids: 64 at `(y * 4 + z) * 4 + x` or 4096 like `indices`
+    /// ([`soulshale_abi::limits::NO_BLOCK`] keeps one).
     pub biomes: Option<&'a [u32]>,
 }
 
@@ -506,7 +509,10 @@ pub struct ChunkWrite<'a> {
     pub update: bool,
     /// The sections to write.
     pub sections: Vec<SectionWrite<'a>>,
-    /// Block entity data to merge after the blocks, with absolute `x`, `y`, `z`.
+    /// The block entity data replaces what is there instead of merging into it
+    /// ([`soulshale_abi::chunks::batch_flag::REPLACE_BLOCK_ENTITIES`]).
+    pub replace_block_entities: bool,
+    /// Block entity data written after the blocks, with absolute `x`, `y`, `z`.
     pub block_entities: Vec<soulshale_nbt::Compound>,
 }
 

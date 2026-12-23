@@ -266,10 +266,15 @@ decl! {
             /// Its address (`ip:port`, an IPv6 address in brackets; behind a forwarding proxy
             /// the forwarded one).
             pub address: Str,
-            /// Since 1.8. The host and port the client connected to as its handshake named
-            /// them (`host:port`, Paper's `getVirtualHost`), empty when unknown; present when
-            /// `size` covers it.
+            /// Since 1.8. The host and port the client connected to, from its handshake
+            /// (`host:port`, e.g. `mc.example.org:25565`; the target of an `SRV` record), empty
+            /// when unknown; present when `size` covers it.
             pub virtual_host: Str,
+            /// Since 1.23. `virtual_host` with the host exactly as the client sent it, up to a
+            /// NUL: clients since 26.4 append what the player typed when it leads elsewhere
+            /// (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getVirtualHost`);
+            /// present when `size` covers it.
+            pub handshake_host: Str,
         }
         /// A player's movement state as the server holds it (`state`). Fields marked
         /// "detailed" are only filled with [`player_flag::DETAILED`].
@@ -419,7 +424,7 @@ output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "soulshale.players" (1, 22), export soulshale_players {
+    pub interface Players = "soulshale.players" (1, 24), export soulshale_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -575,14 +580,16 @@ interface! {
         fn profile_properties(plugin: PluginId, player: Uuid) -> Str [global];
         /// Since 1.12. Reads the online player's saved data again over it (Paper's
         /// `Player.loadData`, `Entity.load` of its data file, after the server's queued writes
-        /// of it): motion, on-ground, rotation, the survival state (health, food, experience,
-        /// effects, attributes, abilities, respawn point, ...), inventory, equipment, selected
-        /// slot, ender chest, recipe book, tags and persistent data replace the live ones.
-        /// Game modes, statistics and advancements stay (they are read at the join only), the
-        /// player stays in its world; a saved position other than the live one moves the
-        /// player there as the server corrects a client that is elsewhere (a teleport of cause
-        /// `UNKNOWN` with its event). Clients learn the changes as the server's ticks send
-        /// them. Nothing changes for a player without saved data. Reads the file on the
+        /// of it): position, motion, on-ground, rotation, game modes, the survival state
+        /// (health, food, experience, effects, attributes, abilities, respawn point, ...),
+        /// inventory, equipment, selected slot, ender chest, recipe book, tags and persistent
+        /// data replace the live ones. Statistics and advancements stay (they are read at the
+        /// join only), as do open menus with the stack on the cursor, and the player stays in
+        /// its world. No teleport and no event: the client is not told of the position, so its
+        /// next move puts the player back where the client has it; one too far from the saved
+        /// position is corrected to it by the movement check. Nor is it told of the game mode;
+        /// the other changes it learns as the server's ticks send them. Nothing changes for a
+        /// player without saved data. Reads the file on the
         /// calling thread. [`status::NOT_FOUND`] for a player not in this world.
         fn load_data(ctx: Ctx, player: Uuid) [write(player)];
 
@@ -664,6 +671,18 @@ interface! {
         /// no `PLAYER_CUSTOM_CLICK`. Ids are not guessable. At most 100000 callbacks per plugin
         /// at once ([`status::ERROR`] beyond).
         fn click_callback(plugin: PluginId, spec: In<ClickCallbackSpec>) -> u64 [host];
+        /// Since 1.24. The online player's display name, the name chat messages show (Bukkit's
+        /// `Player.displayName`), as a JSON text component: what a plugin set with
+        /// [`Players::set_display_name`], else the player's name as plain text, without its
+        /// team's prefix, suffix and colour. The player list has its own name (`list_name`).
+        /// [`status::NOT_FOUND`] for a player that is not online.
+        fn display_name(plugin: PluginId, player: Uuid) -> Str [global];
+        /// Since 1.24. The online player's name in the player list (Bukkit's
+        /// `Player.playerListName`), as a JSON text component: what a plugin set with
+        /// [`Players::set_list_name`], else the player's name as plain text; clients then show
+        /// it in its team's format, which is not part of the answer. Independent of
+        /// `display_name`. [`status::NOT_FOUND`] for a player that is not online.
+        fn list_name(plugin: PluginId, player: Uuid) -> Str [global];
     }
 }
 

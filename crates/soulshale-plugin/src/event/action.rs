@@ -805,7 +805,8 @@ impl EventKind for PlayerVelocity {
 
 /// Since 1.16. Paper's `PlayerFailMoveEvent`: the move of the player `entity` from
 /// `from` to `to` failed a check, `cause` 0 moved too quickly, 1 moved wrongly;
-/// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable).
+/// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable); since
+/// 1.47 the other bits of `fail_move_flag` say more about cause 1.
 ///
 /// Kind: `GAMEPLAY_ACTION`.
 #[derive(Debug)]
