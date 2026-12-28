@@ -119,7 +119,7 @@ impl LootTest {
             attacking_player: ids.attacking_player,
             ..LootContext::empty()
         };
-        self.eval(data, ctx, random, |condition, eval| {
+        self.eval(data, &ctx, random, |condition, eval| {
             match cx.entities.world {
                 Some(world) => world.loot_matches(data, condition, eval),
                 None => condition.test(data, eval),
@@ -147,7 +147,7 @@ impl LootTest {
             world: world.as_ref().map(|w| -> &dyn LootWorld { w }),
             ..LootContext::empty()
         };
-        self.eval(data, ctx, random, |condition, eval| {
+        self.eval(data, &ctx, random, |condition, eval| {
             condition.test(data, eval)
         })
     }
@@ -155,7 +155,7 @@ impl LootTest {
     fn eval(
         &self,
         data: Option<&GameData>,
-        ctx: LootContext<'_>,
+        ctx: &LootContext<'_>,
         random: &mut dyn FloatRandom,
         test: impl FnOnce(&LootCondition, &mut LootEval<'_>) -> bool,
     ) -> bool {
@@ -172,7 +172,7 @@ impl LootTest {
                     item_in_tag: &item_in_tag,
                     holder_set: &holder_set,
                     enchanting: Some(&data.enchanting),
-                    ..ctx
+                    ..*ctx
                 },
                 rng: &mut Rolls(random),
                 additional_cost_allowed: false,
@@ -185,7 +185,7 @@ impl LootTest {
 pub(super) struct ItemWorld<'a>(pub(super) &'a GameData);
 
 impl World for ItemWorld<'_> {
-    fn dimension(&self) -> &str {
+    fn dimension(&self) -> &'static str {
         ""
     }
 

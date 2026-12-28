@@ -767,6 +767,51 @@ fn requirements(effect: &Value, cx: Parsing<'_, '_>) -> Option<Requirement> {
         .map(|r| Requirement::parse(r, cx))
 }
 
+/// The slot groups an enchantment works in, as indices of [`SLOT_GROUPS`].
+fn slot_groups(v: Option<&Value>) -> Vec<u8> {
+    match v {
+        Some(Value::String(s)) => vec![s.as_str()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter_map(|s| SLOT_GROUPS.iter().position(|g| *g == s))
+    .filter_map(|i| u8::try_from(i).ok())
+    .collect()
+}
+
+/// The `minecraft:post_attack` effects.
+fn post_attacks(v: Option<&Value>, cx: Parsing<'_, '_>) -> Vec<PostAttack> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(PostAttack {
+                enchanted: Party::parse(e.get("enchanted"))?,
+                affected: Party::parse(e.get("affected"))?,
+                effect: EntityEffect::parse(e.get("effect")?),
+                requirements: requirements(e, cx),
+            })
+        })
+        .collect()
+}
+
+/// The `minecraft:equipment_drops` effects.
+fn equipment_drops(v: Option<&Value>, cx: Parsing<'_, '_>) -> Vec<EquipmentDrop> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(EquipmentDrop {
+                enchanted: Party::parse(e.get("enchanted"))
+                    .filter(|p| *p != Party::DamagingEntity)?,
+                effect: ValueEffect::parse(e.get("effect")?)?,
+                requirements: requirements(e, cx),
+            })
+        })
+        .collect()
+}
+
 /// The `minecraft:attributes` effects.
 fn attribute_effects(v: Option<&Value>) -> Vec<AttributeEffect> {
     v.and_then(Value::as_array)
@@ -831,15 +876,6 @@ impl Enchantment {
         predicates: &dyn Fn(&str) -> Option<&'p Value>,
         sources: Option<EnchantmentSources<'_>>,
     ) -> Enchantment {
-        let slots = match v.get("slots") {
-            Some(Value::String(s)) => vec![s.as_str()],
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        }
-        .into_iter()
-        .filter_map(|s| SLOT_GROUPS.iter().position(|g| *g == s))
-        .filter_map(|i| u8::try_from(i).ok())
-        .collect();
         let empty = Value::Null;
         let effects = v.get("effects").unwrap_or(&empty);
         let get = |k: &str| effects.get(k);
@@ -861,35 +897,9 @@ impl Enchantment {
             }
             list
         };
-        let post_attack = get(names::enchantment_effect_component_type::POST_ATTACK)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| {
-                Some(PostAttack {
-                    enchanted: Party::parse(e.get("enchanted"))?,
-                    affected: Party::parse(e.get("affected"))?,
-                    effect: EntityEffect::parse(e.get("effect")?),
-                    requirements: requirements(e, cx),
-                })
-            })
-            .collect();
-        let equipment_drops = get(names::enchantment_effect_component_type::EQUIPMENT_DROPS)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| {
-                Some(EquipmentDrop {
-                    enchanted: Party::parse(e.get("enchanted"))
-                        .filter(|p| *p != Party::DamagingEntity)?,
-                    effect: ValueEffect::parse(e.get("effect")?)?,
-                    requirements: requirements(e, cx),
-                })
-            })
-            .collect();
         Enchantment {
             id: id.to_owned(),
-            slots,
+            slots: slot_groups(v.get("slots")),
             damage: values(names::enchantment_effect_component_type::DAMAGE),
             knockback: values(names::enchantment_effect_component_type::KNOCKBACK),
             damage_protection: values(names::enchantment_effect_component_type::DAMAGE_PROTECTION),
@@ -906,7 +916,10 @@ impl Enchantment {
             smash_damage_per_fallen_block: values(
                 names::enchantment_effect_component_type::SMASH_DAMAGE_PER_FALLEN_BLOCK,
             ),
-            post_attack,
+            post_attack: post_attacks(
+                get(names::enchantment_effect_component_type::POST_ATTACK),
+                cx,
+            ),
             projectile_spawned: conditionals(
                 get(names::enchantment_effect_component_type::PROJECTILE_SPAWNED),
                 cx,
@@ -979,7 +992,10 @@ impl Enchantment {
                 false,
             ),
             mob_experience: values(names::enchantment_effect_component_type::MOB_EXPERIENCE),
-            equipment_drops,
+            equipment_drops: equipment_drops(
+                get(names::enchantment_effect_component_type::EQUIPMENT_DROPS),
+                cx,
+            ),
             prevent_armor_change: get(
                 names::enchantment_effect_component_type::PREVENT_ARMOR_CHANGE,
             )
