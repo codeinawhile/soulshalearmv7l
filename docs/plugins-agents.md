@@ -166,7 +166,7 @@ manifest](https://github.com/hthoene/soulshale-wasm/blob/main/docs/wasm-plugins.
 Rust, native and WASM from one project (the default for a new plugin):
 
 ```sh
-cargo install --locked --git https://github.com/hthoene/soulshale-wasm --tag v0.1.5 soulshale-wasm-pack   # the soulshale-wasm tool
+cargo install --locked --git https://github.com/hthoene/soulshale-wasm --tag v0.1.6 soulshale-wasm-pack   # the soulshale-wasm tool
 soulshale-wasm new my-plugin                  # once; the folder's name is the id
 cd my-plugin
 soulshale-wasm build                          # dist/my-plugin.soul and dist/my-plugin.wasm
