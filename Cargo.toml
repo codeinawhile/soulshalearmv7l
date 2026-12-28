@@ -15,7 +15,7 @@ exclude = ["examples/c-plugin"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0-beta.40"
+version = "0.1.0-beta.41"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
@@ -28,42 +28,42 @@ homepage = "https://soulshale.org"
 microbench = { path = "tools/microbench" }
 # Exact: records of the ABI grow at their end, so an SDK from crates.io builds only with the version
 # it was written for (built plugins keep running on newer servers).
-soulshale-abi = { path = "crates/soulshale-abi", version = "=0.1.0-beta.40" }
-soulshale-base = { path = "crates/soulshale-base", version = "0.1.0-beta.40" }
-soulshale-bedrock = { path = "crates/soulshale-bedrock", version = "0.1.0-beta.40" }
-soulshale-block = { path = "crates/soulshale-block", version = "0.1.0-beta.40" }
-soulshale-chunk = { path = "crates/soulshale-chunk", version = "0.1.0-beta.40" }
-soulshale-command = { path = "crates/soulshale-command", version = "0.1.0-beta.40" }
-soulshale-command-exec = { path = "crates/soulshale-command-exec", version = "0.1.0-beta.40" }
-soulshale-config = { path = "crates/soulshale-config", version = "0.1.0-beta.40" }
-soulshale-data = { path = "crates/soulshale-data", version = "0.1.0-beta.40" }
-soulshale-datafix = { path = "crates/soulshale-datafix", version = "0.1.0-beta.40" }
-soulshale-datagen = { path = "crates/soulshale-datagen", version = "0.1.0-beta.40" }
-soulshale-datapack = { path = "crates/soulshale-datapack", version = "0.1.0-beta.40" }
-soulshale-game = { path = "crates/soulshale-game", version = "0.1.0-beta.40" }
-soulshale-gamedata = { path = "crates/soulshale-gamedata", version = "0.1.0-beta.40" }
-soulshale-handover = { path = "crates/soulshale-handover", version = "0.1.0-beta.40" }
-soulshale-item = { path = "crates/soulshale-item", version = "0.1.0-beta.40" }
-soulshale-light = { path = "crates/soulshale-light", version = "0.1.0-beta.40" }
-soulshale-macros = { path = "crates/soulshale-macros", version = "0.1.0-beta.40" }
-soulshale-multiversion = { path = "crates/soulshale-multiversion", version = "0.1.0-beta.40" }
-soulshale-nbt = { path = "crates/soulshale-nbt", version = "0.1.0-beta.40" }
-soulshale-platform = { path = "crates/soulshale-platform", version = "0.1.0-beta.40" }
-soulshale-net = { path = "crates/soulshale-net", version = "0.1.0-beta.40" }
+soulshale-abi = { path = "crates/soulshale-abi", version = "=0.1.0-beta.41" }
+soulshale-base = { path = "crates/soulshale-base", version = "0.1.0-beta.41" }
+soulshale-bedrock = { path = "crates/soulshale-bedrock", version = "0.1.0-beta.41" }
+soulshale-block = { path = "crates/soulshale-block", version = "0.1.0-beta.41" }
+soulshale-chunk = { path = "crates/soulshale-chunk", version = "0.1.0-beta.41" }
+soulshale-command = { path = "crates/soulshale-command", version = "0.1.0-beta.41" }
+soulshale-command-exec = { path = "crates/soulshale-command-exec", version = "0.1.0-beta.41" }
+soulshale-config = { path = "crates/soulshale-config", version = "0.1.0-beta.41" }
+soulshale-data = { path = "crates/soulshale-data", version = "0.1.0-beta.41" }
+soulshale-datafix = { path = "crates/soulshale-datafix", version = "0.1.0-beta.41" }
+soulshale-datagen = { path = "crates/soulshale-datagen", version = "0.1.0-beta.41" }
+soulshale-datapack = { path = "crates/soulshale-datapack", version = "0.1.0-beta.41" }
+soulshale-game = { path = "crates/soulshale-game", version = "0.1.0-beta.41" }
+soulshale-gamedata = { path = "crates/soulshale-gamedata", version = "0.1.0-beta.41" }
+soulshale-handover = { path = "crates/soulshale-handover", version = "0.1.0-beta.41" }
+soulshale-item = { path = "crates/soulshale-item", version = "0.1.0-beta.41" }
+soulshale-light = { path = "crates/soulshale-light", version = "0.1.0-beta.41" }
+soulshale-macros = { path = "crates/soulshale-macros", version = "0.1.0-beta.41" }
+soulshale-multiversion = { path = "crates/soulshale-multiversion", version = "0.1.0-beta.41" }
+soulshale-nbt = { path = "crates/soulshale-nbt", version = "0.1.0-beta.41" }
+soulshale-platform = { path = "crates/soulshale-platform", version = "0.1.0-beta.41" }
+soulshale-net = { path = "crates/soulshale-net", version = "0.1.0-beta.41" }
 soulshale-keys = { path = "crates/soulshale-keys", version = "1.0.0" }
 soulshale-plugin = { path = "crates/soulshale-plugin", version = "2.0.0" }
-soulshale-plugin-host = { path = "crates/soulshale-plugin-host", version = "0.1.0-beta.40" }
-soulshale-plugin-bridge = { path = "crates/soulshale-plugin-bridge", version = "0.1.0-beta.40" }
-soulshale-protocol = { path = "crates/soulshale-protocol", version = "0.1.0-beta.40" }
-soulshale-proxy = { path = "crates/soulshale-proxy", version = "0.1.0-beta.40" }
-soulshale-release = { path = "crates/soulshale-release", version = "0.1.0-beta.40" }
-soulshale-toml = { path = "crates/soulshale-toml", version = "0.1.0-beta.40" }
-soulshale-server = { path = "crates/soulshale-server", version = "0.1.0-beta.40" }
-soulshale-server-state = { path = "crates/soulshale-server-state", version = "0.1.0-beta.40" }
-soulshale-storage = { path = "crates/soulshale-storage", version = "0.1.0-beta.40" }
-soulshale-test = { path = "crates/soulshale-test", version = "0.1.0-beta.40" }
-soulshale-world = { path = "crates/soulshale-world", version = "0.1.0-beta.40" }
-soulshale-worldgen = { path = "crates/soulshale-worldgen", version = "0.1.0-beta.40" }
+soulshale-plugin-host = { path = "crates/soulshale-plugin-host", version = "0.1.0-beta.41" }
+soulshale-plugin-bridge = { path = "crates/soulshale-plugin-bridge", version = "0.1.0-beta.41" }
+soulshale-protocol = { path = "crates/soulshale-protocol", version = "0.1.0-beta.41" }
+soulshale-proxy = { path = "crates/soulshale-proxy", version = "0.1.0-beta.41" }
+soulshale-release = { path = "crates/soulshale-release", version = "0.1.0-beta.41" }
+soulshale-toml = { path = "crates/soulshale-toml", version = "0.1.0-beta.41" }
+soulshale-server = { path = "crates/soulshale-server", version = "0.1.0-beta.41" }
+soulshale-server-state = { path = "crates/soulshale-server-state", version = "0.1.0-beta.41" }
+soulshale-storage = { path = "crates/soulshale-storage", version = "0.1.0-beta.41" }
+soulshale-test = { path = "crates/soulshale-test", version = "0.1.0-beta.41" }
+soulshale-world = { path = "crates/soulshale-world", version = "0.1.0-beta.41" }
+soulshale-worldgen = { path = "crates/soulshale-worldgen", version = "0.1.0-beta.41" }
 
 # External crates.
 arc-swap = "1.7"

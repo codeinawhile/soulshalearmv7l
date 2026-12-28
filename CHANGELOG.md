@@ -3,7 +3,7 @@
 The changes of each Soulshale release for players and server owners; the GitHub release of a
 version shows its section.
 
-## Unreleased
+## 0.1.0-beta.41
 
 - Bundles the Open Bukkit Layer 0.1.56 and the WebAssembly plugin layer 0.1.6.
 
