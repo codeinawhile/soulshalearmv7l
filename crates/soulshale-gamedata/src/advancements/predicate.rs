@@ -855,7 +855,7 @@ pub struct DamageView {
 /// `DamageSourcePredicate`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DamageSourcePredicate {
-    tags: Vec<(String, bool)>,
+    tags: Vec<(IdSet, bool)>,
     direct: Option<EntityPredicate>,
     cause: Option<EntityPredicate>,
     is_direct: Option<bool>,
@@ -873,9 +873,9 @@ impl DamageSourcePredicate {
             .flatten()
         {
             let t = object(t)?;
-            let id = string(t.get("id").ok_or("tag without id")?)?;
+            let id = IdSet::parse(t.get("id").ok_or("tag without id")?)?;
             let expected = flag(t, "expected")?.ok_or("tag without expected")?;
-            tags.push((qualify(id.trim_start_matches('#')).into_owned(), expected));
+            tags.push((id, expected));
         }
         Ok(DamageSourcePredicate {
             tags,
@@ -905,13 +905,18 @@ impl DamageSourcePredicate {
                     .is_some_and(|e| p.matches(data, e, world, Some(origin)))
             })
         };
-        self.tags.iter().all(|(tag, expected)| {
-            let has = match soulshale_item::damage::tag::NAMES
-                .iter()
-                .find(|(n, _)| *n == tag.as_str())
-            {
-                Some(&(_, bit)) => source.tags & bit != 0,
-                None => world.in_tag(names::registry::DAMAGE_TYPE, tag, &source.kind),
+        let bit = |name: &str| {
+            let names = &soulshale_item::damage::tag::NAMES;
+            names.iter().find(|(n, _)| *n == name).map(|(_, bit)| *bit)
+        };
+        self.tags.iter().all(|(set, expected)| {
+            let built_in = match set {
+                IdSet::Tag(tag) => bit(tag),
+                IdSet::Ids(_) => None,
+            };
+            let has = match built_in {
+                Some(bit) => source.tags & bit != 0,
+                None => set.contains(names::registry::DAMAGE_TYPE, &source.kind, world),
             };
             has == *expected
         }) && entity(&self.direct, &source.direct)

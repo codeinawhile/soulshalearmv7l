@@ -1258,14 +1258,28 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
         )
     }
 
+    fn named_score(&self, holder: &str, objective: &str) -> Option<i32> {
+        crate::commands::loot_cmd::named_score(&self.world.global.parts(), holder, objective)
+    }
+
+    fn stored_number(
+        &self,
+        id: &str,
+        path: &soulshale_command::nbt_path::NbtPath,
+    ) -> Option<soulshale_nbt::Tag> {
+        crate::commands::loot_cmd::stored_number(&self.world.global.parts(), id, path)
+    }
+
     fn environment(
         &self,
-        attribute: u16,
         at: Option<soulshale_base::Vec3>,
-    ) -> Option<soulshale_gamedata::environment::Discrete> {
+        read: soulshale_game::loot::ReadEnvironment<'_>,
+    ) {
         let global = self.world.global;
         let level = self.world.level;
-        let world = global.world.dimensions.world(self.world.dimension)?;
+        let Some(world) = global.world.dimensions.world(self.world.dimension) else {
+            return;
+        };
         let dimension_type = global.world.dimensions.kind(world).unwrap_or_default();
         // `EnvironmentAttributeSystem` of the level, as `loot_cmd::with_context` reads it.
         let weather = global.world.dimensions.can_have_weather(world).then(|| {
@@ -1280,15 +1294,15 @@ impl soulshale_game::loot::LootWorld for LootLevel<'_> {
         });
         let clocks = level.values.clocks();
         let clock_ticks = |clock: usize| clocks.total_ticks(clock);
-        Some(global.world.game().environment.discrete_value(
-            attribute,
+        read(
+            &global.world.game().environment,
             &soulshale_gamedata::environment::Sample {
                 dimension_type,
                 biome: biome.as_deref(),
                 clock_ticks: &clock_ticks,
                 weather,
             },
-        ))
+        );
     }
 }
 

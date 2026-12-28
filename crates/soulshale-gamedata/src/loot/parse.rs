@@ -486,8 +486,14 @@ impl Parser<'_> {
             names::loot_condition_type::ENVIRONMENT_ATTRIBUTE_CHECK => {
                 let attribute = string(field(o, "attribute")?)?;
                 let discrete = crate::environment::discrete_attribute(attribute);
+                let color = crate::environment::color_attribute(attribute);
                 match crate::environment::float_attribute(attribute) {
                     Some(index) => Cond::EnvironmentFloat(index, float(field(o, "value")?)?),
+                    None if let Some(index) = color => Cond::EnvironmentColor(
+                        index,
+                        crate::environment::parse_color(index, field(o, "value")?)
+                            .ok_or_else(|| format!("invalid value of {attribute}"))?,
+                    ),
                     None if let Some(index) = discrete => Cond::EnvironmentDiscrete(
                         index,
                         crate::environment::Discrete::parse(index, field(o, "value")?)

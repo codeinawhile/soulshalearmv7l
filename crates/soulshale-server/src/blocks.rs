@@ -176,6 +176,25 @@ fn enchantments_of(
     packs: &LoadedPacks,
     loot: &LootTables,
 ) -> soulshale_game::enchant::Enchantments {
+    let damage_types = |entry: &str| {
+        let registry = names::registry::DAMAGE_TYPE;
+        let ids: Vec<u16> = match soulshale_data::registry::HolderSetRef::parse(entry) {
+            soulshale_data::registry::HolderSetRef::Tag(tag) => tag_ids(packs, registry, &tag),
+            soulshale_data::registry::HolderSetRef::Id(id) => packs
+                .registry(registry)
+                .and_then(|r| r.id_of(&id))
+                .and_then(|i| u16::try_from(i).ok())
+                .into_iter()
+                .collect(),
+        };
+        ids.into_iter()
+            .map(soulshale_game::survival::DamageKind)
+            .collect()
+    };
+    let sources = soulshale_game::enchant::EnchantmentSources {
+        loot,
+        damage_types: &damage_types,
+    };
     soulshale_game::enchant::Enchantments::new(
         packs
             .registry(names::registry::ENCHANTMENT)
@@ -184,9 +203,7 @@ fn enchantments_of(
                     .iter()
                     .map(|e| {
                         let json = serde_json::from_str(e.json.get()).unwrap_or_default();
-                        soulshale_game::enchant::Enchantment::parse(&e.id, &json, &|id| {
-                            loot.predicate_json(id)
-                        })
+                        soulshale_game::enchant::Enchantment::parse_in(&e.id, &json, sources)
                     })
                     .collect()
             })

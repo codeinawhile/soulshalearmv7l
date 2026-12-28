@@ -808,14 +808,7 @@ pub fn load_damage_types(packs: &LoadedPacks) -> DamageTypes {
         .into_iter()
         .map(|(id, json)| {
             let s = |k: &str| json.get(k).and_then(Value::as_str).unwrap_or("");
-            let mut bits = 0;
-            if let Some(tags) = tags {
-                for (name, bit) in tag::NAMES {
-                    if tags.get(name).is_some_and(|members| members.contains(&id)) {
-                        bits |= bit;
-                    }
-                }
-            }
+            let bits = tag::of(&id, |name| tags?.get(name).map(Vec::as_slice));
             let exhaustion = json
                 .get("exhaustion")
                 .and_then(Value::as_f64)

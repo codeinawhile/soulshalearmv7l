@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use soulshale_base::{BlockPos, Vec3};
 use soulshale_data::entity::EntityTypeId;
 use soulshale_data::names;
-use soulshale_data::registry::{HolderSetRef, is_identifier};
+use soulshale_data::registry::{HolderSetRef, qualify_entry};
 
 use soulshale_item::damage::{DamageKind, DamageTypes, tag};
 use soulshale_nbt::json::as_bool;
@@ -57,6 +57,11 @@ impl TypeSet {
 pub trait EntityTags {
     /// Whether an entity type is in a tag (`ns:path` without `#`).
     fn entity_in_tag(&self, kind: EntityTypeId, tag: &str) -> bool;
+
+    /// The damage types of a holder set entry (`ns:id` or `#ns:tag`), see [`DamageSet`].
+    fn damage_types(&self, _entry: &str) -> Vec<DamageKind> {
+        Vec::new()
+    }
 }
 
 fn type_id(name: &str) -> Option<u16> {
@@ -669,11 +674,58 @@ pub struct SourceFacts {
     pub cause: Option<EntityFacts>,
 }
 
+/// The `id` of a damage type `TagPredicate` (`RegistryCodecs.holderSet`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DamageSet {
+    /// A tag the game checks itself ([`tag`]).
+    Bit(u64),
+    /// Other tags and single types by their entries (`ns:id`, `#ns:tag`), resolved when tested.
+    Entries(Box<[Box<str>]>),
+    /// The types of such entries, resolved when the data packs load.
+    Kinds(Box<[DamageKind]>),
+}
+
+impl DamageSet {
+    fn parse(v: &Value) -> Option<DamageSet> {
+        let entries: Vec<&str> = match v {
+            Value::String(s) => vec![s],
+            v => v
+                .as_array()?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<_>>()?,
+        };
+        if let [one] = entries.as_slice()
+            && let HolderSetRef::Tag(name) = HolderSetRef::parse(one)
+            && let Some(&(_, bit)) = tag::NAMES.iter().find(|(n, _)| **n == *name)
+        {
+            return Some(DamageSet::Bit(bit));
+        }
+        Some(DamageSet::Entries(
+            entries
+                .iter()
+                .map(|e| qualify_entry(e).as_ref().into())
+                .collect(),
+        ))
+    }
+
+    /// Whether the set has `kind` (`HolderSet.contains`).
+    fn contains(&self, kind: DamageKind, types: &DamageTypes, tags: &dyn EntityTags) -> bool {
+        match self {
+            DamageSet::Bit(bit) => types.is(kind, *bit),
+            DamageSet::Kinds(kinds) => kinds.contains(&kind),
+            DamageSet::Entries(entries) => entries
+                .iter()
+                .any(|e| types.get(kind).id == **e || tags.damage_types(e).contains(&kind)),
+        }
+    }
+}
+
 /// `DamageSourcePredicate`: `tags`, `is_direct`, `direct_entity`, `source_entity`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DamageSourcePredicate {
-    /// Tag bits with their expected value.
-    pub tags: Vec<(u64, bool)>,
+    /// Damage types with whether the damage must be one of them.
+    pub tags: Vec<(DamageSet, bool)>,
     pub is_direct: Option<bool>,
     pub direct_entity: Option<EntityPredicate>,
     pub source_entity: Option<EntityPredicate>,
@@ -692,14 +744,9 @@ impl DamageSourcePredicate {
             match k.as_str() {
                 "tags" => {
                     for t in v.as_array().into_iter().flatten() {
-                        let id = t
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .trim_start_matches('#');
                         let expected = t.get("expected").and_then(as_bool).unwrap_or(true);
-                        match tag::NAMES.iter().find(|(n, _)| is_identifier(n, id)) {
-                            Some(&(_, bit)) => p.tags.push((bit, expected)),
+                        match t.get("id").and_then(DamageSet::parse) {
+                            Some(set) => p.tags.push((set, expected)),
                             None => p.unsupported = true,
                         }
                     }
@@ -714,6 +761,16 @@ impl DamageSourcePredicate {
             }
         }
         p
+    }
+
+    /// Looks the types of the sets up now, with the types of an entry (`damage_types`) of the
+    /// data packs the predicate is from, so that a test compares numbers only.
+    pub fn resolve(&mut self, damage_types: &dyn Fn(&str) -> Vec<DamageKind>) {
+        for (set, _) in &mut self.tags {
+            if let DamageSet::Entries(entries) = set {
+                *set = DamageSet::Kinds(entries.iter().flat_map(|e| damage_types(e)).collect());
+            }
+        }
     }
 
     pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityPredicate> {
@@ -743,7 +800,7 @@ impl DamageSourcePredicate {
         }
         self.tags
             .iter()
-            .all(|&(bit, expected)| types.is(source.kind, bit) == expected)
+            .all(|(set, expected)| set.contains(source.kind, types, tags) == *expected)
             && self.is_direct.is_none_or(|d| d == source.is_direct)
             && self
                 .direct_entity

@@ -401,6 +401,7 @@ impl Validator<'_> {
             Cond::ThisPresent => user(THIS),
             Cond::KilledByPlayer => user(LAST_DAMAGE_PLAYER),
             Cond::DamageSource(_) => user(ORIGIN | DAMAGE_SOURCE),
+            Cond::EnvironmentColor(..) => user(ORIGIN),
             Cond::EnvironmentFloat(i, _) => {
                 let positional = crate::environment::FLOAT_ATTRIBUTES
                     .get(usize::from(*i))

@@ -1256,7 +1256,9 @@ pub fn armor_effectiveness<'t>(
     let weapon = weapon.clone();
     let world = EnchantWorld::new(level, ents);
     let ecx = damage_context(&world, data, types, tags, victim, source);
-    let answers = enchants.armor_effectiveness_answers(&weapon, &ecx);
+    let answers = Game::with_entity_random(seeds, |r| {
+        enchants.armor_effectiveness_answers(data, &weapon, &ecx, r)
+    });
     let facts = (
         ecx.this,
         ecx.attacker,

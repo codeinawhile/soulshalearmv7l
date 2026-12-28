@@ -265,7 +265,7 @@ pub fn test_score_checks(
 }
 
 /// The score of a holder name in an objective (`score` providers with a `fixed` name).
-fn named_score(global: &crate::Parts<'_>, holder: &str, objective: &str) -> Option<i32> {
+pub fn named_score(global: &crate::Parts<'_>, holder: &str, objective: &str) -> Option<i32> {
     global
         .systems
         .game
@@ -276,7 +276,7 @@ fn named_score(global: &crate::Parts<'_>, holder: &str, objective: &str) -> Opti
 
 /// `StoredNumberAccess.getNumericTag`: the one numeric tag `path` selects in the command
 /// storage `id`.
-fn stored_number(global: &crate::Parts<'_>, id: &str, path: &NbtPath) -> Option<Tag> {
+pub fn stored_number(global: &crate::Parts<'_>, id: &str, path: &NbtPath) -> Option<Tag> {
     let storage = global.systems.game.storage();
     super::nbt_ops::single_numeric(path, storage.get(id)?)
 }
