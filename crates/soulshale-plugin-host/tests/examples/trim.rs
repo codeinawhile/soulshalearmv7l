@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use soulshale_abi::WorldHandle;
 use soulshale_abi::trim::{
     TrimArea, TrimChunk, TrimRegion, TrimRemoved, TrimRestored, TrimRun, TrimWorld, trim_folder,
     trim_format, trim_keep,
 };
+use soulshale_abi::worlds::{WorldInfo, environment, world_flag};
+use soulshale_abi::{Str, Uuid, WorldHandle};
 use soulshale_plugin_host::api::{self, Caller, Error, Result};
 use soulshale_plugin_host::{
     Arg, ArgValue, CommandNode, NoWorlds, PluginHost, Sender, ServerHost, Settings, WorldTask,
@@ -259,6 +260,25 @@ impl api::TrimGlobal for TrimServer {
 impl api::WorldsGlobal for TrimServer {
     fn list(&self, _: &Caller<'_>, out: &mut dyn FnMut(&WorldHandle)) -> Result<()> {
         out(&WORLD);
+        Ok(())
+    }
+
+    fn info(&self, _: &Caller<'_>, w: WorldHandle, out: &mut dyn FnMut(&WorldInfo)) -> Result<()> {
+        world(w)?;
+        out(&WorldInfo {
+            size: soulshale_abi::size_of::<WorldInfo>(),
+            world: WORLD,
+            environment: environment::NORMAL,
+            flags: world_flag::LOADED,
+            seed: 0,
+            dimension: Str::new("minecraft:overworld"),
+            folder: Str::new("world"),
+            min_y: -64,
+            height: 384,
+            dimension_type: Str::new("minecraft:overworld"),
+            dimension_dir: Str::EMPTY,
+            uid: Uuid::from_u128(1),
+        });
         Ok(())
     }
 }
