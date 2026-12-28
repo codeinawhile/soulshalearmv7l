@@ -1,15 +1,28 @@
 name: armv7
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Rama, etiqueta o commit de Soulshale"
+        default: "main"
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: hthoene/soulshale
+          ref: ${{ inputs.ref }}
       - name: Instalar cross
         run: cargo install cross --git https://github.com/cross-rs/cross
       - name: Compilar
         run: cross build --release -p soulshale --target armv7-unknown-linux-musleabihf
+      - name: Recoger binario
+        run: |
+          mkdir out
+          cp target/armv7-unknown-linux-musleabihf/release/soulshale out/
+          file out/*
       - uses: actions/upload-artifact@v4
         with:
           name: soulshale-armv7
-          path: target/armv7-unknown-linux-musleabihf/release/soulshale
+          path: out/
