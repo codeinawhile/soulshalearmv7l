@@ -13,7 +13,8 @@
 //! them: [`Requirement::test`] with an [`EnchantContext`] the call sites build from the facts
 //! of the entities (copies, cheap for every hit and tick). Parts of `entity_properties` the
 //! facts do not answer are split off when the data packs load and ask the entities themselves
-//! through [`ContextWorld`], with the complete predicate loot and advancements use.
+//! through [`ContextWorld`], with the complete predicate loot and advancements use. Condition
+//! types that need the level are the loot conditions themselves ([`LootTest`]).
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -33,6 +34,8 @@ mod enchantments;
 pub use enchantments::slot_name;
 mod requirement;
 pub use requirement::*;
+mod loot_test;
+pub use loot_test::LootTest;
 
 use crate::predicate::{EntityFacts, EntityTags, SourceFacts};
 use soulshale_item::damage::DamageTypes;
@@ -239,6 +242,8 @@ pub fn remove_binomial(p: f32, random: &mut dyn FloatRandom, n: f32) -> f32 {
 pub trait FloatRandom {
     fn next_float(&mut self) -> f32;
     fn next_gaussian(&mut self) -> f64;
+    /// `nextInt(bound)`; `bound` is positive.
+    fn next_below(&mut self, bound: i32) -> i32;
 }
 
 impl<R: RandomSource> FloatRandom for R {
@@ -249,6 +254,10 @@ impl<R: RandomSource> FloatRandom for R {
     #[inline]
     fn next_gaussian(&mut self) -> f64 {
         RandomSource::next_gaussian(self)
+    }
+    #[inline]
+    fn next_below(&mut self, bound: i32) -> i32 {
+        self.next_int_bounded(bound)
     }
 }
 
@@ -266,6 +275,10 @@ impl FloatRandom for MetChances {
     #[inline]
     fn next_gaussian(&mut self) -> f64 {
         0.0
+    }
+    #[inline]
+    fn next_below(&mut self, _bound: i32) -> i32 {
+        0
     }
 }
 
@@ -754,6 +767,51 @@ fn requirements(effect: &Value, cx: Parsing<'_, '_>) -> Option<Requirement> {
         .map(|r| Requirement::parse(r, cx))
 }
 
+/// The slot groups an enchantment works in, as indices of [`SLOT_GROUPS`].
+fn slot_groups(v: Option<&Value>) -> Vec<u8> {
+    match v {
+        Some(Value::String(s)) => vec![s.as_str()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter_map(|s| SLOT_GROUPS.iter().position(|g| *g == s))
+    .filter_map(|i| u8::try_from(i).ok())
+    .collect()
+}
+
+/// The `minecraft:post_attack` effects.
+fn post_attacks(v: Option<&Value>, cx: Parsing<'_, '_>) -> Vec<PostAttack> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(PostAttack {
+                enchanted: Party::parse(e.get("enchanted"))?,
+                affected: Party::parse(e.get("affected"))?,
+                effect: EntityEffect::parse(e.get("effect")?),
+                requirements: requirements(e, cx),
+            })
+        })
+        .collect()
+}
+
+/// The `minecraft:equipment_drops` effects.
+fn equipment_drops(v: Option<&Value>, cx: Parsing<'_, '_>) -> Vec<EquipmentDrop> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(EquipmentDrop {
+                enchanted: Party::parse(e.get("enchanted"))
+                    .filter(|p| *p != Party::DamagingEntity)?,
+                effect: ValueEffect::parse(e.get("effect")?)?,
+                requirements: requirements(e, cx),
+            })
+        })
+        .collect()
+}
+
 /// The `minecraft:attributes` effects.
 fn attribute_effects(v: Option<&Value>) -> Vec<AttributeEffect> {
     v.and_then(Value::as_array)
@@ -779,60 +837,69 @@ fn attribute_effects(v: Option<&Value>) -> Vec<AttributeEffect> {
         .collect()
 }
 
+/// What the enchantments of data packs refer to.
+#[derive(Clone, Copy)]
+pub struct EnchantmentSources<'a> {
+    /// The loot data of the same packs: their predicates and named number providers. The
+    /// requirements are tested with the [`crate::GameData`] that has it.
+    pub loot: &'a crate::loot::LootTables,
+    /// The damage types of a holder set entry (`ns:id` or `#ns:tag`).
+    pub damage_types: &'a dyn Fn(&str) -> Vec<soulshale_item::damage::DamageKind>,
+}
+
+impl std::fmt::Debug for EnchantmentSources<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnchantmentSources").finish_non_exhaustive()
+    }
+}
+
 impl Enchantment {
     /// Parses an enchantment definition; a requirement with a part that is not supported never
-    /// holds and logs a warning. `predicates` gives the predicates of the data packs by id.
+    /// holds and logs a warning.
+    pub fn parse_in(id: &str, v: &Value, sources: EnchantmentSources<'_>) -> Enchantment {
+        let predicates = |id: &str| sources.loot.predicate_json(id);
+        Self::parse_with(id, v, &predicates, Some(sources))
+    }
+
+    /// [`Self::parse_in`] for a definition that refers to nothing but `predicates`.
     pub fn parse<'p>(
         id: &str,
         v: &Value,
         predicates: &dyn Fn(&str) -> Option<&'p Value>,
     ) -> Enchantment {
-        let slots = match v.get("slots") {
-            Some(Value::String(s)) => vec![s.as_str()],
-            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        }
-        .into_iter()
-        .filter_map(|s| SLOT_GROUPS.iter().position(|g| *g == s))
-        .filter_map(|i| u8::try_from(i).ok())
-        .collect();
+        Self::parse_with(id, v, predicates, None)
+    }
+
+    fn parse_with<'p>(
+        id: &str,
+        v: &Value,
+        predicates: &dyn Fn(&str) -> Option<&'p Value>,
+        sources: Option<EnchantmentSources<'_>>,
+    ) -> Enchantment {
         let empty = Value::Null;
         let effects = v.get("effects").unwrap_or(&empty);
         let get = |k: &str| effects.get(k);
         let report = |what: &str| {
             log::warn!("enchantment {id}: {what} is not supported, the requirement never holds");
         };
-        let cx = Parsing::new(&report, predicates);
+        let cx = Parsing {
+            sources,
+            ..Parsing::new(&report, predicates)
+        };
         let values = |k: &str| conditionals(get(k), cx, ValueEffect::parse);
-        let post_attack = get(names::enchantment_effect_component_type::POST_ATTACK)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| {
-                Some(PostAttack {
-                    enchanted: Party::parse(e.get("enchanted"))?,
-                    affected: Party::parse(e.get("affected"))?,
-                    effect: EntityEffect::parse(e.get("effect")?),
-                    requirements: requirements(e, cx),
-                })
-            })
-            .collect();
-        let equipment_drops = get(names::enchantment_effect_component_type::EQUIPMENT_DROPS)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| {
-                Some(EquipmentDrop {
-                    enchanted: Party::parse(e.get("enchanted"))
-                        .filter(|p| *p != Party::DamagingEntity)?,
-                    effect: ValueEffect::parse(e.get("effect")?)?,
-                    requirements: requirements(e, cx),
-                })
-            })
-            .collect();
+        // Effects this server runs with the item alone; `entity`: Vanilla has the holder, too.
+        let item_values = |k: &str, entity: bool| {
+            let mut list = values(k);
+            for c in &mut list {
+                if let Some(r) = &mut c.requirements {
+                    r.restrict_to_item(k, entity, &report);
+                }
+            }
+            list
+        };
         Enchantment {
             id: id.to_owned(),
-            slots,
+            slots: slot_groups(v.get("slots")),
             damage: values(names::enchantment_effect_component_type::DAMAGE),
             knockback: values(names::enchantment_effect_component_type::KNOCKBACK),
             damage_protection: values(names::enchantment_effect_component_type::DAMAGE_PROTECTION),
@@ -849,7 +916,10 @@ impl Enchantment {
             smash_damage_per_fallen_block: values(
                 names::enchantment_effect_component_type::SMASH_DAMAGE_PER_FALLEN_BLOCK,
             ),
-            post_attack,
+            post_attack: post_attacks(
+                get(names::enchantment_effect_component_type::POST_ATTACK),
+                cx,
+            ),
             projectile_spawned: conditionals(
                 get(names::enchantment_effect_component_type::PROJECTILE_SPAWNED),
                 cx,
@@ -868,13 +938,20 @@ impl Enchantment {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(ChargingSounds::parse).collect())
             .unwrap_or_default(),
-            projectile_count: values(names::enchantment_effect_component_type::PROJECTILE_COUNT),
-            projectile_spread: values(names::enchantment_effect_component_type::PROJECTILE_SPREAD),
-            projectile_piercing: values(
-                names::enchantment_effect_component_type::PROJECTILE_PIERCING,
+            projectile_count: item_values(
+                names::enchantment_effect_component_type::PROJECTILE_COUNT,
+                true,
             ),
-            ammo_use: values(names::enchantment_effect_component_type::AMMO_USE),
-            item_damage: values(names::enchantment_effect_component_type::ITEM_DAMAGE),
+            projectile_spread: item_values(
+                names::enchantment_effect_component_type::PROJECTILE_SPREAD,
+                true,
+            ),
+            projectile_piercing: item_values(
+                names::enchantment_effect_component_type::PROJECTILE_PIERCING,
+                false,
+            ),
+            ammo_use: item_values(names::enchantment_effect_component_type::AMMO_USE, false),
+            item_damage: item_values(names::enchantment_effect_component_type::ITEM_DAMAGE, false),
             trident_spin_attack_strength: get(
                 names::enchantment_effect_component_type::TRIDENT_SPIN_ATTACK_STRENGTH,
             )
@@ -888,14 +965,17 @@ impl Enchantment {
                         .collect()
                 })
                 .unwrap_or_default(),
-            trident_return_acceleration: values(
+            trident_return_acceleration: item_values(
                 names::enchantment_effect_component_type::TRIDENT_RETURN_ACCELERATION,
+                true,
             ),
-            fishing_time_reduction: values(
+            fishing_time_reduction: item_values(
                 names::enchantment_effect_component_type::FISHING_TIME_REDUCTION,
+                true,
             ),
-            fishing_luck_bonus: values(
+            fishing_luck_bonus: item_values(
                 names::enchantment_effect_component_type::FISHING_LUCK_BONUS,
+                true,
             ),
             hit_block: conditionals(
                 get(names::enchantment_effect_component_type::HIT_BLOCK),
@@ -907,9 +987,15 @@ impl Enchantment {
                 cx,
                 |e| Some(EntityEffect::parse(e)),
             ),
-            block_experience: values(names::enchantment_effect_component_type::BLOCK_EXPERIENCE),
+            block_experience: item_values(
+                names::enchantment_effect_component_type::BLOCK_EXPERIENCE,
+                false,
+            ),
             mob_experience: values(names::enchantment_effect_component_type::MOB_EXPERIENCE),
-            equipment_drops,
+            equipment_drops: equipment_drops(
+                get(names::enchantment_effect_component_type::EQUIPMENT_DROPS),
+                cx,
+            ),
             prevent_armor_change: get(
                 names::enchantment_effect_component_type::PREVENT_ARMOR_CHANGE,
             )
@@ -966,6 +1052,14 @@ pub trait ContextWorld: std::fmt::Debug {
         predicate: &crate::advancements::predicate::EntityPredicate,
         origin: Option<soulshale_base::Vec3>,
     ) -> bool;
+
+    /// `condition` in the context of `eval` with the level of these entities.
+    fn loot_matches(
+        &self,
+        data: Option<&crate::GameData>,
+        condition: &crate::loot::LootCondition,
+        eval: &mut crate::loot::LootEval<'_>,
+    ) -> bool;
 }
 
 /// The entities of a context behind its facts.
@@ -979,16 +1073,17 @@ pub struct ContextEntities<'a> {
     pub world: Option<&'a dyn ContextWorld>,
 }
 
-/// The answers to the tests of entities ([`Requirement::EntityFull`]) of some effects, taken
-/// while the entities are at hand for a context that outlives them.
-#[derive(Debug)]
-pub struct WorldAnswers<'a>(
-    Vec<(
+/// The answers to the tests of entities and the level ([`Requirement::reads_world`]) of some
+/// effects, taken while they are at hand for a context that outlives them.
+#[derive(Debug, Default)]
+pub struct WorldAnswers<'a> {
+    entities: Vec<(
         EntityId,
         &'a crate::advancements::predicate::EntityPredicate,
         bool,
     )>,
-);
+    loot: Vec<(&'a crate::loot::LootCondition, bool)>,
+}
 
 impl ContextWorld for WorldAnswers<'_> {
     fn entity_matches(
@@ -998,10 +1093,20 @@ impl ContextWorld for WorldAnswers<'_> {
         _origin: Option<soulshale_base::Vec3>,
     ) -> bool {
         let answer = self
-            .0
+            .entities
             .iter()
             .find(|(e, p, _)| *e == entity && std::ptr::eq(*p, predicate));
         answer.is_some_and(|(_, _, matches)| *matches)
+    }
+
+    fn loot_matches(
+        &self,
+        _data: Option<&crate::GameData>,
+        condition: &crate::loot::LootCondition,
+        _eval: &mut crate::loot::LootEval<'_>,
+    ) -> bool {
+        let answer = self.loot.iter().find(|(c, _)| std::ptr::eq(*c, condition));
+        answer.is_some_and(|(_, matches)| *matches)
     }
 }
 
@@ -1073,6 +1178,9 @@ pub struct Enchantments {
     /// be put back for it.
     pub player_reads_world: bool,
 }
+
+#[cfg(test)]
+mod requirement_tests;
 
 #[cfg(test)]
 mod tests {

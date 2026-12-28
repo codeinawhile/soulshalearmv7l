@@ -19,6 +19,9 @@ impl soulshale_gamedata::enchant::FloatRandom for LevelRandom<'_> {
     fn next_gaussian(&mut self) -> f64 {
         self.0.random_gaussian()
     }
+    fn next_below(&mut self, bound: i32) -> i32 {
+        self.0.random_int(bound.max(1))
+    }
 }
 
 /// `Block.dropResources` + `popResource`: loot table drops as item entities.

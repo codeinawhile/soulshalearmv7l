@@ -71,6 +71,14 @@ impl crate::predicate::EntityTags for GameData {
     fn entity_in_tag(&self, kind: soulshale_data::entity::EntityTypeId, tag: &str) -> bool {
         self.tags.entity_named(kind, tag)
     }
+
+    fn damage_types(&self, entry: &str) -> Vec<soulshale_item::damage::DamageKind> {
+        self.holder_set(names::registry::DAMAGE_TYPE, entry)
+            .into_iter()
+            .filter_map(|id| u16::try_from(id).ok())
+            .map(soulshale_item::damage::DamageKind)
+            .collect()
+    }
 }
 
 impl GameData {

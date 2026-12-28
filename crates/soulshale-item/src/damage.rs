@@ -1,6 +1,8 @@
 //! Damage types: the `minecraft:damage_type` registry of the data packs and its tags.
 
 use soulshale_data::names;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 /// `DamageScaling`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scaling {
@@ -82,6 +84,14 @@ pub mod tag {
     pub const IS_MACE_SMASH: u64 = 1 << 35;
     pub const NO_WOLF_RETALIATION: u64 = 1 << 36;
     pub const NO_HURT_SOUND: u64 = 1 << 37;
+
+    /// The bits of the type `id`; `members` gives the type ids of a tag.
+    pub fn of<'t>(id: &str, members: impl Fn(&str) -> Option<&'t [String]>) -> u64 {
+        NAMES
+            .iter()
+            .filter(|(name, _)| members(name).is_some_and(|m| m.iter().any(|m| m == id)))
+            .fold(0, |bits, (_, bit)| bits | bit)
+    }
 
     /// Tag names and their bits.
     pub const NAMES: [(&str, u64); 38] = [
@@ -242,7 +252,7 @@ pub struct DamageType {
     pub exhaustion: f32,
     pub effects: Effects,
     pub death_message_type: DeathMessageType,
-    /// [`tag`] bits.
+    /// [`tag`] bits as loaded; ask [`DamageTypes::is`], `/reload` changes them.
     pub tags: u64,
 }
 
@@ -259,6 +269,8 @@ macro_rules! built_in_kinds {
         #[derive(Clone, Debug)]
         pub struct DamageTypes {
             types: Vec<DamageType>,
+            /// The [`tag`] bits of each type; `/reload` changes them ([`Self::set_tags`]).
+            tags: Arc<[AtomicU64]>,
             $(pub $field: DamageKind,)*
         }
 
@@ -274,6 +286,7 @@ macro_rules! built_in_kinds {
                     kind_in(&types, names::damage_type::GENERIC).unwrap_or(DamageKind(0));
                 DamageTypes {
                     $($field: kind_in(&types, names::damage_type::$name).unwrap_or(fallback),)*
+                    tags: types.iter().map(|t| AtomicU64::new(t.tags)).collect(),
                     types,
                 }
             }
@@ -456,7 +469,16 @@ impl DamageTypes {
     /// Whether a kind has a tag bit.
     #[inline]
     pub fn is(&self, kind: DamageKind, tag: u64) -> bool {
-        self.get(kind).tags & tag != 0
+        let bits = self.tags.get(usize::from(kind.0));
+        bits.or_else(|| self.tags.first())
+            .is_some_and(|bits| bits.load(Ordering::Relaxed) & tag != 0)
+    }
+
+    /// Takes the tags of reloaded data packs: `members` gives the type ids of a tag.
+    pub fn set_tags<'t>(&self, members: impl Fn(&str) -> Option<&'t [String]>) {
+        for (t, bits) in self.types.iter().zip(&*self.tags) {
+            bits.store(tag::of(&t.id, &members), Ordering::Relaxed);
+        }
     }
 }
 
@@ -504,6 +526,16 @@ mod tests {
     use super::*;
 
     /// Without data packs too, no Vanilla type stands in for another.
+    /// The tags of reloaded data packs replace the loaded ones.
+    #[test]
+    fn reloaded_tags() {
+        let types = DamageTypes::built_in();
+        let fire = ["minecraft:magic".to_owned()];
+        types.set_tags(|name| (name == "minecraft:is_fire").then_some(&fire[..]));
+        assert!(types.is(types.magic, tag::IS_FIRE));
+        assert!(!types.is(types.fall, tag::IS_FALL));
+    }
+
     #[test]
     fn the_built_in_types_are_complete() {
         let types = DamageTypes::built_in();

@@ -389,14 +389,12 @@ impl<'t> Eval<'t, '_> {
             Cond::EnvironmentDiscrete(attribute, value) => {
                 self.test_environment_discrete(*attribute, value)
             }
+            Cond::EnvironmentColor(attribute, value) => {
+                self.test_environment_color(*attribute, *value)
+            }
             Cond::MatchBlockFull(p) => self.test_match_block_full(p),
             Cond::EnvironmentFloat(attribute, value) => {
-                let actual = match self.ctx.environment {
-                    Some(env) => env(*attribute, self.ctx.origin),
-                    None => crate::environment::FLOAT_ATTRIBUTES
-                        .get(usize::from(*attribute))
-                        .map_or(0.0, |a| a.default),
-                };
+                let actual = self.environment_float(*attribute);
                 actual.to_bits() == value.to_bits() || (actual.is_nan() && value.is_nan())
             }
             Cond::Weather {
@@ -532,11 +530,54 @@ impl<'t> Eval<'t, '_> {
             None
         };
         let actual = self
-            .ctx
-            .world
-            .and_then(|w| w.environment(attribute, at))
+            .read_environment(at, |e, sample| e.discrete_value(attribute, sample))
             .unwrap_or_else(|| crate::environment::Discrete::default_of(attribute));
         actual == *value
+    }
+
+    /// Reads the level's environment attributes at a position ([`super::LootWorld`]).
+    fn read_environment<R>(
+        &self,
+        at: Option<Vec3>,
+        read: impl Fn(&crate::environment::EnvironmentAttributes, &crate::environment::Sample<'_>) -> R,
+    ) -> Option<R> {
+        let mut out = None;
+        self.ctx
+            .world?
+            .environment(at, &mut |e, sample| out = Some(read(e, sample)));
+        out
+    }
+
+    /// `EnvironmentAttributeReader.getValue(context, attribute)` of a float attribute.
+    pub(super) fn environment_float(&self, attribute: u16) -> f32 {
+        let def = &crate::environment::FLOAT_ATTRIBUTES[usize::from(attribute)];
+        let at = self.ctx.origin.filter(|_| def.positional);
+        if def.positional && at.is_none() {
+            return def.default;
+        }
+        match self.ctx.environment {
+            Some(value) => value(attribute, at),
+            None => self
+                .read_environment(at, |e, sample| e.float_value(attribute, sample))
+                .unwrap_or(def.default),
+        }
+    }
+
+    /// `environment_attribute_check` of a colour attribute ([`Cond::EnvironmentColor`]):
+    /// `Vector3f.equals` and `Vector4f.equals` compare the bits.
+    fn test_environment_color(&self, attribute: u16, value: crate::environment::Color) -> bool {
+        let default = || {
+            let def = crate::environment::COLOR_ATTRIBUTES.get(usize::from(attribute));
+            def.map_or([0.0; 4], |a| a.default)
+        };
+        let actual = self
+            .ctx
+            .origin
+            .and_then(|at| {
+                self.read_environment(Some(at), |e, sample| e.color_value(attribute, sample))
+            })
+            .unwrap_or_else(default);
+        actual.map(f32::to_bits) == value.map(f32::to_bits)
     }
 
     /// `match_block` with block entity data ([`Cond::MatchBlockFull`]).

@@ -579,6 +579,11 @@ These need the WebAssembly layer of this version. Plugins built for an older one
   because the server was busy with that player at that moment.
 - **`/kick` answers as on Paper when a plugin keeps the player:** it says "Kicked …" then, too.
   Before, it said nothing. The player still stays.
+- **More enchantments from data packs work.** Their effects can now depend on the time of day, on
+  scores, on environment attributes such as the cloud colour, on number checks, on every property of
+  the tool, and on the pack's own damage tags or on single damage types. Before, the server warned at
+  the start and the effect never happened. Loot tables and advancements know these damage tags and
+  types, too, and `/reload` now also updates the damage tags of Minecraft itself.
 
 ## 0.1.0-beta.40
 

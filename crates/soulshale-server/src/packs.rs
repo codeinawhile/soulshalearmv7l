@@ -101,6 +101,12 @@ fn apply(
     network: Option<&soulshale_net::Network>,
 ) {
     if let Some((tags, network_tags)) = reloaded.tags {
+        let damage = tags.get(soulshale_data::names::registry::DAMAGE_TYPE);
+        global
+            .world
+            .level
+            .damage_types
+            .set_tags(|name| damage?.get(name).map(Vec::as_slice));
         global.systems.game.set_tags(tags);
         // `PlayerList.reloadResources`.
         global.roster.players.broadcast(
